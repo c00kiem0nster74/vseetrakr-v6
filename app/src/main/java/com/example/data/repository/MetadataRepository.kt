@@ -1,0 +1,2117 @@
+package com.example.data.repository
+
+import android.util.Log
+import com.example.BuildConfig
+import com.example.data.local.OmdbCacheDao
+import com.example.data.local.OmdbCacheEntity
+import com.example.data.local.TmdbPosterCacheDao
+import com.example.data.local.TmdbPosterCacheEntity
+import com.example.data.remote.MetadataApiFactory
+import com.example.data.remote.OmdbResponseDto
+import com.example.data.remote.OmdbRetrofitService
+import com.example.data.remote.TmdbPersonCreditDto
+import com.example.data.remote.TmdbReviewItemDto
+import com.example.data.remote.TmdbSearchItemDto
+import com.example.data.remote.TmdbTvDetailDto
+import com.example.data.remote.TmdbV3Service
+import com.example.data.remote.TmdbVideosResponseDto
+import com.example.ember.EmberCard
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+
+/**
+ * Immutable UI model for the Nabo-style Top IMDb Header Bar on selection/title screens.
+ */
+data class ImdbHeaderBarUiModel(
+    val imdbId: String = "",
+    val imdbRating: String = "", // e.g., "8.7"
+    val imdbVotes: String = "", // e.g., "1.4M" or "245,120"
+    val metascore: String = "", // e.g., "84"
+    val rottenTomatoes: String = "", // e.g., "94%"
+    val tmdbRating: String = "", // e.g., "8.4"
+    val year: String = "",
+    val contentRating: String = "", // e.g., "TV-MA", "PG-13"
+    val runtime: String = "", // e.g., "52 min"
+    val fromCache: Boolean = false
+) {
+    val hasAnyScore: Boolean
+        get() = imdbRating.isNotBlank() || rottenTomatoes.isNotBlank() || metascore.isNotBlank() || tmdbRating.isNotBlank()
+}
+
+data class EpisodeCastMember(
+    val id: Int,
+    val name: String,
+    val character: String,
+    val profileUrl: String?,
+    val isGuestStar: Boolean = false,
+    val job: String = "",
+    val department: String = "",
+    val isCrew: Boolean = false
+) {
+    val roleLabel: String
+        get() = when {
+            character.isNotBlank() -> character
+            job.isNotBlank() -> job
+            department.isNotBlank() -> department
+            isGuestStar -> "Guest Star"
+            isCrew -> "Crew"
+            else -> "Cast"
+        }
+}
+
+data class UserReviewItem(
+    val id: String,
+    val author: String,
+    val rating: String,
+    val content: String,
+    val createdAt: String
+)
+
+/**
+ * Single filmography title credit displayed on the Cast / Crew IMDb Profile Screen.
+ */
+data class PersonFilmographyCredit(
+    val tmdbId: Int,
+    val mediaType: String, // "movie" or "show"
+    val title: String,
+    val year: Int? = null,
+    val roleOrJob: String = "",
+    val department: String = "",
+    val posterUrl: String? = null,
+    val rating: Double = 0.0,
+    val overview: String = "",
+    val isCrew: Boolean = false
+) {
+    val isShow: Boolean get() = mediaType == "show" || mediaType == "tv"
+
+    fun toEmberCard(): EmberCard {
+        val kind = if (isShow) "show" else "movie"
+        return EmberCard(
+            key = "$kind/$tmdbId",
+            type = kind,
+            title = title,
+            year = year,
+            poster = posterUrl,
+            imdb = rating.takeIf { it > 0.0 }
+        )
+    }
+}
+
+/**
+ * Immutable UI model for the Cast / Crew IMDb Profile & Filmography Screen.
+ */
+data class CastCrewProfileUiModel(
+    val personId: Int = 0,
+    val imdbId: String = "",
+    val name: String = "",
+    val knownForDepartment: String = "",
+    val profileUrl: String? = null,
+    val biography: String = "",
+    val birthday: String = "",
+    val deathday: String = "",
+    val placeOfBirth: String = "",
+    val filmography: List<PersonFilmographyCredit> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null
+)
+
+/**
+ * Immutable UI model for the Individual Episode Detail Screen/Overlay.
+ */
+data class EpisodeDetailUiModel(
+    val showMediaKey: String,
+    val showTmdbId: Int,
+    val showTitle: String,
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val episodeCode: String, // e.g. "S01E04"
+    val title: String,
+    val overview: String,
+    val stillUrl: String?,
+    val originalAirDate: String,
+    val rawAirDate: String?,
+    val runtimeMinutes: Int,
+    val tmdbRating: String,
+    val imdbRating: String,
+    val imdbVotes: String,
+    val metascore: String,
+    val rottenTomatoes: String,
+    val episodeImdbId: String,
+    val cast: List<EpisodeCastMember>,
+    val guestStars: List<EpisodeCastMember>,
+    val reviews: List<UserReviewItem>,
+    val lastWatchedDate: String,
+    val percentComplete: Int,
+    val progressFraction: Float,
+    val isWatched: Boolean,
+    val isSeasonPremiere: Boolean = false,
+    val isSeriesPremiere: Boolean = false,
+    val isSeasonFinale: Boolean = false,
+    val isSeriesFinale: Boolean = false,
+    val isLoading: Boolean = false,
+    val crew: List<EpisodeCastMember> = emptyList(),
+    val rottenTomatoesConsensus: String = "",
+    val awards: String = "",
+    val director: String = "",
+    val writer: String = ""
+)
+
+data class ResolvedTmdbMatch(
+    val tmdbId: Int,
+    val mediaType: String, // "movie" or "show"
+    val title: String,
+    val year: Int,
+    val posterUrl: String?,
+    val backdropUrl: String?,
+    val rating: Double,
+    val imdbId: String = ""
+)
+
+/**
+ * Enriched metadata for the permanent Top ~25% Nabo-style Home Hero Banner.
+ */
+data class HeroMetadataEnrichment(
+    val yearDisplay: String = "",
+    val contentRating: String = "",
+    val imdbRating: String = "",
+    val overview: String = "",
+    val runtimeMinutes: Int = 0,
+    val runtimeText: String = "",
+    val originalAirDateIso: String = "",
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val totalEpisodesHint: Int = 0,
+    val episodeSeasonNumber: Int = 0,
+    val episodeNumber: Int = 0,
+    val episodeName: String = "",
+    val episodeOverview: String = "",
+    val episodeRuntimeMinutes: Int = 0,
+    val episodeAirDateIso: String = ""
+)
+
+data class ResolvedPosterResult(
+    val posterUrl: String,
+    val backdropUrl: String? = null,
+    val tmdbId: Int = 0,
+    val mediaType: String = "movie",
+    val imdbId: String = "",
+    val fromCache: Boolean = false
+)
+
+class MetadataRepository(
+    private val tmdbService: TmdbV3Service = MetadataApiFactory.createTmdbService(),
+    private val omdbService: OmdbRetrofitService = MetadataApiFactory.createOmdbService(),
+    private val omdbCacheDao: OmdbCacheDao,
+    private val posterCacheDao: TmdbPosterCacheDao? = null,
+    private val tmdbApiKeyProvider: () -> String = { BuildConfig.TMDB_API_KEY },
+    private val omdbApiKeyProvider: () -> String = { BuildConfig.OMDB_API_KEY },
+    private val nowProvider: () -> Long = { System.currentTimeMillis() }
+) {
+    companion object {
+        private const val TAG = "MetadataRepository"
+        val OMDB_TTL_MS: Long = TimeUnit.DAYS.toMillis(7)
+        const val HALLMARK_NETWORK_IDS = "384|1685|2280"
+        const val HALLMARK_COMPANY_IDS = "4056|6438|3958|150621"
+        const val POPULAR_MIN_RATING = 6.5
+        const val POPULAR_MIN_VOTE_COUNT = 20
+        const val NEWLY_AVAILABLE_WINDOW_DAYS = 14
+        const val POPULAR_WINDOW_MONTHS = 3
+        const val COMING_SOON_TV_MONTHS = 3
+        const val COMING_SOON_MOVIE_MONTHS = 6
+        const val DEFAULT_DISCOVER_LIMIT = 20
+
+        fun addDaysIso(baseIso: String, days: Int): String {
+            val cal = parseIsoToCalendar(baseIso) ?: Calendar.getInstance()
+            cal.add(Calendar.DAY_OF_YEAR, days)
+            return formatCalendarIso(cal)
+        }
+
+        fun addMonthsIso(baseIso: String, months: Int): String {
+            val cal = parseIsoToCalendar(baseIso) ?: Calendar.getInstance()
+            cal.add(Calendar.MONTH, months)
+            return formatCalendarIso(cal)
+        }
+
+        private fun parseIsoToCalendar(iso: String): Calendar? {
+            val clean = iso.trim().take(10)
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+            val date = runCatching { sdf.parse(clean) }.getOrNull() ?: return null
+            return Calendar.getInstance().apply { time = date }
+        }
+
+        private fun formatCalendarIso(cal: Calendar): String =
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+
+        fun extractYoutubeTrailerKey(videos: TmdbVideosResponseDto?): String? {
+            val results = videos?.results.orEmpty()
+                .filter { it.site.equals("YouTube", ignoreCase = true) && it.key.isNotBlank() }
+            if (results.isEmpty()) return null
+            return results.firstOrNull { it.type.equals("Trailer", true) && it.official }?.key
+                ?: results.firstOrNull { it.type.equals("Trailer", true) }?.key
+                ?: results.firstOrNull { it.type.equals("Teaser", true) && it.official }?.key
+                ?: results.firstOrNull { it.type.equals("Teaser", true) }?.key
+                ?: results.first().key
+        }
+
+        fun cleanOmdbField(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            return if (trimmed.isBlank() || trimmed.equals("N/A", ignoreCase = true)) "" else trimmed
+        }
+
+        fun extractRottenTomatoes(dto: OmdbResponseDto): String {
+            val entry = dto.ratings.firstOrNull {
+                it.source.contains("Rotten Tomatoes", ignoreCase = true)
+            }
+            return cleanOmdbField(entry?.value)
+        }
+
+        fun formatRatingOneDecimal(value: Double?): String {
+            if (value == null || value <= 0.0 || value.isNaN()) return ""
+            return String.format(Locale.US, "%.1f", value)
+        }
+
+        fun formatRuntimeCompact(minutes: Int, fallbackRaw: String = ""): String {
+            if (minutes > 0) {
+                val h = minutes / 60
+                val m = minutes % 60
+                return when {
+                    h > 0 && m > 0 -> "${h}h ${m}m"
+                    h > 0 -> "${h}h"
+                    else -> "${m}m"
+                }
+            }
+            val cleaned = cleanOmdbField(fallbackRaw)
+            if (cleaned.isBlank()) return ""
+            val parsedMin = Regex("(\\d+)").find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            return if (parsedMin > 0) formatRuntimeCompact(parsedMin) else cleaned
+        }
+
+        fun formatTvYearRange(firstAirDate: String?, lastAirDate: String?, status: String?): String {
+            val start = firstAirDate?.trim()?.take(4)?.takeIf { it.length == 4 }.orEmpty()
+            if (start.isBlank()) return ""
+            val end = lastAirDate?.trim()?.take(4)?.takeIf { it.length == 4 }.orEmpty()
+            val ended = status.equals("Ended", ignoreCase = true) || status.equals("Canceled", ignoreCase = true)
+            return when {
+                end.isNotBlank() && end != start -> "$start–$end"
+                !ended && !status.isNullOrBlank() -> "$start–Present"
+                else -> start
+            }
+        }
+    }
+
+    private fun isTmdbConfigured(): Boolean = MetadataApiFactory.isKeyConfigured(tmdbApiKeyProvider())
+    private fun isOmdbConfigured(): Boolean = MetadataApiFactory.isKeyConfigured(omdbApiKeyProvider())
+
+    /**
+     * Fetches OMDb data by IMDb ID (or series IMDb ID + season/episode), backed by a 7-day Room cache.
+     */
+    suspend fun getOrFetchOmdb(
+        cacheKeyImdbId: String,
+        seriesImdbIdForEpisode: String? = null,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ): Pair<OmdbCacheEntity?, Boolean> = withContext(Dispatchers.IO) {
+        val cleanKey = cacheKeyImdbId.trim()
+        if (cleanKey.isBlank()) return@withContext null to false
+
+        val now = nowProvider()
+        val cached = runCatching { omdbCacheDao.getByImdbId(cleanKey) }.getOrNull()
+        if (cached != null && (now - cached.cachedAtMs) < OMDB_TTL_MS) {
+            return@withContext cached to true
+        }
+
+        val apiKey = omdbApiKeyProvider().trim()
+        if (!isOmdbConfigured()) {
+            return@withContext cached to (cached != null)
+        }
+
+        val response = runCatching {
+            if (!seriesImdbIdForEpisode.isNullOrBlank() && seasonNumber != null && episodeNumber != null && !cleanKey.startsWith("tt", true)) {
+                omdbService.getEpisodeBySeriesImdbId(
+                    seriesImdbId = seriesImdbIdForEpisode.trim(),
+                    season = seasonNumber,
+                    episode = episodeNumber,
+                    apiKey = apiKey
+                )
+            } else {
+                omdbService.getByImdbId(imdbId = cleanKey, apiKey = apiKey)
+            }
+        }.getOrNull()
+
+        if (response != null && response.response.equals("True", ignoreCase = true)) {
+            val entity = OmdbCacheEntity(
+                imdbId = cleanKey,
+                imdbRating = cleanOmdbField(response.imdbRating),
+                imdbVotes = cleanOmdbField(response.imdbVotes),
+                metascore = cleanOmdbField(response.metascore),
+                rottenTomatoes = extractRottenTomatoes(response),
+                rated = cleanOmdbField(response.rated),
+                runtime = cleanOmdbField(response.runtime),
+                year = cleanOmdbField(response.year),
+                plot = cleanOmdbField(response.plot),
+                cachedAtMs = now
+            )
+            runCatching { omdbCacheDao.upsert(entity) }
+            // Also cache under actual episode imdbID if returned
+            val returnedImdbId = cleanOmdbField(response.imdbId)
+            if (returnedImdbId.startsWith("tt", true) && returnedImdbId != cleanKey) {
+                runCatching { omdbCacheDao.upsert(entity.copy(imdbId = returnedImdbId)) }
+            }
+            return@withContext entity to false
+        }
+        cached to (cached != null)
+    }
+
+    /**
+     * Builds the Nabo-style Top IMDb Header Bar UI model for a movie or show.
+     */
+    suspend fun fetchImdbHeaderBar(
+        tmdbId: Int,
+        isShow: Boolean,
+        fallbackImdbId: String = "",
+        fallbackYear: String = "",
+        fallbackContentRating: String = "",
+        fallbackRuntimeMinutes: Int = 0,
+        fallbackTmdbRating: Double = 0.0
+    ): ImdbHeaderBarUiModel = withContext(Dispatchers.IO) {
+        var resolvedImdbId = fallbackImdbId.trim()
+        var resolvedYear = fallbackYear.trim()
+        var resolvedContentRating = fallbackContentRating.trim()
+        var resolvedRuntime = if (fallbackRuntimeMinutes > 0) "${fallbackRuntimeMinutes} min" else ""
+        var resolvedTmdbRating = formatRatingOneDecimal(fallbackTmdbRating)
+
+        if (isTmdbConfigured() && tmdbId > 0) {
+            if (isShow) {
+                runCatching { tmdbService.getTvDetails(tmdbId) }.getOrNull()?.let { tv ->
+                    resolvedImdbId = tv.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) } ?: resolvedImdbId
+                    if (resolvedYear.isBlank()) resolvedYear = tv.firstAirDate?.take(4).orEmpty()
+                    val usRating = tv.contentRatings?.results
+                        ?.firstOrNull { it.iso31661.equals("US", true) }
+                        ?.rating?.trim().orEmpty()
+                    if (usRating.isNotBlank()) resolvedContentRating = usRating
+                    val rtMin = tv.episodeRunTime.firstOrNull { it > 0 } ?: 0
+                    if (rtMin > 0 && resolvedRuntime.isBlank()) resolvedRuntime = "$rtMin min"
+                    if ((tv.voteAverage ?: 0.0) > 0.0) resolvedTmdbRating = formatRatingOneDecimal(tv.voteAverage)
+                }
+            } else {
+                runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull()?.let { movie ->
+                    resolvedImdbId = movie.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }
+                        ?: movie.imdbId?.takeIf { it.startsWith("tt", true) }
+                        ?: resolvedImdbId
+                    if (resolvedYear.isBlank()) resolvedYear = movie.releaseDate?.take(4).orEmpty()
+                    val usCert = movie.releaseDates?.results
+                        ?.firstOrNull { it.iso31661.equals("US", true) }
+                        ?.releaseDates
+                        ?.firstOrNull { !it.certification.isNullOrBlank() }
+                        ?.certification?.trim().orEmpty()
+                    if (usCert.isNotBlank()) resolvedContentRating = usCert
+                    val rtMin = movie.runtime ?: 0
+                    if (rtMin > 0) resolvedRuntime = "$rtMin min"
+                    if ((movie.voteAverage ?: 0.0) > 0.0) resolvedTmdbRating = formatRatingOneDecimal(movie.voteAverage)
+                }
+            }
+        }
+
+        val (omdb, fromCache) = if (resolvedImdbId.startsWith("tt", true)) {
+            getOrFetchOmdb(cacheKeyImdbId = resolvedImdbId)
+        } else {
+            null to false
+        }
+
+        ImdbHeaderBarUiModel(
+            imdbId = resolvedImdbId,
+            imdbRating = omdb?.imdbRating.orEmpty(),
+            imdbVotes = omdb?.imdbVotes.orEmpty(),
+            metascore = omdb?.metascore.orEmpty(),
+            rottenTomatoes = omdb?.rottenTomatoes.orEmpty(),
+            tmdbRating = resolvedTmdbRating,
+            year = omdb?.year?.ifBlank { resolvedYear } ?: resolvedYear,
+            contentRating = omdb?.rated?.ifBlank { resolvedContentRating } ?: resolvedContentRating,
+            runtime = omdb?.runtime?.ifBlank { resolvedRuntime } ?: resolvedRuntime,
+            fromCache = fromCache
+        )
+    }
+
+    /**
+     * Fetches a season's episode list from TMDB (including Season 0 specials) and persists
+     * air_date & availability into Room via WatchProgressRepository.
+     */
+    suspend fun fetchAndSyncSeasonEpisodes(
+        showMediaKey: String,
+        tmdbId: Int,
+        seasonNumber: Int,
+        showImdbId: String = "",
+        watchProgressRepo: WatchProgressRepository,
+        preWatchedKeys: Set<Pair<Int, Int>> = emptySet(),
+        showStatus: String? = null,
+        lastMainSeasonNumber: Int = 0,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): List<EpisodeMetadataSeed> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured() || tmdbId <= 0 || seasonNumber < 0) return@withContext emptyList()
+        val dto = runCatching { tmdbService.getSeasonDetails(tmdbId, seasonNumber) }
+            .onFailure { Log.w(TAG, "Season fetch failed for $tmdbId S$seasonNumber: ${it.message}") }
+            .getOrNull() ?: return@withContext emptyList()
+
+        val totalEpisodesInSeason = dto.episodes.maxOfOrNull { it.episodeNumber } ?: dto.episodes.size
+        val seeds = dto.episodes.map { ep ->
+            val cleanAirDate = ep.airDate?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+            val milestones = EpisodeMilestoneTagger.computeFlags(
+                seasonNumber = ep.seasonNumber,
+                episodeNumber = ep.episodeNumber,
+                totalEpisodesInSeason = totalEpisodesInSeason,
+                showStatus = showStatus,
+                lastMainSeasonNumber = lastMainSeasonNumber
+            )
+            EpisodeMetadataSeed(
+                seasonNumber = ep.seasonNumber,
+                episodeNumber = ep.episodeNumber,
+                title = ep.name.ifBlank { "Episode ${ep.episodeNumber}" },
+                overview = ep.overview,
+                airDate = cleanAirDate,
+                isAvailable = WatchProgressRepository.isAiredAndAvailable(
+                    airDate = cleanAirDate,
+                    isAvailable = true,
+                    todayIso = todayIso
+                ),
+                runtimeMinutes = ep.runtime ?: 0,
+                stillUrl = ep.stillPath?.takeIf { it.isNotBlank() && it != "null" }
+                    ?.let { "${MetadataApiFactory.TMDB_IMG_W500}$it" },
+                voteAverage = ep.voteAverage ?: 0.0,
+                isSeasonPremiere = milestones.isSeasonPremiere,
+                isSeriesPremiere = milestones.isSeriesPremiere,
+                isSeasonFinale = milestones.isSeasonFinale,
+                isSeriesFinale = milestones.isSeriesFinale
+            )
+        }
+        watchProgressRepo.syncShowEpisodesMetadata(
+            showMediaKey = showMediaKey,
+            showTmdbId = tmdbId,
+            showImdbId = showImdbId,
+            episodes = seeds,
+            preWatchedKeys = preWatchedKeys
+        )
+        seeds
+    }
+
+    /**
+     * Fetches all seasons (including Season 0 specials) for a TV show so unwatched aired episode
+     * counts, premiere/finale flags, and show progress percentages are accurate across the entire series.
+     */
+    suspend fun syncAllShowSeasons(
+        showMediaKey: String,
+        tmdbId: Int,
+        watchProgressRepo: WatchProgressRepository,
+        preWatchedKeys: Set<Pair<Int, Int>> = emptySet(),
+        maxSeasonsToFetch: Int = 25,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): String = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured() || tmdbId <= 0) return@withContext ""
+        val tv = runCatching { tmdbService.getTvDetails(tmdbId) }.getOrNull() ?: return@withContext ""
+        val imdbId = tv.externalIds?.imdbId.orEmpty()
+        val seasonsToSync = tv.seasons
+            .filter { it.episodeCount > 0 }
+            .sortedBy { it.seasonNumber }
+            .take(maxSeasonsToFetch)
+        val lastMainSeasonNumber = tv.seasons
+            .filter { it.seasonNumber > 0 && it.episodeCount > 0 }
+            .maxOfOrNull { it.seasonNumber } ?: 0
+
+        seasonsToSync.forEach { season ->
+            fetchAndSyncSeasonEpisodes(
+                showMediaKey = showMediaKey,
+                tmdbId = tmdbId,
+                seasonNumber = season.seasonNumber,
+                showImdbId = imdbId,
+                watchProgressRepo = watchProgressRepo,
+                preWatchedKeys = preWatchedKeys,
+                showStatus = tv.status,
+                lastMainSeasonNumber = lastMainSeasonNumber,
+                todayIso = todayIso
+            )
+        }
+        imdbId
+    }
+
+    /**
+     * Fetches full Individual Episode Details on demand:
+     * - TMDB episode description, air_date, runtime, still_path, vote_average, cast & guest_stars, external_ids
+     * - TMDB show reviews (where available)
+     * - On-demand OMDb IMDb rating cached 7 days in Room (protecting daily OMDb quota)
+     * - Combined with Room watch state (lastWatchedDate, completion %, watched/unwatched)
+     */
+    suspend fun fetchEpisodeDetail(
+        showMediaKey: String,
+        showTmdbId: Int,
+        showTitle: String,
+        showImdbId: String,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        watchProgressRepo: WatchProgressRepository,
+        fallbackTitle: String = "",
+        fallbackOverview: String = "",
+        fallbackAirDate: String? = null,
+        fallbackStillUrl: String? = null,
+        fallbackRuntime: Int = 0
+    ): EpisodeDetailUiModel = withContext(Dispatchers.IO) {
+        val epDto = if (isTmdbConfigured() && showTmdbId > 0) {
+            runCatching {
+                tmdbService.getEpisodeDetails(showTmdbId, seasonNumber, episodeNumber)
+            }.onFailure {
+                Log.w(TAG, "Episode detail failed for $showTmdbId S${seasonNumber}E${episodeNumber}: ${it.message}")
+            }.getOrNull()
+        } else {
+            null
+        }
+
+        val reviewsDto = if (isTmdbConfigured() && showTmdbId > 0) {
+            runCatching { tmdbService.getTvReviews(showTmdbId, page = 1) }.getOrNull()
+        } else {
+            null
+        }
+
+        val epImdbId = epDto?.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }.orEmpty()
+        val omdbCacheKey = when {
+            epImdbId.isNotBlank() -> epImdbId
+            showImdbId.startsWith("tt", true) -> "${showImdbId}_s${seasonNumber}_e${episodeNumber}"
+            else -> ""
+        }
+        val (omdbEntity, _) = if (omdbCacheKey.isNotBlank()) {
+            getOrFetchOmdb(
+                cacheKeyImdbId = omdbCacheKey,
+                seriesImdbIdForEpisode = showImdbId.takeIf { it.startsWith("tt", true) },
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber
+            )
+        } else {
+            null to false
+        }
+
+        val castList = epDto?.credits?.cast.orEmpty().take(16).map { mapCredit(it, isGuest = false) }
+        val guestList = (epDto?.credits?.guestStars?.takeIf { it.isNotEmpty() } ?: epDto?.guestStars.orEmpty())
+            .take(16)
+            .map { mapCredit(it, isGuest = true) }
+        val crewPriority = listOf("Director", "Writer", "Teleplay", "Story", "Creator", "Executive Producer", "Showrunner", "Producer")
+        val crewList = epDto?.credits?.crew.orEmpty()
+            .filter { it.name.isNotBlank() }
+            .sortedBy { c ->
+                val idx = crewPriority.indexOfFirst { it.equals(c.job, ignoreCase = true) }
+                if (idx >= 0) idx else 100
+            }
+            .distinctBy { "${it.id}_${it.name}_${it.job}" }
+            .take(12)
+            .map { mapCredit(it, isGuest = false, isCrew = true) }
+
+        val showOmdbFallback = if (omdbEntity?.rottenTomatoes.isNullOrBlank() && showImdbId.startsWith("tt", true)) {
+            runCatching { omdbCacheDao.getByImdbId(showImdbId.trim()) }.getOrNull()
+        } else null
+        val resolvedRt = omdbEntity?.rottenTomatoes?.ifBlank { showOmdbFallback?.rottenTomatoes.orEmpty() }
+            ?: showOmdbFallback?.rottenTomatoes.orEmpty()
+        val resolvedDirector = crewList.filter { it.job.equals("Director", ignoreCase = true) }
+            .joinToString(", ") { it.name }
+        val resolvedWriter = crewList.filter {
+            it.job.equals("Writer", ignoreCase = true) ||
+                it.job.equals("Teleplay", ignoreCase = true) ||
+                it.job.equals("Story", ignoreCase = true)
+        }.joinToString(", ") { it.name }
+
+        val reviews = reviewsDto?.results.orEmpty()
+            .filter { it.content.isNotBlank() }
+            .take(8)
+            .map { mapReview(it) }
+
+        val rawAir = epDto?.airDate?.takeIf { it.isNotBlank() && !it.equals("null", true) } ?: fallbackAirDate
+        val still = epDto?.stillPath?.takeIf { it.isNotBlank() && it != "null" }
+            ?.let { "${MetadataApiFactory.TMDB_IMG_W780}$it" }
+            ?: fallbackStillUrl
+        val epTitle = epDto?.name?.takeIf { it.isNotBlank() }
+            ?: fallbackTitle.ifBlank { "Episode $episodeNumber" }
+        val epOverview = epDto?.overview?.takeIf { it.isNotBlank() }
+            ?: omdbEntity?.plot?.takeIf { it.isNotBlank() }
+            ?: fallbackOverview
+        val runtimeMin = epDto?.runtime?.takeIf { it > 0 } ?: fallbackRuntime
+
+        val existingEpEntity = runCatching {
+            watchProgressRepo.observeShowEpisodes(showMediaKey).first().firstOrNull {
+                it.seasonNumber == seasonNumber && it.episodeNumber == episodeNumber
+            }
+        }.getOrNull()
+        val baseMilestones = EpisodeMilestoneTagger.computeFlags(
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            totalEpisodesInSeason = 0
+        )
+
+        // Persist refreshed episode metadata to Room (preserving watch state & premiere/finale tags)
+        watchProgressRepo.syncShowEpisodesMetadata(
+            showMediaKey = showMediaKey,
+            showTmdbId = showTmdbId,
+            showImdbId = showImdbId,
+            episodes = listOf(
+                EpisodeMetadataSeed(
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber,
+                    title = epTitle,
+                    overview = epOverview,
+                    airDate = rawAir,
+                    isAvailable = WatchProgressRepository.isAiredAndAvailable(rawAir, isAvailable = true),
+                    runtimeMinutes = runtimeMin,
+                    stillUrl = still,
+                    voteAverage = epDto?.voteAverage ?: 0.0,
+                    isSeasonPremiere = existingEpEntity?.isSeasonPremiere == true || baseMilestones.isSeasonPremiere,
+                    isSeriesPremiere = existingEpEntity?.isSeriesPremiere == true || baseMilestones.isSeriesPremiere,
+                    isSeasonFinale = existingEpEntity?.isSeasonFinale == true,
+                    isSeriesFinale = existingEpEntity?.isSeriesFinale == true
+                )
+            )
+        )
+
+        val epProgressEntity = runCatching {
+            watchProgressRepo.observeShowEpisodes(showMediaKey).first().firstOrNull {
+                it.seasonNumber == seasonNumber && it.episodeNumber == episodeNumber
+            }
+        }.getOrNull()
+
+        val progressFraction = when {
+            epProgressEntity == null -> 0f
+            epProgressEntity.isWatched -> 1f
+            else -> epProgressEntity.progress.coerceIn(0f, 1f)
+        }
+        val pct = (progressFraction * 100f).roundToInt().coerceIn(0, 100)
+        val isWatched = epProgressEntity?.isWatched == true
+
+        EpisodeDetailUiModel(
+            showMediaKey = showMediaKey,
+            showTmdbId = showTmdbId,
+            showTitle = showTitle,
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            episodeCode = WatchProgressRepository.formatEpisodeCode(seasonNumber, episodeNumber),
+            title = epTitle,
+            overview = epOverview,
+            stillUrl = still,
+            originalAirDate = WatchProgressRepository.formatIsoAirDate(rawAir),
+            rawAirDate = rawAir,
+            runtimeMinutes = runtimeMin,
+            tmdbRating = formatRatingOneDecimal(epDto?.voteAverage),
+            imdbRating = omdbEntity?.imdbRating?.ifBlank { showOmdbFallback?.imdbRating.orEmpty() }.orEmpty(),
+            imdbVotes = omdbEntity?.imdbVotes?.ifBlank { showOmdbFallback?.imdbVotes.orEmpty() }.orEmpty(),
+            metascore = omdbEntity?.metascore?.ifBlank { showOmdbFallback?.metascore.orEmpty() }.orEmpty(),
+            rottenTomatoes = resolvedRt,
+            episodeImdbId = epImdbId,
+            cast = castList,
+            guestStars = guestList,
+            reviews = reviews,
+            lastWatchedDate = WatchProgressRepository.formatEpochDate(epProgressEntity?.lastWatchedAtMs),
+            percentComplete = pct,
+            progressFraction = progressFraction,
+            isWatched = isWatched,
+            isSeasonPremiere = epProgressEntity?.isSeasonPremiere == true || baseMilestones.isSeasonPremiere,
+            isSeriesPremiere = epProgressEntity?.isSeriesPremiere == true || baseMilestones.isSeriesPremiere,
+            isSeasonFinale = epProgressEntity?.isSeasonFinale == true,
+            isSeriesFinale = epProgressEntity?.isSeriesFinale == true,
+            isLoading = false,
+            crew = crewList,
+            rottenTomatoesConsensus = when {
+                resolvedRt.isNotBlank() -> {
+                    val pctNum = resolvedRt.filter { it.isDigit() }.toIntOrNull() ?: 0
+                    if (pctNum >= 60) "Certified Fresh / Positive critic reception ($resolvedRt Tomatometer)"
+                    else if (pctNum > 0) "Mixed critic reception ($resolvedRt Tomatometer)"
+                    else ""
+                }
+                else -> ""
+            },
+            director = resolvedDirector,
+            writer = resolvedWriter
+        )
+    }
+
+    suspend fun getCachedPosterUrl(
+        tmdbId: Int,
+        mediaType: String,
+        imdbId: String = ""
+    ): String? = withContext(Dispatchers.IO) {
+        val dao = posterCacheDao ?: return@withContext null
+        val normalizedType = TmdbPosterCacheEntity.normalizeMediaType(mediaType)
+        val byTmdb = if (tmdbId > 0) {
+            runCatching { dao.getByTmdbIdAndType(tmdbId, normalizedType) }.getOrNull()
+        } else null
+        val hit = byTmdb ?: imdbId.trim().takeIf { it.startsWith("tt", true) }?.let { cleanImdb ->
+            runCatching { dao.getByImdbId(cleanImdb) }.getOrNull()
+        }
+        EmberCard.resolvePosterUrl(hit?.posterUrl, width = 342)
+    }
+
+    suspend fun cachePoster(
+        tmdbId: Int,
+        mediaType: String,
+        imdbId: String = "",
+        posterUrl: String?,
+        backdropUrl: String? = null
+    ) = withContext(Dispatchers.IO) {
+        val dao = posterCacheDao ?: return@withContext
+        if (tmdbId <= 0) return@withContext
+        val fullPoster = EmberCard.resolvePosterUrl(posterUrl, width = 342) ?: return@withContext
+        val normalizedType = TmdbPosterCacheEntity.normalizeMediaType(mediaType)
+        val fullBackdrop = EmberCard.resolvePosterUrl(backdropUrl, width = 780)
+        runCatching {
+            dao.upsert(
+                TmdbPosterCacheEntity(
+                    cacheKey = TmdbPosterCacheEntity.buildKey(tmdbId, normalizedType),
+                    tmdbId = tmdbId,
+                    mediaType = normalizedType,
+                    imdbId = imdbId.trim(),
+                    posterUrl = fullPoster,
+                    backdropUrl = fullBackdrop,
+                    updatedAtMs = nowProvider()
+                )
+            )
+        }
+    }
+
+    /**
+     * Resolves a full `https://image.tmdb.org/t/p/w342/...` poster URL for any watchlist/rail item:
+     * 1. Room `tmdb_poster_cache` lookup by `(tmdbId, mediaType)` or `imdbId`
+     * 2. TMDB `/tv/{tmdbId}` or `/movie/{tmdbId}` lookup when `tmdbId > 0`
+     * 3. TMDB `/find/{imdb_id}?external_source=imdb_id` lookup when `imdbId` starts with `tt`
+     * 4. TMDB `title + year` search fallback
+     * Successful resolutions are cached in Room by `(tmdbId, mediaType)`.
+     */
+    suspend fun resolveAndCachePoster(
+        tmdbId: Int,
+        isShow: Boolean,
+        imdbId: String = "",
+        title: String = "",
+        year: Int? = null
+    ): ResolvedPosterResult? = withContext(Dispatchers.IO) {
+        val normalizedType = if (isShow) "show" else "movie"
+        val cleanImdb = imdbId.trim()
+
+        // 1. Room cache hit by (tmdbId, mediaType) or imdbId
+        posterCacheDao?.let { dao ->
+            val cached = when {
+                tmdbId > 0 -> runCatching { dao.getByTmdbIdAndType(tmdbId, normalizedType) }.getOrNull()
+                else -> null
+            } ?: cleanImdb.takeIf { it.startsWith("tt", true) }?.let {
+                runCatching { dao.getByImdbId(it) }.getOrNull()
+            }
+            val cachedUrl = EmberCard.resolvePosterUrl(cached?.posterUrl, width = 342)
+            if (cached != null && !cachedUrl.isNullOrBlank()) {
+                return@withContext ResolvedPosterResult(
+                    posterUrl = cachedUrl,
+                    backdropUrl = cached.backdropUrl,
+                    tmdbId = cached.tmdbId,
+                    mediaType = cached.mediaType,
+                    imdbId = cached.imdbId.ifBlank { cleanImdb },
+                    fromCache = true
+                )
+            }
+        }
+
+        if (!isTmdbConfigured()) return@withContext null
+
+        // 2. Direct TMDB lookup by tmdbId
+        if (tmdbId > 0) {
+            if (isShow) {
+                val tv = runCatching { tmdbService.getTvDetails(tmdbId, appendToResponse = "external_ids") }.getOrNull()
+                val fullPoster = EmberCard.resolvePosterUrl(tv?.posterPath, width = 342)
+                if (!fullPoster.isNullOrBlank()) {
+                    val resolvedImdb = tv?.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) } ?: cleanImdb
+                    val fullBackdrop = EmberCard.resolvePosterUrl(tv?.backdropPath, width = 780)
+                    cachePoster(tmdbId, "show", resolvedImdb, fullPoster, fullBackdrop)
+                    return@withContext ResolvedPosterResult(
+                        posterUrl = fullPoster,
+                        backdropUrl = fullBackdrop,
+                        tmdbId = tmdbId,
+                        mediaType = "show",
+                        imdbId = resolvedImdb,
+                        fromCache = false
+                    )
+                }
+            } else {
+                val movie = runCatching { tmdbService.getMovieDetails(tmdbId, appendToResponse = "external_ids") }.getOrNull()
+                val fullPoster = EmberCard.resolvePosterUrl(movie?.posterPath, width = 342)
+                if (!fullPoster.isNullOrBlank()) {
+                    val resolvedImdb = movie?.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }
+                        ?: movie?.imdbId?.takeIf { it.startsWith("tt", true) }
+                        ?: cleanImdb
+                    val fullBackdrop = EmberCard.resolvePosterUrl(movie?.backdropPath, width = 780)
+                    cachePoster(tmdbId, "movie", resolvedImdb, fullPoster, fullBackdrop)
+                    return@withContext ResolvedPosterResult(
+                        posterUrl = fullPoster,
+                        backdropUrl = fullBackdrop,
+                        tmdbId = tmdbId,
+                        mediaType = "movie",
+                        imdbId = resolvedImdb,
+                        fromCache = false
+                    )
+                }
+            }
+        }
+
+        // 3. TMDB /find/{imdb_id}?external_source=imdb_id fallback
+        if (cleanImdb.startsWith("tt", ignoreCase = true)) {
+            val found = findByImdbId(cleanImdb)
+            val fullPoster = EmberCard.resolvePosterUrl(found?.posterUrl, width = 342)
+            if (found != null && !fullPoster.isNullOrBlank()) {
+                val resolvedType = TmdbPosterCacheEntity.normalizeMediaType(found.mediaType)
+                val fullBackdrop = EmberCard.resolvePosterUrl(found.backdropUrl, width = 780)
+                if (found.tmdbId > 0) {
+                    cachePoster(found.tmdbId, resolvedType, cleanImdb, fullPoster, fullBackdrop)
+                }
+                return@withContext ResolvedPosterResult(
+                    posterUrl = fullPoster,
+                    backdropUrl = fullBackdrop,
+                    tmdbId = found.tmdbId,
+                    mediaType = resolvedType,
+                    imdbId = cleanImdb,
+                    fromCache = false
+                )
+            }
+        }
+
+        // 4. TMDB title + year search fallback
+        if (title.isNotBlank()) {
+            val searched = searchTmdbByTitleAndYear(
+                title = title,
+                year = year?.takeIf { it > 1900 },
+                preferredMediaType = normalizedType
+            )
+            val fullPoster = EmberCard.resolvePosterUrl(searched?.posterUrl, width = 342)
+            if (searched != null && !fullPoster.isNullOrBlank()) {
+                val resolvedType = TmdbPosterCacheEntity.normalizeMediaType(searched.mediaType)
+                val fullBackdrop = EmberCard.resolvePosterUrl(searched.backdropUrl, width = 780)
+                if (searched.tmdbId > 0) {
+                    cachePoster(searched.tmdbId, resolvedType, cleanImdb, fullPoster, fullBackdrop)
+                }
+                return@withContext ResolvedPosterResult(
+                    posterUrl = fullPoster,
+                    backdropUrl = fullBackdrop,
+                    tmdbId = searched.tmdbId,
+                    mediaType = resolvedType,
+                    imdbId = cleanImdb,
+                    fromCache = false
+                )
+            }
+        }
+
+        null
+    }
+
+    suspend fun findByImdbId(imdbId: String): ResolvedTmdbMatch? = withContext(Dispatchers.IO) {
+        val clean = imdbId.trim()
+        if (!isTmdbConfigured() || !clean.startsWith("tt", ignoreCase = true)) return@withContext null
+        val resp = runCatching { tmdbService.findByExternalId(clean) }.getOrNull() ?: return@withContext null
+        val movie = resp.movieResults.firstOrNull()
+        if (movie != null && movie.id > 0) {
+            val fullPoster = EmberCard.resolvePosterUrl(movie.posterPath, width = 342)
+            val fullBackdrop = EmberCard.resolvePosterUrl(movie.backdropPath, width = 780)
+            if (!fullPoster.isNullOrBlank()) {
+                cachePoster(movie.id, "movie", clean, fullPoster, fullBackdrop)
+            }
+            return@withContext ResolvedTmdbMatch(
+                tmdbId = movie.id,
+                mediaType = "movie",
+                title = movie.title.orEmpty(),
+                year = movie.releaseDate?.take(4)?.toIntOrNull() ?: 0,
+                posterUrl = fullPoster,
+                backdropUrl = fullBackdrop,
+                rating = movie.voteAverage ?: 0.0,
+                imdbId = clean
+            )
+        }
+        val tv = resp.tvResults.firstOrNull()
+        if (tv != null && tv.id > 0) {
+            val fullPoster = EmberCard.resolvePosterUrl(tv.posterPath, width = 342)
+            val fullBackdrop = EmberCard.resolvePosterUrl(tv.backdropPath, width = 780)
+            if (!fullPoster.isNullOrBlank()) {
+                cachePoster(tv.id, "show", clean, fullPoster, fullBackdrop)
+            }
+            return@withContext ResolvedTmdbMatch(
+                tmdbId = tv.id,
+                mediaType = "show",
+                title = tv.name.orEmpty(),
+                year = tv.firstAirDate?.take(4)?.toIntOrNull() ?: 0,
+                posterUrl = fullPoster,
+                backdropUrl = fullBackdrop,
+                rating = tv.voteAverage ?: 0.0,
+                imdbId = clean
+            )
+        }
+        null
+    }
+
+    suspend fun searchTmdbByTitleAndYear(
+        title: String,
+        year: Int? = null,
+        preferredMediaType: String? = null // "movie" | "show" | null
+    ): ResolvedTmdbMatch? = withContext(Dispatchers.IO) {
+        val cleaned = title.trim()
+        if (!isTmdbConfigured() || cleaned.isBlank()) return@withContext null
+
+        val tryTvFirst = preferredMediaType.equals("show", true) || preferredMediaType.equals("tv", true)
+        val tryMovieFirst = preferredMediaType.equals("movie", true) || !tryTvFirst
+
+        if (tryMovieFirst) {
+            val movieHit = runCatching { tmdbService.searchMovie(cleaned, year = year?.takeIf { it > 1900 }) }
+                .getOrNull()?.results?.firstOrNull()
+                ?: if (year != null) {
+                    runCatching { tmdbService.searchMovie(cleaned, year = null) }.getOrNull()?.results?.firstOrNull()
+                } else null
+            if (movieHit != null && movieHit.id > 0) {
+                val fullPoster = EmberCard.resolvePosterUrl(movieHit.posterPath, width = 342)
+                val fullBackdrop = EmberCard.resolvePosterUrl(movieHit.backdropPath, width = 780)
+                if (!fullPoster.isNullOrBlank()) {
+                    cachePoster(movieHit.id, "movie", "", fullPoster, fullBackdrop)
+                }
+                return@withContext ResolvedTmdbMatch(
+                    tmdbId = movieHit.id,
+                    mediaType = "movie",
+                    title = movieHit.title?.ifBlank { cleaned } ?: cleaned,
+                    year = movieHit.releaseDate?.take(4)?.toIntOrNull() ?: (year ?: 0),
+                    posterUrl = fullPoster,
+                    backdropUrl = fullBackdrop,
+                    rating = movieHit.voteAverage ?: 0.0
+                )
+            }
+        }
+
+        val tvHit = runCatching { tmdbService.searchTv(cleaned, firstAirDateYear = year?.takeIf { it > 1900 }) }
+            .getOrNull()?.results?.firstOrNull()
+            ?: if (year != null) {
+                runCatching { tmdbService.searchTv(cleaned, firstAirDateYear = null) }.getOrNull()?.results?.firstOrNull()
+            } else null
+        if (tvHit != null && tvHit.id > 0) {
+            val fullPoster = EmberCard.resolvePosterUrl(tvHit.posterPath, width = 342)
+            val fullBackdrop = EmberCard.resolvePosterUrl(tvHit.backdropPath, width = 780)
+            if (!fullPoster.isNullOrBlank()) {
+                cachePoster(tvHit.id, "show", "", fullPoster, fullBackdrop)
+            }
+            return@withContext ResolvedTmdbMatch(
+                tmdbId = tvHit.id,
+                mediaType = "show",
+                title = tvHit.name?.ifBlank { cleaned } ?: cleaned,
+                year = tvHit.firstAirDate?.take(4)?.toIntOrNull() ?: (year ?: 0),
+                posterUrl = fullPoster,
+                backdropUrl = fullBackdrop,
+                rating = tvHit.voteAverage ?: 0.0
+            )
+        }
+
+        if (!tryMovieFirst) {
+            val movieHit = runCatching { tmdbService.searchMovie(cleaned, year = year?.takeIf { it > 1900 }) }
+                .getOrNull()?.results?.firstOrNull()
+            if (movieHit != null && movieHit.id > 0) {
+                val fullPoster = EmberCard.resolvePosterUrl(movieHit.posterPath, width = 342)
+                val fullBackdrop = EmberCard.resolvePosterUrl(movieHit.backdropPath, width = 780)
+                if (!fullPoster.isNullOrBlank()) {
+                    cachePoster(movieHit.id, "movie", "", fullPoster, fullBackdrop)
+                }
+                return@withContext ResolvedTmdbMatch(
+                    tmdbId = movieHit.id,
+                    mediaType = "movie",
+                    title = movieHit.title?.ifBlank { cleaned } ?: cleaned,
+                    year = movieHit.releaseDate?.take(4)?.toIntOrNull() ?: (year ?: 0),
+                    posterUrl = fullPoster,
+                    backdropUrl = fullBackdrop,
+                    rating = movieHit.voteAverage ?: 0.0
+                )
+            }
+        }
+        null
+    }
+
+    /**
+     * Fetches TMDB + cached OMDb metadata for the focused Home hero banner (TV show or Movie),
+     * including optional target episode details (episode name, description, runtime, original air date).
+     */
+    suspend fun fetchHeroMetadataEnrichment(
+        tmdbId: Int,
+        isShow: Boolean,
+        fallbackImdbId: String = "",
+        targetSeasonNumber: Int = 0,
+        targetEpisodeNumber: Int = 0
+    ): HeroMetadataEnrichment? = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured() || tmdbId <= 0) {
+            val cleanImdb = fallbackImdbId.trim()
+            if (cleanImdb.startsWith("tt", true)) {
+                val cachedOmdb = runCatching { omdbCacheDao.getByImdbId(cleanImdb) }.getOrNull()
+                if (cachedOmdb != null) {
+                    return@withContext HeroMetadataEnrichment(
+                        yearDisplay = cachedOmdb.year,
+                        contentRating = cachedOmdb.rated,
+                        imdbRating = cachedOmdb.imdbRating,
+                        overview = cachedOmdb.plot,
+                        runtimeText = formatRuntimeCompact(0, cachedOmdb.runtime)
+                    )
+                }
+            }
+            return@withContext null
+        }
+
+        if (isShow) {
+            val tv = runCatching { tmdbService.getTvDetails(tmdbId) }.getOrNull() ?: return@withContext null
+            val resolvedImdbId = tv.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }
+                ?: fallbackImdbId.trim()
+            val cachedOmdb = if (resolvedImdbId.startsWith("tt", true)) {
+                runCatching { omdbCacheDao.getByImdbId(resolvedImdbId) }.getOrNull()
+            } else null
+
+            val usRating = tv.contentRatings?.results
+                ?.firstOrNull { it.iso31661.equals("US", true) }
+                ?.rating?.trim().orEmpty()
+                .ifBlank { cachedOmdb?.rated.orEmpty() }
+
+            val showRunMin = tv.episodeRunTime.firstOrNull { it > 0 } ?: 0
+            val yearRange = formatTvYearRange(tv.firstAirDate, tv.lastAirDate, tv.status)
+                .ifBlank { cachedOmdb?.year.orEmpty() }
+            val showOverview = tv.overview.trim().ifBlank { cachedOmdb?.plot.orEmpty() }
+            val showFirstAirDate = tv.firstAirDate?.takeIf { it.isNotBlank() && !it.equals("null", true) }.orEmpty()
+
+            // Only fetch specific episode details when a specific episode (e.g. Continue Watching / Up Next) is focused
+            val isSpecificEpisode = targetSeasonNumber >= 0 && targetEpisodeNumber > 0
+            val epDto = if (isSpecificEpisode) {
+                runCatching {
+                    tmdbService.getEpisodeDetails(tmdbId, targetSeasonNumber, targetEpisodeNumber, appendToResponse = "")
+                }.getOrNull()
+            } else {
+                null
+            }
+
+            val fullPoster = EmberCard.resolvePosterUrl(tv.posterPath, width = 342)
+            val fullBackdrop = EmberCard.resolvePosterUrl(tv.backdropPath, width = 780)
+            if (!fullPoster.isNullOrBlank()) {
+                cachePoster(tmdbId, "show", resolvedImdbId, fullPoster, fullBackdrop)
+            }
+
+            HeroMetadataEnrichment(
+                yearDisplay = yearRange,
+                contentRating = usRating,
+                imdbRating = cachedOmdb?.imdbRating?.takeIf { it.isNotBlank() }
+                    ?: formatRatingOneDecimal(tv.voteAverage),
+                overview = showOverview,
+                runtimeMinutes = showRunMin,
+                runtimeText = formatRuntimeCompact(showRunMin, cachedOmdb?.runtime.orEmpty()),
+                originalAirDateIso = showFirstAirDate,
+                posterUrl = fullPoster,
+                backdropUrl = fullBackdrop,
+                totalEpisodesHint = tv.numberOfEpisodes,
+                episodeSeasonNumber = if (isSpecificEpisode) (epDto?.seasonNumber ?: targetSeasonNumber) else 0,
+                episodeNumber = if (isSpecificEpisode) (epDto?.episodeNumber ?: targetEpisodeNumber) else 0,
+                episodeName = epDto?.name.orEmpty(),
+                episodeOverview = epDto?.overview.orEmpty(),
+                episodeRuntimeMinutes = epDto?.runtime ?: 0,
+                episodeAirDateIso = epDto?.airDate?.takeIf { it.isNotBlank() && !it.equals("null", true) }.orEmpty()
+            )
+        } else {
+            val movie = runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull() ?: return@withContext null
+            val resolvedImdbId = movie.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }
+                ?: movie.imdbId?.takeIf { it.startsWith("tt", true) }
+                ?: fallbackImdbId.trim()
+            val cachedOmdb = if (resolvedImdbId.startsWith("tt", true)) {
+                runCatching { omdbCacheDao.getByImdbId(resolvedImdbId) }.getOrNull()
+            } else null
+
+            val usCert = movie.releaseDates?.results
+                ?.firstOrNull { it.iso31661.equals("US", true) }
+                ?.releaseDates
+                ?.firstOrNull { !it.certification.isNullOrBlank() }
+                ?.certification?.trim().orEmpty()
+                .ifBlank { cachedOmdb?.rated.orEmpty() }
+
+            val runMin = movie.runtime ?: 0
+            val fullPoster = EmberCard.resolvePosterUrl(movie.posterPath, width = 342)
+            val fullBackdrop = EmberCard.resolvePosterUrl(movie.backdropPath, width = 780)
+            if (!fullPoster.isNullOrBlank()) {
+                cachePoster(tmdbId, "movie", resolvedImdbId, fullPoster, fullBackdrop)
+            }
+            HeroMetadataEnrichment(
+                yearDisplay = movie.releaseDate?.take(4).orEmpty().ifBlank { cachedOmdb?.year.orEmpty() },
+                contentRating = usCert,
+                imdbRating = cachedOmdb?.imdbRating?.takeIf { it.isNotBlank() }
+                    ?: formatRatingOneDecimal(movie.voteAverage),
+                overview = movie.overview.trim().ifBlank { cachedOmdb?.plot.orEmpty() },
+                runtimeMinutes = runMin,
+                runtimeText = formatRuntimeCompact(runMin, cachedOmdb?.runtime.orEmpty()),
+                originalAirDateIso = movie.releaseDate.orEmpty(),
+                posterUrl = fullPoster,
+                backdropUrl = fullBackdrop
+            )
+        }
+    }
+
+    // ---- Curated Seasonal Picks, Hallmark & Discover Queries ----
+
+    /**
+     * Fetches date-aware Seasonal Picks for the active holiday window (or a specific [holiday]
+     * for year-round holiday browsing).
+     * Active windows:
+     * - Easter: Mar 1 – May 1
+     * - USA Patriotic: May 30 – Jul 15
+     * - Halloween / Horror: Sep 15 – Nov 3
+     * - Christmas: Nov 5 – Jan 15
+     */
+    suspend fun fetchSeasonalPicks(
+        holiday: SeasonalHoliday? = null,
+        mediaType: String? = null,
+        hideCam: Boolean = false,
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        val targetHoliday = holiday ?: SeasonalHoliday.activeForIsoDate(todayIso) ?: return@withContext emptyList()
+        if (!isTmdbConfigured()) return@withContext emptyList()
+
+        val includeTv = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
+        val includeMovies = mediaType == null || mediaType.equals("movie", true)
+        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+
+        if (includeTv) {
+            val tvResp = runCatching {
+                tmdbService.discoverTv(
+                    sortBy = "popularity.desc",
+                    withKeywords = targetHoliday.tmdbKeywords,
+                    page = 1
+                )
+            }.getOrNull()
+            tvResp?.results.orEmpty().forEach { dto ->
+                val item = mapTmdbSearchItemToCurated(
+                    dto = dto,
+                    isShow = true,
+                    categoryTag = targetHoliday.displayName,
+                    holidayTag = targetHoliday,
+                    sourceReason = targetHoliday.windowLabel
+                )
+                if (!hideCam || !item.isCam) {
+                    collected.putIfAbsent(item.card.key, item)
+                }
+            }
+        }
+        if (includeMovies) {
+            val movieResp = runCatching {
+                tmdbService.discoverMovies(
+                    sortBy = "popularity.desc",
+                    withKeywords = targetHoliday.tmdbKeywords,
+                    page = 1
+                )
+            }.getOrNull()
+            movieResp?.results.orEmpty().forEach { dto ->
+                val item = mapTmdbSearchItemToCurated(
+                    dto = dto,
+                    isShow = false,
+                    categoryTag = targetHoliday.displayName,
+                    holidayTag = targetHoliday,
+                    sourceReason = targetHoliday.windowLabel
+                )
+                if (!hideCam || !item.isCam) {
+                    collected.putIfAbsent(item.card.key, item)
+                }
+            }
+        }
+
+        collected.values
+            .sortedByDescending { it.card.imdb ?: 0.0 }
+            .take(limit.coerceAtLeast(1))
+    }
+
+    /**
+     * Enables year-round browsing across all SeasonalHoliday catalogs regardless of today's date.
+     */
+    suspend fun fetchAllYearRoundHolidayPicks(
+        mediaType: String? = null,
+        hideCam: Boolean = false,
+        limitPerHoliday: Int = 12
+    ): Map<SeasonalHoliday, List<CuratedDiscoverItem>> = withContext(Dispatchers.IO) {
+        val out = LinkedHashMap<SeasonalHoliday, List<CuratedDiscoverItem>>()
+        SeasonalHoliday.entries.forEach { holiday ->
+            out[holiday] = fetchSeasonalPicks(
+                holiday = holiday,
+                mediaType = mediaType,
+                hideCam = hideCam,
+                limit = limitPerHoliday
+            )
+        }
+        out
+    }
+
+    /**
+     * Fetches Hallmark Channel shows and movies via TMDB network IDs `384`, `1685`, `2280`
+     * (Hallmark Channel, Hallmark Mystery, Hallmark Family) and Hallmark film production companies.
+     */
+    suspend fun fetchHallmarkCatalog(
+        mediaType: String? = null,
+        hideCam: Boolean = false,
+        limit: Int = 24
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured()) return@withContext emptyList()
+        val includeTv = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
+        val includeMovies = mediaType == null || mediaType.equals("movie", true)
+        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+
+        if (includeTv) {
+            val tvResp = runCatching {
+                tmdbService.discoverTv(
+                    sortBy = "popularity.desc",
+                    withNetworks = HALLMARK_NETWORK_IDS,
+                    page = 1
+                )
+            }.getOrNull()
+            tvResp?.results.orEmpty().forEach { dto ->
+                val item = mapTmdbSearchItemToCurated(
+                    dto = dto,
+                    isShow = true,
+                    categoryTag = "Hallmark",
+                    networks = listOf("Hallmark Channel"),
+                    sourceReason = "Hallmark Networks ($HALLMARK_NETWORK_IDS)"
+                )
+                if (!hideCam || !item.isCam) {
+                    collected.putIfAbsent(item.card.key, item)
+                }
+            }
+        }
+        if (includeMovies) {
+            val movieResp = runCatching {
+                tmdbService.discoverMovies(
+                    sortBy = "popularity.desc",
+                    withCompanies = HALLMARK_COMPANY_IDS,
+                    page = 1
+                )
+            }.getOrNull()
+            movieResp?.results.orEmpty().forEach { dto ->
+                val item = mapTmdbSearchItemToCurated(
+                    dto = dto,
+                    isShow = false,
+                    categoryTag = "Hallmark",
+                    networks = listOf("Hallmark Movies"),
+                    sourceReason = "Hallmark Movies"
+                )
+                if (!hideCam || !item.isCam) {
+                    collected.putIfAbsent(item.card.key, item)
+                }
+            }
+        }
+
+        collected.values.take(limit.coerceAtLeast(1))
+    }
+
+    /**
+     * Unified router for all 5 Discover categories (TV & Movies).
+     */
+    suspend fun fetchDiscoverCategory(
+        category: DiscoverCategory,
+        mediaType: String? = null,
+        hideCam: Boolean = false,
+        watchHistory: List<WatchHistorySeed> = emptyList(),
+        geminiProvider: GeminiRecommendationProvider? = null,
+        catalogNewCards: List<EmberCard> = emptyList(),
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = when (category) {
+        DiscoverCategory.RECOMMENDED_FOR_YOU -> fetchRecommendedForYou(
+            watchHistory = watchHistory,
+            mediaType = mediaType,
+            hideCam = hideCam,
+            geminiProvider = geminiProvider,
+            limit = limit
+        )
+        DiscoverCategory.NEWLY_AVAILABLE -> fetchNewlyAvailable(
+            mediaType = mediaType,
+            hideCam = hideCam,
+            todayIso = todayIso,
+            catalogNewCards = catalogNewCards,
+            limit = limit
+        )
+        DiscoverCategory.POPULAR -> fetchPopularLast3Months(
+            mediaType = mediaType,
+            hideCam = hideCam,
+            todayIso = todayIso,
+            limit = limit
+        )
+        DiscoverCategory.COMING_SOON -> fetchComingSoon(
+            mediaType = mediaType,
+            hideCam = hideCam,
+            todayIso = todayIso,
+            limit = limit
+        )
+        DiscoverCategory.IN_THEATRES_NOW -> fetchInTheatresNow(
+            hideCam = hideCam,
+            todayIso = todayIso,
+            limit = limit
+        )
+        DiscoverCategory.SEASONAL_PICKS -> fetchSeasonalPicks(
+            holiday = null,
+            mediaType = mediaType,
+            hideCam = hideCam,
+            todayIso = todayIso,
+            limit = limit
+        )
+        DiscoverCategory.HALLMARK -> fetchHallmarkCatalog(
+            mediaType = mediaType,
+            hideCam = hideCam,
+            limit = limit
+        )
+    }
+
+    /**
+     * Top 20 Recommended For You curated from watch history + optional Gemini AI provider,
+     * with seamless TMDB recommendation fallback when Gemini is not configured.
+     */
+    suspend fun fetchRecommendedForYou(
+        watchHistory: List<WatchHistorySeed>,
+        mediaType: String? = null,
+        hideCam: Boolean = false,
+        geminiProvider: GeminiRecommendationProvider? = null,
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        val cappedLimit = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
+        if (!isTmdbConfigured()) return@withContext emptyList()
+
+        val includeTv = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
+        val includeMovies = mediaType == null || mediaType.equals("movie", true)
+        val watchedKeys = watchHistory.map { seed ->
+            "${if (seed.isShow) "show" else "movie"}/${seed.tmdbId}"
+        }.toSet()
+        val watchedTitles = watchHistory.map { it.title.trim().lowercase(Locale.US) }.toSet()
+
+        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+
+        // 1. Optional Gemini AI curation (resolved against TMDB for verified posters/IDs)
+        if (geminiProvider != null && watchHistory.isNotEmpty()) {
+            val aiSuggestions = runCatching {
+                geminiProvider.suggestTitles(watchHistory, mediaType, cappedLimit)
+            }.getOrDefault(emptyList())
+            for ((title, year, isShow) in aiSuggestions) {
+                if (collected.size >= cappedLimit) break
+                if (isShow && !includeTv) continue
+                if (!isShow && !includeMovies) continue
+                val resolved = searchTmdbByTitleAndYear(
+                    title = title,
+                    year = year,
+                    preferredMediaType = if (isShow) "show" else "movie"
+                ) ?: continue
+                val resolvedIsShow = resolved.mediaType.equals("show", true)
+                val key = "${if (resolvedIsShow) "show" else "movie"}/${resolved.tmdbId}"
+                if (key in watchedKeys || resolved.title.lowercase(Locale.US) in watchedTitles) continue
+                val isCam = CamVideoDetector.isCam(title = resolved.title)
+                if (hideCam && isCam) continue
+                collected.putIfAbsent(
+                    key,
+                    CuratedDiscoverItem(
+                        card = EmberCard(
+                            key = key,
+                            type = if (resolvedIsShow) "show" else "movie",
+                            title = resolved.title,
+                            year = resolved.year.takeIf { it > 1900 },
+                            poster = resolved.posterUrl,
+                            imdb = resolved.rating.takeIf { it > 0.0 },
+                            imdbId = resolved.imdbId.takeIf { it.isNotBlank() },
+                            isCam = isCam
+                        ),
+                        imdbId = resolved.imdbId,
+                        imdbRating = formatRatingOneDecimal(resolved.rating),
+                        categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
+                        isCam = isCam,
+                        sourceReason = "Curated with Gemini AI"
+                    )
+                )
+            }
+        }
+
+        // 2. TMDB recommendations fallback seeded from recent watch history
+        val recentSeeds = watchHistory
+            .filter { it.tmdbId > 0 }
+            .sortedByDescending { it.lastWatchedAtMs }
+            .take(5)
+        for (seed in recentSeeds) {
+            if (collected.size >= cappedLimit) break
+            if (seed.isShow && includeTv) {
+                val recs = runCatching { tmdbService.getTvRecommendations(seed.tmdbId, page = 1) }.getOrNull()
+                recs?.results.orEmpty().forEach { dto ->
+                    if (collected.size >= cappedLimit) return@forEach
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = true,
+                        categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
+                        sourceReason = "Because you watched ${seed.title}"
+                    )
+                    if (item.card.key !in watchedKeys &&
+                        item.card.title.lowercase(Locale.US) !in watchedTitles &&
+                        (!hideCam || !item.isCam)
+                    ) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
+                }
+            } else if (!seed.isShow && includeMovies) {
+                val recs = runCatching { tmdbService.getMovieRecommendations(seed.tmdbId, page = 1) }.getOrNull()
+                recs?.results.orEmpty().forEach { dto ->
+                    if (collected.size >= cappedLimit) return@forEach
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = false,
+                        categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
+                        sourceReason = "Because you watched ${seed.title}"
+                    )
+                    if (item.card.key !in watchedKeys &&
+                        item.card.title.lowercase(Locale.US) !in watchedTitles &&
+                        (!hideCam || !item.isCam)
+                    ) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
+                }
+            }
+        }
+
+        // 3. Cold-start / fill fallback using top-rated popular TMDB discover
+        if (collected.size < cappedLimit) {
+            if (includeTv) {
+                runCatching {
+                    tmdbService.discoverTv(
+                        sortBy = "popularity.desc",
+                        voteAverageGte = POPULAR_MIN_RATING,
+                        voteCountGte = POPULAR_MIN_VOTE_COUNT,
+                        page = 1
+                    )
+                }.getOrNull()?.results.orEmpty().forEach { dto ->
+                    if (collected.size >= cappedLimit) return@forEach
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = true,
+                        categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
+                        sourceReason = "Top Picks on TMDB"
+                    )
+                    if (item.card.key !in watchedKeys && (!hideCam || !item.isCam)) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
+                }
+            }
+            if (includeMovies && collected.size < cappedLimit) {
+                runCatching {
+                    tmdbService.discoverMovies(
+                        sortBy = "popularity.desc",
+                        voteAverageGte = POPULAR_MIN_RATING,
+                        voteCountGte = POPULAR_MIN_VOTE_COUNT,
+                        page = 1
+                    )
+                }.getOrNull()?.results.orEmpty().forEach { dto ->
+                    if (collected.size >= cappedLimit) return@forEach
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = false,
+                        categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
+                        sourceReason = "Top Picks on TMDB"
+                    )
+                    if (item.card.key !in watchedKeys && (!hideCam || !item.isCam)) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
+                }
+            }
+        }
+
+        collected.values.take(cappedLimit)
+    }
+
+    /**
+     * Newly Available: items added or released within the last 14 days.
+     */
+    suspend fun fetchNewlyAvailable(
+        mediaType: String? = null,
+        hideCam: Boolean = false,
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        catalogNewCards: List<EmberCard> = emptyList(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        val cutoffIso = addDaysIso(todayIso, -NEWLY_AVAILABLE_WINDOW_DAYS)
+        val includeTv = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
+        val includeMovies = mediaType == null || mediaType.equals("movie", true)
+        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+
+        // 1. Catalog-reported newly added cards (if provided by caller)
+        catalogNewCards.forEach { card ->
+            if (card.isShow && !includeTv) return@forEach
+            if (!card.isShow && !includeMovies) return@forEach
+            val isCam = card.isCamRelease
+            if (hideCam && isCam) return@forEach
+            collected.putIfAbsent(
+                card.key,
+                CuratedDiscoverItem(
+                    card = card,
+                    imdbId = card.imdbId.orEmpty(),
+                    imdbRating = formatRatingOneDecimal(card.imdb),
+                    categoryTag = DiscoverCategory.NEWLY_AVAILABLE.label,
+                    isCam = isCam,
+                    sourceReason = "Added in last $NEWLY_AVAILABLE_WINDOW_DAYS days"
+                )
+            )
+        }
+
+        if (isTmdbConfigured()) {
+            if (includeTv) {
+                runCatching {
+                    tmdbService.discoverTv(
+                        sortBy = "first_air_date.desc",
+                        firstAirDateGte = cutoffIso,
+                        firstAirDateLte = todayIso,
+                        page = 1
+                    )
+                }.getOrNull()?.results.orEmpty().forEach { dto ->
+                    val releaseIso = dto.firstAirDate?.trim()?.take(10).orEmpty()
+                    if (releaseIso.length == 10 && releaseIso in cutoffIso..todayIso) {
+                        val item = mapTmdbSearchItemToCurated(
+                            dto = dto,
+                            isShow = true,
+                            categoryTag = DiscoverCategory.NEWLY_AVAILABLE.label,
+                            sourceReason = "Released ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
+                        )
+                        if (!hideCam || !item.isCam) {
+                            collected.putIfAbsent(item.card.key, item)
+                        }
+                    }
+                }
+            }
+            if (includeMovies) {
+                runCatching {
+                    tmdbService.discoverMovies(
+                        sortBy = "primary_release_date.desc",
+                        primaryReleaseDateGte = cutoffIso,
+                        primaryReleaseDateLte = todayIso,
+                        page = 1
+                    )
+                }.getOrNull()?.results.orEmpty().forEach { dto ->
+                    val releaseIso = dto.releaseDate?.trim()?.take(10).orEmpty()
+                    if (releaseIso.length == 10 && releaseIso in cutoffIso..todayIso) {
+                        val item = mapTmdbSearchItemToCurated(
+                            dto = dto,
+                            isShow = false,
+                            categoryTag = DiscoverCategory.NEWLY_AVAILABLE.label,
+                            sourceReason = "Released ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
+                        )
+                        if (!hideCam || !item.isCam) {
+                            collected.putIfAbsent(item.card.key, item)
+                        }
+                    }
+                }
+            }
+        }
+
+        collected.values
+            .sortedByDescending { it.releaseDate }
+            .take(limit.coerceAtLeast(1))
+    }
+
+    /**
+     * Popular: top 20 watched over the last 3 months with rating >= 6.5/10 and >= 20 ratings.
+     */
+    suspend fun fetchPopularLast3Months(
+        mediaType: String? = null,
+        hideCam: Boolean = false,
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured()) return@withContext emptyList()
+        val cappedLimit = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
+        val threeMonthsAgoIso = addMonthsIso(todayIso, -POPULAR_WINDOW_MONTHS)
+        val includeTv = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
+        val includeMovies = mediaType == null || mediaType.equals("movie", true)
+
+        val candidates = mutableListOf<Pair<Double, CuratedDiscoverItem>>()
+
+        if (includeTv) {
+            runCatching {
+                tmdbService.discoverTv(
+                    sortBy = "popularity.desc",
+                    firstAirDateGte = threeMonthsAgoIso,
+                    firstAirDateLte = todayIso,
+                    voteAverageGte = POPULAR_MIN_RATING,
+                    voteCountGte = POPULAR_MIN_VOTE_COUNT,
+                    page = 1
+                )
+            }.getOrNull()?.results.orEmpty().forEach { dto ->
+                val rating = dto.voteAverage ?: 0.0
+                val votes = dto.voteCount ?: 0
+                val releaseIso = dto.firstAirDate?.trim()?.take(10).orEmpty()
+                val inWindow = releaseIso.isBlank() || (releaseIso.length == 10 && releaseIso in threeMonthsAgoIso..todayIso)
+                if (rating >= POPULAR_MIN_RATING && votes >= POPULAR_MIN_VOTE_COUNT && inWindow) {
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = true,
+                        categoryTag = DiscoverCategory.POPULAR.label,
+                        sourceReason = "Popular • ${formatRatingOneDecimal(rating)}/10 ($votes ratings)"
+                    )
+                    if (!hideCam || !item.isCam) {
+                        candidates += (dto.popularity ?: rating) to item
+                    }
+                }
+            }
+        }
+        if (includeMovies) {
+            runCatching {
+                tmdbService.discoverMovies(
+                    sortBy = "popularity.desc",
+                    primaryReleaseDateGte = threeMonthsAgoIso,
+                    primaryReleaseDateLte = todayIso,
+                    voteAverageGte = POPULAR_MIN_RATING,
+                    voteCountGte = POPULAR_MIN_VOTE_COUNT,
+                    page = 1
+                )
+            }.getOrNull()?.results.orEmpty().forEach { dto ->
+                val rating = dto.voteAverage ?: 0.0
+                val votes = dto.voteCount ?: 0
+                val releaseIso = dto.releaseDate?.trim()?.take(10).orEmpty()
+                val inWindow = releaseIso.isBlank() || (releaseIso.length == 10 && releaseIso in threeMonthsAgoIso..todayIso)
+                if (rating >= POPULAR_MIN_RATING && votes >= POPULAR_MIN_VOTE_COUNT && inWindow) {
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = false,
+                        categoryTag = DiscoverCategory.POPULAR.label,
+                        sourceReason = "Popular • ${formatRatingOneDecimal(rating)}/10 ($votes ratings)"
+                    )
+                    if (!hideCam || !item.isCam) {
+                        candidates += (dto.popularity ?: rating) to item
+                    }
+                }
+            }
+        }
+
+        candidates
+            .sortedByDescending { it.first }
+            .map { it.second }
+            .distinctBy { it.card.key }
+            .take(cappedLimit)
+    }
+
+    /**
+     * Coming Soon: next 3 months for TV Shows, next 6 months for Movies, enriched with IMDb details,
+     * expected release date, and YouTube trailer key.
+     */
+    suspend fun fetchComingSoon(
+        mediaType: String? = null,
+        hideCam: Boolean = false,
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured()) return@withContext emptyList()
+        val tomorrowIso = addDaysIso(todayIso, 1)
+        val tvEndIso = addMonthsIso(todayIso, COMING_SOON_TV_MONTHS)
+        val movieEndIso = addMonthsIso(todayIso, COMING_SOON_MOVIE_MONTHS)
+        val includeTv = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
+        val includeMovies = mediaType == null || mediaType.equals("movie", true)
+
+        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+
+        if (includeTv) {
+            runCatching {
+                tmdbService.discoverTv(
+                    sortBy = "first_air_date.asc",
+                    firstAirDateGte = tomorrowIso,
+                    firstAirDateLte = tvEndIso,
+                    page = 1
+                )
+            }.getOrNull()?.results.orEmpty().forEach { dto ->
+                val releaseIso = dto.firstAirDate?.trim()?.take(10).orEmpty()
+                if (releaseIso.length == 10 && releaseIso in tomorrowIso..tvEndIso) {
+                    val base = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = true,
+                        categoryTag = DiscoverCategory.COMING_SOON.label,
+                        sourceReason = "Premieres ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
+                    )
+                    if (!hideCam || !base.isCam) {
+                        collected.putIfAbsent(base.card.key, enrichDiscoverItemWithImdbAndTrailer(base))
+                    }
+                }
+            }
+        }
+
+        if (includeMovies) {
+            runCatching {
+                tmdbService.discoverMovies(
+                    sortBy = "primary_release_date.asc",
+                    primaryReleaseDateGte = tomorrowIso,
+                    primaryReleaseDateLte = movieEndIso,
+                    page = 1
+                )
+            }.getOrNull()?.results.orEmpty().forEach { dto ->
+                val releaseIso = dto.releaseDate?.trim()?.take(10).orEmpty()
+                if (releaseIso.length == 10 && releaseIso in tomorrowIso..movieEndIso) {
+                    val base = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = false,
+                        categoryTag = DiscoverCategory.COMING_SOON.label,
+                        sourceReason = "Releases ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
+                    )
+                    if (!hideCam || !base.isCam) {
+                        collected.putIfAbsent(base.card.key, enrichDiscoverItemWithImdbAndTrailer(base))
+                    }
+                }
+            }
+        }
+
+        collected.values
+            .sortedBy { it.releaseDate }
+            .take(limit.coerceAtLeast(1))
+    }
+
+    /**
+     * In Theatres Now: current theatrical movies enriched with IMDb details, release date,
+     * and YouTube trailer key.
+     */
+    suspend fun fetchInTheatresNow(
+        hideCam: Boolean = false,
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured()) return@withContext emptyList()
+        val nowPlaying = runCatching {
+            tmdbService.getNowPlayingMovies(page = 1, region = "US")
+        }.getOrNull()?.results.orEmpty()
+
+        val results = mutableListOf<CuratedDiscoverItem>()
+        for (dto in nowPlaying) {
+            if (results.size >= limit.coerceAtLeast(1)) break
+            val base = mapTmdbSearchItemToCurated(
+                dto = dto,
+                isShow = false,
+                categoryTag = DiscoverCategory.IN_THEATRES_NOW.label,
+                sourceReason = "In Theatres Now"
+            )
+            if (hideCam && base.isCam) continue
+            results += enrichDiscoverItemWithImdbAndTrailer(base)
+        }
+        results
+    }
+
+    /**
+     * Enriches TV show Discover items with premiere/finale milestone flags (`SERIES PREMIERE`,
+     * `SEASON PREMIERE`, `SEASON FINALE`, `SERIES FINALE`) from TMDB show details.
+     */
+    suspend fun enrichTvDiscoverMilestones(
+        items: List<CuratedDiscoverItem>,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured() || items.isEmpty()) return@withContext items
+        items.map { item ->
+            if (!item.card.isShow || item.milestoneBadgeLabel != null || item.card.tmdbId <= 0) {
+                item
+            } else {
+                val tv = runCatching {
+                    tmdbService.getTvDetails(item.card.tmdbId, appendToResponse = "")
+                }.getOrNull()
+                if (tv == null) item
+                else applyTvMilestones(item, tv, todayIso)
+            }
+        }
+    }
+
+    private fun applyTvMilestones(
+        item: CuratedDiscoverItem,
+        tv: TmdbTvDetailDto,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): CuratedDiscoverItem {
+        val mainSeasons = tv.seasons.filter { it.seasonNumber > 0 }
+        val lastMainSeason = mainSeasons.maxOfOrNull { it.seasonNumber } ?: 0
+        val candidateEp = tv.nextEpisodeToAir ?: tv.lastEpisodeToAir
+        var flags = if (candidateEp != null && candidateEp.seasonNumber > 0 && candidateEp.episodeNumber > 0) {
+            val totalInSeason = mainSeasons
+                .firstOrNull { it.seasonNumber == candidateEp.seasonNumber }
+                ?.episodeCount ?: 0
+            EpisodeMilestoneTagger.computeFlags(
+                seasonNumber = candidateEp.seasonNumber,
+                episodeNumber = candidateEp.episodeNumber,
+                totalEpisodesInSeason = totalInSeason,
+                showStatus = tv.status,
+                lastMainSeasonNumber = lastMainSeason
+            )
+        } else {
+            EpisodeMilestoneFlags()
+        }
+
+        // For brand-new upcoming series where TMDB has not yet populated next_episode_to_air
+        val firstAir = tv.firstAirDate?.trim()?.take(10).orEmpty()
+        if (flags.primaryLabel == null && firstAir.length == 10 && firstAir >= todayIso && lastMainSeason <= 1) {
+            flags = EpisodeMilestoneFlags(
+                isSeriesPremiere = true,
+                isSeasonPremiere = true
+            )
+        }
+
+        return item.copy(
+            isSeasonPremiere = flags.isSeasonPremiere,
+            isSeriesPremiere = flags.isSeriesPremiere,
+            isSeasonFinale = flags.isSeasonFinale,
+            isSeriesFinale = flags.isSeriesFinale
+        )
+    }
+
+    private suspend fun enrichDiscoverItemWithImdbAndTrailer(base: CuratedDiscoverItem): CuratedDiscoverItem {
+        val tmdbId = base.card.tmdbId
+        if (!isTmdbConfigured() || tmdbId <= 0) return base
+        return if (base.card.isShow) {
+            val tv = runCatching {
+                tmdbService.getTvDetails(tmdbId, appendToResponse = "external_ids,content_ratings,videos")
+            }.getOrNull()
+            val imdbId = tv?.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) } ?: base.imdbId
+            val omdb = if (imdbId.startsWith("tt", true)) {
+                getOrFetchOmdb(imdbId).first
+            } else null
+            val trailerKey = extractYoutubeTrailerKey(tv?.videos)
+                ?: runCatching { extractYoutubeTrailerKey(tmdbService.getTvVideos(tmdbId)) }.getOrNull()
+            val networks = tv?.networks.orEmpty().map { it.name }.filter { it.isNotBlank() }
+            val resolvedRating = omdb?.imdbRating?.takeIf { it.isNotBlank() }
+                ?: formatRatingOneDecimal(tv?.voteAverage).ifBlank { base.imdbRating }
+            val releaseIso = tv?.firstAirDate?.takeIf { it.isNotBlank() } ?: base.releaseDate
+            val enriched = base.copy(
+                card = base.card.copy(
+                    imdbId = imdbId.takeIf { it.isNotBlank() } ?: base.card.imdbId,
+                    imdb = resolvedRating.toDoubleOrNull() ?: base.card.imdb
+                ),
+                overview = tv?.overview?.takeIf { it.isNotBlank() } ?: base.overview,
+                releaseDate = releaseIso,
+                expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(releaseIso),
+                imdbId = imdbId,
+                imdbRating = resolvedRating,
+                youtubeTrailerKey = trailerKey,
+                networks = networks.ifEmpty { base.networks }
+            )
+            if (tv != null) applyTvMilestones(enriched, tv) else enriched
+        } else {
+            val movie = runCatching {
+                tmdbService.getMovieDetails(tmdbId, appendToResponse = "external_ids,release_dates,videos")
+            }.getOrNull()
+            val imdbId = movie?.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }
+                ?: movie?.imdbId?.takeIf { it.startsWith("tt", true) }
+                ?: base.imdbId
+            val omdb = if (imdbId.startsWith("tt", true)) {
+                getOrFetchOmdb(imdbId).first
+            } else null
+            val trailerKey = extractYoutubeTrailerKey(movie?.videos)
+                ?: runCatching { extractYoutubeTrailerKey(tmdbService.getMovieVideos(tmdbId)) }.getOrNull()
+            val resolvedRating = omdb?.imdbRating?.takeIf { it.isNotBlank() }
+                ?: formatRatingOneDecimal(movie?.voteAverage).ifBlank { base.imdbRating }
+            val releaseIso = movie?.releaseDate?.takeIf { it.isNotBlank() } ?: base.releaseDate
+            base.copy(
+                card = base.card.copy(
+                    imdbId = imdbId.takeIf { it.isNotBlank() } ?: base.card.imdbId,
+                    imdb = resolvedRating.toDoubleOrNull() ?: base.card.imdb,
+                    runtime = movie?.runtime?.takeIf { it > 0 } ?: base.card.runtime
+                ),
+                overview = movie?.overview?.takeIf { it.isNotBlank() } ?: base.overview,
+                releaseDate = releaseIso,
+                expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(releaseIso),
+                imdbId = imdbId,
+                imdbRating = resolvedRating,
+                youtubeTrailerKey = trailerKey
+            )
+        }
+    }
+
+    private fun mapTmdbSearchItemToCurated(
+        dto: TmdbSearchItemDto,
+        isShow: Boolean,
+        categoryTag: String,
+        holidayTag: SeasonalHoliday? = null,
+        networks: List<String> = emptyList(),
+        sourceReason: String = ""
+    ): CuratedDiscoverItem {
+        val title = (if (isShow) dto.name else dto.title)?.ifBlank { null }
+            ?: dto.title?.ifBlank { null }
+            ?: dto.name?.ifBlank { null }
+            ?: "Untitled"
+        val releaseIso = (if (isShow) dto.firstAirDate else dto.releaseDate)?.trim()?.take(10).orEmpty()
+        val year = releaseIso.take(4).toIntOrNull()
+        val fullPoster = EmberCard.resolvePosterUrl(dto.posterPath, width = 342)
+        val isCam = CamVideoDetector.isCam(title = title)
+        val kind = if (isShow) "show" else "movie"
+        val card = EmberCard(
+            key = "$kind/${dto.id}",
+            type = kind,
+            title = title,
+            year = year,
+            poster = fullPoster,
+            imdb = dto.voteAverage?.takeIf { it > 0.0 },
+            isCam = isCam
+        )
+        return CuratedDiscoverItem(
+            card = card,
+            overview = dto.overview.orEmpty().trim(),
+            releaseDate = releaseIso,
+            expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(releaseIso),
+            imdbRating = formatRatingOneDecimal(dto.voteAverage),
+            voteCount = dto.voteCount ?: 0,
+            networks = networks,
+            categoryTag = categoryTag,
+            holidayTag = holidayTag,
+            isCam = isCam,
+            sourceReason = sourceReason
+        )
+    }
+
+    /**
+     * Fetches Cast or Crew IMDb/TMDB Profile details (biography, birth info, IMDb ID) and
+     * deduplicated, popularity-ranked Filmography (movies & TV shows with posters).
+     */
+    suspend fun fetchPersonProfile(
+        personId: Int,
+        personName: String,
+        fallbackProfileUrl: String? = null
+    ): CastCrewProfileUiModel = withContext(Dispatchers.IO) {
+        val cleanName = personName.trim()
+        if (!isTmdbConfigured()) {
+            return@withContext CastCrewProfileUiModel(
+                personId = personId,
+                name = cleanName.ifBlank { "Cast / Crew Member" },
+                profileUrl = fallbackProfileUrl,
+                biography = "Configure TMDB_API_KEY in Secrets to load full IMDb/TMDB biography and filmography.",
+                isLoading = false
+            )
+        }
+
+        var resolvedId = personId
+        var resolvedProfileFallback = fallbackProfileUrl
+        if (resolvedId <= 0 && cleanName.isNotBlank()) {
+            val match = runCatching { tmdbService.searchPerson(cleanName) }
+                .onFailure { Log.w(TAG, "Person search failed for $cleanName: ${it.message}") }
+                .getOrNull()
+                ?.results
+                ?.firstOrNull { it.id > 0 }
+            if (match != null) {
+                resolvedId = match.id
+                if (resolvedProfileFallback.isNullOrBlank()) {
+                    resolvedProfileFallback = EmberCard.resolvePosterUrl(match.profilePath, width = 342)
+                }
+            }
+        }
+
+        if (resolvedId <= 0) {
+            return@withContext CastCrewProfileUiModel(
+                personId = 0,
+                name = cleanName.ifBlank { "Cast / Crew Member" },
+                profileUrl = resolvedProfileFallback,
+                biography = "No matching TMDB/IMDb profile was found for $cleanName.",
+                isLoading = false,
+                error = "Profile not found"
+            )
+        }
+
+        val detail = runCatching { tmdbService.getPersonDetails(resolvedId) }
+            .onFailure { Log.w(TAG, "Person detail failed for id=$resolvedId: ${it.message}") }
+            .getOrNull()
+            ?: return@withContext CastCrewProfileUiModel(
+                personId = resolvedId,
+                name = cleanName.ifBlank { "Cast / Crew Member" },
+                profileUrl = resolvedProfileFallback,
+                biography = "Unable to load profile details right now.",
+                isLoading = false,
+                error = "Could not load person profile"
+            )
+
+        val imdbId = detail.externalIds?.imdbId?.takeIf { it.startsWith("nm", true) }
+            ?: detail.imdbId?.takeIf { it.startsWith("nm", true) }
+            ?: ""
+        val profileUrl = EmberCard.resolvePosterUrl(detail.profilePath, width = 500) ?: resolvedProfileFallback
+
+        val rawCastCredits = detail.combinedCredits?.cast.orEmpty().mapNotNull { w ->
+            val mt = when (w.mediaType?.lowercase(Locale.US)) {
+                "tv", "show" -> "show"
+                "movie" -> "movie"
+                else -> if (!w.firstAirDate.isNullOrBlank() && w.releaseDate.isNullOrBlank()) "show" else "movie"
+            }
+            val title = (if (mt == "show") w.name else w.title)?.ifBlank { null }
+                ?: w.title?.ifBlank { null }
+                ?: w.name?.ifBlank { null }
+                ?: return@mapNotNull null
+            if (w.id <= 0) return@mapNotNull null
+            val year = (if (mt == "show") w.firstAirDate else w.releaseDate)
+                ?.trim()?.take(4)?.toIntOrNull()
+            PersonFilmographyCredit(
+                tmdbId = w.id,
+                mediaType = mt,
+                title = title,
+                year = year,
+                roleOrJob = w.character.orEmpty().trim(),
+                department = "Acting",
+                posterUrl = EmberCard.resolvePosterUrl(w.posterPath, width = 342),
+                rating = w.voteAverage ?: 0.0,
+                overview = w.overview.orEmpty().trim(),
+                isCrew = false
+            ) to ((w.popularity ?: 0.0) + (w.voteCount ?: 0) * 0.02)
+        }
+
+        val rawCrewCredits = detail.combinedCredits?.crew.orEmpty().mapNotNull { w ->
+            val mt = when (w.mediaType?.lowercase(Locale.US)) {
+                "tv", "show" -> "show"
+                "movie" -> "movie"
+                else -> if (!w.firstAirDate.isNullOrBlank() && w.releaseDate.isNullOrBlank()) "show" else "movie"
+            }
+            val title = (if (mt == "show") w.name else w.title)?.ifBlank { null }
+                ?: w.title?.ifBlank { null }
+                ?: w.name?.ifBlank { null }
+                ?: return@mapNotNull null
+            if (w.id <= 0) return@mapNotNull null
+            val year = (if (mt == "show") w.firstAirDate else w.releaseDate)
+                ?.trim()?.take(4)?.toIntOrNull()
+            PersonFilmographyCredit(
+                tmdbId = w.id,
+                mediaType = mt,
+                title = title,
+                year = year,
+                roleOrJob = w.job.orEmpty().trim().ifBlank { w.department.orEmpty().trim() },
+                department = w.department.orEmpty().trim(),
+                posterUrl = EmberCard.resolvePosterUrl(w.posterPath, width = 342),
+                rating = w.voteAverage ?: 0.0,
+                overview = w.overview.orEmpty().trim(),
+                isCrew = true
+            ) to ((w.popularity ?: 0.0) + (w.voteCount ?: 0) * 0.015)
+        }
+
+        val mergedFilmography = (rawCastCredits + rawCrewCredits)
+            .sortedWith(
+                compareByDescending<Pair<PersonFilmographyCredit, Double>> { it.first.posterUrl != null }
+                    .thenByDescending { it.second }
+                    .thenByDescending { it.first.year ?: 0 }
+            )
+            .distinctBy { "${it.first.mediaType}_${it.first.tmdbId}" }
+            .take(60)
+            .map { it.first }
+
+        CastCrewProfileUiModel(
+            personId = detail.id.takeIf { it > 0 } ?: resolvedId,
+            imdbId = imdbId,
+            name = detail.name.ifBlank { cleanName },
+            knownForDepartment = detail.knownForDepartment.orEmpty().trim(),
+            profileUrl = profileUrl,
+            biography = detail.biography.orEmpty().trim(),
+            birthday = WatchProgressRepository.formatIsoAirDate(detail.birthday),
+            deathday = WatchProgressRepository.formatIsoAirDate(detail.deathday),
+            placeOfBirth = detail.placeOfBirth.orEmpty().trim(),
+            filmography = mergedFilmography,
+            isLoading = false,
+            error = null
+        )
+    }
+
+    private fun mapCredit(dto: TmdbPersonCreditDto, isGuest: Boolean, isCrew: Boolean = false): EpisodeCastMember =
+        EpisodeCastMember(
+            id = dto.id,
+            name = dto.name,
+            character = dto.character.orEmpty(),
+            profileUrl = dto.profilePath?.takeIf { it.isNotBlank() && it != "null" }
+                ?.let { "${MetadataApiFactory.TMDB_IMG_W342}$it" },
+            isGuestStar = isGuest,
+            job = dto.job.orEmpty(),
+            department = dto.department.orEmpty(),
+            isCrew = isCrew
+        )
+
+    private fun mapReview(dto: TmdbReviewItemDto): UserReviewItem =
+        UserReviewItem(
+            id = dto.id.ifBlank { dto.author },
+            author = dto.author.ifBlank { "Viewer" },
+            rating = dto.authorDetails?.rating?.let { String.format(Locale.US, "%.1f/10", it) }.orEmpty(),
+            content = dto.content.trim().take(900),
+            createdAt = WatchProgressRepository.formatIsoAirDate(dto.createdAt?.take(10))
+        )
+}

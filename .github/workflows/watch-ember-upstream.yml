@@ -1,0 +1,103 @@
+name: Watch Upstream Ember Updates
+
+on:
+  schedule:
+    # Checks every day at 8:00 AM UTC (3:00 AM EST)
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+env:
+  UPSTREAM_REPO: "zebfross/watch-on-vseebox-tv"
+  STATE_FILE: ".github/ember_last_synced_sha.txt"
+
+jobs:
+  check-upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout vSeeTrakr
+        uses: actions/checkout@v5
+
+      - name: Check Upstream Commit SHA
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DEFAULT_BRANCH=$(gh api "repos/${UPSTREAM_REPO}" --jq '.default_branch')
+          LATEST_SHA=$(gh api "repos/${UPSTREAM_REPO}/commits/${DEFAULT_BRANCH}" --jq '.sha')
+          LAST_SHA=""
+          if [ -f "$STATE_FILE" ]; then
+            LAST_SHA=$(cat "$STATE_FILE" | tr -d '[:space:]')
+          fi
+
+          echo "default_branch=$DEFAULT_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "latest_sha=$LATEST_SHA" >> "$GITHUB_OUTPUT"
+          echo "last_sha=$LAST_SHA" >> "$GITHUB_OUTPUT"
+
+          if [ "$LATEST_SHA" != "$LAST_SHA" ]; then
+            echo "has_updates=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_updates=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Extract Functional Diff & Open PR
+        if: steps.check.outputs.has_updates == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST_SHA="${{ steps.check.outputs.latest_sha }}"
+          LAST_SHA="${{ steps.check.outputs.last_sha }}"
+          SHORT_SHA="${LATEST_SHA:0:7}"
+          BRANCH="ember-sync-${SHORT_SHA}"
+
+          git config user.name "vseetrakr-bot"
+          git config user.email "bot@vseetrakr.local"
+          git checkout -b "$BRANCH"
+
+          if [ -n "$LAST_SHA" ]; then
+            COMMITS=$(gh api "repos/${UPSTREAM_REPO}/compare/${LAST_SHA}...${LATEST_SHA}" --jq '.commits[] | "- \(.commit.message | split("\n")[0]) (\(.sha[0:7]))"')
+            FILES=$(gh api "repos/${UPSTREAM_REPO}/compare/${LAST_SHA}...${LATEST_SHA}" --jq '.files[].filename' | grep -vE '(Screen|Overlay|Theme|Type|EmberAppRoot)\.kt$' || true)
+            PATCH=$(gh api "repos/${UPSTREAM_REPO}/compare/${LAST_SHA}...${LATEST_SHA}" -H "Accept: application/vnd.github.v3.diff" | head -n 600 || true)
+          else
+            COMMITS=$(gh api "repos/${UPSTREAM_REPO}/commits/${LATEST_SHA}" --jq '"- \(.commit.message | split("\n")[0]) (\(.sha[0:7]))"')
+            FILES=$(gh api "repos/${UPSTREAM_REPO}/commits/${LATEST_SHA}" --jq '.files[].filename' | grep -vE '(Screen|Overlay|Theme|Type|EmberAppRoot)\.kt$' || true)
+            PATCH=$(gh api "repos/${UPSTREAM_REPO}/commits/${LATEST_SHA}" -H "Accept: application/vnd.github.v3.diff" | head -n 600 || true)
+          fi
+
+          mkdir -p .github
+          echo "$LATEST_SHA" > "$STATE_FILE"
+
+          cat <<EOF > .github/LAST_EMBER_SYNC_REPORT.md
+          # Upstream Ember Update Report (\`${SHORT_SHA}\`)
+          **Source:** \`https://github.com/${UPSTREAM_REPO}\`
+
+          ## New Upstream Commits
+          ${COMMITS}
+
+          ## Functional (Non-UI) Files Changed
+          \`\`\`text
+          ${FILES}
+          \`\`\`
+
+          ## Google AI Studio Porting Prompt (UI-Locked)
+          Copy and paste this into Google AI Studio Build mode:
+          > Port the functional logic from upstream commit \`${LATEST_SHA}\` in \`https://github.com/${UPSTREAM_REPO}\` for the files listed above into \`vSeeTrakr\` (\`namespace = "com.example"\`, keeping \`VSeeAutopilotService\` and \`HeatVodLaunchActivity\` intact). STRICT UI GUARDRAIL: Do NOT modify my Compose UI layouts, colors, fonts, sidebar, or personalizations—only update backend data, API, sync, autopilot, and ViewModel logic.
+
+          ## Upstream Diff Preview (First 600 Lines)
+          \`\`\`diff
+          ${PATCH}
+          \`\`\`
+          EOF
+
+          git add "$STATE_FILE" .github/LAST_EMBER_SYNC_REPORT.md
+          git commit -m "chore: detect upstream Ember updates (${SHORT_SHA})"
+          git push origin "$BRANCH"
+
+          gh pr create \
+            --title "Ember Upstream Sync (${SHORT_SHA})" \
+            --body-file .github/LAST_EMBER_SYNC_REPORT.md \
+            --base main \
+            --head "$BRANCH"

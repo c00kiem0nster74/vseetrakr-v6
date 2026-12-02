@@ -1,0 +1,359 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_vsee_123";
+const BOB_UID = "bob_vsee_456";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated user cannot read or write any user collections", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const past = new Date(Date.now() - 2000);
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("watchlists").get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("watchlists").doc("wl_1").set({
+      userId: ALICE_UID,
+      profileId: "main",
+      name: "Weekend",
+      iconKey: "movie",
+      itemCount: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});
+
+test("UserAccount: create, partial update, immutable guards, and cross-user denial", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      activeProfileId: "prof_main",
+      darkModeEnabled: true,
+      notificationsEnabled: true,
+      autoScrobbleEnabled: true,
+      preferredVodApp: "HEAT_VOD",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      preferredVodApp: "VOD_ULTRA",
+      homeWatchlistIdsJson: '{"prof_main":["wl_main","wl_scifi"]}',
+      upNextViewMode: "POSTERS",
+      updateFeedUrl: "owner/vseetrakr",
+      traktAccessToken: "sample_access_tok",
+      traktRefreshToken: "sample_refresh_tok",
+      traktExpiresAt: 1800000000,
+      dismissedUpNextJson: '{"prof_main":["tv_1399"]}',
+      dismissedRecommendedJson: '{"prof_main":["movie_550"]}',
+      vodLaunchMode: "BUILT_IN_AUTOPILOT",
+      autoPlayOnLaunch: true,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject invalid vodLaunchMode enum
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      vodLaunchMode: "INVALID_VOD_MODE",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject negative traktExpiresAt
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      traktExpiresAt: -10,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject invalid upNextViewMode enum
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      upNextViewMode: "INVALID_MODE",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject immutable createdAt modification
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      createdAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject ghost field
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      isAdmin: true,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Cross-user read/write denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Hijacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});
+
+test("HouseholdProfiles: create, list, update, and cross-user isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 4000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("profiles").doc("prof_main").set({
+      userId: ALICE_UID,
+      name: "Living Room",
+      avatarColorHex: "#00E5FF",
+      kidFriendly: false,
+      preferredGenres: ["Sci-Fi", "Thriller"],
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("profiles").get()
+  );
+
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("profiles").get()
+  );
+});
+
+test("Watchlists & WatchlistEntries: create, update, delete, @DocumentId guard, and future timestamp rejection", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const past = new Date(Date.now() - 4000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("watchlists").doc("wl_sci_fi").set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      name: "4K Sci-Fi Night",
+      description: "Must watch on vSeeBox",
+      iconKey: "rocket",
+      itemCount: 1,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("watchlist_items").doc("entry_1").set({
+      userId: ALICE_UID,
+      watchlistId: "wl_sci_fi",
+      profileId: "prof_main",
+      mediaKey: "movie_550",
+      mediaType: "MOVIE",
+      tmdbId: 550,
+      traktId: 400,
+      title: "Fight Club",
+      posterUrl: "https://image.tmdb.org/t/p/w500/poster.jpg",
+      releaseYear: 1999,
+      genresCsv: "Drama,Thriller",
+      contentRating: "R",
+      ratingScore: 8.4,
+      vodSourcesCsv: "Heat VOD,VOD Ultra",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Reject explicit 'id' field when @DocumentId is used
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("watchlists").doc("wl_bad").set({
+      id: "wl_bad",
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      name: "Bad",
+      iconKey: "star",
+      itemCount: 0,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Reject future timestamp
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("watchlists").doc("wl_future").set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      name: "Future",
+      iconKey: "star",
+      itemCount: 0,
+      createdAt: new Date(Date.now() + 60000),
+      updatedAt: new Date(Date.now() + 60000),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("watchlist_items").get()
+  );
+});
+
+test("WatchedHistory & EpisodeProgress: create, update rating, list, and cross-user denial", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 4000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("watched_history").doc("prof_main_tv_1399").set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      mediaKey: "tv_1399",
+      mediaType: "SHOW",
+      tmdbId: 1399,
+      traktId: 1390,
+      title: "Game of Thrones",
+      genresCsv: "Drama,Sci-Fi & Fantasy",
+      releaseYear: 2011,
+      userRating: 9,
+      watchedCompleted: false,
+      progressPercent: 45,
+      runtimeMinutes: 55,
+      lastSeason: 3,
+      lastEpisode: 9,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("watched_history").doc("prof_main_tv_1399").update({
+      userRating: 10,
+      progressPercent: 80,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("episode_progress").doc("prof_main_tv_1399_s3_e9").set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      showMediaKey: "tv_1399",
+      tmdbShowId: 1399,
+      seasonNumber: 3,
+      episodeNumber: 9,
+      episodeTitle: "The Rains of Castamere",
+      watched: true,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("episode_progress").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("episode_progress").get()
+  );
+});
+
+test("TvLaunchCommands: create, status update, enum validation, and cross-user denial", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+
+  const cmdRef = aliceDb.collection("users").doc(ALICE_UID).collection("tv_commands").doc("cmd_1001");
+  await assertSucceeds(
+    cmdRef.set({
+      userId: ALICE_UID,
+      sourceDeviceId: "dev_phone_1",
+      sourceDeviceName: "Pixel 9",
+      status: "PENDING",
+      mediaKey: "tv_1399",
+      mediaType: "SHOW",
+      title: "Game of Thrones",
+      tmdbId: 1399,
+      imdbId: "tt0944947",
+      slug: "game-of-thrones-2011",
+      watchOnVseeBoxUrl: "https://watchonvseebox.com/?q=Game+of+Thrones",
+      targetVodApp: "HEAT_VOD",
+      seasonNumber: 2,
+      episodeNumber: 5,
+      episodeTitle: "The Ghost of Harrenhal",
+      autoPlay: true,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    cmdRef.update({
+      status: "EXECUTED",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject invalid status enum
+  await assertFails(
+    cmdRef.update({
+      status: "UNKNOWN_STATUS",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Reject mutating title/sourceDeviceId after create
+  await assertFails(
+    cmdRef.update({
+      title: "Tampered",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+
+  // Cross-user read/write denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("tv_commands").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("tv_commands").doc("cmd_1001").update({
+      status: "DISMISSED",
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+});

@@ -1,0 +1,721 @@
+package com.example.data.repository
+
+import android.content.Context
+import com.example.data.local.EpisodeWatchProgressEntity
+import com.example.data.local.MovieWatchProgressEntity
+import com.example.data.local.UserPreferencesDataStore
+import com.example.data.local.WatchProgressDao
+import com.example.worker.WatchProgressSyncWorker
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.roundToInt
+
+/**
+ * Immutable Nabo-style watch metrics computed for any movie or TV show.
+ */
+data class WatchProgressSummary(
+    val mediaKey: String = "",
+    val isShow: Boolean = false,
+    val percentComplete: Int = 0, // 0..100
+    val progressFraction: Float = 0f, // 0.0f..1.0f
+    val watchedCount: Int = 0,
+    val totalAiredCount: Int = 0,
+    val unwatchedAiredCount: Int = 0,
+    val currentEpisode: String = "", // e.g., "S01E04" (next unwatched aired, or last watched if caught up)
+    val currentSeasonNumber: Int = 0,
+    val currentEpisodeNumber: Int = 0,
+    val originalAirDate: String = "",
+    val lastWatchedDate: String = "",
+    val lastWatchedAtMs: Long? = null,
+    val isWatched: Boolean = false,
+    val isCaughtUp: Boolean = false
+)
+
+/**
+ * Lightweight descriptor used when syncing TMDB/Ember episode lists into Room so air_date
+ * and availability are accurately stored without clobbering existing watch state.
+ */
+data class EpisodeMetadataSeed(
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val title: String = "",
+    val overview: String = "",
+    val airDate: String? = null,
+    val isAvailable: Boolean = true,
+    val runtimeMinutes: Int = 0,
+    val stillUrl: String? = null,
+    val voteAverage: Double = 0.0,
+    val isSeasonPremiere: Boolean = false,
+    val isSeriesPremiere: Boolean = false,
+    val isSeasonFinale: Boolean = false,
+    val isSeriesFinale: Boolean = false
+)
+
+class WatchProgressRepository(
+    private val dao: WatchProgressDao,
+    private val prefs: UserPreferencesDataStore,
+    private val appContext: Context? = null,
+    private val nowProvider: () -> Long = { System.currentTimeMillis() },
+    private val todayIsoProvider: () -> String = { currentIsoDate() },
+    private val onEnqueueSync: ((mediaKey: String, isShow: Boolean, season: Int, episode: Int, watched: Boolean, progress: Float, tmdbId: Int, traktId: Int, title: String, emberCardKey: String) -> Unit)? = null
+) {
+    companion object {
+        const val DEFAULT_WATCHED_THRESHOLD = UserPreferencesDataStore.DEFAULT_WATCHED_THRESHOLD
+
+        fun currentIsoDate(epochMs: Long = System.currentTimeMillis()): String {
+            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getDefault()
+            }
+            return fmt.format(Date(epochMs))
+        }
+
+        fun formatEpisodeCode(seasonNumber: Int, episodeNumber: Int): String =
+            "S%02dE%02d".format(Locale.US, seasonNumber.coerceAtLeast(0), episodeNumber.coerceAtLeast(0))
+
+        fun formatIsoAirDate(isoDate: String?): String {
+            val cleaned = isoDate?.trim().orEmpty()
+            if (cleaned.isBlank() || cleaned.equals("null", ignoreCase = true)) return ""
+            return try {
+                val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                val parsed = parser.parse(cleaned.take(10)) ?: return cleaned
+                val out = SimpleDateFormat("MMM d, yyyy", Locale.US)
+                out.format(parsed)
+            } catch (_: Exception) {
+                cleaned
+            }
+        }
+
+        fun formatEpochDate(epochMs: Long?): String {
+            if (epochMs == null || epochMs <= 0L) return ""
+            return try {
+                val out = SimpleDateFormat("MMM d, yyyy", Locale.US)
+                out.format(Date(epochMs))
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        fun todayIsoDate(): String = currentIsoDate()
+
+        private val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+
+        fun isAiredAndAvailable(
+            airDate: String?,
+            isAvailable: Boolean,
+            todayIso: String = currentIsoDate()
+        ): Boolean {
+            if (!isAvailable) return false
+            val trimmed = airDate?.trim().orEmpty()
+            if (trimmed.length < 10 || trimmed.equals("null", ignoreCase = true)) return false
+            val iso = trimmed.take(10)
+            if (!ISO_DATE_REGEX.matches(iso)) return false
+            return iso <= todayIso
+        }
+    }
+
+    private fun triggerBackgroundSync(
+        mediaKey: String,
+        isShow: Boolean,
+        season: Int,
+        episode: Int,
+        watched: Boolean,
+        progress: Float,
+        tmdbId: Int,
+        traktId: Int,
+        title: String,
+        emberCardKey: String
+    ) {
+        if (onEnqueueSync != null) {
+            onEnqueueSync.invoke(mediaKey, isShow, season, episode, watched, progress, tmdbId, traktId, title, emberCardKey)
+            return
+        }
+        val ctx = appContext ?: return
+        WatchProgressSyncWorker.enqueueSync(
+            context = ctx,
+            mediaKey = mediaKey,
+            isShow = isShow,
+            seasonNumber = season,
+            episodeNumber = episode,
+            watched = watched,
+            progress = progress,
+            tmdbId = tmdbId,
+            traktId = traktId,
+            title = title,
+            emberCardKey = emberCardKey
+        )
+    }
+
+    /**
+     * Records movie playback progress (0.0f..1.0f). Automatically marks watched and schedules
+     * Trakt + vSeeBox + Firestore sync once progress >= watchedThreshold (default 0.90f).
+     */
+    suspend fun recordMovieProgress(
+        mediaKey: String,
+        progress: Float,
+        tmdbId: Int = 0,
+        traktId: Int = 0,
+        imdbId: String = "",
+        title: String = "",
+        releaseDate: String? = null,
+        runtimeMinutes: Int = 0,
+        emberCardKey: String = ""
+    ): MovieWatchProgressEntity {
+        val threshold = prefs.getWatchedThreshold()
+        val clamped = progress.coerceIn(0f, 1f)
+        val existing = dao.getMovieProgress(mediaKey)
+        val now = nowProvider()
+        val reachedThreshold = clamped >= threshold
+        val newWatched = reachedThreshold || (existing?.isWatched == true)
+        val normalizedProgress = if (reachedThreshold) maxOf(clamped, 1f) else clamped
+        val newLastWatchedAt = if (reachedThreshold) now else existing?.lastWatchedAtMs
+
+        val entity = MovieWatchProgressEntity(
+            mediaKey = mediaKey,
+            tmdbId = if (tmdbId > 0) tmdbId else existing?.tmdbId ?: 0,
+            traktId = if (traktId > 0) traktId else existing?.traktId ?: 0,
+            imdbId = imdbId.ifBlank { existing?.imdbId.orEmpty() },
+            title = title.ifBlank { existing?.title.orEmpty() },
+            releaseDate = releaseDate?.takeIf { it.isNotBlank() } ?: existing?.releaseDate,
+            runtimeMinutes = if (runtimeMinutes > 0) runtimeMinutes else existing?.runtimeMinutes ?: 0,
+            progress = normalizedProgress,
+            isWatched = newWatched,
+            lastWatchedAtMs = newLastWatchedAt,
+            updatedAtMs = now
+        )
+        dao.upsertMovieProgress(entity)
+
+        if (reachedThreshold || normalizedProgress > 0f) {
+            triggerBackgroundSync(
+                mediaKey = mediaKey,
+                isShow = false,
+                season = 0,
+                episode = 0,
+                watched = newWatched,
+                progress = normalizedProgress,
+                tmdbId = entity.tmdbId,
+                traktId = entity.traktId,
+                title = entity.title,
+                emberCardKey = emberCardKey
+            )
+        }
+        return entity
+    }
+
+    /**
+     * Records TV episode playback progress (0.0f..1.0f). Automatically marks watched and schedules
+     * Trakt + vSeeBox + Firestore sync once progress >= watchedThreshold (default 0.90f).
+     */
+    suspend fun recordEpisodeProgress(
+        showMediaKey: String,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        progress: Float,
+        showTmdbId: Int = 0,
+        showImdbId: String = "",
+        title: String = "",
+        overview: String = "",
+        airDate: String? = null,
+        isAvailable: Boolean = true,
+        runtimeMinutes: Int = 0,
+        stillUrl: String? = null,
+        voteAverage: Double = 0.0,
+        traktId: Int = 0,
+        emberCardKey: String = ""
+    ): EpisodeWatchProgressEntity {
+        val threshold = prefs.getWatchedThreshold()
+        val clamped = progress.coerceIn(0f, 1f)
+        val key = EpisodeWatchProgressEntity.buildKey(showMediaKey, seasonNumber, episodeNumber)
+        val existing = dao.getEpisode(key)
+        val now = nowProvider()
+        val reachedThreshold = clamped >= threshold
+        val newWatched = reachedThreshold || (existing?.isWatched == true)
+        val normalizedProgress = if (reachedThreshold) maxOf(clamped, 1f) else clamped
+        val newLastWatchedAt = if (reachedThreshold) now else existing?.lastWatchedAtMs
+
+        val entity = EpisodeWatchProgressEntity(
+            episodeKey = key,
+            showMediaKey = showMediaKey,
+            showTmdbId = if (showTmdbId > 0) showTmdbId else existing?.showTmdbId ?: 0,
+            showImdbId = showImdbId.ifBlank { existing?.showImdbId.orEmpty() },
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            title = title.ifBlank { existing?.title.orEmpty() },
+            overview = overview.ifBlank { existing?.overview.orEmpty() },
+            airDate = airDate?.takeIf { it.isNotBlank() } ?: existing?.airDate,
+            isAvailable = existing?.isAvailable ?: isAvailable,
+            runtimeMinutes = if (runtimeMinutes > 0) runtimeMinutes else existing?.runtimeMinutes ?: 0,
+            stillUrl = stillUrl ?: existing?.stillUrl,
+            voteAverage = if (voteAverage > 0.0) voteAverage else existing?.voteAverage ?: 0.0,
+            progress = normalizedProgress,
+            isWatched = newWatched,
+            lastWatchedAtMs = newLastWatchedAt,
+            updatedAtMs = now,
+            isSeasonPremiere = existing?.isSeasonPremiere == true,
+            isSeriesPremiere = existing?.isSeriesPremiere == true,
+            isSeasonFinale = existing?.isSeasonFinale == true,
+            isSeriesFinale = existing?.isSeriesFinale == true
+        )
+        dao.upsertEpisode(entity)
+
+        if (reachedThreshold || normalizedProgress > 0f) {
+            triggerBackgroundSync(
+                mediaKey = showMediaKey,
+                isShow = true,
+                season = seasonNumber,
+                episode = episodeNumber,
+                watched = newWatched,
+                progress = normalizedProgress,
+                tmdbId = entity.showTmdbId,
+                traktId = traktId,
+                title = entity.title,
+                emberCardKey = emberCardKey
+            )
+        }
+        return entity
+    }
+
+    /**
+     * Explicit movie watched toggle.
+     */
+    suspend fun setMovieWatched(
+        mediaKey: String,
+        watched: Boolean,
+        tmdbId: Int = 0,
+        traktId: Int = 0,
+        imdbId: String = "",
+        title: String = "",
+        releaseDate: String? = null,
+        runtimeMinutes: Int = 0,
+        emberCardKey: String = ""
+    ): MovieWatchProgressEntity {
+        val existing = dao.getMovieProgress(mediaKey)
+        val now = nowProvider()
+        val entity = MovieWatchProgressEntity(
+            mediaKey = mediaKey,
+            tmdbId = if (tmdbId > 0) tmdbId else existing?.tmdbId ?: 0,
+            traktId = if (traktId > 0) traktId else existing?.traktId ?: 0,
+            imdbId = imdbId.ifBlank { existing?.imdbId.orEmpty() },
+            title = title.ifBlank { existing?.title.orEmpty() },
+            releaseDate = releaseDate?.takeIf { it.isNotBlank() } ?: existing?.releaseDate,
+            runtimeMinutes = if (runtimeMinutes > 0) runtimeMinutes else existing?.runtimeMinutes ?: 0,
+            progress = if (watched) 1.0f else 0.0f,
+            isWatched = watched,
+            lastWatchedAtMs = if (watched) now else null,
+            updatedAtMs = now
+        )
+        dao.upsertMovieProgress(entity)
+        triggerBackgroundSync(
+            mediaKey = mediaKey,
+            isShow = false,
+            season = 0,
+            episode = 0,
+            watched = watched,
+            progress = entity.progress,
+            tmdbId = entity.tmdbId,
+            traktId = entity.traktId,
+            title = entity.title,
+            emberCardKey = emberCardKey
+        )
+        return entity
+    }
+
+    /**
+     * Explicit single-episode watched toggle.
+     */
+    suspend fun toggleEpisodeWatched(
+        showMediaKey: String,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        watched: Boolean,
+        showTmdbId: Int = 0,
+        showImdbId: String = "",
+        title: String = "",
+        airDate: String? = null,
+        traktId: Int = 0,
+        emberCardKey: String = "",
+        enqueueSync: Boolean = true
+    ): EpisodeWatchProgressEntity {
+        val key = EpisodeWatchProgressEntity.buildKey(showMediaKey, seasonNumber, episodeNumber)
+        val existing = dao.getEpisode(key)
+        val now = nowProvider()
+        val entity = EpisodeWatchProgressEntity(
+            episodeKey = key,
+            showMediaKey = showMediaKey,
+            showTmdbId = if (showTmdbId > 0) showTmdbId else existing?.showTmdbId ?: 0,
+            showImdbId = showImdbId.ifBlank { existing?.showImdbId.orEmpty() },
+            seasonNumber = seasonNumber,
+            episodeNumber = episodeNumber,
+            title = title.ifBlank { existing?.title ?: "Episode $episodeNumber" },
+            overview = existing?.overview.orEmpty(),
+            airDate = airDate?.takeIf { it.isNotBlank() } ?: existing?.airDate,
+            isAvailable = existing?.isAvailable ?: true,
+            runtimeMinutes = existing?.runtimeMinutes ?: 0,
+            stillUrl = existing?.stillUrl,
+            voteAverage = existing?.voteAverage ?: 0.0,
+            progress = if (watched) 1.0f else 0.0f,
+            isWatched = watched,
+            lastWatchedAtMs = if (watched) now else null,
+            updatedAtMs = now,
+            isSeasonPremiere = existing?.isSeasonPremiere == true,
+            isSeriesPremiere = existing?.isSeriesPremiere == true,
+            isSeasonFinale = existing?.isSeasonFinale == true,
+            isSeriesFinale = existing?.isSeriesFinale == true
+        )
+        dao.upsertEpisode(entity)
+        if (enqueueSync) {
+            triggerBackgroundSync(
+                mediaKey = showMediaKey,
+                isShow = true,
+                season = seasonNumber,
+                episode = episodeNumber,
+                watched = watched,
+                progress = entity.progress,
+                tmdbId = entity.showTmdbId,
+                traktId = traktId,
+                title = entity.title,
+                emberCardKey = emberCardKey
+            )
+        }
+        return entity
+    }
+
+    /**
+     * Marks an entire season watched or unwatched in Room (using known episodes, or seeding
+     * episodes if the caller provides them) and enqueues a season-level sync worker.
+     */
+    suspend fun setSeasonWatched(
+        showMediaKey: String,
+        seasonNumber: Int,
+        watched: Boolean,
+        showTmdbId: Int = 0,
+        showImdbId: String = "",
+        showTitle: String = "",
+        traktId: Int = 0,
+        emberCardKey: String = "",
+        seedEpisodes: List<EpisodeMetadataSeed> = emptyList()
+    ): List<EpisodeWatchProgressEntity> {
+        val now = nowProvider()
+        if (seedEpisodes.isNotEmpty()) {
+            syncShowEpisodesMetadata(
+                showMediaKey = showMediaKey,
+                showTmdbId = showTmdbId,
+                showImdbId = showImdbId,
+                episodes = seedEpisodes
+            )
+        }
+        val seasonEps = dao.getSeasonEpisodes(showMediaKey, seasonNumber)
+        if (seasonEps.isNotEmpty()) {
+            dao.updateSeasonWatchedState(
+                showMediaKey = showMediaKey,
+                seasonNumber = seasonNumber,
+                watched = watched,
+                progress = if (watched) 1.0f else 0.0f,
+                lastWatchedAtMs = if (watched) now else null,
+                updatedAtMs = now
+            )
+        }
+        val updated = dao.getSeasonEpisodes(showMediaKey, seasonNumber)
+        triggerBackgroundSync(
+            mediaKey = showMediaKey,
+            isShow = true,
+            season = seasonNumber,
+            episode = -1, // -1 signals whole-season toggle to WatchProgressSyncWorker
+            watched = watched,
+            progress = if (watched) 1.0f else 0.0f,
+            tmdbId = showTmdbId,
+            traktId = traktId,
+            title = showTitle,
+            emberCardKey = emberCardKey
+        )
+        return updated
+    }
+
+    /**
+     * Marks all seasons (all seeded/known episodes) of a show watched or unwatched in Room
+     * and enqueues per-season sync jobs.
+     */
+    suspend fun setAllSeasonsWatched(
+        showMediaKey: String,
+        seasonNumbers: List<Int>,
+        watched: Boolean,
+        showTmdbId: Int = 0,
+        showImdbId: String = "",
+        showTitle: String = "",
+        traktId: Int = 0,
+        emberCardKey: String = "",
+        seedEpisodes: List<EpisodeMetadataSeed> = emptyList()
+    ): List<EpisodeWatchProgressEntity> {
+        val now = nowProvider()
+        if (seedEpisodes.isNotEmpty()) {
+            syncShowEpisodesMetadata(
+                showMediaKey = showMediaKey,
+                showTmdbId = showTmdbId,
+                showImdbId = showImdbId,
+                episodes = seedEpisodes
+            )
+        }
+        val allExisting = dao.getShowEpisodes(showMediaKey)
+        val allSeasons = (seasonNumbers + allExisting.map { it.seasonNumber }).distinct().sorted()
+        allSeasons.forEach { seasonNum ->
+            dao.updateSeasonWatchedState(
+                showMediaKey = showMediaKey,
+                seasonNumber = seasonNum,
+                watched = watched,
+                progress = if (watched) 1.0f else 0.0f,
+                lastWatchedAtMs = if (watched) now else null,
+                updatedAtMs = now
+            )
+            triggerBackgroundSync(
+                mediaKey = showMediaKey,
+                isShow = true,
+                season = seasonNum,
+                episode = -1,
+                watched = watched,
+                progress = if (watched) 1.0f else 0.0f,
+                tmdbId = showTmdbId,
+                traktId = traktId,
+                title = showTitle,
+                emberCardKey = emberCardKey
+            )
+        }
+        return dao.getShowEpisodes(showMediaKey)
+    }
+
+    /**
+     * Upserts TMDB / Ember episode metadata (including Season 0 specials) while preserving any
+     * existing progress, isWatched, and lastWatchedAtMs timestamps.
+     */
+    suspend fun syncShowEpisodesMetadata(
+        showMediaKey: String,
+        showTmdbId: Int,
+        showImdbId: String = "",
+        episodes: List<EpisodeMetadataSeed>,
+        preWatchedKeys: Set<Pair<Int, Int>> = emptySet()
+    ) {
+        if (episodes.isEmpty()) return
+        val existingMap = dao.getShowEpisodes(showMediaKey).associateBy { it.episodeKey }
+        val now = nowProvider()
+        val merged = episodes.map { seed ->
+            val key = EpisodeWatchProgressEntity.buildKey(showMediaKey, seed.seasonNumber, seed.episodeNumber)
+            val prev = existingMap[key]
+            val markedFromSeed = (seed.seasonNumber to seed.episodeNumber) in preWatchedKeys
+            val watched = (prev?.isWatched == true) || markedFromSeed
+            val progress = when {
+                prev != null -> if (watched) maxOf(prev.progress, 1.0f) else prev.progress
+                markedFromSeed -> 1.0f
+                else -> 0f
+            }
+            EpisodeWatchProgressEntity(
+                episodeKey = key,
+                showMediaKey = showMediaKey,
+                showTmdbId = if (showTmdbId > 0) showTmdbId else prev?.showTmdbId ?: 0,
+                showImdbId = showImdbId.ifBlank { prev?.showImdbId.orEmpty() },
+                seasonNumber = seed.seasonNumber,
+                episodeNumber = seed.episodeNumber,
+                title = seed.title.ifBlank { prev?.title ?: "Episode ${seed.episodeNumber}" },
+                overview = seed.overview.ifBlank { prev?.overview.orEmpty() },
+                airDate = seed.airDate?.takeIf { it.isNotBlank() && !it.equals("null", true) } ?: prev?.airDate,
+                isAvailable = seed.isAvailable,
+                runtimeMinutes = if (seed.runtimeMinutes > 0) seed.runtimeMinutes else prev?.runtimeMinutes ?: 0,
+                stillUrl = seed.stillUrl ?: prev?.stillUrl,
+                voteAverage = if (seed.voteAverage > 0.0) seed.voteAverage else prev?.voteAverage ?: 0.0,
+                progress = progress,
+                isWatched = watched,
+                lastWatchedAtMs = prev?.lastWatchedAtMs ?: if (markedFromSeed) now else null,
+                updatedAtMs = prev?.updatedAtMs ?: now,
+                isSeasonPremiere = seed.isSeasonPremiere || (prev?.isSeasonPremiere == true),
+                isSeriesPremiere = seed.isSeriesPremiere || (prev?.isSeriesPremiere == true),
+                isSeasonFinale = seed.isSeasonFinale || (prev?.isSeasonFinale == true),
+                isSeriesFinale = seed.isSeriesFinale || (prev?.isSeriesFinale == true)
+            )
+        }
+        dao.upsertEpisodes(merged)
+    }
+
+    /**
+     * Timestamp-based conflict resolution (latest updatedAtMs wins) for remote movie progress.
+     */
+    suspend fun reconcileRemoteMovieProgress(remote: MovieWatchProgressEntity): Boolean {
+        val local = dao.getMovieProgress(remote.mediaKey)
+        if (local == null || remote.updatedAtMs > local.updatedAtMs) {
+            dao.upsertMovieProgress(remote)
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Timestamp-based conflict resolution (latest updatedAtMs wins) for remote episode progress.
+     */
+    suspend fun reconcileRemoteEpisodeProgress(remote: EpisodeWatchProgressEntity): Boolean {
+        val local = dao.getEpisode(remote.episodeKey)
+        if (local == null || remote.updatedAtMs > local.updatedAtMs) {
+            val merged = if (local != null) {
+                remote.copy(
+                    title = remote.title.ifBlank { local.title },
+                    overview = remote.overview.ifBlank { local.overview },
+                    airDate = remote.airDate ?: local.airDate,
+                    stillUrl = remote.stillUrl ?: local.stillUrl,
+                    runtimeMinutes = if (remote.runtimeMinutes > 0) remote.runtimeMinutes else local.runtimeMinutes,
+                    voteAverage = if (remote.voteAverage > 0.0) remote.voteAverage else local.voteAverage
+                )
+            } else {
+                remote
+            }
+            dao.upsertEpisode(merged)
+            return true
+        }
+        return false
+    }
+
+    fun observeMovieWatchSummary(mediaKey: String, fallbackReleaseDate: String? = null): Flow<WatchProgressSummary> =
+        dao.observeMovieProgress(mediaKey).map { entity ->
+            computeMovieSummary(mediaKey, entity, fallbackReleaseDate)
+        }
+
+    fun observeShowWatchSummary(
+        showMediaKey: String,
+        fallbackFirstAirDate: String? = null
+    ): Flow<WatchProgressSummary> =
+        dao.observeShowEpisodes(showMediaKey).map { episodes ->
+            computeShowSummary(
+                showMediaKey = showMediaKey,
+                episodes = episodes,
+                todayIso = todayIsoProvider(),
+                fallbackFirstAirDate = fallbackFirstAirDate
+            )
+        }
+
+    suspend fun getShowWatchSummary(
+        showMediaKey: String,
+        fallbackFirstAirDate: String? = null
+    ): WatchProgressSummary = computeShowSummary(
+        showMediaKey = showMediaKey,
+        episodes = dao.getShowEpisodes(showMediaKey),
+        todayIso = todayIsoProvider(),
+        fallbackFirstAirDate = fallbackFirstAirDate
+    )
+
+    suspend fun getMovieWatchSummary(
+        mediaKey: String,
+        fallbackReleaseDate: String? = null
+    ): WatchProgressSummary = computeMovieSummary(
+        mediaKey = mediaKey,
+        entity = dao.getMovieProgress(mediaKey),
+        fallbackReleaseDate = fallbackReleaseDate
+    )
+
+    suspend fun getEpisode(
+        showMediaKey: String,
+        seasonNumber: Int,
+        episodeNumber: Int
+    ): EpisodeWatchProgressEntity? =
+        dao.getEpisode(EpisodeWatchProgressEntity.buildKey(showMediaKey, seasonNumber, episodeNumber))
+
+    fun observeShowEpisodes(showMediaKey: String): Flow<List<EpisodeWatchProgressEntity>> =
+        dao.observeShowEpisodes(showMediaKey)
+
+    fun observeUnwatchedAiredCount(showMediaKey: String): Flow<Int> =
+        dao.observeUnwatchedAiredCount(showMediaKey, todayIsoProvider())
+
+    fun observeAllUnwatchedAiredCounts(): Flow<Map<String, Int>> =
+        dao.observeAllUnwatchedAiredCounts(todayIsoProvider()).map { rows ->
+            rows.associate { it.showMediaKey to it.unwatchedCount }
+        }
+
+    fun observeAllMovieProgress(): Flow<Map<String, MovieWatchProgressEntity>> =
+        dao.observeAllMovieProgress().map { list -> list.associateBy { it.mediaKey } }
+
+    fun computeMovieSummary(
+        mediaKey: String,
+        entity: MovieWatchProgressEntity?,
+        fallbackReleaseDate: String? = null
+    ): WatchProgressSummary {
+        val rawFraction = when {
+            entity == null -> 0f
+            entity.isWatched -> 1f
+            else -> entity.progress.coerceIn(0f, 1f)
+        }
+        val pct = (rawFraction * 100f).roundToInt().coerceIn(0, 100)
+        val releaseRaw = entity?.releaseDate?.takeIf { it.isNotBlank() } ?: fallbackReleaseDate
+        return WatchProgressSummary(
+            mediaKey = mediaKey,
+            isShow = false,
+            percentComplete = pct,
+            progressFraction = rawFraction,
+            watchedCount = if (entity?.isWatched == true) 1 else 0,
+            totalAiredCount = 1,
+            unwatchedAiredCount = if (entity?.isWatched == true) 0 else 1,
+            currentEpisode = "",
+            originalAirDate = formatIsoAirDate(releaseRaw),
+            lastWatchedDate = formatEpochDate(entity?.lastWatchedAtMs),
+            lastWatchedAtMs = entity?.lastWatchedAtMs,
+            isWatched = entity?.isWatched == true,
+            isCaughtUp = entity?.isWatched == true
+        )
+    }
+
+    /**
+     * Computes Nabo-style show summary from persisted episodes (including Season 0 specials):
+     * - percentComplete = watched aired/available ÷ total aired/available
+     * - currentEpisode = next unwatched aired episode formatted as S01E04, or last watched if caught up
+     * - originalAirDate = earliest known episode airDate or fallback first air date
+     * - lastWatchedDate = formatted most recent watch timestamp
+     */
+    fun computeShowSummary(
+        showMediaKey: String,
+        episodes: List<EpisodeWatchProgressEntity>,
+        todayIso: String = todayIsoProvider(),
+        fallbackFirstAirDate: String? = null
+    ): WatchProgressSummary {
+        val ordered = episodes.sortedWith(compareBy<EpisodeWatchProgressEntity> { it.seasonNumber }.thenBy { it.episodeNumber })
+        val airedAvailable = ordered.filter { isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
+        val watchedAired = airedAvailable.filter { it.isWatched }
+        val unwatchedAired = airedAvailable.filter { !it.isWatched }
+
+        val totalAired = airedAvailable.size
+        val watchedCount = watchedAired.size
+        val unwatchedCount = unwatchedAired.size
+        val fraction = if (totalAired > 0) (watchedCount.toFloat() / totalAired.toFloat()).coerceIn(0f, 1f) else 0f
+        val percentComplete = (fraction * 100f).roundToInt().coerceIn(0, 100)
+
+        // Prefer next unwatched aired episode (preferring main seasons >= 1 first, then Season 0 specials)
+        val nextUnwatched = unwatchedAired.firstOrNull { it.seasonNumber >= 1 }
+            ?: unwatchedAired.firstOrNull()
+        val lastWatchedEp = ordered
+            .filter { it.isWatched }
+            .maxWithOrNull(
+                compareBy<EpisodeWatchProgressEntity> { it.lastWatchedAtMs ?: 0L }
+                    .thenBy { it.seasonNumber }
+                    .thenBy { it.episodeNumber }
+            )
+
+        val focusEp = nextUnwatched ?: lastWatchedEp
+        val currentEpCode = focusEp?.let { formatEpisodeCode(it.seasonNumber, it.episodeNumber) }.orEmpty()
+        val latestWatchMs = ordered.mapNotNull { it.lastWatchedAtMs }.maxOrNull()
+        val earliestAirDate = ordered.mapNotNull { it.airDate?.takeIf { d -> d.isNotBlank() } }.minOrNull()
+            ?: fallbackFirstAirDate
+
+        return WatchProgressSummary(
+            mediaKey = showMediaKey,
+            isShow = true,
+            percentComplete = percentComplete,
+            progressFraction = fraction,
+            watchedCount = watchedCount,
+            totalAiredCount = totalAired,
+            unwatchedAiredCount = unwatchedCount,
+            currentEpisode = currentEpCode,
+            currentSeasonNumber = focusEp?.seasonNumber ?: 0,
+            currentEpisodeNumber = focusEp?.episodeNumber ?: 0,
+            originalAirDate = formatIsoAirDate(earliestAirDate),
+            lastWatchedDate = formatEpochDate(latestWatchMs),
+            lastWatchedAtMs = latestWatchMs,
+            isWatched = totalAired > 0 && unwatchedCount == 0,
+            isCaughtUp = totalAired > 0 && unwatchedCount == 0
+        )
+    }
+}

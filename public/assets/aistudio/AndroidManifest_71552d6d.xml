@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Play on TV (launch/PlayListener.kt): a service that listens for
+         titles sent from the website, also after the box restarts, and may
+         open Heat VOD while another app is on screen ("Display over other
+         apps", granted by the person in Settings). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Usage access (launch/HeatVodReady.kt), granted by the person in
+         Settings: lets Ember see Heat VOD's home screen come up, so a title
+         opens only once Heat VOD has finished starting. -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- A TV app: no touchscreen needed; Leanback is optional so it also
+         installs on boxes whose launcher isn't the Google TV one. -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <!-- screenOrientation="landscape" below implies this feature, which some
+         TVs don't report; Play then hides the app from them. -->
+    <uses-feature android:name="android.hardware.screen.landscape" android:required="false" />
+
+    <!-- Lets us check whether Heat VOD / VOD Ultra are installed (API 30+). -->
+    <queries>
+        <package android:name="com.google.heatvod" />
+        <package android:name="com.google.heatvodultra" />
+        <!-- Live TV: opened from the Live screen (launch/LiveLauncher.kt). -->
+        <package android:name="com.google.heatlivebackup" />
+        <package android:name="com.google.heatlive" />
+        <!-- Their versions, for Settings → Report a problem (data/Diagnostics.kt). -->
+        <package android:name="com.google.liveultra" />
+        <package android:name="com.google.liveultraplus" />
+        <package android:name="app.ember.installer" />
+        <package android:name="com.esaba.downloader" />
+    </queries>
+
+    <application
+        android:name=".EmberApp"
+        android:allowBackup="true"
+        android:banner="@drawable/banner"
+        android:icon="@drawable/icon"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Ember"
+        android:usesCleartextTraffic="${cleartext}">
+
+        <!-- singleTop: the launcher starts Ember with CLEAR_TOP, which, with the
+             standard launch mode, destroyed and rebuilt this screen, so coming
+             back (after a trailer in YouTube, or a title in Heat VOD) lost your
+             place. singleTop keeps it: the launch reaches it as a new intent. -->
+        <activity
+            android:name=".MainActivity"
+            android:launchMode="singleTop"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Invisible: opens a title in Heat VOD (see HeatVodLaunchActivity). -->
+        <activity
+            android:name=".launch.HeatVodLaunchActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <service
+            android:name=".launch.PlayListenerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Opens titles the user sends to this TV from the website" />
+        </service>
+
+        <!-- The VOD Ultra autopilot (an accessibility service) is declared in
+             src/sideload/AndroidManifest.xml: the website build only. -->
+
+        <receiver
+            android:name=".launch.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

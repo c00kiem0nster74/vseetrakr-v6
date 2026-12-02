@@ -1,0 +1,644 @@
+package com.example.ember
+
+import android.content.Context
+import com.example.autopilot.HeatVodLauncher
+import com.example.data.repository.CamVideoDetector
+import com.example.model.LiveChannel
+import com.example.model.LiveProgram
+import com.example.model.LiveSlot
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.net.URLDecoder
+import java.util.Locale
+
+@Serializable
+data class EmberCard(
+    val key: String,
+    val type: String = "movie",
+    val title: String = "",
+    val year: Int? = null,
+    val runtime: Int? = null,
+    val poster: String? = null,
+    val imdb: Double? = null,
+    val votes: Int? = null,
+    val rt: Double? = null,
+    val mc: Double? = null,
+    val lang: String? = null,
+    val genres: List<String> = emptyList(),
+    @SerialName("imdb_id") val imdbId: String? = null,
+    val slug: String? = null,
+    val quality: String? = null,
+    val seasons: Int? = null,
+    @SerialName("is_cam") val isCam: Boolean = false
+) {
+    /** "movie" or "show". */
+    val kind: String get() = key.substringBefore('/')
+
+    /** The watchonvseebox / Heat VOD content ID (matches TMDB ID). */
+    val contentId: String get() = key.substringAfter('/')
+
+    val isShow: Boolean get() = kind == "show" || type == "show"
+
+    val tmdbId: Int get() = contentId.toIntOrNull() ?: 0
+
+    /** True when either explicit metadata or Watch on vSeeBox quality/release tags flag a CAM recording. */
+    val isCamRelease: Boolean
+        get() = CamVideoDetector.isCam(
+            quality = quality,
+            title = title,
+            explicitCamFlag = isCam
+        )
+
+    fun toProgressMediaKey(): String {
+        val prefix = if (isShow) "tv" else "movie"
+        return if (tmdbId > 0) "${prefix}_$tmdbId" else "${prefix}_$contentId"
+    }
+
+    fun posterAt(width: Int = 342): String? = resolvePosterUrl(poster, width)
+
+    companion object {
+        private val TMDB_SIZE_REGEX = Regex("/t/p/(w\\d+|original)/")
+
+        /**
+         * Normalizes any poster value (relative TMDB path like "/abc.jpg" or "abc.jpg",
+         * protocol-relative URL, http TMDB URL, or full https URL with any TMDB size segment)
+         * into a valid HTTPS URL (defaulting to https://image.tmdb.org/t/p/w342{posterPath}).
+         */
+        fun resolvePosterUrl(rawPoster: String?, width: Int = 342): String? {
+            val cleaned = rawPoster?.trim().orEmpty()
+            if (cleaned.isBlank() || cleaned.equals("null", ignoreCase = true) || cleaned.equals("N/A", ignoreCase = true)) {
+                return null
+            }
+            val normalized = when {
+                cleaned.startsWith("//") -> "https:$cleaned"
+                cleaned.startsWith("http://image.tmdb.org", ignoreCase = true) ->
+                    "https://" + cleaned.removePrefix("http://")
+                cleaned.startsWith("https://", ignoreCase = true) || cleaned.startsWith("http://", ignoreCase = true) ->
+                    cleaned
+                else -> {
+                    val path = if (cleaned.startsWith("/")) cleaned else "/$cleaned"
+                    "https://image.tmdb.org/t/p/w$width$path"
+                }
+            }
+            return if (normalized.contains("image.tmdb.org/t/p/", ignoreCase = true)) {
+                normalized.replace(TMDB_SIZE_REGEX, "/t/p/w$width/")
+            } else {
+                normalized
+            }
+        }
+    }
+}
+
+/**
+ * Distinguishes the exact type of item currently in D-pad focus on the Home screen so
+ * the Top Hero Banner renders series overview vs. specific episode details vs. movie overview.
+ */
+enum class FocusedMediaFocusMode {
+    TOP_LEVEL_SHOW,
+    SPECIFIC_EPISODE,
+    MOVIE
+}
+
+/**
+ * Episode context supplied when a specific TV episode card (e.g., Continue Watching / Up Next)
+ * receives D-pad focus on the Home screen.
+ */
+data class FocusedEpisodeContext(
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val episodeName: String = "",
+    val episodeOverview: String = "",
+    val airDateIso: String = "",
+    val runtimeMinutes: Int = 0
+)
+
+/**
+ * Immutable UI state model for the permanent Top Nabo-style Focused Media Hero Banner on Home.
+ */
+data class FocusedMediaHeroUiModel(
+    val cardKey: String = "",
+    val title: String = "",
+    val isShow: Boolean = true,
+    val yearDisplay: String = "",            // e.g., "2022–2025" (TV) or "2024" (Movie)
+    val contentRating: String = "",          // e.g., "TV-MA", "PG-13"
+    val imdbRating: String = "",             // e.g., "8.7"
+    val episodeCode: String = "",            // Specific episode focus only: e.g., "S4 E8"
+    val episodeName: String = "",            // Specific episode focus only: e.g., "The Final Chapter"
+    val description: String = "",            // Series overview (Top-Level TV), Episode overview (Specific Episode), or Movie overview
+    val runtimeDisplay: String = "",         // e.g., "48m" or "2h 15m"
+    val originalAirDate: String = "",        // e.g., "Jan 20, 2008"
+    val lastWatchedDate: String = "",        // e.g., "May 15, 2026"
+    val watchedEpisodes: Int = 0,            // TV watched count
+    val totalAiredEpisodes: Int = 0,         // TV total aired/available count
+    val progressPercent: Int = 0,            // 0..100 rounded to nearest whole number
+    val progressFraction: Float = 0f,        // 0.0f..1.0f
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val isLoadingDetails: Boolean = false,
+    val focusMode: FocusedMediaFocusMode = when {
+        !isShow -> FocusedMediaFocusMode.MOVIE
+        episodeCode.isNotBlank() || episodeName.isNotBlank() -> FocusedMediaFocusMode.SPECIFIC_EPISODE
+        else -> FocusedMediaFocusMode.TOP_LEVEL_SHOW
+    },
+    val focusKey: String = cardKey
+)
+
+/**
+ * Single item rendered in the mandatory first "Continue Watching" rail on Home.
+ */
+data class ContinueWatchingRailItem(
+    val card: EmberCard,
+    val badgeText: String? = null,
+    val subtitle: String? = null,
+    val progressFraction: Float = 0f,
+    val unwatchedCount: Int = 0,
+    val lastActivityMs: Long = 0L,
+    val traktId: Int = 0,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val episodeTitle: String = "",
+    val episodeOverview: String = "",
+    val episodeAirDate: String = "",
+    val episodeRuntimeMinutes: Int = 0
+)
+
+/**
+ * Unified list entry displayed in the Nabo-style "Home Screen Rails" configuration panel.
+ * Covers Trakt Watchlist, Trakt VIP/Personal Lists, Watch on vSeeBox lists, Local & Imported lists.
+ */
+data class HomeRailConfigItem(
+    val railId: String,
+    val name: String,
+    val source: String,
+    val sourceLabel: String,
+    val itemCount: Int,
+    val isVipList: Boolean = false,
+    val isEnabled: Boolean = false,
+    val sortOrder: Int = 0,
+    val isBuiltinCurated: Boolean = false
+) {
+    companion object {
+        const val BUILTIN_SEASONAL_PICKS = "builtin_seasonal_picks"
+        const val BUILTIN_HALLMARK = "builtin_hallmark"
+
+        fun isBuiltinRailId(railId: String): Boolean =
+            railId == BUILTIN_SEASONAL_PICKS || railId == BUILTIN_HALLMARK
+    }
+}
+
+/**
+ * Single unified watchlist entry merging My Watchlists (Room/Trakt/Imported/Local)
+ * and Watch on vSeeBox lists with source prefixes/tags stripped.
+ */
+data class UnifiedWatchlistSummary(
+    val id: String,
+    val cleanName: String,
+    val rawName: String,
+    val itemCount: Int,
+    val source: String,
+    val isVseeBoxList: Boolean = false,
+    val vseeListId: Int? = null,
+    val traktSlug: String = "",
+    val isDeletable: Boolean = true
+)
+
+@Serializable
+data class EmberWatchList(
+    val id: Int,
+    val name: String = "",
+    val items: List<String> = emptyList()
+)
+
+@Serializable
+data class EmberListsResponse(val lists: List<EmberWatchList> = emptyList())
+
+@Serializable
+data class EmberTitlesResponse(val titles: List<EmberCard> = emptyList())
+
+@Serializable
+data class EmberAppAvailability(
+    val key: String = "",
+    val name: String = "",
+    val quality: String? = null
+)
+
+@Serializable
+data class EmberTitleDetail(
+    val card: EmberCard,
+    val overview: String? = null,
+    val blurb: String? = null,
+    val cast: List<String> = emptyList(),
+    val rated: String? = null,
+    val services: List<String> = emptyList(),
+    val apps: List<EmberAppAvailability> = emptyList(),
+    val networks: List<String> = emptyList(),
+    val trailer: String? = null
+) {
+    val isCamRelease: Boolean
+        get() = card.isCamRelease || apps.any { CamVideoDetector.isCamQuality(it.quality) }
+}
+
+@Serializable
+data class EmberSearchResponse(
+    val total: Int = 0,
+    val page: Int = 1,
+    val per: Int = 40,
+    val results: List<EmberCard> = emptyList(),
+    val facets: EmberFacets = EmberFacets()
+)
+
+@Serializable
+data class EmberFacet(
+    val value: String,
+    val count: Int,
+    val group: String? = null
+)
+
+@Serializable
+data class EmberFacets(
+    val genre: List<EmberFacet> = emptyList(),
+    val lang: List<EmberFacet> = emptyList(),
+    val service: List<EmberFacet> = emptyList(),
+    val network: List<EmberFacet> = emptyList()
+)
+
+@Serializable
+data class EmberMe(
+    val email: String,
+    @SerialName("display_name") val displayName: String? = null,
+    @SerialName("default_filters") val defaultFilters: String = ""
+)
+
+@Serializable
+data class EmberNewKeyResponse(val token: String)
+
+@Serializable
+data class EmberApiError(val error: String)
+
+@Serializable
+data class EmberPairing(
+    val code: String,
+    val secret: String,
+    val url: String,
+    @SerialName("expires_in") val expiresIn: Int = 600,
+    val interval: Int = 3
+)
+
+@Serializable
+data class EmberPairedKey(val token: String, val email: String)
+
+sealed interface EmberPairStatus {
+    data object Waiting : EmberPairStatus
+    data object Expired : EmberPairStatus
+    data class SignedIn(val email: String) : EmberPairStatus
+}
+
+@Serializable
+data class EmberEpisodesResponse(val seasons: List<EmberSeason> = emptyList())
+
+@Serializable
+data class EmberSeason(
+    @SerialName("season") val number: Int,
+    val sources: List<String> = emptyList(),
+    val episodes: List<EmberEpisode> = emptyList()
+)
+
+@Serializable
+data class EmberEpisode(
+    val episode: Int,
+    val title: String = "",
+    @SerialName("air_date") val airDate: String = "",
+    val image: String = "",
+    val minutes: Int? = null,
+    @SerialName("heat_id") val heatId: String = "",
+    val isSeasonPremiere: Boolean = false,
+    val isSeriesPremiere: Boolean = false,
+    val isSeasonFinale: Boolean = false,
+    val isSeriesFinale: Boolean = false
+)
+
+@Serializable
+data class EmberWatchedResponse(val episodes: List<EmberWatchedEpisode> = emptyList())
+
+@Serializable
+data class EmberWatchedEpisode(val season: Int, val episode: Int, val at: Long)
+
+@Serializable
+data class EmberLiveChannel(
+    val number: Int? = null,
+    val app: String = "heatlive",
+    val name: String,
+    val slug: String,
+    val category: String = "",
+    val network: String? = null,
+    val market: String? = null,
+    @SerialName("call_sign") val callSign: String? = null
+)
+
+@Serializable
+data class EmberLiveProgram(
+    val title: String,
+    val start: String = "",
+    val end: String = "",
+    val description: String? = null,
+    val sports: Boolean = false,
+    val match: Boolean = false
+)
+
+@Serializable
+data class EmberLiveSlot(
+    val channel: EmberLiveChannel,
+    @SerialName("on_now") val onNow: EmberLiveProgram? = null,
+    val next: EmberLiveProgram? = null
+) {
+    fun toLiveSlot(): LiveSlot = LiveSlot(
+        channel = LiveChannel(
+            number = channel.number,
+            app = channel.app,
+            name = channel.name,
+            slug = channel.slug,
+            category = channel.category,
+            network = channel.network,
+            market = channel.market,
+            callSign = channel.callSign
+        ),
+        onNow = onNow?.let {
+            LiveProgram(
+                title = it.title,
+                start = it.start,
+                end = it.end,
+                description = it.description,
+                sports = it.sports,
+                match = it.match
+            )
+        },
+        next = next?.let {
+            LiveProgram(
+                title = it.title,
+                start = it.start,
+                end = it.end,
+                description = it.description,
+                sports = it.sports,
+                match = it.match
+            )
+        }
+    )
+}
+
+@Serializable
+data class EmberLiveNowResponse(
+    val total: Int = 0,
+    val page: Int = 1,
+    @SerialName("per_page") val perPage: Int = 100,
+    val results: List<EmberLiveSlot> = emptyList()
+)
+
+@Serializable
+data class EmberFavoriteChannels(val channels: List<String> = emptyList())
+
+data class EmberFilters(
+    val type: String? = "show",
+    val genres: List<String> = emptyList(),
+    val allGenres: Boolean = false,
+    val langs: List<String> = emptyList(),
+    val services: List<String> = emptyList(),
+    val networks: List<String> = emptyList(),
+    val networkGroups: List<String> = emptyList(),
+    val yearMin: Int? = null,
+    val yearMax: Int? = null,
+    val imdbMin: Double? = null,
+    val rtMin: Int? = null,
+    val votesMin: Int? = null,
+    val fourK: Boolean = false,
+    val hideCam: Boolean = false,
+    val sort: String? = null
+) {
+    val advancedFilterCount: Int
+        get() = listOf(
+            genres.isNotEmpty(),
+            langs.isNotEmpty(),
+            services.isNotEmpty(),
+            networks.isNotEmpty() || networkGroups.isNotEmpty(),
+            yearMin != null || yearMax != null,
+            imdbMin != null,
+            rtMin != null,
+            votesMin != null,
+            fourK,
+            hideCam,
+            sort != null
+        ).count { it }
+
+    val activeFilterCount: Int
+        get() = advancedFilterCount
+
+    fun matchesCamPolicy(card: EmberCard): Boolean =
+        !hideCam || !card.isCamRelease
+
+    fun params(query: String, page: Int): List<Pair<String, String>> = buildList {
+        if (query.isNotBlank()) add("q" to query.trim())
+        type?.let { add("type" to it) }
+        if (genres.isNotEmpty()) add("genre" to genres.joinToString(","))
+        if (allGenres && genres.size > 1) add("genre_mode" to "all")
+        if (langs.isNotEmpty()) add("lang" to langs.joinToString(","))
+        if (services.isNotEmpty()) add("service" to services.joinToString(","))
+        if (networks.isNotEmpty()) add("network" to networks.joinToString(","))
+        if (networkGroups.isNotEmpty()) add("network_group" to networkGroups.joinToString(","))
+        yearMin?.let { add("year_min" to it.toString()) }
+        yearMax?.let { add("year_max" to it.toString()) }
+        imdbMin?.let { add("imdb_min" to (if (it % 1.0 == 0.0) it.toInt().toString() else it.toString())) }
+        rtMin?.let { add("rt_min" to it.toString()) }
+        votesMin?.let { add("votes_min" to it.toString()) }
+        if (fourK) add("quality" to "4k")
+        if (hideCam) add("hide_cam" to "1")
+        add("sort" to (sort ?: if (query.isBlank()) "popular" else "relevance"))
+        if (page > 1) add("page" to page.toString())
+    }
+
+    companion object {
+        fun fromQuery(qs: String): EmberFilters {
+            if (qs.isBlank()) return EmberFilters()
+            val p = qs.split("&").mapNotNull { kv ->
+                val i = kv.indexOf('=')
+                if (i <= 0) null else runCatching {
+                    URLDecoder.decode(kv.substring(0, i), "UTF-8") to URLDecoder.decode(kv.substring(i + 1), "UTF-8")
+                }.getOrNull()
+            }.toMap()
+            fun csv(k: String) = p[k]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+            val hideCamRaw = p["hide_cam"]?.lowercase(Locale.ROOT)
+            return EmberFilters(
+                type = p["type"]?.takeIf { it == "movie" || it == "show" },
+                genres = csv("genre"),
+                allGenres = p["genre_mode"] == "all",
+                langs = csv("lang"),
+                services = csv("service"),
+                networks = csv("network"),
+                networkGroups = csv("network_group"),
+                yearMin = p["year_min"]?.toIntOrNull(),
+                yearMax = p["year_max"]?.toIntOrNull(),
+                imdbMin = p["imdb_min"]?.toDoubleOrNull(),
+                rtMin = p["rt_min"]?.toIntOrNull(),
+                votesMin = p["votes_min"]?.toIntOrNull(),
+                fourK = p["quality"]?.lowercase(Locale.ROOT) == "4k",
+                hideCam = hideCamRaw == "1" || hideCamRaw == "true",
+                sort = p["sort"]?.takeIf { s -> EmberSorts.all.any { it.first == s } }
+            )
+        }
+    }
+}
+
+object EmberSorts {
+    val all = listOf(
+        "relevance" to "Best match",
+        "trending" to "Trending now",
+        "popular" to "Most popular",
+        "imdb" to "IMDb rating",
+        "rt" to "Rotten Tomatoes",
+        "year" to "Newest",
+        "title" to "Title A–Z"
+    )
+
+    fun label(key: String?): String = all.firstOrNull { it.first == key }?.second ?: "Most popular"
+}
+
+object EmberServices {
+    val all = listOf(
+        "netflix" to "Netflix",
+        "prime-video" to "Prime Video",
+        "max" to "Max",
+        "disney-plus" to "Disney+",
+        "hulu" to "Hulu",
+        "apple-tv-plus" to "Apple TV+",
+        "paramount-plus" to "Paramount+",
+        "peacock" to "Peacock",
+        "discovery-plus" to "Discovery+",
+        "starz" to "Starz",
+        "hallmark" to "Hallmark",
+        "the-cw" to "The CW",
+        "plex" to "Plex"
+    )
+
+    fun name(key: String): String = all.firstOrNull { it.first == key }?.second ?: key
+}
+
+enum class EmberWatchApp(val key: String, val label: String, val pkg: String) {
+    HeatVod("heatvod", "Heat VOD", HeatVodLauncher.HEAT_VOD),
+    VodUltra("heatvod_ultra", "VOD Ultra", HeatVodLauncher.VOD_ULTRA);
+
+    fun matchesKey(appKey: String): Boolean {
+        val norm = appKey.trim().lowercase(Locale.ROOT)
+        return when (this) {
+            HeatVod -> norm == "heatvod" || norm == "heat_vod" || norm == "heat vod"
+            VodUltra -> norm == "heatvod_ultra" || norm == "vodultra" || norm == "vod_ultra" || norm == "vod ultra"
+        }
+    }
+}
+
+/**
+ * Strict availability check: ONLY reports Heat VOD or VOD Ultra when the verified title detail
+ * explicitly lists that app. Never assumes availability before detail arrives.
+ */
+object EmberAvailability {
+    fun verifiedApps(detail: EmberTitleDetail?): List<Pair<EmberWatchApp, String?>> {
+        if (detail == null) return emptyList()
+        return EmberWatchApp.entries.mapNotNull { app ->
+            detail.apps.firstOrNull { app.matchesKey(it.key) }?.let { app to it.quality }
+        }
+    }
+
+    /**
+     * Returns only the verified VOD apps for [detail] that are also installed on this box
+     * (matching Watch on vSeeBox's `watchApps(detail, context)` behavior).
+     */
+    fun availableAppsOnBox(
+        detail: EmberTitleDetail?,
+        heatVodInstalled: Boolean,
+        vodUltraInstalled: Boolean
+    ): List<Pair<EmberWatchApp, String?>> = verifiedApps(detail).filter { (app, _) ->
+        when (app) {
+            EmberWatchApp.HeatVod -> heatVodInstalled
+            EmberWatchApp.VodUltra -> vodUltraInstalled
+        }
+    }
+
+    /**
+     * When a title is verified on one or more VOD apps that aren't installed on this box,
+     * returns their human-readable names (e.g., "VOD Ultra"). Null when at least one carrying
+     * app is installed or when no app carries the title.
+     */
+    fun missingInstalledAppsLabel(
+        detail: EmberTitleDetail?,
+        heatVodInstalled: Boolean,
+        vodUltraInstalled: Boolean
+    ): String? {
+        if (detail == null) return null
+        val carrying = verifiedApps(detail)
+        if (carrying.isEmpty()) return null
+        if (availableAppsOnBox(detail, heatVodInstalled, vodUltraInstalled).isNotEmpty()) return null
+        return carrying.joinToString(" or ") { it.first.label }
+    }
+
+    fun hasHeatVod(detail: EmberTitleDetail?): Boolean =
+        verifiedApps(detail).any { it.first == EmberWatchApp.HeatVod }
+
+    fun hasVodUltra(detail: EmberTitleDetail?): Boolean =
+        verifiedApps(detail).any { it.first == EmberWatchApp.VodUltra }
+
+    fun qualityFor(detail: EmberTitleDetail?, app: EmberWatchApp): String? =
+        verifiedApps(detail).firstOrNull { it.first == app }?.second?.takeIf { it.isNotBlank() }
+
+    fun episodeAvailableOnHeatVod(detail: EmberTitleDetail?, episode: EmberEpisode): Boolean =
+        hasHeatVod(detail) && episode.heatId.isNotBlank()
+
+    /**
+     * Strictly requires both title-level VOD Ultra availability AND explicit VOD Ultra presence
+     * in [season.sources]. Never assumes VOD Ultra when a season's sources list is empty or Heat-only.
+     */
+    fun episodeAvailableOnVodUltra(detail: EmberTitleDetail?, season: EmberSeason): Boolean {
+        if (!hasVodUltra(detail)) return false
+        return season.sources.any { EmberWatchApp.VodUltra.matchesKey(it) }
+    }
+
+    /**
+     * Resolves the next unwatched, aired, and platform-available episode for [targetApp]
+     * (prioritizing regular seasons 1..N in order, then Season 0 specials if present).
+     * Returns null when 0 unwatched available episodes remain for [targetApp].
+     */
+    fun resolveNextAvailableUnwatchedEpisode(
+        detail: EmberTitleDetail?,
+        seasons: List<EmberSeason>,
+        watchedEpisodes: Set<Pair<Int, Int>>,
+        targetApp: EmberWatchApp,
+        todayIso: String = com.example.data.repository.WatchProgressRepository.todayIsoDate()
+    ): Pair<EmberSeason, EmberEpisode>? {
+        val orderedSeasons = seasons.sortedWith(
+            compareBy<EmberSeason> { it.number == 0 }.thenBy { it.number }
+        )
+        for (season in orderedSeasons) {
+            val seasonUltra = targetApp == EmberWatchApp.VodUltra && episodeAvailableOnVodUltra(detail, season)
+            val orderedEps = season.episodes.sortedBy { it.episode }
+            for (ep in orderedEps) {
+                if ((season.number to ep.episode) in watchedEpisodes) continue
+                val availableOnTarget = when (targetApp) {
+                    EmberWatchApp.HeatVod -> episodeAvailableOnHeatVod(detail, ep)
+                    EmberWatchApp.VodUltra -> seasonUltra
+                }
+                if (!availableOnTarget) continue
+                val cleanAir = ep.airDate.takeIf { it.isNotBlank() }
+                // Treat aired episodes (or episodes with no air date metadata yet but explicitly carrying a playable stream on the platform) as available,
+                // while strictly excluding future air dates.
+                val notFuture = cleanAir == null || com.example.data.repository.WatchProgressRepository.isAiredAndAvailable(
+                    airDate = cleanAir,
+                    isAvailable = true,
+                    todayIso = todayIso
+                )
+                if (notFuture) {
+                    return season to ep
+                }
+            }
+        }
+        return null
+    }
+
+    fun isInstalled(context: Context, app: EmberWatchApp): Boolean =
+        HeatVodLauncher.isInstalled(context, app.pkg)
+}

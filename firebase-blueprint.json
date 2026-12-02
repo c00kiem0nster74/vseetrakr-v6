@@ -1,0 +1,223 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Root user account settings and active household profile pointer",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Display name" },
+        "activeProfileId": { "type": "string", "description": "Currently selected household profile ID" },
+        "darkModeEnabled": { "type": "boolean", "description": "Whether dark mode is enabled" },
+        "notificationsEnabled": { "type": "boolean", "description": "Episode release notification toggle" },
+        "autoScrobbleEnabled": { "type": "boolean", "description": "Auto-scrobble at 90% runtime toggle" },
+        "preferredVodApp": { "type": "string", "enum": ["HEAT_VOD", "VOD_ULTRA", "ASK"] },
+        "homeWatchlistIdsJson": { "type": "string", "description": "JSON map of profileId to pinned Home watchlist IDs synced across devices" },
+        "homeWatchlistOrderJson": { "type": "string", "description": "Ordered JSON array of Home screen watchlist rail IDs" },
+        "watchedThreshold": { "type": "number", "description": "Auto-watched completion fraction (0.50 to 1.00, default 0.90)" },
+        "upNextViewMode": { "type": "string", "enum": ["POSTERS", "LIST", "BOTH"], "description": "Synced Up Next display preference" },
+        "updateFeedUrl": { "type": "string", "description": "Synced app update source URL or GitHub owner/repo" },
+        "traktAccessToken": { "type": "string", "description": "Owner-only synced Trakt OAuth access token for persistent cross-device login" },
+        "traktRefreshToken": { "type": "string", "description": "Owner-only synced Trakt OAuth refresh token" },
+        "traktExpiresAt": { "type": "integer", "description": "Epoch seconds when Trakt access token expires" },
+        "dismissedUpNextJson": { "type": "string", "description": "JSON map of profileId to dismissed Up Next show media keys" },
+        "dismissedRecommendedJson": { "type": "string", "description": "JSON map of profileId to dismissed Recommended media keys" },
+        "vodLaunchMode": { "type": "string", "enum": ["BUILT_IN_AUTOPILOT", "WATCH_ON_VSEEBOX", "DIRECT_VOD"], "description": "Preferred VOD launch mode synced across devices" },
+        "autoPlayOnLaunch": { "type": "boolean", "description": "Whether Watch on vSeeBox handoffs and Play on TV commands auto-play immediately" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "activeProfileId", "darkModeEnabled", "notificationsEnabled", "autoScrobbleEnabled", "preferredVodApp", "createdAt", "updatedAt"]
+    },
+    "HouseholdProfile": {
+      "title": "HouseholdProfile",
+      "description": "Synchronized sub-profile under an authenticated account",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "avatarColorHex": { "type": "string" },
+        "kidFriendly": { "type": "boolean" },
+        "preferredGenres": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "avatarColorHex", "kidFriendly", "preferredGenres", "createdAt", "updatedAt"]
+    },
+    "UserWatchlist": {
+      "title": "UserWatchlist",
+      "description": "Personalized or Trakt/imported watchlist synced across devices",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "profileId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "itemCount": { "type": "integer" },
+        "showOnHome": { "type": "boolean" },
+        "homeOrder": { "type": "integer" },
+        "source": { "type": "string" },
+        "traktListId": { "type": "string" },
+        "traktSlug": { "type": "string" },
+        "isVipList": { "type": "boolean" },
+        "itemsJson": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "profileId", "name", "iconKey", "itemCount", "createdAt", "updatedAt"]
+    },
+    "CloudProgress": {
+      "title": "CloudProgress",
+      "description": "Cross-device movie and TV show watch progress with timestamp-based conflict resolution",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mediaKey": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["MOVIE", "SHOW"] },
+        "tmdbId": { "type": "integer" },
+        "traktId": { "type": "integer" },
+        "imdbId": { "type": "string" },
+        "title": { "type": "string" },
+        "progress": { "type": "number" },
+        "percentComplete": { "type": "integer" },
+        "isWatched": { "type": "boolean" },
+        "lastWatchedAtMs": { "type": "integer" },
+        "episodesJson": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mediaKey", "mediaType", "tmdbId", "traktId", "title", "progress", "percentComplete", "isWatched", "updatedAtMs", "createdAt", "updatedAt"]
+    },
+    "WatchlistEntry": {
+      "title": "WatchlistEntry",
+      "description": "Movie or TV series entry inside a personalized watchlist",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "watchlistId": { "type": "string" },
+        "profileId": { "type": "string" },
+        "mediaKey": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["MOVIE", "SHOW"] },
+        "tmdbId": { "type": "integer" },
+        "traktId": { "type": "integer" },
+        "title": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "releaseYear": { "type": "integer" },
+        "genresCsv": { "type": "string" },
+        "contentRating": { "type": "string" },
+        "ratingScore": { "type": "number" },
+        "vodSourcesCsv": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "watchlistId", "profileId", "mediaKey", "mediaType", "tmdbId", "traktId", "title", "releaseYear", "genresCsv", "contentRating", "ratingScore", "vodSourcesCsv", "createdAt", "updatedAt"]
+    },
+    "WatchedRecord": {
+      "title": "WatchedRecord",
+      "description": "Watched status, progress, and personal rating for a movie or TV show",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "profileId": { "type": "string" },
+        "mediaKey": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["MOVIE", "SHOW"] },
+        "tmdbId": { "type": "integer" },
+        "traktId": { "type": "integer" },
+        "title": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "genresCsv": { "type": "string" },
+        "releaseYear": { "type": "integer" },
+        "userRating": { "type": "integer" },
+        "watchedCompleted": { "type": "boolean" },
+        "progressPercent": { "type": "integer" },
+        "runtimeMinutes": { "type": "integer" },
+        "lastSeason": { "type": "integer" },
+        "lastEpisode": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "profileId", "mediaKey", "mediaType", "tmdbId", "traktId", "title", "genresCsv", "releaseYear", "userRating", "watchedCompleted", "progressPercent", "runtimeMinutes", "lastSeason", "lastEpisode", "createdAt", "updatedAt"]
+    },
+    "EpisodeProgress": {
+      "title": "EpisodeProgress",
+      "description": "Individual TV episode watched status",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "profileId": { "type": "string" },
+        "showMediaKey": { "type": "string" },
+        "tmdbShowId": { "type": "integer" },
+        "seasonNumber": { "type": "integer" },
+        "episodeNumber": { "type": "integer" },
+        "episodeTitle": { "type": "string" },
+        "watched": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "profileId", "showMediaKey", "tmdbShowId", "seasonNumber", "episodeNumber", "episodeTitle", "watched", "createdAt", "updatedAt"]
+    },
+    "TvLaunchCommand": {
+      "title": "TvLaunchCommand",
+      "description": "Owner-only Play on TV launch command beamed from phone/tablet to vSeeBox",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sourceDeviceId": { "type": "string" },
+        "sourceDeviceName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "EXECUTED", "DISMISSED"] },
+        "mediaKey": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["MOVIE", "SHOW"] },
+        "title": { "type": "string" },
+        "tmdbId": { "type": "integer" },
+        "imdbId": { "type": "string" },
+        "slug": { "type": "string" },
+        "watchOnVseeBoxUrl": { "type": "string" },
+        "targetVodApp": { "type": "string", "enum": ["HEAT_VOD", "VOD_ULTRA", "ASK"] },
+        "seasonNumber": { "type": "integer" },
+        "episodeNumber": { "type": "integer" },
+        "episodeTitle": { "type": "string" },
+        "autoPlay": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sourceDeviceId", "sourceDeviceName", "status", "mediaKey", "mediaType", "title", "tmdbId", "imdbId", "slug", "watchOnVseeBoxUrl", "targetVodApp", "seasonNumber", "episodeNumber", "episodeTitle", "autoPlay", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Authenticated user account settings"
+    },
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/HouseholdProfile" },
+      "description": "Household sub-profiles synced across devices"
+    },
+    "/users/{userId}/watchlists/{watchlistId}": {
+      "schema": { "$ref": "#/entities/UserWatchlist" },
+      "description": "User-created, imported, and Trakt-synced watchlists"
+    },
+    "/users/{userId}/progress/{mediaKey}": {
+      "schema": { "$ref": "#/entities/CloudProgress" },
+      "description": "Cross-device movie & TV episode watch progress synced with Room and Trakt"
+    },
+    "/users/{userId}/watchlist_items/{entryId}": {
+      "schema": { "$ref": "#/entities/WatchlistEntry" },
+      "description": "Items saved in personalized watchlists"
+    },
+    "/users/{userId}/watched_history/{entryId}": {
+      "schema": { "$ref": "#/entities/WatchedRecord" },
+      "description": "Watched history, progress, and ratings"
+    },
+    "/users/{userId}/episode_progress/{epKey}": {
+      "schema": { "$ref": "#/entities/EpisodeProgress" },
+      "description": "Episode-level completion tracking"
+    },
+    "/users/{userId}/tv_commands/{commandId}": {
+      "schema": { "$ref": "#/entities/TvLaunchCommand" },
+      "description": "Real-time Play on TV launch commands beamed between linked devices"
+    }
+  }
+}

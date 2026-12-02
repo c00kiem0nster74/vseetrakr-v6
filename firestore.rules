@@ -1,0 +1,348 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation Helpers
+    function isValidUserAccount(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.activeProfileId is string && data.activeProfileId.size() >= 1 && data.activeProfileId.size() <= 64 &&
+             data.darkModeEnabled is bool &&
+             data.notificationsEnabled is bool &&
+             data.autoScrobbleEnabled is bool &&
+             data.preferredVodApp is string && data.preferredVodApp in ['HEAT_VOD', 'VOD_ULTRA', 'ASK'] &&
+             (!('homeWatchlistIdsJson' in data) || (data.homeWatchlistIdsJson is string && data.homeWatchlistIdsJson.size() <= 4000)) &&
+             (!('homeWatchlistOrderJson' in data) || (data.homeWatchlistOrderJson is string && data.homeWatchlistOrderJson.size() <= 4000)) &&
+             (!('watchedThreshold' in data) || ((data.watchedThreshold is float || data.watchedThreshold is int) && data.watchedThreshold >= 0.5 && data.watchedThreshold <= 1.0)) &&
+             (!('upNextViewMode' in data) || (data.upNextViewMode is string && data.upNextViewMode in ['POSTERS', 'LIST', 'BOTH'])) &&
+             (!('updateFeedUrl' in data) || (data.updateFeedUrl is string && data.updateFeedUrl.size() <= 300)) &&
+             (!('traktAccessToken' in data) || (data.traktAccessToken is string && data.traktAccessToken.size() <= 2048)) &&
+             (!('traktRefreshToken' in data) || (data.traktRefreshToken is string && data.traktRefreshToken.size() <= 2048)) &&
+             (!('traktExpiresAt' in data) || (data.traktExpiresAt is int && data.traktExpiresAt >= 0)) &&
+             (!('dismissedUpNextJson' in data) || (data.dismissedUpNextJson is string && data.dismissedUpNextJson.size() <= 8000)) &&
+             (!('dismissedRecommendedJson' in data) || (data.dismissedRecommendedJson is string && data.dismissedRecommendedJson.size() <= 8000)) &&
+             (!('vodLaunchMode' in data) || (data.vodLaunchMode is string && data.vodLaunchMode in ['BUILT_IN_AUTOPILOT', 'WATCH_ON_VSEEBOX', 'DIRECT_VOD'])) &&
+             (!('autoPlayOnLaunch' in data) || data.autoPlayOnLaunch is bool) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidHouseholdProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             data.avatarColorHex is string && data.avatarColorHex.size() >= 4 && data.avatarColorHex.size() <= 16 &&
+             data.kidFriendly is bool &&
+             data.preferredGenres is list && data.preferredGenres.size() <= 10 &&
+             (data.preferredGenres.size() == 0 || (data.preferredGenres[0] is string && data.preferredGenres[0].size() <= 40)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserWatchlist(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 64 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 32 &&
+             data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 10000 &&
+             (!('showOnHome' in data) || data.showOnHome is bool) &&
+             (!('homeOrder' in data) || (data.homeOrder is int && data.homeOrder >= 0 && data.homeOrder <= 1000)) &&
+             (!('source' in data) || (data.source is string && data.source.size() <= 32)) &&
+             (!('traktListId' in data) || (data.traktListId is string && data.traktListId.size() <= 80)) &&
+             (!('traktSlug' in data) || (data.traktSlug is string && data.traktSlug.size() <= 120)) &&
+             (!('isVipList' in data) || data.isVipList is bool) &&
+             (!('itemsJson' in data) || (data.itemsJson is string && data.itemsJson.size() <= 200000)) &&
+             (!('updatedAtMs' in data) || (data.updatedAtMs is int && data.updatedAtMs >= 0)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCloudProgress(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.mediaKey is string && data.mediaKey.size() >= 1 && data.mediaKey.size() <= 100 &&
+             data.mediaType is string && data.mediaType in ['MOVIE', 'SHOW'] &&
+             data.tmdbId is int && data.tmdbId >= 0 &&
+             data.traktId is int && data.traktId >= 0 &&
+             (!('imdbId' in data) || (data.imdbId is string && data.imdbId.size() <= 32)) &&
+             data.title is string && data.title.size() <= 200 &&
+             (data.progress is float || data.progress is int) && data.progress >= 0 && data.progress <= 1.0 &&
+             data.percentComplete is int && data.percentComplete >= 0 && data.percentComplete <= 100 &&
+             data.isWatched is bool &&
+             (!('lastWatchedAtMs' in data) || (data.lastWatchedAtMs is int && data.lastWatchedAtMs >= 0)) &&
+             (!('episodesJson' in data) || (data.episodesJson is string && data.episodesJson.size() <= 200000)) &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWatchlistEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.watchlistId is string && data.watchlistId.size() >= 1 && data.watchlistId.size() <= 64 &&
+             data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 64 &&
+             data.mediaKey is string && data.mediaKey.size() >= 1 && data.mediaKey.size() <= 80 &&
+             data.mediaType is string && data.mediaType in ['MOVIE', 'SHOW'] &&
+             data.tmdbId is int && data.tmdbId >= 0 &&
+             data.traktId is int && data.traktId >= 0 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 500)) &&
+             data.releaseYear is int && data.releaseYear >= 0 && data.releaseYear <= 2100 &&
+             data.genresCsv is string && data.genresCsv.size() <= 200 &&
+             data.contentRating is string && data.contentRating.size() <= 20 &&
+             (data.ratingScore is float || data.ratingScore is int) && data.ratingScore >= 0 && data.ratingScore <= 10 &&
+             data.vodSourcesCsv is string && data.vodSourcesCsv.size() <= 120 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWatchedRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 64 &&
+             data.mediaKey is string && data.mediaKey.size() >= 1 && data.mediaKey.size() <= 80 &&
+             data.mediaType is string && data.mediaType in ['MOVIE', 'SHOW'] &&
+             data.tmdbId is int && data.tmdbId >= 0 &&
+             data.traktId is int && data.traktId >= 0 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 500)) &&
+             data.genresCsv is string && data.genresCsv.size() <= 200 &&
+             data.releaseYear is int && data.releaseYear >= 0 && data.releaseYear <= 2100 &&
+             data.userRating is int && data.userRating >= 0 && data.userRating <= 10 &&
+             data.watchedCompleted is bool &&
+             data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.runtimeMinutes is int && data.runtimeMinutes >= 0 && data.runtimeMinutes <= 600 &&
+             data.lastSeason is int && data.lastSeason >= 0 && data.lastSeason <= 200 &&
+             data.lastEpisode is int && data.lastEpisode >= 0 && data.lastEpisode <= 2000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidEpisodeProgress(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 64 &&
+             data.showMediaKey is string && data.showMediaKey.size() >= 1 && data.showMediaKey.size() <= 80 &&
+             data.tmdbShowId is int && data.tmdbShowId >= 0 &&
+             data.seasonNumber is int && data.seasonNumber >= 0 && data.seasonNumber <= 200 &&
+             data.episodeNumber is int && data.episodeNumber >= 0 && data.episodeNumber <= 2000 &&
+             data.episodeTitle is string && data.episodeTitle.size() <= 200 &&
+             data.watched is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTvLaunchCommand(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.sourceDeviceId is string && data.sourceDeviceId.size() >= 1 && data.sourceDeviceId.size() <= 80 &&
+             data.sourceDeviceName is string && data.sourceDeviceName.size() >= 1 && data.sourceDeviceName.size() <= 80 &&
+             data.status is string && data.status in ['PENDING', 'EXECUTED', 'DISMISSED'] &&
+             data.mediaKey is string && data.mediaKey.size() >= 1 && data.mediaKey.size() <= 80 &&
+             data.mediaType is string && data.mediaType in ['MOVIE', 'SHOW'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.tmdbId is int && data.tmdbId >= 0 &&
+             data.imdbId is string && data.imdbId.size() <= 32 &&
+             data.slug is string && data.slug.size() <= 200 &&
+             data.watchOnVseeBoxUrl is string && data.watchOnVseeBoxUrl.size() <= 600 &&
+             data.targetVodApp is string && data.targetVodApp in ['HEAT_VOD', 'VOD_ULTRA', 'ASK'] &&
+             data.seasonNumber is int && data.seasonNumber >= 0 && data.seasonNumber <= 200 &&
+             data.episodeNumber is int && data.episodeNumber >= 0 && data.episodeNumber <= 2000 &&
+             data.episodeTitle is string && data.episodeTitle.size() <= 200 &&
+             data.autoPlay is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // Root User Account
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'upNextViewMode', 'updateFeedUrl', 'traktAccessToken', 'traktRefreshToken', 'traktExpiresAt', 'dismissedUpNextJson', 'dismissedRecommendedJson', 'vodLaunchMode', 'autoPlayOnLaunch', 'createdAt', 'updatedAt']) &&
+                       isValidUserAccount(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserAccount(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'upNextViewMode', 'updateFeedUrl', 'traktAccessToken', 'traktRefreshToken', 'traktExpiresAt', 'dismissedUpNextJson', 'dismissedRecommendedJson', 'vodLaunchMode', 'autoPlayOnLaunch', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Subcollection: Household Profiles
+      match /profiles/{profileId} {
+        allow get: if isOwner(userId) && isValidId(profileId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'avatarColorHex', 'kidFriendly', 'preferredGenres', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'avatarColorHex', 'kidFriendly', 'preferredGenres', 'createdAt', 'updatedAt']) &&
+                         isValidHouseholdProfile(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         isValidHouseholdProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarColorHex', 'kidFriendly', 'preferredGenres', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(profileId);
+      }
+
+      // Subcollection: Personalized & Synced Watchlists
+      match /watchlists/{watchlistId} {
+        allow get: if isOwner(userId) && isValidId(watchlistId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(watchlistId) &&
+                         incoming().keys().hasAll(['userId', 'profileId', 'name', 'iconKey', 'itemCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'profileId', 'name', 'description', 'iconKey', 'itemCount', 'showOnHome', 'homeOrder', 'source', 'traktListId', 'traktSlug', 'isVipList', 'itemsJson', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidUserWatchlist(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(watchlistId) &&
+                         isValidUserWatchlist(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'iconKey', 'itemCount', 'showOnHome', 'homeOrder', 'source', 'traktListId', 'traktSlug', 'isVipList', 'itemsJson', 'updatedAtMs', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(watchlistId);
+      }
+
+      // Subcollection: Cross-Device Watch Progress (movies & TV shows)
+      match /progress/{mediaKey} {
+        allow get: if isOwner(userId) && isValidId(mediaKey);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(mediaKey) &&
+                         incoming().keys().hasAll(['userId', 'mediaKey', 'mediaType', 'tmdbId', 'traktId', 'title', 'progress', 'percentComplete', 'isWatched', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'mediaKey', 'mediaType', 'tmdbId', 'traktId', 'imdbId', 'title', 'progress', 'percentComplete', 'isWatched', 'lastWatchedAtMs', 'episodesJson', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidCloudProgress(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(mediaKey) &&
+                         isValidCloudProgress(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().mediaKey == existing().mediaKey &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['mediaType', 'tmdbId', 'traktId', 'imdbId', 'title', 'progress', 'percentComplete', 'isWatched', 'lastWatchedAtMs', 'episodesJson', 'updatedAtMs', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(mediaKey);
+      }
+
+      // Subcollection: Watchlist Entries
+      match /watchlist_items/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         incoming().keys().hasAll(['userId', 'watchlistId', 'profileId', 'mediaKey', 'mediaType', 'tmdbId', 'traktId', 'title', 'releaseYear', 'genresCsv', 'contentRating', 'ratingScore', 'vodSourcesCsv', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'watchlistId', 'profileId', 'mediaKey', 'mediaType', 'tmdbId', 'traktId', 'title', 'posterUrl', 'releaseYear', 'genresCsv', 'contentRating', 'ratingScore', 'vodSourcesCsv', 'createdAt', 'updatedAt']) &&
+                         isValidWatchlistEntry(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         isValidWatchlistEntry(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['watchlistId', 'title', 'posterUrl', 'releaseYear', 'genresCsv', 'contentRating', 'ratingScore', 'vodSourcesCsv', 'tmdbId', 'traktId', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      // Subcollection: Watched History & User Ratings
+      match /watched_history/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         incoming().keys().hasAll(['userId', 'profileId', 'mediaKey', 'mediaType', 'tmdbId', 'traktId', 'title', 'genresCsv', 'releaseYear', 'userRating', 'watchedCompleted', 'progressPercent', 'runtimeMinutes', 'lastSeason', 'lastEpisode', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'profileId', 'mediaKey', 'mediaType', 'tmdbId', 'traktId', 'title', 'posterUrl', 'genresCsv', 'releaseYear', 'userRating', 'watchedCompleted', 'progressPercent', 'runtimeMinutes', 'lastSeason', 'lastEpisode', 'createdAt', 'updatedAt']) &&
+                         isValidWatchedRecord(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(entryId) &&
+                         isValidWatchedRecord(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'posterUrl', 'genresCsv', 'releaseYear', 'userRating', 'watchedCompleted', 'progressPercent', 'runtimeMinutes', 'lastSeason', 'lastEpisode', 'tmdbId', 'traktId', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      // Subcollection: Episode Progress
+      match /episode_progress/{epKey} {
+        allow get: if isOwner(userId) && isValidId(epKey);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(epKey) &&
+                         incoming().keys().hasAll(['userId', 'profileId', 'showMediaKey', 'tmdbShowId', 'seasonNumber', 'episodeNumber', 'episodeTitle', 'watched', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'profileId', 'showMediaKey', 'tmdbShowId', 'seasonNumber', 'episodeNumber', 'episodeTitle', 'watched', 'createdAt', 'updatedAt']) &&
+                         isValidEpisodeProgress(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(epKey) &&
+                         isValidEpisodeProgress(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['episodeTitle', 'watched', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(epKey);
+      }
+
+      // Subcollection: Play on TV Remote Launch Commands
+      match /tv_commands/{commandId} {
+        allow get: if isOwner(userId) && isValidId(commandId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(commandId) &&
+                         incoming().keys().hasAll(['userId', 'sourceDeviceId', 'sourceDeviceName', 'status', 'mediaKey', 'mediaType', 'title', 'tmdbId', 'imdbId', 'slug', 'watchOnVseeBoxUrl', 'targetVodApp', 'seasonNumber', 'episodeNumber', 'episodeTitle', 'autoPlay', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'sourceDeviceId', 'sourceDeviceName', 'status', 'mediaKey', 'mediaType', 'title', 'tmdbId', 'imdbId', 'slug', 'watchOnVseeBoxUrl', 'targetVodApp', 'seasonNumber', 'episodeNumber', 'episodeTitle', 'autoPlay', 'createdAt', 'updatedAt']) &&
+                         isValidTvLaunchCommand(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(commandId) &&
+                         isValidTvLaunchCommand(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().sourceDeviceId == existing().sourceDeviceId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(commandId);
+      }
+    }
+  }
+}

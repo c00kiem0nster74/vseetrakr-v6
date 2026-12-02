@@ -1,0 +1,1366 @@
+package com.example.ember.ui
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DashboardCustomize
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.data.repository.MetadataRepository
+import com.example.data.repository.WatchProgressRepository
+import com.example.ember.ContinueWatchingRailItem
+import com.example.ember.EmberCard
+import com.example.ember.EmberFilters
+import com.example.ember.EmberUiState
+import com.example.ember.FocusedMediaFocusMode
+import com.example.ember.FocusedMediaHeroUiModel
+import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.tvSelectionOutline
+import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.roundToInt
+
+private val HeroImdbGold = Color(0xFFF5C518)
+
+@Composable
+fun EmberHomeScreen(
+    state: EmberUiState,
+    onQueryChange: (String) -> Unit,
+    onUpdateFilters: ((EmberFilters) -> EmberFilters) -> Unit,
+    onResetFilters: () -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onOpenTitle: (EmberCard) -> Unit,
+    onShowMessage: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    gridState: LazyGridState = rememberLazyGridState(),
+    onCardFocused: (EmberCard) -> Unit = {},
+    onContinueWatchingFocused: (ContinueWatchingRailItem) -> Unit = { onCardFocused(it.card) },
+    onToggleWatchlistOnHome: (String, Boolean) -> Unit = { _, _ -> },
+    onMoveHomeWatchlistRail: (String, Boolean) -> Unit = { _, _ -> },
+    onOpenBuiltinRail: (String) -> Unit = {}
+) {
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val hostView = LocalView.current
+    var isSearchEditing by remember { mutableStateOf(false) }
+    var hasSearchFieldFocusedOnce by remember { mutableStateOf(false) }
+    var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
+    var showCustomizeRailsDialog by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    val showTvKeyboard = remember(hostView, keyboardController) {
+        {
+            keyboardController?.show()
+            val imm = hostView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(hostView, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                onQueryChange(spoken)
+                onShowMessage("Searching \"$spoken\"")
+            }
+        }
+    }
+
+    LaunchedEffect(isSearchEditing) {
+        if (isSearchEditing) {
+            hasSearchFieldFocusedOnce = false
+            delay(60L)
+            runCatching { searchFocusRequester.requestFocus() }
+            showTvKeyboard()
+        }
+    }
+
+    // Filter Continue Watching items according to the active Shows / Movies / Media + Hide CAM filter
+    val filteredContinueWatching = remember(state.continueWatchingItems, state.filters.type, state.filters.hideCam) {
+        state.continueWatchingItems.filter { item ->
+            val matchesType = when (state.filters.type) {
+                "show" -> item.card.isShow
+                "movie" -> !item.card.isShow
+                else -> true
+            }
+            matchesType && state.filters.matchesCamPolicy(item.card)
+        }
+    }
+
+    // Auto-trigger TMDB overview fetch if the Home screen opens with items before any card has received D-pad focus
+    val initialAutoFocusKey = remember(
+        state.focusedHomeHero?.focusKey,
+        filteredContinueWatching.firstOrNull()?.card?.key,
+        state.cards.firstOrNull()?.key
+    ) {
+        if (state.focusedHomeHero != null) null
+        else filteredContinueWatching.firstOrNull()?.let { "cw:${it.card.key}" }
+            ?: state.cards.firstOrNull()?.let { "card:${it.key}" }
+    }
+    LaunchedEffect(initialAutoFocusKey) {
+        if (initialAutoFocusKey != null) {
+            val firstCw = filteredContinueWatching.firstOrNull()
+            if (firstCw != null) {
+                onContinueWatchingFocused(firstCw)
+            } else {
+                state.cards.firstOrNull()?.let { onCardFocused(it) }
+            }
+        }
+    }
+
+    // Resolve the permanent top Hero Banner model (falling back cleanly to first Continue Watching or catalog card)
+    val resolvedHero: FocusedMediaHeroUiModel? = remember(
+        state.focusedHomeHero,
+        state.focusedHomeCard,
+        state.focusedHomeWatchSummary,
+        filteredContinueWatching,
+        state.cards,
+        state.movieProgressMap,
+        state.movieWatchedMap
+    ) {
+        state.focusedHomeHero ?: run {
+            val focusedCard = state.focusedHomeCard
+            val firstCw = filteredContinueWatching.firstOrNull()
+            val fallbackCard = focusedCard ?: firstCw?.card ?: state.cards.firstOrNull()
+            fallbackCard?.let { card ->
+                val isCwEpisodeFallback = focusedCard == null &&
+                    firstCw != null &&
+                    firstCw.card.key == card.key &&
+                    card.isShow &&
+                    (firstCw.episodeNumber ?: 0) > 0
+                val mediaKey = card.toProgressMediaKey()
+                val summary = state.focusedHomeWatchSummary?.takeIf { state.focusedHomeCard?.key == card.key }
+                val movieFraction = if (!card.isShow) {
+                    if (state.movieWatchedMap[mediaKey] == true) 1f
+                    else (state.movieProgressMap[mediaKey] ?: 0f).coerceIn(0f, 1f)
+                } else 0f
+                val fraction = summary?.progressFraction ?: movieFraction
+                val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
+                val focusMode = when {
+                    !card.isShow -> FocusedMediaFocusMode.MOVIE
+                    isCwEpisodeFallback -> FocusedMediaFocusMode.SPECIFIC_EPISODE
+                    else -> FocusedMediaFocusMode.TOP_LEVEL_SHOW
+                }
+                FocusedMediaHeroUiModel(
+                    cardKey = card.key,
+                    title = card.title,
+                    isShow = card.isShow,
+                    yearDisplay = card.year?.toString().orEmpty(),
+                    imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
+                    episodeCode = if (isCwEpisodeFallback) {
+                        "S${firstCw!!.seasonNumber ?: 1} E${firstCw.episodeNumber}"
+                    } else "",
+                    episodeName = if (isCwEpisodeFallback) {
+                        firstCw!!.episodeTitle.ifBlank { firstCw.subtitle.orEmpty() }
+                    } else "",
+                    description = if (isCwEpisodeFallback) firstCw!!.episodeOverview else "",
+                    runtimeDisplay = MetadataRepository.formatRuntimeCompact(
+                        if (isCwEpisodeFallback && firstCw!!.episodeRuntimeMinutes > 0) firstCw.episodeRuntimeMinutes
+                        else (card.runtime ?: 0)
+                    ),
+                    originalAirDate = if (isCwEpisodeFallback && firstCw!!.episodeAirDate.isNotBlank()) {
+                        WatchProgressRepository.formatIsoAirDate(firstCw.episodeAirDate)
+                    } else {
+                        summary?.originalAirDate.orEmpty()
+                    },
+                    lastWatchedDate = summary?.lastWatchedDate.orEmpty(),
+                    watchedEpisodes = summary?.watchedCount ?: 0,
+                    totalAiredEpisodes = summary?.totalAiredCount ?: 0,
+                    progressPercent = pct,
+                    progressFraction = fraction,
+                    posterUrl = card.posterAt(342),
+                    focusMode = focusMode
+                )
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("ember_home_screen"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // Compact 25%-scaled top search + white Speech-to-Text + white Refresh row (padded end=152.dp for top-right Clock/Date overlay)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = 152.dp)
+                .focusGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            if (isSearchEditing) {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = onQueryChange,
+                    textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.White),
+                    placeholder = {
+                        Text(
+                            "Search movies, shows, actors…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                        cursorColor = MaterialTheme.colorScheme.primary
+                    ),
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                if (state.query.isNotEmpty()) {
+                                    onQueryChange("")
+                                } else {
+                                    isSearchEditing = false
+                                    keyboardController?.hide()
+                                }
+                            },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Clear search",
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            isSearchEditing = false
+                            keyboardController?.hide()
+                        }
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(searchFocusRequester)
+                        .onFocusChanged { focusState ->
+                            if (focusState.isFocused || focusState.hasFocus) {
+                                hasSearchFieldFocusedOnce = true
+                                showTvKeyboard()
+                            } else if (hasSearchFieldFocusedOnce) {
+                                isSearchEditing = false
+                            }
+                        }
+                        .onPreviewKeyEvent { ev ->
+                            when {
+                                ev.type == KeyEventType.KeyDown && ev.key == Key.Back -> {
+                                    isSearchEditing = false
+                                    keyboardController?.hide()
+                                    true
+                                }
+                                ev.type == KeyEventType.KeyDown &&
+                                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter) -> {
+                                    showTvKeyboard()
+                                    false
+                                }
+                                else -> false
+                            }
+                        }
+                        .tvSelectionOutline(shape = RoundedCornerShape(9.dp))
+                        .testTag("ember_search_input")
+                )
+            } else {
+                val searchInteraction = remember { MutableInteractionSource() }
+                val searchFocused by searchInteraction.collectIsFocusedAsState()
+                Surface(
+                    onClick = {
+                        hasSearchFieldFocusedOnce = false
+                        isSearchEditing = true
+                        showTvKeyboard()
+                    },
+                    interactionSource = searchInteraction,
+                    shape = RoundedCornerShape(9.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 32.dp)
+                        .tvFocusBorderOverlay(focused = searchFocused, shape = RoundedCornerShape(9.dp))
+                        .testTag("ember_search_trigger")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search Watch on vSeeBox",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = state.query.ifBlank { "Search movies, shows, actors…" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.query.isBlank()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                Color.White
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Compact white Speech-to-Text icon button (25% smaller)
+            val voiceInteraction = remember { MutableInteractionSource() }
+            val voiceFocused by voiceInteraction.collectIsFocusedAsState()
+            Surface(
+                onClick = {
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a movie or TV show title")
+                    }
+                    try {
+                        voiceLauncher.launch(intent)
+                    } catch (_: ActivityNotFoundException) {
+                        onShowMessage("Voice search is not available on this device.")
+                    }
+                },
+                interactionSource = voiceInteraction,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .size(32.dp)
+                    .tvFocusBorderOverlay(focused = voiceFocused, shape = CircleShape)
+                    .testTag("ember_voice_search_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Mic,
+                        contentDescription = "Voice search",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+
+            // Compact white Refresh icon button (25% smaller)
+            val refreshInteraction = remember { MutableInteractionSource() }
+            val refreshFocused by refreshInteraction.collectIsFocusedAsState()
+            Surface(
+                onClick = onRefresh,
+                interactionSource = refreshInteraction,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .size(32.dp)
+                    .tvFocusBorderOverlay(focused = refreshFocused, shape = CircleShape)
+                    .testTag("ember_refresh_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Refresh catalog",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+
+        // Compact 25%-scaled Basic Filter Segmented Pills (Shows default, Movies, Media) + Filter Slider + Expandable Advanced Filters Bar
+        EmberBasicAndAdvancedFilterBar(
+            filters = state.filters,
+            facets = state.facets,
+            isAdvancedExpanded = isAdvancedFiltersExpanded,
+            onToggleAdvanced = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+            onUpdateFilters = onUpdateFilters,
+            onResetFilters = onResetFilters,
+            showResetAction = state.query.isNotBlank() || state.filters.advancedFilterCount > 0,
+            trailingActions = {
+                if (state.homeRailConfigs.isNotEmpty() || state.syncedWatchlists.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { showCustomizeRailsDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
+                        modifier = Modifier
+                            .heightIn(min = 30.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                            .testTag("customize_home_rails_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DashboardCustomize,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Home Rails",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        )
+
+        // Expanded Permanent Top ~32% Full-Width Nabo-Style Focused Media Info Hero Banner (using reclaimed top-bar space)
+        NaboFocusedHeroBanner(
+            hero = resolvedHero,
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.32f)
+                .heightIn(min = 164.dp)
+        )
+
+        if (state.isCatalogLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+            )
+        }
+
+        // Lower ~75% scrollable area: Continue Watching (mandatory #1 rail) -> Customizable Watchlist Rails -> Catalog Grid
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            val showMandatoryRails = state.query.isBlank() && state.filters.advancedFilterCount == 0
+            val activeFilterLabel = when (state.filters.type) {
+                "show" -> "Shows"
+                "movie" -> "Movies"
+                else -> "All Media"
+            }
+            val visibleCustomRails = remember(state.homeWatchlistRails, state.filters.type, state.filters.hideCam) {
+                state.homeWatchlistRails.mapNotNull { rail ->
+                    val filteredItems = rail.items.filter { card ->
+                        val matchesType = when (state.filters.type) {
+                            "show" -> card.isShow
+                            "movie" -> !card.isShow
+                            else -> true
+                        }
+                        matchesType && state.filters.matchesCamPolicy(card)
+                    }
+                    if (filteredItems.isEmpty() && !rail.isBuiltinCurated) null else rail.copy(items = filteredItems)
+                }
+            }
+            val visibleCatalogCards = remember(state.cards, state.filters.hideCam) {
+                if (state.filters.hideCam) state.cards.filter { state.filters.matchesCamPolicy(it) }
+                else state.cards
+            }
+
+            when {
+                !showMandatoryRails && state.catalogError != null && state.cards.isEmpty() -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = state.catalogError,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = onRefresh,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            ) {
+                                Text("Try Again")
+                            }
+                        }
+                    }
+                }
+                !showMandatoryRails && !state.isCatalogLoading && state.cards.isEmpty() -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "No titles matched your search or filters.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                else -> {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Adaptive(minSize = 72.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 20.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("home_poster_grid")
+                    ) {
+                        // 1. MANDATORY FIRST RAIL: Continue Watching (immediately below Top 25% Focused Info Banner)
+                        if (showMandatoryRails) {
+                            item(
+                                key = "continue_watching_rail",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 2.dp)
+                                        .testTag("home_continue_watching_rail"),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Continue Watching",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = activeFilterLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        if (filteredContinueWatching.isNotEmpty()) {
+                                            Text(
+                                                text = "${filteredContinueWatching.size} ${if (filteredContinueWatching.size == 1) "title" else "titles"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    if (filteredContinueWatching.isNotEmpty()) {
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusGroup()
+                                                .testTag("home_continue_watching_row")
+                                        ) {
+                                            items(
+                                                items = filteredContinueWatching,
+                                                key = { "cw_${it.card.key}" }
+                                            ) { item ->
+                                                val mediaKey = item.card.toProgressMediaKey()
+                                                val unwatched = if (item.card.isShow) {
+                                                    state.unwatchedEpisodeCounts[mediaKey] ?: item.unwatchedCount
+                                                } else 0
+                                                val progress = if (!item.card.isShow) {
+                                                    maxOf(
+                                                        item.progressFraction,
+                                                        state.movieProgressMap[mediaKey] ?: 0f
+                                                    )
+                                                } else item.progressFraction
+                                                Box(modifier = Modifier.testTag("cw_item_${item.card.key}")) {
+                                                    EmberPosterCard(
+                                                        card = item.card,
+                                                        badgeText = item.badgeText,
+                                                        subtitleOverride = item.subtitle,
+                                                        unwatchedCount = unwatched,
+                                                        progressFraction = progress,
+                                                        isWatched = false,
+                                                        compact = true,
+                                                        onFocused = { onContinueWatchingFocused(item) },
+                                                        onClick = { onOpenTitle(item.card) },
+                                                        modifier = Modifier.width(72.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("home_continue_watching_empty")
+                                        ) {
+                                            Text(
+                                                text = "No in-progress ${activeFilterLabel.lowercase(Locale.US)} yet — resumed titles and next-up episodes appear here automatically.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2. CUSTOMIZABLE HOME WATCHLIST RAILS (Trakt Watchlist, Trakt VIP, vSeeBox, Imported, Local)
+                            visibleCustomRails.forEach { rail ->
+                                item(
+                                    key = "rail_${rail.watchlistId}",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 2.dp)
+                                            .testTag("home_rail_${rail.watchlistId}"),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = rail.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onBackground
+                                            )
+                                            if (rail.isVipList) {
+                                                Surface(
+                                                    color = Color(0xFFF59E0B).copy(alpha = 0.22f),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "VIP",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFFF59E0B),
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = "${rail.items.size} titles",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (rail.isBuiltinCurated) {
+                                                val openInteraction = remember { MutableInteractionSource() }
+                                                val openFocused by openInteraction.collectIsFocusedAsState()
+                                                val openShape = RoundedCornerShape(7.dp)
+                                                Surface(
+                                                    onClick = { onOpenBuiltinRail(rail.watchlistId) },
+                                                    interactionSource = openInteraction,
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                                    shape = openShape,
+                                                    modifier = Modifier
+                                                        .heightIn(min = 26.dp)
+                                                        .tvFocusBorderOverlay(focused = openFocused, shape = openShape)
+                                                        .testTag("home_rail_open_${rail.watchlistId}")
+                                                ) {
+                                                    Text(
+                                                        text = "Search & Filter",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusGroup()
+                                        ) {
+                                            items(rail.items, key = { "${rail.watchlistId}_${it.key}" }) { railCard ->
+                                                val mediaKey = railCard.toProgressMediaKey()
+                                                EmberPosterCard(
+                                                    card = railCard,
+                                                    unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
+                                                    progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
+                                                    isWatched = state.movieWatchedMap[mediaKey] == true,
+                                                    compact = true,
+                                                    onFocused = { onCardFocused(railCard) },
+                                                    onClick = { onOpenTitle(railCard) },
+                                                    modifier = Modifier.width(72.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item(
+                                key = "catalog_divider_header",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                Text(
+                                    text = "Watch on vSeeBox Catalog",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                        }
+
+                        if (state.catalogError != null && state.cards.isEmpty()) {
+                            item(
+                                key = "catalog_error_inline",
+                                span = { GridItemSpan(maxLineSpan) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = state.catalogError,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = onRefresh,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                    ) {
+                                        Text("Try Again")
+                                    }
+                                }
+                            }
+                        } else {
+                            items(visibleCatalogCards, key = { it.key }) { card ->
+                                val mediaKey = card.toProgressMediaKey()
+                                EmberPosterCard(
+                                    card = card,
+                                    unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
+                                    progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
+                                    isWatched = state.movieWatchedMap[mediaKey] == true,
+                                    compact = true,
+                                    onFocused = { onCardFocused(card) },
+                                    onClick = { onOpenTitle(card) }
+                                )
+                            }
+                        }
+
+                        if (state.hasMore) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (state.isCatalogLoading) {
+                                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = onLoadMore,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                .testTag("load_more_button")
+                                        ) {
+                                            Text("Load More (${state.cards.size} of ${state.totalResults})")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCustomizeRailsDialog) {
+        val allConfigs = state.homeRailConfigs
+        val enabledConfigs = allConfigs.filter { it.isEnabled }
+        val disabledConfigs = allConfigs.filter { !it.isEnabled }
+        AlertDialog(
+            onDismissRequest = { showCustomizeRailsDialog = false },
+            title = { Text("Home Screen Rails") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 400.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Continue Watching is always Rail #1. Toggle lists ON/OFF and set their display order below.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    enabledConfigs.forEachIndexed { idx, rail ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "#${idx + 2}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = rail.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${rail.itemCount} titles • ${rail.sourceLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onMoveHomeWatchlistRail(rail.railId, true) },
+                                    enabled = idx > 0,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                ) {
+                                    Icon(Icons.Default.ArrowUpward, contentDescription = "Move rail up", tint = Color.White)
+                                }
+                                IconButton(
+                                    onClick = { onMoveHomeWatchlistRail(rail.railId, false) },
+                                    enabled = idx < enabledConfigs.lastIndex,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                ) {
+                                    Icon(Icons.Default.ArrowDownward, contentDescription = "Move rail down", tint = Color.White)
+                                }
+                                Switch(
+                                    checked = true,
+                                    onCheckedChange = { onToggleWatchlistOnHome(rail.railId, it) },
+                                    modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                )
+                            }
+                        }
+                    }
+                    disabledConfigs.forEach { rail ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = rail.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${rail.itemCount} titles • ${rail.sourceLabel}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = false,
+                                    onCheckedChange = { onToggleWatchlistOnHome(rail.railId, it) },
+                                    modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showCustomizeRailsDialog = false },
+                    modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(20.dp))
+                ) { Text("Done") }
+            }
+        )
+    }
+}
+
+/**
+ * Permanent full-width Top ~25% Nabo-style Focused Media Hero Banner.
+ * Updates live whenever any TV show or movie poster receives D-pad focus or selection.
+ */
+@Composable
+internal fun NaboFocusedHeroBanner(
+    hero: FocusedMediaHeroUiModel?,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val shape = RoundedCornerShape(14.dp)
+
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)),
+        modifier = modifier.testTag("home_focused_hero_banner")
+    ) {
+        if (hero == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Highlight any show or movie below",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Ratings, episode info, air dates, runtime, and watch progress appear here as you browse.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            return@Surface
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Subtle backdrop art with dark readable gradient scrim
+            val backdropUrl = remember(hero.backdropUrl) {
+                EmberCard.resolvePosterUrl(hero.backdropUrl, width = 780)
+            }
+            if (!backdropUrl.isNullOrBlank()) {
+                val backdropReq = remember(context, backdropUrl) {
+                    ImageRequest.Builder(context)
+                        .data(backdropUrl)
+                        .crossfade(true)
+                        .build()
+                }
+                AsyncImage(
+                    model = backdropReq,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.24f,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                            )
+                        )
+                    )
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Crisp mini 2:3 poster thumbnail on the far left
+                val posterUrl = remember(hero.posterUrl) {
+                    EmberCard.resolvePosterUrl(hero.posterUrl, width = 342)
+                }
+                var posterError by remember(posterUrl) { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!posterUrl.isNullOrBlank() && !posterError) {
+                        val posterReq = remember(context, posterUrl) {
+                            ImageRequest.Builder(context)
+                                .data(posterUrl)
+                                .crossfade(true)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = posterReq,
+                            contentDescription = hero.title,
+                            contentScale = ContentScale.Crop,
+                            onError = { posterError = true },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (hero.isShow) Icons.Default.Tv else Icons.Default.Movie,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+
+                // Center-Left Main Info Column: Title, Year(s), Content Rating, IMDb ★, Episode (TV), Expanded Multi-Line Description
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+                ) {
+                    // Header Line: Title • Year(s) • MPAA/TV Badge • IMDb ★ score
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = hero.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("hero_title")
+                        )
+                        if (hero.yearDisplay.isNotBlank()) {
+                            Text(
+                                text = hero.yearDisplay,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.testTag("hero_year")
+                            )
+                        }
+                        if (hero.contentRating.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(4.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                                modifier = Modifier.testTag("hero_content_rating")
+                            ) {
+                                Text(
+                                    text = hero.contentRating,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (hero.imdbRating.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.testTag("hero_imdb_rating")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = "IMDb rating",
+                                    tint = HeroImdbGold,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = hero.imdbRating,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    // Specific TV Episode ONLY (e.g., Continue Watching / Up Next): Episode badge ("S4 E8") + Episode Name
+                    val showEpisodeHeader = hero.focusMode == FocusedMediaFocusMode.SPECIFIC_EPISODE &&
+                        (hero.episodeCode.isNotBlank() || hero.episodeName.isNotBlank())
+                    if (showEpisodeHeader) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("hero_episode_header")
+                        ) {
+                            if (hero.episodeCode.isNotBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(5.dp)
+                                ) {
+                                    Text(
+                                        text = hero.episodeCode,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (hero.episodeName.isNotBlank()) {
+                                Text(
+                                    text = hero.episodeName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Dynamic multi-line description: Series overview (Top-Level Show), Episode overview (Specific Episode), or Movie overview
+                    val descText = hero.description.ifBlank {
+                        if (hero.isLoadingDetails) "Loading description…" else "Select to view full details, cast, and streaming options."
+                    }
+                    Text(
+                        text = descText,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (showEpisodeHeader) 4 else 5,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("hero_description")
+                    )
+                }
+
+                // Right Column: Runtime, Original Air/Release Date, Last Watched Date, and Progress Bar
+                Column(
+                    modifier = Modifier
+                        .width(248.dp)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
+                ) {
+                    // Runtime + Original Air/Release Date row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hero.runtimeDisplay.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.testTag("hero_runtime")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Schedule,
+                                    contentDescription = "Runtime",
+                                    tint = Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = hero.runtimeDisplay,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                        if (hero.originalAirDate.isNotBlank()) {
+                            val datePrefix = if (hero.isShow) "Aired:" else "Released:"
+                            Text(
+                                text = "$datePrefix ${hero.originalAirDate}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("hero_original_date")
+                            )
+                        }
+                    }
+
+                    // Last Watched Date
+                    Text(
+                        text = if (hero.lastWatchedDate.isNotBlank()) {
+                            "Last Watched: ${hero.lastWatchedDate}"
+                        } else {
+                            "Last Watched: Not yet"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("hero_last_watched_date")
+                    )
+
+                    // Watch Progress Bar & rounded whole-number percentage label
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val progressLabel = if (hero.isShow) {
+                            if (hero.totalAiredEpisodes > 0) {
+                                "${hero.watchedEpisodes} / ${hero.totalAiredEpisodes} episodes • ${hero.progressPercent}%"
+                            } else {
+                                "${hero.progressPercent}% watched"
+                            }
+                        } else {
+                            if (hero.progressPercent >= 100) {
+                                "Watched • 100%"
+                            } else {
+                                "${hero.progressPercent}% watched"
+                            }
+                        }
+                        Text(
+                            text = progressLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("hero_progress_label")
+                        )
+                        LinearProgressIndicator(
+                            progress = { hero.progressFraction.coerceIn(0f, 1f) },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .testTag("hero_progress_bar")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

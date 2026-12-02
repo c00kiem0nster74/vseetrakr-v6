@@ -1,0 +1,674 @@
+package com.example.worker
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.work.BackoffPolicy
+import androidx.work.Configuration
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import com.example.R
+import com.example.data.local.UserPreferencesDataStore
+import com.example.data.local.VSeeTrakrDatabase
+import com.example.data.remote.TmdbApi
+import com.example.data.remote.TraktAuthManager
+import com.example.data.remote.TraktHubManager
+import com.example.data.remote.WatchOnVseeBoxApi
+import com.example.data.repository.FirestoreSyncRepository
+import com.example.data.repository.MediaHubRepository
+import com.example.ember.EmberApi
+import com.example.ember.EmberCard
+import com.example.ember.EmberSession
+import com.example.ember.EmberWatchedStore
+import com.example.model.MediaType
+import com.example.model.VodTitle
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.flow.first
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+private fun safeWorkManager(context: Context): WorkManager? = try {
+    WorkManager.getInstance(context)
+} catch (_: IllegalStateException) {
+    try {
+        WorkManager.initialize(context, Configuration.Builder().build())
+        WorkManager.getInstance(context)
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+object NotificationHelper {
+    const val CHANNEL_EPISODES = "vseetrakr_episodes"
+
+    fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_EPISODES,
+                context.getString(R.string.episode_channel_name),
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = context.getString(R.string.episode_channel_desc)
+            }
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    fun postEpisodeAlert(context: Context, title: String, episodeLabel: String, notificationId: Int) {
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        val notification = NotificationCompat.Builder(context, CHANNEL_EPISODES)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("New Episode: $title")
+            .setContentText("$episodeLabel is ready to stream on vSeeBox")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(notificationId, notification)
+    }
+}
+
+class WatchCompletionWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val traktId = inputData.getInt("trakt_id", -1)
+        val tmdbId = inputData.getInt("tmdb_id", -1)
+        val isTvShow = inputData.getBoolean("is_tv_show", false)
+        val season = inputData.getInt("season", 1)
+        val episode = inputData.getInt("episode", 1)
+        val title = inputData.getString("title") ?: ""
+        val mediaKey = inputData.getString("media_key") ?: ""
+        val emberCardKey = inputData.getString("ember_card_key") ?: ""
+        val profileId = inputData.getString("profile_id") ?: "prof_main"
+
+        val prefs = UserPreferencesDataStore(applicationContext)
+        val db = VSeeTrakrDatabase.getInstance(applicationContext)
+        val watchProgressRepo = com.example.data.repository.WatchProgressRepository(
+            dao = db.watchProgressDao(),
+            prefs = prefs,
+            appContext = applicationContext,
+            onEnqueueSync = { _, _, _, _, _, _, _, _, _, _ -> /* handled inline below */ }
+        )
+        val threshold = prefs.getWatchedThreshold()
+        if (mediaKey.isNotBlank()) {
+            if (isTvShow && season >= 0 && episode > 0) {
+                watchProgressRepo.recordEpisodeProgress(
+                    showMediaKey = mediaKey,
+                    seasonNumber = season,
+                    episodeNumber = episode,
+                    progress = maxOf(threshold, 0.95f),
+                    showTmdbId = tmdbId.coerceAtLeast(0),
+                    title = title,
+                    traktId = traktId.coerceAtLeast(0),
+                    emberCardKey = emberCardKey
+                )
+            } else {
+                watchProgressRepo.recordMovieProgress(
+                    mediaKey = mediaKey,
+                    progress = maxOf(threshold, 0.95f),
+                    tmdbId = tmdbId.coerceAtLeast(0),
+                    traktId = traktId.coerceAtLeast(0),
+                    title = title,
+                    emberCardKey = emberCardKey
+                )
+            }
+        }
+
+        val traktHub = TraktHubManager(TraktAuthManager(prefs))
+        val traktOk = if (traktId > 0 || tmdbId > 0) {
+            traktHub.sendScrobble(
+                action = "stop",
+                isTvShow = isTvShow,
+                traktId = traktId,
+                tmdbId = tmdbId,
+                season = if (isTvShow) season else null,
+                episode = if (isTvShow) episode else null,
+                progress = (threshold * 100.0).coerceIn(90.0, 100.0)
+            )
+        } else {
+            true
+        }
+
+        // Only mark watched locally and on Watch on vSeeBox once configured threshold of runtime has elapsed
+        if (isTvShow && emberCardKey.isNotBlank() && season >= 0 && episode > 0) {
+            EmberWatchedStore.markLocal(applicationContext, emberCardKey, season, episode)
+            runCatching {
+                val session = EmberSession(applicationContext)
+                if (session.token != null) {
+                    val emberApi = EmberApi(session = session)
+                    emberApi.markWatched(
+                        card = EmberCard(key = emberCardKey, type = "show", title = title),
+                        season = season,
+                        episode = episode
+                    )
+                }
+            }
+        }
+
+        val uid = Firebase.auth.currentUser?.uid
+        if (!uid.isNullOrBlank() && mediaKey.isNotBlank()) {
+            val firestoreRepo = FirestoreSyncRepository(applicationContext)
+            val vod = VodTitle(
+                mediaKey = mediaKey,
+                title = title,
+                mediaType = if (isTvShow) MediaType.SHOW else MediaType.MOVIE,
+                tmdbId = tmdbId.coerceAtLeast(0),
+                traktId = traktId.coerceAtLeast(0)
+            )
+            firestoreRepo.upsertWatchedRecord(
+                profileId = profileId,
+                title = vod,
+                watchedCompleted = !isTvShow,
+                progressPercent = 100,
+                lastSeason = if (isTvShow) season else 0,
+                lastEpisode = if (isTvShow) episode else 0
+            )
+            if (isTvShow) {
+                firestoreRepo.setEpisodeWatched(
+                    profileId = profileId,
+                    showMediaKey = mediaKey,
+                    tmdbShowId = tmdbId.coerceAtLeast(0),
+                    seasonNumber = season,
+                    episodeNumber = episode,
+                    episodeTitle = "Episode $episode",
+                    watched = true
+                )
+            }
+            val nowMs = System.currentTimeMillis()
+            val episodesJson = if (isTvShow) {
+                com.example.data.repository.TraktListSyncRepository.serializeEpisodesProgress(
+                    db.watchProgressDao().getShowEpisodes(mediaKey)
+                )
+            } else {
+                "[]"
+            }
+            val summary = if (isTvShow) {
+                watchProgressRepo.getShowWatchSummary(mediaKey)
+            } else {
+                watchProgressRepo.getMovieWatchSummary(mediaKey)
+            }
+            firestoreRepo.upsertCloudProgress(
+                com.example.data.repository.CloudProgressDoc(
+                    mediaKey = mediaKey,
+                    mediaType = if (isTvShow) "SHOW" else "MOVIE",
+                    tmdbId = tmdbId.coerceAtLeast(0),
+                    traktId = traktId.coerceAtLeast(0),
+                    title = title,
+                    progress = summary.progressFraction,
+                    percentComplete = summary.percentComplete,
+                    isWatched = summary.isWatched,
+                    lastWatchedAtMs = summary.lastWatchedAtMs ?: nowMs,
+                    episodesJson = episodesJson,
+                    updatedAtMs = nowMs
+                )
+            )
+        }
+        return if (traktOk) Result.success() else Result.retry()
+    }
+
+    companion object {
+        const val WATCHED_THRESHOLD_FRACTION = 0.90
+        const val WATCHED_THRESHOLD_PERCENT = 90.0
+        private const val UNIQUE_WORK_NAME = "vseetrakr_90_pct_scrobble"
+
+        fun calculateAutoWatchDelayMs(
+            runtimeMinutes: Int,
+            thresholdFraction: Double = WATCHED_THRESHOLD_FRACTION
+        ): Long =
+            (runtimeMinutes * 60 * 1000L * thresholdFraction.coerceIn(0.5, 1.0))
+                .toLong()
+                .coerceAtLeast(10_000L)
+
+        fun scheduleAt90Percent(
+            context: Context,
+            item: VodTitle,
+            profileId: String,
+            runtimeMinutes: Int,
+            season: Int? = null,
+            episode: Int? = null,
+            emberCardKey: String = "",
+            thresholdFraction: Double = WATCHED_THRESHOLD_FRACTION
+        ) {
+            val delayMs = calculateAutoWatchDelayMs(runtimeMinutes, thresholdFraction)
+            val data = workDataOf(
+                "trakt_id" to item.traktId,
+                "tmdb_id" to item.tmdbId,
+                "is_tv_show" to (item.mediaType == MediaType.SHOW),
+                "season" to (season ?: 1),
+                "episode" to (episode ?: 1),
+                "title" to item.title,
+                "media_key" to item.mediaKey,
+                "ember_card_key" to emberCardKey,
+                "profile_id" to profileId
+            )
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val request = OneTimeWorkRequestBuilder<WatchCompletionWorker>()
+                .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .setInputData(data)
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build()
+            safeWorkManager(context)?.enqueueUniqueWork(
+                UNIQUE_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        }
+
+        fun scheduleAt90PercentForEmber(
+            context: Context,
+            card: EmberCard,
+            runtimeMinutes: Int,
+            traktId: Int = 0,
+            season: Int? = null,
+            episode: Int? = null,
+            thresholdFraction: Double = WATCHED_THRESHOLD_FRACTION
+        ) {
+            val vod = VodTitle(
+                mediaKey = if (card.isShow) "tv_${card.tmdbId}" else "movie_${card.tmdbId}",
+                title = card.title,
+                mediaType = if (card.isShow) MediaType.SHOW else MediaType.MOVIE,
+                releaseYear = card.year ?: 0,
+                tmdbId = card.tmdbId,
+                traktId = traktId.coerceAtLeast(0)
+            )
+            scheduleAt90Percent(
+                context = context,
+                item = vod,
+                profileId = "prof_main",
+                runtimeMinutes = runtimeMinutes,
+                season = season,
+                episode = episode,
+                emberCardKey = card.key,
+                thresholdFraction = thresholdFraction
+            )
+        }
+
+        fun cancelPending(context: Context) {
+            safeWorkManager(context)?.cancelUniqueWork(UNIQUE_WORK_NAME)
+        }
+    }
+}
+
+/**
+ * Background WorkManager worker triggered whenever a movie, episode, or whole season
+ * reaches the watched threshold or is manually toggled. Updates Trakt.tv, Watch on vSeeBox,
+ * and Cloud Firestore (`users/{uid}/progress/{mediaKey}`).
+ */
+class WatchProgressSyncWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val mediaKey = inputData.getString("media_key").orEmpty()
+        if (mediaKey.isBlank()) return Result.success()
+        val isShow = inputData.getBoolean("is_show", false)
+        val season = inputData.getInt("season", 0)
+        val episode = inputData.getInt("episode", 0) // -1 indicates full season toggle
+        val watched = inputData.getBoolean("watched", false)
+        val progress = inputData.getFloat("progress", if (watched) 1f else 0f)
+        val tmdbId = inputData.getInt("tmdb_id", 0)
+        val traktId = inputData.getInt("trakt_id", 0)
+        val title = inputData.getString("title").orEmpty()
+        val emberCardKey = inputData.getString("ember_card_key").orEmpty()
+
+        val prefs = UserPreferencesDataStore(applicationContext)
+        val db = VSeeTrakrDatabase.getInstance(applicationContext)
+        val traktHub = TraktHubManager(TraktAuthManager(prefs))
+
+        // 1. Trakt.tv sync (scrobble / history / full-season toggle)
+        if (traktId > 0 || tmdbId > 0) {
+            runCatching {
+                when {
+                    isShow && episode < 0 -> {
+                        if (watched) {
+                            traktHub.markAsWatched(
+                                isTvShow = true,
+                                traktId = traktId,
+                                tmdbId = tmdbId,
+                                fullSeasonNumber = season
+                            )
+                        } else {
+                            traktHub.removeFromHistory(
+                                isTvShow = true,
+                                traktId = traktId,
+                                tmdbId = tmdbId,
+                                fullSeasonNumber = season
+                            )
+                        }
+                    }
+                    isShow && episode > 0 -> {
+                        if (watched) {
+                            traktHub.markAsWatched(
+                                isTvShow = true,
+                                traktId = traktId,
+                                tmdbId = tmdbId,
+                                season = season,
+                                episode = episode
+                            )
+                        } else if (progress > 0f) {
+                            traktHub.sendScrobble(
+                                action = "pause",
+                                isTvShow = true,
+                                traktId = traktId,
+                                tmdbId = tmdbId,
+                                season = season,
+                                episode = episode,
+                                progress = (progress * 100.0).coerceIn(1.0, 99.0)
+                            )
+                        } else {
+                            traktHub.removeFromHistory(
+                                isTvShow = true,
+                                traktId = traktId,
+                                tmdbId = tmdbId,
+                                season = season,
+                                episode = episode
+                            )
+                        }
+                    }
+                    !isShow -> {
+                        if (watched) {
+                            traktHub.markAsWatched(isTvShow = false, traktId = traktId, tmdbId = tmdbId)
+                        } else if (progress > 0f) {
+                            traktHub.sendScrobble(
+                                action = "pause",
+                                isTvShow = false,
+                                traktId = traktId,
+                                tmdbId = tmdbId,
+                                season = null,
+                                episode = null,
+                                progress = (progress * 100.0).coerceIn(1.0, 99.0)
+                            )
+                        } else {
+                            traktHub.removeFromHistory(isTvShow = false, traktId = traktId, tmdbId = tmdbId)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Watch on vSeeBox (Ember) sync
+        if (emberCardKey.isNotBlank()) {
+            runCatching {
+                val session = EmberSession(applicationContext)
+                if (session.token != null) {
+                    val emberApi = EmberApi(session = session)
+                    val card = EmberCard(key = emberCardKey, type = if (isShow) "show" else "movie", title = title)
+                    if (isShow && episode > 0) {
+                        if (watched) emberApi.markWatched(card, season, episode)
+                        else emberApi.unmarkWatched(card, season, episode)
+                    } else if (!isShow) {
+                        if (watched) emberApi.markWatched(card, 0, 0)
+                        else emberApi.unmarkWatched(card, 0, 0)
+                    }
+                }
+            }
+        }
+
+        // 3. Cloud Firestore (`users/{uid}/progress/{mediaKey}`) sync when signed in with Google
+        val uid = Firebase.auth.currentUser?.uid
+        if (!uid.isNullOrBlank()) {
+            runCatching {
+                val firestoreRepo = FirestoreSyncRepository(applicationContext)
+                val watchRepo = com.example.data.repository.WatchProgressRepository(
+                    dao = db.watchProgressDao(),
+                    prefs = prefs
+                )
+                val nowMs = System.currentTimeMillis()
+                if (isShow) {
+                    val eps = db.watchProgressDao().getShowEpisodes(mediaKey)
+                    val summary = watchRepo.computeShowSummary(mediaKey, eps)
+                    firestoreRepo.upsertCloudProgress(
+                        com.example.data.repository.CloudProgressDoc(
+                            mediaKey = mediaKey,
+                            mediaType = "SHOW",
+                            tmdbId = tmdbId.coerceAtLeast(0),
+                            traktId = traktId.coerceAtLeast(0),
+                            title = title,
+                            progress = summary.progressFraction,
+                            percentComplete = summary.percentComplete,
+                            isWatched = summary.isWatched,
+                            lastWatchedAtMs = summary.lastWatchedAtMs,
+                            episodesJson = com.example.data.repository.TraktListSyncRepository.serializeEpisodesProgress(eps),
+                            updatedAtMs = nowMs
+                        )
+                    )
+                } else {
+                    val movie = db.watchProgressDao().getMovieProgress(mediaKey)
+                    val summary = watchRepo.computeMovieSummary(mediaKey, movie)
+                    firestoreRepo.upsertCloudProgress(
+                        com.example.data.repository.CloudProgressDoc(
+                            mediaKey = mediaKey,
+                            mediaType = "MOVIE",
+                            tmdbId = tmdbId.coerceAtLeast(0),
+                            traktId = traktId.coerceAtLeast(0),
+                            imdbId = movie?.imdbId.orEmpty(),
+                            title = title.ifBlank { movie?.title.orEmpty() },
+                            progress = summary.progressFraction,
+                            percentComplete = summary.percentComplete,
+                            isWatched = summary.isWatched,
+                            lastWatchedAtMs = summary.lastWatchedAtMs,
+                            episodesJson = "[]",
+                            updatedAtMs = movie?.updatedAtMs ?: nowMs
+                        )
+                    )
+                }
+            }
+        }
+        return Result.success()
+    }
+
+    companion object {
+        fun enqueueSync(
+            context: Context,
+            mediaKey: String,
+            isShow: Boolean,
+            seasonNumber: Int,
+            episodeNumber: Int,
+            watched: Boolean,
+            progress: Float,
+            tmdbId: Int,
+            traktId: Int,
+            title: String,
+            emberCardKey: String
+        ) {
+            val data = workDataOf(
+                "media_key" to mediaKey,
+                "is_show" to isShow,
+                "season" to seasonNumber,
+                "episode" to episodeNumber,
+                "watched" to watched,
+                "progress" to progress,
+                "tmdb_id" to tmdbId,
+                "trakt_id" to traktId,
+                "title" to title,
+                "ember_card_key" to emberCardKey
+            )
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = OneTimeWorkRequestBuilder<WatchProgressSyncWorker>()
+                .setInputData(data)
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                .build()
+            safeWorkManager(context)?.enqueueUniqueWork(
+                "vseetrakr_progress_sync_${mediaKey}_s${seasonNumber}_e${episodeNumber}",
+                ExistingWorkPolicy.REPLACE,
+                req
+            )
+        }
+    }
+}
+
+/**
+ * Periodic/on-demand worker keeping Trakt personal/VIP lists and Firestore watchlists synchronized.
+ */
+class CloudTraktSyncWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val prefs = UserPreferencesDataStore(applicationContext)
+        val db = VSeeTrakrDatabase.getInstance(applicationContext)
+        val traktAuth = TraktAuthManager(prefs)
+        val traktHub = TraktHubManager(traktAuth)
+        val watchRepo = com.example.data.repository.WatchProgressRepository(
+            dao = db.watchProgressDao(),
+            prefs = prefs
+        )
+        val firestoreRepo = runCatching { FirestoreSyncRepository(applicationContext) }.getOrNull()
+        val syncRepo = com.example.data.repository.TraktListSyncRepository(
+            watchlistDao = db.syncedWatchlistDao(),
+            watchProgressRepo = watchRepo,
+            traktHub = traktHub,
+            firestoreRepo = firestoreRepo
+        )
+        if (!prefs.getTraktAccessToken().isNullOrBlank()) {
+            runCatching { syncRepo.pullTraktListsIntoLocalAndCloud() }
+        }
+        return Result.success()
+    }
+
+    companion object {
+        private const val WORK_NAME = "vseetrakr_cloud_trakt_sync"
+
+        fun enqueueNow(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = OneTimeWorkRequestBuilder<CloudTraktSyncWorker>()
+                .setConstraints(constraints)
+                .build()
+            safeWorkManager(context)?.enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, req)
+        }
+    }
+}
+
+class EpisodeReleaseWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val prefs = UserPreferencesDataStore(applicationContext)
+        if (!prefs.notificationsEnabledFlow.first()) return Result.success()
+
+        val tmdbApi = TmdbApi()
+        if (!tmdbApi.isConfigured()) return Result.success()
+
+        val dao = VSeeTrakrDatabase.getInstance(applicationContext).dao()
+        val trackedShows = dao.observeAllCachedMedia().first()
+            .filter { it.mediaType == MediaType.SHOW.apiValue && it.tmdbId > 0 }
+            .take(15)
+
+        if (trackedShows.isEmpty()) return Result.success()
+
+        val lastKnownJson = JSONObject(prefs.getLastKnownEpisodesJson())
+        var alerted = 0
+        trackedShows.forEach { show ->
+            val detail = tmdbApi.fetchTvDetails(show.tmdbId) ?: return@forEach
+            val latestLabel = detail.first.nextEpisodeLabel ?: return@forEach
+            val prevLabel = lastKnownJson.optString(show.mediaKey)
+            if (prevLabel.isNotBlank() && prevLabel != latestLabel && latestLabel.startsWith("Latest")) {
+                NotificationHelper.postEpisodeAlert(
+                    applicationContext,
+                    show.title,
+                    latestLabel,
+                    show.tmdbId
+                )
+                alerted++
+            }
+            lastKnownJson.put(show.mediaKey, latestLabel)
+        }
+        prefs.saveLastKnownEpisodesJson(lastKnownJson.toString())
+        return Result.success(workDataOf("alerts_sent" to alerted))
+    }
+
+    companion object {
+        private const val PERIODIC_WORK = "vseetrakr_episode_release_check"
+
+        fun schedulePeriodic(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = PeriodicWorkRequestBuilder<EpisodeReleaseWorker>(12, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
+            safeWorkManager(context)?.enqueueUniquePeriodicWork(
+                PERIODIC_WORK,
+                ExistingPeriodicWorkPolicy.KEEP,
+                req
+            )
+        }
+    }
+}
+
+class OfflineSyncWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
+        val prefs = UserPreferencesDataStore(applicationContext)
+        val dao = VSeeTrakrDatabase.getInstance(applicationContext).dao()
+        val repo = MediaHubRepository(
+            context = applicationContext,
+            vseeBoxApi = WatchOnVseeBoxApi(),
+            tmdbApi = TmdbApi(),
+            traktHub = TraktHubManager(TraktAuthManager(prefs)),
+            firestoreRepo = FirestoreSyncRepository(applicationContext),
+            dao = dao
+        )
+        repo.flushOfflineQueue(uid)
+        return Result.success()
+    }
+
+    companion object {
+        private const val PERIODIC_SYNC = "vseetrakr_offline_sync"
+
+        fun scheduleOnConnectivity(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = PeriodicWorkRequestBuilder<OfflineSyncWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .build()
+            safeWorkManager(context)?.enqueueUniquePeriodicWork(
+                PERIODIC_SYNC,
+                ExistingPeriodicWorkPolicy.KEEP,
+                req
+            )
+        }
+    }
+}

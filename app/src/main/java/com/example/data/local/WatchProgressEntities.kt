@@ -1,0 +1,484 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Tracks movie playback progress (0.0f..1.0f), automatic watched promotion at configurable
+ * threshold (default 0.90f), and timestamp-based conflict resolution across Room, Firestore, and Trakt.
+ */
+@Entity(
+    tableName = "movie_watch_progress",
+    indices = [
+        Index(value = ["tmdbId"]),
+        Index(value = ["imdbId"]),
+        Index(value = ["updatedAtMs"])
+    ]
+)
+data class MovieWatchProgressEntity(
+    @PrimaryKey val mediaKey: String,
+    val tmdbId: Int = 0,
+    val traktId: Int = 0,
+    val imdbId: String = "",
+    val title: String = "",
+    val releaseDate: String? = null,
+    val runtimeMinutes: Int = 0,
+    val progress: Float = 0f,
+    val isWatched: Boolean = false,
+    val lastWatchedAtMs: Long? = null,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * Tracks per-episode metadata, aired/available status, playback progress (0.0f..1.0f),
+ * and watched state. Season 0 specials are stored and included in aired/available counts.
+ */
+@Entity(
+    tableName = "episode_watch_progress",
+    indices = [
+        Index(value = ["showMediaKey"]),
+        Index(value = ["showMediaKey", "seasonNumber", "episodeNumber"], unique = true),
+        Index(value = ["showMediaKey", "isWatched", "isAvailable", "airDate"])
+    ]
+)
+data class EpisodeWatchProgressEntity(
+    @PrimaryKey val episodeKey: String,
+    val showMediaKey: String,
+    val showTmdbId: Int = 0,
+    val showImdbId: String = "",
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val title: String = "",
+    val overview: String = "",
+    val airDate: String? = null, // ISO yyyy-MM-dd, null or future means unaired
+    val isAvailable: Boolean = true,
+    val runtimeMinutes: Int = 0,
+    val stillUrl: String? = null,
+    val voteAverage: Double = 0.0,
+    val progress: Float = 0f,
+    val isWatched: Boolean = false,
+    val lastWatchedAtMs: Long? = null,
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val isSeasonPremiere: Boolean = false,
+    val isSeriesPremiere: Boolean = false,
+    val isSeasonFinale: Boolean = false,
+    val isSeriesFinale: Boolean = false
+) {
+    companion object {
+        fun buildKey(showMediaKey: String, seasonNumber: Int, episodeNumber: Int): String =
+            "${showMediaKey}_s${seasonNumber}_e${episodeNumber}"
+    }
+}
+
+/**
+ * 7-day Room cache for OMDb responses (keyed by IMDb ID for titles or episodes).
+ */
+@Entity(
+    tableName = "omdb_cache",
+    indices = [Index(value = ["cachedAtMs"])]
+)
+data class OmdbCacheEntity(
+    @PrimaryKey val imdbId: String,
+    val imdbRating: String = "",
+    val imdbVotes: String = "",
+    val metascore: String = "",
+    val rottenTomatoes: String = "",
+    val rated: String = "",
+    val runtime: String = "",
+    val year: String = "",
+    val plot: String = "",
+    val cachedAtMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * Persisted watchlists (local, Firestore-synced, Trakt personal/VIP lists, and imported lists).
+ */
+@Entity(
+    tableName = "synced_watchlists",
+    indices = [
+        Index(value = ["showOnHome", "homeOrder"]),
+        Index(value = ["traktListId"])
+    ]
+)
+data class SyncedWatchlistEntity(
+    @PrimaryKey val watchlistId: String,
+    val name: String,
+    val description: String = "",
+    val source: String = SOURCE_LOCAL, // local | trakt | trakt_vip | imdb | letterboxd | vseebox | custom
+    val traktListId: String = "",
+    val traktSlug: String = "",
+    val isVipList: Boolean = false,
+    val showOnHome: Boolean = false,
+    val homeOrder: Int = 0,
+    val itemCount: Int = 0,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val SOURCE_LOCAL = "local"
+        const val SOURCE_TRAKT = "trakt"
+        const val SOURCE_TRAKT_VIP = "trakt_vip"
+        const val SOURCE_IMDB = "imdb"
+        const val SOURCE_LETTERBOXD = "letterboxd"
+        const val SOURCE_VSEEBOX = "vseebox"
+        const val SOURCE_CUSTOM = "custom"
+    }
+}
+
+/**
+ * Items belonging to a SyncedWatchlistEntity.
+ */
+@Entity(
+    tableName = "synced_watchlist_items",
+    indices = [
+        Index(value = ["watchlistId"]),
+        Index(value = ["mediaKey"]),
+        Index(value = ["watchlistId", "mediaKey"], unique = true)
+    ]
+)
+data class SyncedWatchlistItemEntity(
+    @PrimaryKey val entryKey: String,
+    val watchlistId: String,
+    val mediaKey: String,
+    val mediaType: String, // movie | show
+    val title: String,
+    val year: Int = 0,
+    val tmdbId: Int = 0,
+    val traktId: Int = 0,
+    val imdbId: String = "",
+    val posterUrl: String? = null,
+    val backdropUrl: String? = null,
+    val rating: Double = 0.0,
+    val position: Int = 0,
+    val addedAtMs: Long = System.currentTimeMillis(),
+    val isCam: Boolean = false
+) {
+    companion object {
+        fun buildKey(watchlistId: String, mediaKey: String): String = "${watchlistId}__${mediaKey}"
+    }
+}
+
+data class ShowUnwatchedCountRow(
+    val showMediaKey: String,
+    val unwatchedCount: Int
+)
+
+/**
+ * Durable Room cache of resolved TMDB poster URLs keyed by `tmdbId` + normalized `mediaType` (`"show"` | `"movie"`).
+ */
+@Entity(
+    tableName = "tmdb_poster_cache",
+    indices = [
+        Index(value = ["tmdbId", "mediaType"], unique = true),
+        Index(value = ["imdbId"])
+    ]
+)
+data class TmdbPosterCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val tmdbId: Int,
+    val mediaType: String, // "show" | "movie"
+    val imdbId: String = "",
+    val posterUrl: String,
+    val backdropUrl: String? = null,
+    val updatedAtMs: Long = System.currentTimeMillis()
+) {
+    companion object {
+        fun normalizeMediaType(raw: String): String =
+            if (raw.equals("show", true) || raw.equals("tv", true) || raw.equals("series", true)) "show" else "movie"
+
+        fun buildKey(tmdbId: Int, mediaType: String): String =
+            "${normalizeMediaType(mediaType)}_$tmdbId"
+    }
+}
+
+@Dao
+interface WatchProgressDao {
+    // ── Movies ──────────────────────────────────────────────────────────────
+    @Query("SELECT * FROM movie_watch_progress WHERE mediaKey = :mediaKey LIMIT 1")
+    fun observeMovieProgress(mediaKey: String): Flow<MovieWatchProgressEntity?>
+
+    @Query("SELECT * FROM movie_watch_progress WHERE mediaKey = :mediaKey LIMIT 1")
+    suspend fun getMovieProgress(mediaKey: String): MovieWatchProgressEntity?
+
+    @Query("SELECT * FROM movie_watch_progress ORDER BY updatedAtMs DESC")
+    fun observeAllMovieProgress(): Flow<List<MovieWatchProgressEntity>>
+
+    @Query("SELECT * FROM movie_watch_progress ORDER BY updatedAtMs DESC")
+    suspend fun getAllMovieProgress(): List<MovieWatchProgressEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMovieProgress(entity: MovieWatchProgressEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMoviesProgress(entities: List<MovieWatchProgressEntity>)
+
+    // ── Episodes ────────────────────────────────────────────────────────────
+    @Query(
+        """
+        SELECT * FROM episode_watch_progress
+        WHERE showMediaKey = :showMediaKey
+        ORDER BY seasonNumber ASC, episodeNumber ASC
+        """
+    )
+    fun observeShowEpisodes(showMediaKey: String): Flow<List<EpisodeWatchProgressEntity>>
+
+    @Query(
+        """
+        SELECT * FROM episode_watch_progress
+        WHERE showMediaKey = :showMediaKey
+        ORDER BY seasonNumber ASC, episodeNumber ASC
+        """
+    )
+    suspend fun getShowEpisodes(showMediaKey: String): List<EpisodeWatchProgressEntity>
+
+    @Query(
+        """
+        SELECT * FROM episode_watch_progress
+        WHERE showMediaKey = :showMediaKey AND seasonNumber = :seasonNumber
+        ORDER BY episodeNumber ASC
+        """
+    )
+    suspend fun getSeasonEpisodes(showMediaKey: String, seasonNumber: Int): List<EpisodeWatchProgressEntity>
+
+    @Query("SELECT * FROM episode_watch_progress WHERE episodeKey = :episodeKey LIMIT 1")
+    suspend fun getEpisode(episodeKey: String): EpisodeWatchProgressEntity?
+
+    @Query("SELECT * FROM episode_watch_progress WHERE episodeKey = :episodeKey LIMIT 1")
+    fun observeEpisode(episodeKey: String): Flow<EpisodeWatchProgressEntity?>
+
+    @Query("SELECT * FROM episode_watch_progress ORDER BY updatedAtMs DESC")
+    fun observeAllEpisodes(): Flow<List<EpisodeWatchProgressEntity>>
+
+    @Query("SELECT * FROM episode_watch_progress ORDER BY updatedAtMs DESC")
+    suspend fun getAllEpisodes(): List<EpisodeWatchProgressEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEpisode(entity: EpisodeWatchProgressEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertEpisodes(entities: List<EpisodeWatchProgressEntity>)
+
+    @Query(
+        """
+        UPDATE episode_watch_progress
+        SET isWatched = :watched,
+            progress = :progress,
+            lastWatchedAtMs = :lastWatchedAtMs,
+            updatedAtMs = :updatedAtMs
+        WHERE showMediaKey = :showMediaKey AND seasonNumber = :seasonNumber
+        """
+    )
+    suspend fun updateSeasonWatchedState(
+        showMediaKey: String,
+        seasonNumber: Int,
+        watched: Boolean,
+        progress: Float,
+        lastWatchedAtMs: Long?,
+        updatedAtMs: Long
+    )
+
+    @Query(
+        """
+        UPDATE episode_watch_progress
+        SET isWatched = :watched,
+            progress = :progress,
+            lastWatchedAtMs = :lastWatchedAtMs,
+            updatedAtMs = :updatedAtMs
+        WHERE episodeKey = :episodeKey
+        """
+    )
+    suspend fun updateEpisodeWatchedState(
+        episodeKey: String,
+        watched: Boolean,
+        progress: Float,
+        lastWatchedAtMs: Long?,
+        updatedAtMs: Long
+    )
+
+    /**
+     * Exact count of aired & available unwatched episodes for a single show.
+     * Includes Season 0 specials; excludes episodes where airDate is NULL, empty, after todayIso,
+     * or isAvailable = 0.
+     */
+    @Query(
+        """
+        SELECT COUNT(*) FROM episode_watch_progress
+        WHERE showMediaKey = :showMediaKey
+          AND isWatched = 0
+          AND isAvailable = 1
+          AND airDate IS NOT NULL
+          AND LENGTH(TRIM(airDate)) >= 10
+          AND SUBSTR(TRIM(airDate), 1, 10) <= :todayIso
+        """
+    )
+    fun observeUnwatchedAiredCount(showMediaKey: String, todayIso: String): Flow<Int>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM episode_watch_progress
+        WHERE showMediaKey = :showMediaKey
+          AND isWatched = 0
+          AND isAvailable = 1
+          AND airDate IS NOT NULL
+          AND LENGTH(TRIM(airDate)) >= 10
+          AND SUBSTR(TRIM(airDate), 1, 10) <= :todayIso
+        """
+    )
+    suspend fun getUnwatchedAiredCount(showMediaKey: String, todayIso: String): Int
+
+    /**
+     * Exact unwatched aired/available episode counts grouped by showMediaKey for poster badges.
+     * Includes Season 0 specials; excludes unaired (null/blank/future airDate) and unavailable items.
+     */
+    @Query(
+        """
+        SELECT showMediaKey, COUNT(*) AS unwatchedCount
+        FROM episode_watch_progress
+        WHERE isWatched = 0
+          AND isAvailable = 1
+          AND airDate IS NOT NULL
+          AND LENGTH(TRIM(airDate)) >= 10
+          AND SUBSTR(TRIM(airDate), 1, 10) <= :todayIso
+        GROUP BY showMediaKey
+        """
+    )
+    fun observeAllUnwatchedAiredCounts(todayIso: String): Flow<List<ShowUnwatchedCountRow>>
+
+    @Query(
+        """
+        SELECT showMediaKey, COUNT(*) AS unwatchedCount
+        FROM episode_watch_progress
+        WHERE isWatched = 0
+          AND isAvailable = 1
+          AND airDate IS NOT NULL
+          AND LENGTH(TRIM(airDate)) >= 10
+          AND SUBSTR(TRIM(airDate), 1, 10) <= :todayIso
+        GROUP BY showMediaKey
+        """
+    )
+    suspend fun getAllUnwatchedAiredCounts(todayIso: String): List<ShowUnwatchedCountRow>
+}
+
+@Dao
+interface OmdbCacheDao {
+    @Query("SELECT * FROM omdb_cache WHERE imdbId = :imdbId LIMIT 1")
+    suspend fun getByImdbId(imdbId: String): OmdbCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: OmdbCacheEntity)
+
+    @Query("DELETE FROM omdb_cache WHERE cachedAtMs < :olderThanMs")
+    suspend fun pruneOlderThan(olderThanMs: Long)
+}
+
+@Dao
+interface SyncedWatchlistDao {
+    @Query("SELECT * FROM synced_watchlists ORDER BY homeOrder ASC, updatedAtMs DESC")
+    fun observeAllWatchlists(): Flow<List<SyncedWatchlistEntity>>
+
+    @Query("SELECT * FROM synced_watchlists ORDER BY homeOrder ASC, updatedAtMs DESC")
+    suspend fun getAllWatchlists(): List<SyncedWatchlistEntity>
+
+    @Query("SELECT * FROM synced_watchlists WHERE showOnHome = 1 ORDER BY homeOrder ASC, updatedAtMs DESC")
+    fun observeHomeWatchlists(): Flow<List<SyncedWatchlistEntity>>
+
+    @Query("SELECT * FROM synced_watchlists WHERE watchlistId = :watchlistId LIMIT 1")
+    suspend fun getWatchlist(watchlistId: String): SyncedWatchlistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWatchlist(entity: SyncedWatchlistEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWatchlists(entities: List<SyncedWatchlistEntity>)
+
+    @Query("DELETE FROM synced_watchlists WHERE watchlistId = :watchlistId")
+    suspend fun deleteWatchlist(watchlistId: String)
+
+    @Query(
+        """
+        UPDATE synced_watchlists
+        SET showOnHome = :showOnHome, updatedAtMs = :updatedAtMs
+        WHERE watchlistId = :watchlistId
+        """
+    )
+    suspend fun setShowOnHome(watchlistId: String, showOnHome: Boolean, updatedAtMs: Long)
+
+    @Query(
+        """
+        UPDATE synced_watchlists
+        SET homeOrder = :homeOrder, updatedAtMs = :updatedAtMs
+        WHERE watchlistId = :watchlistId
+        """
+    )
+    suspend fun setHomeOrder(watchlistId: String, homeOrder: Int, updatedAtMs: Long)
+
+    @Query("SELECT * FROM synced_watchlist_items WHERE watchlistId = :watchlistId ORDER BY position ASC, addedAtMs DESC")
+    fun observeWatchlistItems(watchlistId: String): Flow<List<SyncedWatchlistItemEntity>>
+
+    @Query("SELECT * FROM synced_watchlist_items WHERE watchlistId = :watchlistId ORDER BY position ASC, addedAtMs DESC")
+    suspend fun getWatchlistItems(watchlistId: String): List<SyncedWatchlistItemEntity>
+
+    @Query("SELECT * FROM synced_watchlist_items ORDER BY watchlistId ASC, position ASC, addedAtMs DESC")
+    fun observeAllWatchlistItems(): Flow<List<SyncedWatchlistItemEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWatchlistItem(item: SyncedWatchlistItemEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWatchlistItems(items: List<SyncedWatchlistItemEntity>)
+
+    @Query("DELETE FROM synced_watchlist_items WHERE watchlistId = :watchlistId AND mediaKey = :mediaKey")
+    suspend fun deleteWatchlistItem(watchlistId: String, mediaKey: String)
+
+    @Query("DELETE FROM synced_watchlist_items WHERE watchlistId = :watchlistId")
+    suspend fun clearWatchlistItems(watchlistId: String)
+
+    @Query("SELECT COUNT(*) FROM synced_watchlist_items WHERE watchlistId = :watchlistId")
+    suspend fun countWatchlistItems(watchlistId: String): Int
+
+    @Query(
+        """
+        UPDATE synced_watchlist_items
+        SET posterUrl = :posterUrl,
+            tmdbId = CASE WHEN :tmdbId > 0 THEN :tmdbId ELSE tmdbId END
+        WHERE mediaKey = :mediaKey
+        """
+    )
+    suspend fun updatePosterForMediaKey(mediaKey: String, posterUrl: String, tmdbId: Int = 0)
+
+    @Query(
+        """
+        UPDATE synced_watchlist_items
+        SET posterUrl = :posterUrl
+        WHERE tmdbId = :tmdbId AND LOWER(mediaType) = LOWER(:mediaType)
+        """
+    )
+    suspend fun updatePosterForTmdb(tmdbId: Int, mediaType: String, posterUrl: String)
+}
+
+@Dao
+interface TmdbPosterCacheDao {
+    @Query("SELECT * FROM tmdb_poster_cache")
+    fun observeAll(): Flow<List<TmdbPosterCacheEntity>>
+
+    @Query("SELECT * FROM tmdb_poster_cache")
+    suspend fun getAll(): List<TmdbPosterCacheEntity>
+
+    @Query("SELECT * FROM tmdb_poster_cache WHERE tmdbId = :tmdbId AND mediaType = :mediaType LIMIT 1")
+    suspend fun getByTmdbIdAndType(tmdbId: Int, mediaType: String): TmdbPosterCacheEntity?
+
+    @Query("SELECT * FROM tmdb_poster_cache WHERE LOWER(imdbId) = LOWER(:imdbId) AND TRIM(imdbId) != '' LIMIT 1")
+    suspend fun getByImdbId(imdbId: String): TmdbPosterCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: TmdbPosterCacheEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<TmdbPosterCacheEntity>)
+}

@@ -1,0 +1,467 @@
+package com.example.autopilot
+
+import android.app.AppOpsManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Process
+import android.os.SystemClock
+import android.provider.Settings
+import com.example.model.MediaType
+import com.example.model.VodAppTarget
+import com.example.model.VodTitle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.Locale
+import java.util.UUID
+
+enum class AutopilotStage(val label: String) {
+    IDLE("Idle"),
+    LAUNCHING_APP("Opening VOD app"),
+    OPENING_SEARCH("Opening Search"),
+    TYPING_QUERY("Entering title"),
+    SELECTING_RESULT("Selecting matching title"),
+    SELECTING_SEASON_EPISODE("Selecting season & episode"),
+    TRIGGERING_PLAYBACK("Starting playback"),
+    COMPLETED("Ready"),
+    CANCELLED("Cancelled"),
+    TIMED_OUT("Timed out")
+}
+
+data class AutopilotJob(
+    val id: String = UUID.randomUUID().toString(),
+    val targetPackage: String,
+    val targetDisplayName: String,
+    val title: String,
+    val releaseYear: Int,
+    val mediaType: MediaType,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val episodeTitle: String? = null,
+    val autoPlay: Boolean = true,
+    val stage: AutopilotStage = AutopilotStage.LAUNCHING_APP,
+    val startedAtMs: Long = System.currentTimeMillis(),
+    val deadlineMs: Long = System.currentTimeMillis() + 60_000L,
+    val seasonSelected: Boolean = false,
+    val scrollAttempts: Int = 0
+) {
+    val isEpisodeLaunch: Boolean
+        get() = seasonNumber != null && seasonNumber > 0 && episodeNumber != null && episodeNumber > 0
+}
+
+/**
+ * Snapshot of Android 14 / vSeeBox V6 Plus Autopilot readiness and restricted-settings status.
+ */
+data class AutopilotDiagnostics(
+    val serviceEnabled: Boolean,
+    val serviceConnected: Boolean,
+    val restrictedSettingsBlocked: Boolean,
+    val supportsGlobalDpadActions: Boolean,
+    val heatVodInstalled: Boolean,
+    val vodUltraInstalled: Boolean,
+    val adbUnlockCommand: String
+)
+
+/**
+ * Pure, deterministic matching and list-navigation helpers shared by Heat VOD and VOD Ultra
+ * Autopilot routines. Isolated here so matching, year disambiguation, and season/episode
+ * scroll direction math can be exhaustively verified in JVM unit tests.
+ */
+object AutopilotMatcher {
+    private val SEASON_PATTERNS = listOf(
+        Regex("""(?i)\bseason\s*(\d+)\b"""),
+        Regex("""(?i)^\s*s0*(\d+)\s*(?:$|\(|:|-)"""),
+        Regex("""(?i)\bs0*(\d+)\s*e\d+\b""")
+    )
+
+    private val EPISODE_PATTERNS = listOf(
+        Regex("""(?i)\bs\d+\s*e0*(\d+)\b"""),
+        Regex("""(?i)\b(?:episode|ep\.?)\s*0*(\d+)\b"""),
+        Regex("""(?i)^\s*e0*(\d+)\b"""),
+        Regex("""^\s*0*(\d+)\s*(?:\.|\-|:|\)|$)""")
+    )
+
+    private val YEAR_REGEX = Regex("""\b(19\d{2}|20\d{2})\b""")
+
+    data class ResultCandidate(
+        val title: String,
+        val year: Int? = null,
+        val isShowHint: Boolean? = null
+    )
+
+    private val BRACKETED_TAG_REGEX = Regex("""[\(\[\{]\s*(?:4k|uhd|hd|cam|hd-?cam|ts|telesync|screener|19\d{2}|20\d{2})\s*[\)\]\}]""", RegexOption.IGNORE_CASE)
+
+    fun sanitizeSearchQuery(title: String): String =
+        title.replace(BRACKETED_TAG_REGEX, " ")
+            .uppercase(Locale.US)
+            .map { c -> if (c.isLetterOrDigit() || c in " '.:&-/") c else ' ' }
+            .joinToString("")
+            .replace(Regex(" +"), " ")
+            .trim()
+            .take(32)
+
+    fun normalizeTitle(raw: CharSequence?): String =
+        raw?.toString()?.lowercase(Locale.US)?.filter { it.isLetterOrDigit() }.orEmpty()
+
+    fun extractYear(raw: CharSequence?): Int? {
+        val text = raw?.toString().orEmpty()
+        return YEAR_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    /**
+     * Picks the best matching search result index using normalized title equality/prefix/containment
+     * plus release-year disambiguation (so remakes like "Dune" 1984 vs 2021 resolve cleanly).
+     */
+    fun pickBestResultIndex(
+        candidates: List<ResultCandidate>,
+        wantedTitle: String,
+        wantedYear: Int = 0,
+        wantedIsShow: Boolean? = null
+    ): Int? {
+        val want = normalizeTitle(wantedTitle)
+        if (want.isBlank() || candidates.isEmpty()) return null
+
+        var bestIndex: Int? = null
+        var bestScore = Int.MIN_VALUE
+
+        candidates.forEachIndexed { idx, candidate ->
+            val candTitleClean = candidate.title.replace(Regex("""\(\s*(?:19|20)\d{2}\s*\)"""), "").trim()
+            val cand = normalizeTitle(candTitleClean)
+            if (cand.isBlank()) return@forEachIndexed
+
+            var score = when {
+                cand == want -> 100
+                cand.startsWith(want) || (want.startsWith(cand) && cand.length >= 4) -> 70
+                cand.contains(want) && want.length >= 4 -> 50
+                want.contains(cand) && cand.length >= 5 -> 40
+                else -> 0
+            }
+            if (score <= 0) return@forEachIndexed
+
+            val candYear = candidate.year ?: extractYear(candidate.title)
+            if (wantedYear > 1900 && candYear != null && candYear > 1900) {
+                score += when {
+                    candYear == wantedYear -> 25
+                    kotlin.math.abs(candYear - wantedYear) == 1 -> 10
+                    else -> -20
+                }
+            }
+            if (wantedIsShow != null && candidate.isShowHint != null) {
+                score += if (wantedIsShow == candidate.isShowHint) 10 else -15
+            }
+
+            if (score > bestScore) {
+                bestScore = score
+                bestIndex = idx
+            }
+        }
+        return bestIndex?.takeIf { bestScore >= 40 }
+    }
+
+    fun parseSeasonNumber(raw: CharSequence?): Int? {
+        val text = raw?.toString()?.trim().orEmpty()
+        if (text.isBlank()) return null
+        for (regex in SEASON_PATTERNS) {
+            val hit = regex.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (hit != null && hit >= 0) return hit
+        }
+        return null
+    }
+
+    fun parseEpisodeNumber(raw: CharSequence?): Int? {
+        val text = raw?.toString()?.trim().orEmpty()
+        if (text.isBlank()) return null
+        for (regex in EPISODE_PATTERNS) {
+            val hit = regex.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (hit != null && hit > 0) return hit
+        }
+        return null
+    }
+
+    /**
+     * Computes scroll direction for a visible list of season or episode numbers.
+     * Returns:
+     * - `0` if [target] is currently visible
+     * - `+1` to scroll forward / down / right
+     * - `-1` to scroll backward / up / left
+     * - `Int.MIN_VALUE` if [target] lies strictly between min and max visible numbers (missing from list)
+     */
+    fun computeScrollDirection(
+        visibleNumbersInOrder: List<Int>,
+        target: Int,
+        defaultDescending: Boolean
+    ): Int {
+        if (visibleNumbersInOrder.isEmpty()) return +1
+        if (target in visibleNumbersInOrder) return 0
+        val minVal = visibleNumbersInOrder.min()
+        val maxVal = visibleNumbersInOrder.max()
+        if (target in (minVal + 1) until maxVal) return Int.MIN_VALUE
+
+        val descending = if (visibleNumbersInOrder.size >= 2 && visibleNumbersInOrder.first() != visibleNumbersInOrder.last()) {
+            visibleNumbersInOrder.first() > visibleNumbersInOrder.last()
+        } else {
+            defaultDescending
+        }
+
+        return if (descending) {
+            if (target < minVal) +1 else -1
+        } else {
+            if (target > maxVal) +1 else -1
+        }
+    }
+}
+
+object AutopilotController {
+
+    private const val OP_RESTRICTED = "android:access_restricted_settings"
+    private const val ACTION_ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
+    private const val SOURCE_DOWNLOADED_FILE = 3
+    private const val SOURCE_LOCAL_FILE = 4
+
+    val SUPPORTED_VOD_PACKAGES: Set<String> = setOf(
+        HeatVodLauncher.HEAT_VOD,
+        HeatVodLauncher.VOD_ULTRA
+    )
+
+    private val _serviceConnected = MutableStateFlow(false)
+    val serviceConnected: StateFlow<Boolean> = _serviceConnected.asStateFlow()
+
+    private val _activeJob = MutableStateFlow<AutopilotJob?>(null)
+    val activeJob: StateFlow<AutopilotJob?> = _activeJob.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    @Volatile
+    internal var serviceInstance: VSeeAutopilotService? = null
+
+    /** Called on the main thread when Heat VOD's home screen finishes splash sign-in. */
+    @Volatile
+    var onHeatVodHome: (() -> Unit)? = null
+
+    fun setServiceConnected(connected: Boolean, service: VSeeAutopilotService? = null) {
+        serviceInstance = if (connected) service else null
+        _serviceConnected.value = connected
+        if (!connected) {
+            _activeJob.value = null
+        }
+    }
+
+    /**
+     * Returns true if [pkg] is currently in the foreground, false if another app is in front,
+     * or null when the accessibility service is not running.
+     */
+    fun isAppInFront(pkg: String): Boolean? {
+        val service = serviceInstance ?: return null
+        val activePkg = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        return activePkg == pkg
+    }
+
+    /**
+     * Returns true if Heat VOD is currently in the foreground, false if another app is in front,
+     * or null when the accessibility service is not running.
+     */
+    fun heatVodInFront(): Boolean? = isAppInFront(HeatVodLauncher.HEAT_VOD)
+
+    /**
+     * Requests Live TV auto-tuning via the running Accessibility service.
+     * Returns false if the service is not active.
+     */
+    fun requestTune(number: Int, name: String, pkg: String = LiveTuner.HEAT_LIVE): Boolean {
+        val service = serviceInstance ?: return false
+        val tune = LiveTuner.Tune(
+            number = number,
+            name = name,
+            deadline = SystemClock.elapsedRealtime() + LiveTuner.TIMEOUT_MS,
+            pkg = pkg
+        )
+        service.startLiveTune(tune)
+        return true
+    }
+
+    fun isServiceEnabled(context: Context): Boolean {
+        if (_serviceConnected.value) return true
+        return try {
+            val enabled = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            if (enabled.isBlank()) return false
+            val expectedFlat = ComponentName(context, VSeeAutopilotService::class.java).flattenToString()
+            val expectedShort = ComponentName(context, VSeeAutopilotService::class.java).flattenToShortString()
+            enabled.split(':').any { token ->
+                val trimmed = token.trim()
+                trimmed.equals(expectedFlat, ignoreCase = true) ||
+                    trimmed.equals(expectedShort, ignoreCase = true) ||
+                    trimmed.endsWith("/${VSeeAutopilotService::class.java.name}", ignoreCase = true) ||
+                    trimmed.endsWith("/.autopilot.VSeeAutopilotService", ignoreCase = true)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Checks whether Android 13+/14 restricted settings currently block toggling Accessibility
+     * for sideloaded APKs on vSeeBox V6 Plus.
+     */
+    fun isRestrictedSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        return runCatching {
+            val ops = context.getSystemService(AppOpsManager::class.java)
+            when (ops.unsafeCheckOpNoThrow(OP_RESTRICTED, Process.myUid(), context.packageName)) {
+                AppOpsManager.MODE_ALLOWED -> false
+                AppOpsManager.MODE_DEFAULT -> {
+                    val source = context.packageManager.getInstallSourceInfo(context.packageName).packageSource
+                    source == SOURCE_DOWNLOADED_FILE || source == SOURCE_LOCAL_FILE
+                }
+                else -> true
+            }
+        }.getOrDefault(false)
+    }
+
+    fun diagnose(context: Context): AutopilotDiagnostics {
+        val enabled = isServiceEnabled(context)
+        return AutopilotDiagnostics(
+            serviceEnabled = enabled,
+            serviceConnected = _serviceConnected.value,
+            restrictedSettingsBlocked = !enabled && isRestrictedSettings(context),
+            supportsGlobalDpadActions = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+            heatVodInstalled = HeatVodLauncher.isInstalled(context, HeatVodLauncher.HEAT_VOD),
+            vodUltraInstalled = HeatVodLauncher.isInstalled(context, HeatVodLauncher.VOD_ULTRA),
+            adbUnlockCommand = adbUnlockCommand(context)
+        )
+    }
+
+    fun buildAccessibilitySettingsIntents(context: Context): List<Intent> {
+        val component = ComponentName(context, VSeeAutopilotService::class.java).flattenToString()
+        return buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                add(
+                    Intent(ACTION_ACCESSIBILITY_DETAILS)
+                        .putExtra(Intent.EXTRA_COMPONENT_NAME, component)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            add(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            add(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    fun buildAppInfoIntent(context: Context): Intent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    /**
+     * Opens the app's own Accessibility switch directly on Android 11+, falling back to
+     * `Settings.ACTION_ACCESSIBILITY_SETTINGS` or main Settings.
+     */
+    fun openAccessibilitySettings(context: Context): Boolean =
+        buildAccessibilitySettingsIntents(context).any { intent ->
+            runCatching { context.startActivity(intent) }.isSuccess
+        }
+
+    /**
+     * Opens this app's Android App Info screen where Android 13+/14 users can tap
+     * "Allow restricted settings" if sideloaded APKs have Accessibility locked.
+     */
+    fun openAppInfo(context: Context): Boolean =
+        runCatching { context.startActivity(buildAppInfoIntent(context)) }.isSuccess
+
+    /**
+     * Android 14 smart helper: if restricted settings are blocking Accessibility, opens App Info
+     * so the user can allow restricted settings first; otherwise opens Accessibility Settings directly.
+     */
+    fun openRestrictedSettingsGuide(context: Context): Boolean =
+        if (isRestrictedSettings(context) && !isServiceEnabled(context)) {
+            openAppInfo(context) || openAccessibilitySettings(context)
+        } else {
+            openAccessibilitySettings(context)
+        }
+
+    fun adbUnlockCommand(context: Context): String =
+        "adb shell appops set ${context.packageName} ACCESS_RESTRICTED_SETTINGS allow"
+
+    fun startMovieAutopilot(
+        target: VodAppTarget,
+        item: VodTitle,
+        autoPlay: Boolean = true
+    ): AutopilotJob = startJob(
+        target = target,
+        item = item,
+        season = null,
+        episode = null,
+        episodeTitle = null,
+        autoPlay = autoPlay
+    )
+
+    fun startShowEpisodeAutopilot(
+        target: VodAppTarget,
+        item: VodTitle,
+        season: Int,
+        episode: Int,
+        episodeTitle: String? = null,
+        autoPlay: Boolean = true
+    ): AutopilotJob = startJob(
+        target = target,
+        item = item,
+        season = season,
+        episode = episode,
+        episodeTitle = episodeTitle,
+        autoPlay = autoPlay
+    )
+
+    fun startJob(
+        target: VodAppTarget,
+        item: VodTitle,
+        season: Int?,
+        episode: Int?,
+        episodeTitle: String?,
+        autoPlay: Boolean = true
+    ): AutopilotJob {
+        val now = System.currentTimeMillis()
+        val hasEpisode = season != null && season > 0 && episode != null && episode > 0
+        val timeoutMs = if (hasEpisode) 90_000L else 60_000L
+        val job = AutopilotJob(
+            targetPackage = target.packageName,
+            targetDisplayName = target.displayName,
+            title = item.title.trim(),
+            releaseYear = item.releaseYear,
+            mediaType = item.mediaType,
+            seasonNumber = season?.takeIf { it > 0 },
+            episodeNumber = episode?.takeIf { it > 0 },
+            episodeTitle = episodeTitle?.trim()?.takeIf { it.isNotBlank() },
+            autoPlay = autoPlay,
+            stage = AutopilotStage.LAUNCHING_APP,
+            startedAtMs = now,
+            deadlineMs = now + timeoutMs
+        )
+        _activeJob.value = job
+        _statusMessage.value = "Autopilot: Opening ${target.displayName}…"
+        serviceInstance?.kickVodJob()
+        return job
+    }
+
+    fun updateJob(transform: (AutopilotJob) -> AutopilotJob) {
+        val current = _activeJob.value ?: return
+        val updated = transform(current)
+        _activeJob.value = updated
+        _statusMessage.value = "Autopilot: ${updated.stage.label} (${updated.targetDisplayName})"
+    }
+
+    fun completeJob(message: String) {
+        _activeJob.value = null
+        _statusMessage.value = message
+    }
+
+    fun cancelJob(reason: String = "Autopilot cancelled") {
+        _activeJob.value = null
+        _statusMessage.value = reason
+        serviceInstance?.cancelAllWork()
+    }
+}

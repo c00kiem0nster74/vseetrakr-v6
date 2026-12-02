@@ -1,0 +1,683 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.requestFocus
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.EpisodeWatchProgressEntity
+import com.example.data.local.UserPreferencesDataStore
+import com.example.data.local.VSeeTrakrDatabase
+import com.example.data.remote.OmdbResponseDto
+import com.example.data.remote.OmdbRetrofitService
+import com.example.data.remote.TmdbEpisodeDto
+import com.example.data.remote.TmdbExternalIdsDto
+import com.example.data.remote.TmdbFindResponseDto
+import com.example.data.remote.TmdbMovieDetailDto
+import com.example.data.remote.TmdbPersonCombinedCreditsDto
+import com.example.data.remote.TmdbPersonCreditWorkDto
+import com.example.data.remote.TmdbPersonDetailDto
+import com.example.data.remote.TmdbReviewsResponseDto
+import com.example.data.remote.TmdbSearchResponseDto
+import com.example.data.remote.TmdbSeasonDetailDto
+import com.example.data.remote.TmdbTvDetailDto
+import com.example.data.remote.TmdbV3Service
+import com.example.data.remote.TraktDeviceCode
+import com.example.data.repository.CastCrewProfileUiModel
+import com.example.data.repository.EpisodeCastMember
+import com.example.data.repository.EpisodeDetailUiModel
+import com.example.data.repository.ImdbHeaderBarUiModel
+import com.example.data.repository.MetadataRepository
+import com.example.data.repository.PersonFilmographyCredit
+import com.example.data.repository.UserReviewItem
+import com.example.data.repository.WatchProgressRepository
+import com.example.data.repository.WatchProgressSummary
+import com.example.ember.EmberAppAvailability
+import com.example.ember.EmberAvailability
+import com.example.ember.EmberCard
+import com.example.ember.EmberEpisode
+import com.example.ember.EmberSeason
+import com.example.ember.EmberTitleDetail
+import com.example.ember.EmberUiState
+import com.example.ember.EmberWatchApp
+import com.example.ember.UnifiedWatchlistSummary
+import com.example.ember.ui.CastCrewProfileOverlay
+import com.example.ember.ui.EmberTitleOverlay
+import com.example.ember.ui.EpisodeDetailOverlay
+import com.example.ui.theme.VSeeTrakrTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w1280dp-h720dp-xhdpi", application = Application::class)
+class TitleDrillDownAndCastProfileRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var context: Context
+    private lateinit var db: VSeeTrakrDatabase
+    private lateinit var prefs: UserPreferencesDataStore
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db = Room.inMemoryDatabaseBuilder(context, VSeeTrakrDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        prefs = UserPreferencesDataStore(context)
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `EmberTitleOverlay deduplicates IMDb header, shows inert red CAM badge between description and Watch Next chips`() {
+        val camMovie = EmberCard(
+            key = "movie/55500",
+            type = "movie",
+            title = "Midnight Premiere",
+            year = 2026,
+            imdb = 7.4,
+            quality = "CAM",
+            isCam = true
+        )
+        val detail = EmberTitleDetail(
+            card = camMovie,
+            overview = "A thrilling heist set across neon-lit rooftops.",
+            apps = listOf(
+                EmberAppAvailability(key = "heatvod", name = "Heat VOD", quality = "CAM"),
+                EmberAppAvailability(key = "heatvod_ultra", name = "VOD Ultra", quality = "CAM")
+            )
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberTitleOverlay(
+                    state = EmberUiState(
+                        activeCard = camMovie,
+                        activeDetail = detail,
+                        activeImdbHeaderBar = ImdbHeaderBarUiModel(
+                            imdbId = "tt5550000",
+                            imdbRating = "7.4",
+                            imdbVotes = "12K",
+                            rottenTomatoes = "82%",
+                            year = "2026",
+                            contentRating = "PG-13",
+                            runtime = "118 min"
+                        ),
+                        isDetailLoading = false
+                    ),
+                    onClose = {},
+                    onSelectSeason = {},
+                    onLaunchHeatVod = { _, _, _ -> },
+                    onLaunchVodUltra = { _, _, _ -> },
+                    onPlayTrailer = {},
+                    onToggleMovieWatched = {},
+                    onToggleEpisodeWatched = { _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Duplicate top IMDb bar is removed; single consolidated IMDb row is displayed
+        composeRule.onNodeWithTag("nabo_imdb_header_bar").assertDoesNotExist()
+        composeRule.onNodeWithTag("title_imdb_info_row").assertIsDisplayed()
+        composeRule.onNodeWithText("IMDb 7.4 (12K)").assertIsDisplayed()
+
+        // Inert CAM badge is visible, non-clickable, positioned below description and above Watch Next chips
+        val overviewBounds = composeRule.onNodeWithTag("title_overview_text").getBoundsInRoot()
+        val camBadgeNode = composeRule.onNodeWithTag("title_cam_badge")
+        camBadgeNode.assertIsDisplayed()
+        camBadgeNode.assertHasNoClickAction()
+        val camBounds = camBadgeNode.getBoundsInRoot()
+        val watchNextBounds = composeRule.onNodeWithTag("watch_heat_vod_button").getBoundsInRoot()
+
+        assertTrue("CAM badge should appear below overview", camBounds.top >= overviewBounds.bottom)
+        assertTrue("CAM badge should appear above Watch Next chips", camBounds.bottom <= watchNextBounds.top)
+
+        // Renamed Watch Next chips present; Search Heat VOD removed
+        composeRule.onNodeWithText("Watch Next on Heat VOD").assertIsDisplayed()
+        composeRule.onNodeWithText("Watch Next on VOD Ultra").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_heat_vod_button").assertDoesNotExist()
+    }
+
+    @Test
+    fun `Consolidated watchlist chip opens modal without item counts and toggles green checkmark immediately`() {
+        val card = EmberCard(key = "movie/101", type = "movie", title = "Arrival", year = 2016)
+        val watchlists = listOf(
+            UnifiedWatchlistSummary(id = "wl_scifi", cleanName = "Sci-Fi Favorites", rawName = "Sci-Fi Favorites", itemCount = 14, source = "local"),
+            UnifiedWatchlistSummary(id = "wl_weekend", cleanName = "Weekend Queue", rawName = "Weekend Queue", itemCount = 9, source = "trakt")
+        )
+        var membership by mutableStateOf(mapOf("movie_101" to setOf("wl_scifi")))
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberTitleOverlay(
+                    state = EmberUiState(
+                        activeCard = card,
+                        activeDetail = EmberTitleDetail(card = card),
+                        unifiedWatchlists = watchlists,
+                        watchlistMembershipByKey = membership,
+                        isTraktConnected = true
+                    ),
+                    onClose = {},
+                    onSelectSeason = {},
+                    onLaunchHeatVod = { _, _, _ -> },
+                    onLaunchVodUltra = { _, _, _ -> },
+                    onPlayTrailer = {},
+                    onToggleMovieWatched = {},
+                    onToggleEpisodeWatched = { _, _, _ -> },
+                    onToggleUnifiedWatchlist = { wlId, _ ->
+                        val current = membership["movie_101"].orEmpty().toMutableSet()
+                        if (!current.add(wlId)) current.remove(wlId)
+                        membership = mapOf("movie_101" to current)
+                    }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Old separate watchlist buttons are completely removed
+        composeRule.onNodeWithTag("trakt_watchlist_toggle_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("synced_list_picker_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("vsee_list_picker_button").assertDoesNotExist()
+
+        // Single consolidated chip shows "In Watchlist (1)"
+        composeRule.onNodeWithTag("consolidated_watchlist_chip").assertIsDisplayed()
+        composeRule.onNodeWithText("In Watchlist (1)").assertIsDisplayed()
+
+        // Click to open Watchlists Selector Modal
+        composeRule.onNodeWithTag("consolidated_watchlist_chip").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("watchlists_selector_modal").assertIsDisplayed()
+        // Clean names without item counts (no "(14)" or "(9)")
+        composeRule.onNodeWithText("Sci-Fi Favorites").assertIsDisplayed()
+        composeRule.onNodeWithText("Weekend Queue").assertIsDisplayed()
+        composeRule.onNodeWithText("Sci-Fi Favorites (14)").assertDoesNotExist()
+        composeRule.onNodeWithText("Weekend Queue (9)").assertDoesNotExist()
+
+        // Green checkmark present on wl_scifi, absent on wl_weekend
+        composeRule.onNodeWithTag("watchlist_modal_check_wl_scifi", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("watchlist_modal_check_wl_weekend", useUnmergedTree = true).assertDoesNotExist()
+
+        // Click Weekend Queue -> immediately adds green checkmark and updates chip count to (2)
+        composeRule.onNodeWithTag("watchlist_modal_item_wl_weekend").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("watchlist_modal_check_wl_weekend", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("watchlists_selector_done_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("In Watchlist (2)").assertIsDisplayed()
+    }
+
+    @Test
+    fun `Watch Next chips auto-resolve next unwatched available episode and disable when 0 remain`() {
+        val card = EmberCard(key = "show/95396", type = "show", title = "Severance", year = 2022)
+        val detail = EmberTitleDetail(
+            card = card,
+            apps = listOf(
+                EmberAppAvailability(key = "heatvod", name = "Heat VOD", quality = "4K"),
+                EmberAppAvailability(key = "heatvod_ultra", name = "VOD Ultra", quality = "1080p")
+            )
+        )
+        val season1 = EmberSeason(
+            number = 1,
+            sources = listOf("heatvod", "heatvod_ultra"),
+            episodes = listOf(
+                EmberEpisode(episode = 1, title = "Good News About Hell", airDate = "2022-02-18", heatId = "ep_1"),
+                EmberEpisode(episode = 2, title = "Half Loop", airDate = "2022-02-18", heatId = "ep_2"),
+                EmberEpisode(episode = 3, title = "Future Finale", airDate = "2099-01-01", heatId = "ep_3")
+            )
+        )
+
+        // With E1 watched, next unwatched available episode is S1E2 (not future E3)
+        val nextHeat = EmberAvailability.resolveNextAvailableUnwatchedEpisode(
+            detail = detail,
+            seasons = listOf(season1),
+            watchedEpisodes = setOf(1 to 1),
+            targetApp = EmberWatchApp.HeatVod,
+            todayIso = "2026-12-02"
+        )
+        assertNotNull(nextHeat)
+        assertEquals(2, nextHeat!!.second.episode)
+
+        // When both aired episodes (E1, E2) are watched, 0 unwatched available episodes remain -> null
+        val noneLeft = EmberAvailability.resolveNextAvailableUnwatchedEpisode(
+            detail = detail,
+            seasons = listOf(season1),
+            watchedEpisodes = setOf(1 to 1, 1 to 2),
+            targetApp = EmberWatchApp.HeatVod,
+            todayIso = "2026-12-02"
+        )
+        assertNull(noneLeft)
+
+        var watchedSet by mutableStateOf(setOf(1 to 1))
+        var launchedPair: Pair<Int, Int>? = null
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberTitleOverlay(
+                    state = EmberUiState(
+                        activeCard = card,
+                        activeDetail = detail,
+                        activeSeasons = listOf(season1),
+                        selectedSeasonNumber = 1,
+                        watchedEpisodes = watchedSet,
+                        isDetailLoading = false
+                    ),
+                    onClose = {},
+                    onSelectSeason = {},
+                    onLaunchHeatVod = { _, s, e ->
+                        if (s != null && e != null) launchedPair = s.number to e.episode
+                    },
+                    onLaunchVodUltra = { _, _, _ -> },
+                    onPlayTrailer = {},
+                    onToggleMovieWatched = {},
+                    onToggleEpisodeWatched = { _, _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Enabled while S1E2 is unwatched -> clicking launches directly to S1E2
+        composeRule.onNodeWithTag("watch_heat_vod_button").assertIsEnabled().performClick()
+        assertEquals(1 to 2, launchedPair)
+
+        // Mark S1E2 watched too -> 0 available unwatched episodes remain -> both Watch Next chips disabled
+        watchedSet = setOf(1 to 1, 1 to 2)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("watch_heat_vod_button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("watch_vod_ultra_button").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `Frozen header reacts to episode focus, batch controls sit below season tabs and above episodes, and episode row has 4 ordered actions`() {
+        val card = EmberCard(key = "show/1399", type = "show", title = "Breaking Bad", year = 2008)
+        val detail = EmberTitleDetail(
+            card = card,
+            overview = "A high school chemistry teacher turns to manufacturing methamphetamine.",
+            apps = listOf(
+                EmberAppAvailability(key = "heatvod", name = "Heat VOD", quality = "4K"),
+                EmberAppAvailability(key = "heatvod_ultra", name = "VOD Ultra", quality = "1080p")
+            )
+        )
+        val season1 = EmberSeason(
+            number = 1,
+            sources = listOf("heatvod", "heatvod_ultra"),
+            episodes = listOf(
+                EmberEpisode(episode = 1, title = "Pilot", airDate = "2008-01-20", heatId = "ep_1"),
+                EmberEpisode(episode = 2, title = "Cat's in the Bag...", airDate = "2008-01-27", heatId = "")
+            )
+        )
+        val epMap = mapOf(
+            (1 to 1) to EpisodeWatchProgressEntity(
+                episodeKey = "tv_1399_s1_e1",
+                showMediaKey = "tv_1399",
+                seasonNumber = 1,
+                episodeNumber = 1,
+                title = "Pilot",
+                overview = "Walter White receives a life-changing diagnosis.",
+                airDate = "2008-01-20",
+                runtimeMinutes = 58,
+                isWatched = true
+            ),
+            (1 to 2) to EpisodeWatchProgressEntity(
+                episodeKey = "tv_1399_s1_e2",
+                showMediaKey = "tv_1399",
+                seasonNumber = 1,
+                episodeNumber = 2,
+                title = "Cat's in the Bag...",
+                overview = "Walt and Jesse attempt to clean up after their first cook.",
+                airDate = "2008-01-27",
+                runtimeMinutes = 48,
+                isWatched = false
+            )
+        )
+
+        var toggledEp: Pair<Int, Int>? = null
+        var openedDetailEp: Int? = null
+        var allSeasonsMarked: Boolean? = null
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberTitleOverlay(
+                    state = EmberUiState(
+                        activeCard = card,
+                        activeDetail = detail,
+                        activeSeasons = listOf(season1),
+                        selectedSeasonNumber = 1,
+                        watchedEpisodes = setOf(1 to 1),
+                        activeEpisodeProgressMap = epMap,
+                        activeWatchSummary = WatchProgressSummary(
+                            mediaKey = "tv_1399",
+                            isShow = true,
+                            percentComplete = 50,
+                            watchedCount = 1,
+                            totalAiredCount = 2,
+                            unwatchedAiredCount = 1,
+                            currentEpisode = "S01E02"
+                        ),
+                        isDetailLoading = false
+                    ),
+                    onClose = {},
+                    onSelectSeason = {},
+                    onLaunchHeatVod = { _, _, _ -> },
+                    onLaunchVodUltra = { _, _, _ -> },
+                    onPlayTrailer = {},
+                    onToggleMovieWatched = {},
+                    onToggleEpisodeWatched = { _, s, e -> toggledEp = s to e },
+                    onToggleAllSeasonsWatched = { watched -> allSeasonsMarked = watched },
+                    onOpenEpisodeDetail = { _, _, ep -> openedDetailEp = ep.episode }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Initially shows overall show info (frozen header above Episodes section)
+        composeRule.onNodeWithTag("title_frozen_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("title_overview_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("focused_episode_header_panel").assertDoesNotExist()
+
+        // Verify exact vertical ordering: Season Tabs -> Season Batch Controls -> First Episode
+        val seasonTabsBounds = composeRule.onNodeWithTag("season_tabs_row").getBoundsInRoot()
+        val batchRowBounds = composeRule.onNodeWithTag("season_batch_controls_row").getBoundsInRoot()
+        val firstEpisodeBounds = composeRule.onNodeWithTag("episode_row_1_1").getBoundsInRoot()
+        assertTrue("Season batch controls must be below season tabs", batchRowBounds.top >= seasonTabsBounds.bottom)
+        assertTrue("Season batch controls must be above first episode", batchRowBounds.bottom <= firstEpisodeBounds.top)
+
+        // Click Mark All Seasons Watched batch button
+        composeRule.onNodeWithTag("mark_all_seasons_watched_button").performClick()
+        assertEquals(true, allSeasonsMarked)
+
+        // Verify Episode 1 right-side controls in exact horizontal order:
+        // 1. Heat VOD -> 2. VOD Ultra -> 3. Watched Checkmark -> 4. Info (i)
+        val ep1HeatBounds = composeRule.onNodeWithTag("ep_heat_vod_1_1").getBoundsInRoot()
+        val ep1UltraBounds = composeRule.onNodeWithTag("ep_vod_ultra_1_1").getBoundsInRoot()
+        val ep1WatchedBounds = composeRule.onNodeWithTag("ep_watched_toggle_1_1").getBoundsInRoot()
+        val ep1InfoBounds = composeRule.onNodeWithTag("ep_details_1_1").getBoundsInRoot()
+        assertTrue(ep1HeatBounds.left < ep1UltraBounds.left)
+        assertTrue(ep1UltraBounds.left < ep1WatchedBounds.left)
+        assertTrue(ep1WatchedBounds.left < ep1InfoBounds.left)
+
+        // Episode 2 has empty heatId -> Heat VOD disabled, VOD Ultra enabled
+        composeRule.onNodeWithTag("ep_heat_vod_1_2").assertIsNotEnabled()
+        composeRule.onNodeWithTag("ep_vod_ultra_1_2").assertIsEnabled()
+
+        // Focusing an action on Episode 2 dynamically switches frozen header to S01E02 info
+        composeRule.onNodeWithTag("ep_details_1_2").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("focused_episode_header_panel").assertIsDisplayed()
+        composeRule.onNodeWithText("Walt and Jesse attempt to clean up after their first cook.").assertIsDisplayed()
+
+        // Clicking Watched checkmark & Info (i) icons trigger callbacks
+        composeRule.onNodeWithTag("ep_watched_toggle_1_2").performClick()
+        assertEquals(1 to 2, toggledEp)
+        composeRule.onNodeWithTag("ep_details_1_2").performClick()
+        assertEquals(2, openedDetailEp)
+
+        // Returning focus to the top back button restores overall Show info in the frozen header
+        composeRule.onNodeWithTag("title_back_button").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("title_overview_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("focused_episode_header_panel").assertDoesNotExist()
+    }
+
+    @Test
+    fun `EpisodeDetailOverlay renders all sections and opens Cast & Crew Profile on chip click`() {
+        val epModel = EpisodeDetailUiModel(
+            showMediaKey = "tv_1399",
+            showTmdbId = 1399,
+            showTitle = "Breaking Bad",
+            seasonNumber = 1,
+            episodeNumber = 1,
+            episodeCode = "S01E01",
+            title = "Pilot",
+            overview = "Walter White begins a secret double life in Albuquerque.",
+            stillUrl = null,
+            originalAirDate = "Jan 20, 2008",
+            rawAirDate = "2008-01-20",
+            runtimeMinutes = 58,
+            tmdbRating = "8.9",
+            imdbRating = "9.1",
+            imdbVotes = "45,000",
+            metascore = "85",
+            rottenTomatoes = "96%",
+            rottenTomatoesConsensus = "A razor-sharp premiere powered by Bryan Cranston.",
+            director = "Vince Gilligan",
+            writer = "Vince Gilligan",
+            episodeImdbId = "tt0959621",
+            cast = listOf(EpisodeCastMember(17419, "Bryan Cranston", "Walter White", null)),
+            guestStars = emptyList(),
+            crew = listOf(EpisodeCastMember(66633, "Vince Gilligan", "", null, job = "Director", department = "Directing")),
+            reviews = listOf(UserReviewItem("r1", "TVFan", "10", "Unforgettable series premiere.", "2024-01-01")),
+            lastWatchedDate = "May 15, 2026",
+            percentComplete = 100,
+            progressFraction = 1.0f,
+            isWatched = true
+        )
+
+        var clickedPerson: EpisodeCastMember? = null
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EpisodeDetailOverlay(
+                    detail = epModel,
+                    canLaunchHeatVod = true,
+                    canLaunchVodUltra = true,
+                    onClose = {},
+                    onLaunchHeatVod = {},
+                    onLaunchVodUltra = {},
+                    onToggleWatched = {},
+                    onOpenPersonProfile = { clickedPerson = it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("episode_section_overview").assertIsDisplayed()
+        composeRule.onNodeWithTag("episode_section_ratings").assertIsDisplayed()
+        composeRule.onNodeWithText("IMDb 9.1 (45,000)").assertIsDisplayed()
+        composeRule.onNodeWithText("RT 96%").assertIsDisplayed()
+        composeRule.onNodeWithText("A razor-sharp premiere powered by Bryan Cranston.").assertIsDisplayed()
+
+        // Scroll to Cast & Crew section and click Cast chip -> triggers Cast & Crew Profile navigation
+        composeRule.onNodeWithTag("episode_detail_lazy_list")
+            .performScrollToNode(hasTestTag("episode_section_cast_crew"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("episode_person_chip_17419_bryan_cranston").performClick()
+        assertEquals("Bryan Cranston", clickedPerson?.name)
+    }
+
+    @Test
+    fun `CastCrewProfileOverlay shows IMDb bio, filmography, and opens title or watchlist selector`() {
+        val profile = CastCrewProfileUiModel(
+            personId = 17419,
+            name = "Bryan Cranston",
+            knownForDepartment = "Acting",
+            biography = "Emmy and Tony Award-winning American actor best known for Breaking Bad.",
+            birthday = "1956-03-07",
+            placeOfBirth = "Hollywood, California, USA",
+            imdbId = "nm0186505",
+            filmography = listOf(
+                PersonFilmographyCredit(
+                    tmdbId = 1399,
+                    mediaType = "show",
+                    title = "Breaking Bad",
+                    year = 2008,
+                    roleOrJob = "Walter White",
+                    rating = 8.9
+                ),
+                PersonFilmographyCredit(
+                    tmdbId = 68734,
+                    mediaType = "movie",
+                    title = "Argo",
+                    year = 2012,
+                    roleOrJob = "Jack O'Donnell",
+                    rating = 7.7
+                )
+            )
+        )
+        val watchlists = listOf(
+            UnifiedWatchlistSummary(id = "wl_drama", cleanName = "Top Dramas", rawName = "Top Dramas", itemCount = 5, source = "local")
+        )
+        var openedCard: EmberCard? = null
+        var toggledWatchlistId: String? = null
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                CastCrewProfileOverlay(
+                    profile = profile,
+                    state = EmberUiState(unifiedWatchlists = watchlists),
+                    onClose = {},
+                    onOpenTitle = { openedCard = it },
+                    onToggleWatchlist = { wlId, _ -> toggledWatchlistId = wlId }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("cast_crew_profile_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("person_profile_bio_section").assertIsDisplayed()
+        composeRule.onNodeWithText("IMDb: nm0186505").assertIsDisplayed()
+        composeRule.onNodeWithText("Breaking Bad").assertIsDisplayed()
+
+        // Clicking Open on a filmography credit invokes onOpenTitle
+        composeRule.onNodeWithTag("filmography_open_show_1399").performClick()
+        assertEquals("Breaking Bad", openedCard?.title)
+
+        // Clicking Watchlist on a filmography credit opens WatchlistsSelectorModal & toggles immediately
+        composeRule.onNodeWithTag("filmography_watchlist_movie_68734").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("watchlist_modal_item_wl_drama").performClick()
+        assertEquals("wl_drama", toggledWatchlistId)
+    }
+
+    @Test
+    fun `MetadataRepository fetchPersonProfile parses TMDB bio and sorted filmography`() = runBlocking {
+        val fakeTmdb = object : TmdbV3Service {
+            override suspend fun getMovieDetails(movieId: Int, appendToResponse: String) = TmdbMovieDetailDto()
+            override suspend fun getTvDetails(tvId: Int, appendToResponse: String) = TmdbTvDetailDto()
+            override suspend fun getSeasonDetails(tvId: Int, seasonNumber: Int) = TmdbSeasonDetailDto()
+            override suspend fun getEpisodeDetails(tvId: Int, seasonNumber: Int, episodeNumber: Int, appendToResponse: String) = TmdbEpisodeDto()
+            override suspend fun getTvReviews(tvId: Int, page: Int) = TmdbReviewsResponseDto()
+            override suspend fun getMovieReviews(movieId: Int, page: Int) = TmdbReviewsResponseDto()
+            override suspend fun findByExternalId(externalId: String, externalSource: String) = TmdbFindResponseDto()
+            override suspend fun searchMovie(query: String, year: Int?, includeAdult: Boolean) = TmdbSearchResponseDto()
+            override suspend fun searchTv(query: String, firstAirDateYear: Int?, includeAdult: Boolean) = TmdbSearchResponseDto()
+            override suspend fun getPersonDetails(
+                personId: Int,
+                appendToResponse: String
+            ): TmdbPersonDetailDto = TmdbPersonDetailDto(
+                id = personId,
+                name = "Bryan Cranston",
+                biography = "Acclaimed actor.",
+                birthday = "1956-03-07",
+                placeOfBirth = "Los Angeles, CA",
+                knownForDepartment = "Acting",
+                imdbId = "nm0186505",
+                externalIds = TmdbExternalIdsDto(imdbId = "nm0186505"),
+                combinedCredits = TmdbPersonCombinedCreditsDto(
+                    cast = listOf(
+                        TmdbPersonCreditWorkDto(
+                            id = 1399,
+                            mediaType = "tv",
+                            name = "Breaking Bad",
+                            firstAirDate = "2008-01-20",
+                            character = "Walter White",
+                            posterPath = "/ggFHVNu6YYI5L9pCfOacjizRGt.jpg",
+                            voteAverage = 8.9,
+                            popularity = 95.0
+                        )
+                    )
+                )
+            )
+        }
+        val fakeOmdb = object : OmdbRetrofitService {
+            override suspend fun getByImdbId(imdbId: String, apiKey: String, plot: String) = OmdbResponseDto()
+            override suspend fun getEpisodeBySeriesImdbId(seriesImdbId: String, season: Int, episode: Int, apiKey: String, plot: String) = OmdbResponseDto()
+        }
+        val repo = MetadataRepository(
+            omdbCacheDao = db.omdbCacheDao(),
+            tmdbService = fakeTmdb,
+            omdbService = fakeOmdb,
+            tmdbApiKeyProvider = { "test_tmdb_key" }
+        )
+
+        val profile = repo.fetchPersonProfile(personId = 17419, personName = "Bryan Cranston")
+        assertEquals("nm0186505", profile.imdbId)
+        assertEquals("Acclaimed actor.", profile.biography)
+        assertEquals(1, profile.filmography.size)
+        assertEquals("Breaking Bad", profile.filmography.first().title)
+        assertEquals("show", profile.filmography.first().mediaType)
+        assertTrue(profile.filmography.first().posterUrl!!.startsWith("https://image.tmdb.org/t/p/w342/"))
+    }
+
+    @Test
+    fun `WatchProgressRepository setAllSeasonsWatched marks all episodes across seasons and resets unwatched count`() = runBlocking {
+        val repo = WatchProgressRepository(dao = db.watchProgressDao(), prefs = prefs)
+        val episodes = listOf(
+            EpisodeWatchProgressEntity(
+                episodeKey = "tv_99_s1_e1", showMediaKey = "tv_99", seasonNumber = 1, episodeNumber = 1,
+                title = "S1E1", airDate = "2024-01-01", isAvailable = true, isWatched = false
+            ),
+            EpisodeWatchProgressEntity(
+                episodeKey = "tv_99_s2_e1", showMediaKey = "tv_99", seasonNumber = 2, episodeNumber = 1,
+                title = "S2E1", airDate = "2025-01-01", isAvailable = true, isWatched = false
+            )
+        )
+        db.watchProgressDao().upsertEpisodes(episodes)
+
+        repo.setAllSeasonsWatched(
+            showMediaKey = "tv_99",
+            seasonNumbers = listOf(1, 2),
+            watched = true
+        )
+        assertEquals(0, db.watchProgressDao().getUnwatchedAiredCount("tv_99", "2026-12-02"))
+
+        repo.setAllSeasonsWatched(
+            showMediaKey = "tv_99",
+            seasonNumbers = listOf(1, 2),
+            watched = false
+        )
+        assertEquals(2, db.watchProgressDao().getUnwatchedAiredCount("tv_99", "2026-12-02"))
+    }
+
+    @Test
+    fun `TraktDeviceCode activationQrUrl uses Trakt path-segment auto-fill format`() {
+        val code = TraktDeviceCode(
+            deviceCode = "dev_1",
+            userCode = "ZX99-88AB",
+            verificationUrl = "https://trakt.tv/activate/",
+            expiresInSec = 600,
+            intervalSec = 5
+        )
+        assertEquals("https://trakt.tv/activate/ZX99-88AB", code.activationQrUrl)
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "vSeeTrakr",
+  "description": "Unified VOD search, Trakt & TMDB tracking, deep-link launcher, and offline-synced watchlist hub for vSeeBox V6 Plus, Android TV, tablets, and mobile.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,191 @@
+name: Build Android Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Prepare Keystore
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -f vseetrakr.jks ]; then
+            echo "Using vseetrakr.jks from the repo"
+          elif [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | base64 --decode > vseetrakr.jks
+            echo "Using vseetrakr.jks decoded from SIGNING_KEY"
+          else
+            echo "::error::No vseetrakr.jks in the repo and no SIGNING_KEY secret"
+            exit 1
+          fi
+
+      - name: Write .env from GitHub Secrets
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
+        run: |
+          TRAKT_CLIENT_SECRET=$(printf '%s' "$TRAKT_CLIENT_SECRET" | tr -d '"[:space:]')
+          : > .env
+          [ -n "$TRAKT_CLIENT_ID" ] && echo "TRAKT_CLIENT_ID=$TRAKT_CLIENT_ID" >> .env
+          [ -n "$TRAKT_CLIENT_SECRET" ] && echo "TRAKT_CLIENT_SECRET=$TRAKT_CLIENT_SECRET" >> .env
+          [ -n "$TMDB_API_KEY" ] && echo "TMDB_API_KEY=$TMDB_API_KEY" >> .env
+          [ -n "$OMDB_API_KEY" ] && echo "OMDB_API_KEY=$OMDB_API_KEY" >> .env
+          echo "GitHub Actions secret check (values never logged):"
+          echo "  TRAKT_CLIENT_ID:     $([ -n "$TRAKT_CLIENT_ID" ] && echo Ready || echo MISSING)"
+          echo "  TRAKT_CLIENT_SECRET: $([ -n "$TRAKT_CLIENT_SECRET" ] && echo Ready || echo 'Not set (OK for PKCE apps)')"
+          echo "  TMDB_API_KEY:        $([ -n "$TMDB_API_KEY" ] && echo Ready || echo Optional/Missing)"
+          echo "  OMDB_API_KEY:        $([ -n "$OMDB_API_KEY" ] && echo Ready || echo Optional/Missing)"
+          if [ -z "$TRAKT_CLIENT_ID" ]; then
+            echo "::error::Missing TRAKT_CLIENT_ID in GitHub Repository Secrets (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+
+      - name: Create google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "::error::Secret GOOGLE_SERVICES_JSON is empty or missing"
+            exit 1
+          fi
+          echo "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
+          python3 -c "import json; json.load(open('app/google-services.json')); print('valid JSON')"
+
+      - name: Build Signed Release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/vseetrakr.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: key0
+        run: |
+          gradle assembleRelease --no-configuration-cache -PversionCode=${{ github.run_number }}
+          BC=app/build/generated/source/buildConfig/release/com/example/BuildConfig.java
+          if grep -q 'MY_TRAKT_CLIENT_ID' "$BC"; then
+            echo "::error::Release BuildConfig still contains the placeholder Trakt client ID."
+            exit 1
+          fi
+          if grep -q 'MY_TRAKT_CLIENT_SECRET' "$BC"; then
+            if grep -q '^TRAKT_CLIENT_SECRET=' .env; then
+              echo "::error::A Trakt client secret was provided but BuildConfig still has the placeholder."
+              exit 1
+            fi
+            echo "::warning::TRAKT_CLIENT_SECRET not set, so the app contains the placeholder secret (fine only for PKCE apps)."
+          fi
+
+      - name: Generate version_info.txt
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          BC=app/build/generated/source/buildConfig/release/com/example/BuildConfig.java
+          OUT=app/build/outputs/apk/release/version_info.txt
+
+          VERSION_NAME=$(grep -oP 'VERSION_NAME = "\K[^"]+' "$BC" || true)
+          VERSION_CODE=$(grep -oP 'VERSION_CODE = \K[0-9]+' "$BC" || true)
+          [ -n "$VERSION_NAME" ] || VERSION_NAME="5.${RUN_NUMBER}"
+          [ -n "$VERSION_CODE" ] || VERSION_CODE="${RUN_NUMBER}"
+
+          PREV_SHA=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-apk.yml --status success --limit 1 --json headSha --jq '.[0].headSha' 2>/dev/null || true)
+
+          if [ -n "$PREV_SHA" ] && [ "$PREV_SHA" = "$GITHUB_SHA" ]; then
+            LOG_ARGS=("-n" "0" "$GITHUB_SHA")
+            COMPARE_TEXT="Same code as the last successful build (commit ${PREV_SHA:0:7}). No new changes."
+            HAVE_RANGE=no
+          elif [ -n "$PREV_SHA" ] && git cat-file -e "${PREV_SHA}^{commit}" 2>/dev/null; then
+            LOG_ARGS=("${PREV_SHA}..${GITHUB_SHA}")
+            COMPARE_TEXT="Changes since the last successful build (commit ${PREV_SHA:0:7})."
+            HAVE_RANGE=yes
+          else
+            LOG_ARGS=("-n" "15" "$GITHUB_SHA")
+            COMPARE_TEXT="No earlier successful build was found, so this lists the 15 most recent commits."
+            HAVE_RANGE=no
+          fi
+
+          COMMITS=$(git rev-list --no-merges --count "${LOG_ARGS[@]}")
+          CHANGES=$(git log --no-merges --pretty='- %s (%h)' "${LOG_ARGS[@]}" | head -50)
+
+          {
+            echo "vSeeTrakr version info"
+            echo "======================"
+            echo "Version name: ${VERSION_NAME}"
+            echo "Version code: ${VERSION_CODE}"
+            echo "Built (UTC):  $(date -u +'%Y-%m-%d %H:%M')"
+            echo "Build run:    #${RUN_NUMBER}"
+            echo "Commit:       ${GITHUB_SHA:0:7}"
+            echo "Branch/tag:   ${GITHUB_REF_NAME}"
+            echo
+            echo "${COMPARE_TEXT}"
+            echo
+            echo "What changed (${COMMITS} commits):"
+            if [ -n "$CHANGES" ]; then echo "$CHANGES"; else echo "- No new commits"; fi
+            if [ "$HAVE_RANGE" = "yes" ]; then
+              echo
+              echo "Files changed: $(git diff --shortstat "$PREV_SHA" "$GITHUB_SHA" | sed 's/^ *//')"
+            fi
+          } > "$OUT"
+
+          cat "$OUT"
+          echo "version=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Name Release APK
+        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/app-vseetrakr.apk
+
+      - name: Upload Signed APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-vseetrakr-v${{ steps.ver.outputs.version }}
+          path: |
+            app/build/outputs/apk/release/app-vseetrakr.apk
+            app/build/outputs/apk/release/version_info.txt
+          if-no-files-found: error
+
+      - name: Publish Tagged GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          make_latest: true
+          body_path: app/build/outputs/apk/release/version_info.txt
+          files: |
+            app/build/outputs/apk/release/app-vseetrakr.apk
+            app/build/outputs/apk/release/version_info.txt
+
+      - name: Publish Latest GitHub Release
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Latest Build (5.${{ github.run_number }})
+          make_latest: true
+          body_path: app/build/outputs/apk/release/version_info.txt
+          files: |
+            app/build/outputs/apk/release/app-vseetrakr.apk
+            app/build/outputs/apk/release/version_info.txt

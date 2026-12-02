@@ -1,0 +1,961 @@
+package com.example.data.repository
+
+import android.content.Context
+import com.example.R
+import com.example.model.EpisodeProgress
+import com.example.model.HouseholdProfile
+import com.example.model.OperationType
+import com.example.model.TvLaunchCommand
+import com.example.model.UserAccount
+import com.example.model.UserWatchlist
+import com.example.model.VodTitle
+import com.example.model.WatchedRecord
+import com.example.model.WatchlistEntry
+import com.example.model.handleFirestoreError
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class FirestoreSyncRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+
+    private fun sanitizeDocId(raw: String): String =
+        raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { "doc_default" }
+
+    // --- OBSERVE STREAMS ---
+
+    fun observeUserAccount(userId: String): Flow<UserAccount?> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(null)
+            return@flow
+        }
+        val path = "users/$userId"
+        emitAll(
+            db.collection("users").document(userId)
+                .snapshots()
+                .map { snap -> snap.toObject(UserAccount::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    handleStreamError(error, OperationType.GET, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeProfiles(userId: String): Flow<List<HouseholdProfile>> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/profiles"
+        emitAll(
+            db.collection("users").document(userId).collection("profiles")
+                .snapshots()
+                .map { snap -> snap.toObjects(HouseholdProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    handleStreamError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeWatchlists(userId: String): Flow<List<UserWatchlist>> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/watchlists"
+        emitAll(
+            db.collection("users").document(userId).collection("watchlists")
+                .snapshots()
+                .map { snap -> snap.toObjects(UserWatchlist::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    handleStreamError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeWatchlistItems(userId: String): Flow<List<WatchlistEntry>> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/watchlist_items"
+        emitAll(
+            db.collection("users").document(userId).collection("watchlist_items")
+                .snapshots()
+                .map { snap -> snap.toObjects(WatchlistEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    handleStreamError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeWatchedHistory(userId: String): Flow<List<WatchedRecord>> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/watched_history"
+        emitAll(
+            db.collection("users").document(userId).collection("watched_history")
+                .snapshots()
+                .map { snap -> snap.toObjects(WatchedRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    handleStreamError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeEpisodeProgress(userId: String): Flow<List<EpisodeProgress>> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/episode_progress"
+        emitAll(
+            db.collection("users").document(userId).collection("episode_progress")
+                .snapshots()
+                .map { snap -> snap.toObjects(EpisodeProgress::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    handleStreamError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    private fun handleStreamError(error: Throwable, op: OperationType, path: String, expectedUid: String) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+            handleFirestoreError(exceptionToLog, op, path)
+        }
+    }
+
+    // --- BOOTSTRAP & PROFILE MANAGEMENT ---
+
+    suspend fun ensureUserInitialized(displayName: String): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            path = userRef.path
+            val snap = userRef.get().await()
+            val safeName = displayName.trim().take(80).ifBlank { "vSeeBox Viewer" }
+
+            if (!snap.exists()) {
+                userRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "displayName" to safeName,
+                        "activeProfileId" to "prof_main",
+                        "darkModeEnabled" to true,
+                        "notificationsEnabled" to true,
+                        "autoScrobbleEnabled" to true,
+                        "preferredVodApp" to "HEAT_VOD",
+                        "homeWatchlistIdsJson" to "{}",
+                        "upNextViewMode" to "BOTH",
+                        "updateFeedUrl" to "",
+                        "vodLaunchMode" to "WATCH_ON_VSEEBOX",
+                        "autoPlayOnLaunch" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            // Only seed default profile/watchlist when the account has none yet,
+            // so deleted defaults never resurrect when signing in on a second device.
+            val existingProfiles = userRef.collection("profiles").limit(1).get().await()
+            if (existingProfiles.isEmpty) {
+                val profileRef = userRef.collection("profiles").document("prof_main")
+                profileRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "name" to "Living Room",
+                        "avatarColorHex" to "#00E5FF",
+                        "kidFriendly" to false,
+                        "preferredGenres" to listOf("Sci-Fi", "Action", "Drama"),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            val existingWatchlists = userRef.collection("watchlists").limit(1).get().await()
+            if (existingWatchlists.isEmpty) {
+                val defaultWlRef = userRef.collection("watchlists").document("wl_main")
+                defaultWlRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "profileId" to "prof_main",
+                        "name" to "Must Watch",
+                        "description" to "Synced queue for vSeeBox V6 Plus",
+                        "iconKey" to "bookmark",
+                        "itemCount" to 0L,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateAccountPreferences(
+        activeProfileId: String? = null,
+        darkModeEnabled: Boolean? = null,
+        notificationsEnabled: Boolean? = null,
+        autoScrobbleEnabled: Boolean? = null,
+        preferredVodApp: String? = null,
+        homeWatchlistIdsJson: String? = null,
+        upNextViewMode: String? = null,
+        updateFeedUrl: String? = null,
+        traktAccessToken: String? = null,
+        traktRefreshToken: String? = null,
+        traktExpiresAt: Long? = null,
+        dismissedUpNextJson: String? = null,
+        dismissedRecommendedJson: String? = null,
+        vodLaunchMode: String? = null,
+        autoPlayOnLaunch: Boolean? = null
+    ): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid)
+            path = ref.path
+            val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+            activeProfileId?.let { updates["activeProfileId"] = it.take(64) }
+            darkModeEnabled?.let { updates["darkModeEnabled"] = it }
+            notificationsEnabled?.let { updates["notificationsEnabled"] = it }
+            autoScrobbleEnabled?.let { updates["autoScrobbleEnabled"] = it }
+            preferredVodApp?.let { updates["preferredVodApp"] = it }
+            homeWatchlistIdsJson?.let { updates["homeWatchlistIdsJson"] = it.take(4000) }
+            upNextViewMode?.takeIf { it in setOf("POSTERS", "LIST", "BOTH") }?.let { updates["upNextViewMode"] = it }
+            updateFeedUrl?.let { updates["updateFeedUrl"] = it.take(300) }
+            traktAccessToken?.let { updates["traktAccessToken"] = it.take(512) }
+            traktRefreshToken?.let { updates["traktRefreshToken"] = it.take(512) }
+            traktExpiresAt?.let { updates["traktExpiresAt"] = it.coerceAtLeast(0L) }
+            dismissedUpNextJson?.let { updates["dismissedUpNextJson"] = it.take(4000) }
+            dismissedRecommendedJson?.let { updates["dismissedRecommendedJson"] = it.take(4000) }
+            vodLaunchMode?.takeIf { it in setOf("WATCH_ON_VSEEBOX", "DIRECT_VOD") }?.let { updates["vodLaunchMode"] = it }
+            autoPlayOnLaunch?.let { updates["autoPlayOnLaunch"] = it }
+            ref.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createHouseholdProfile(
+        name: String,
+        avatarColorHex: String,
+        kidFriendly: Boolean,
+        preferredGenres: List<String>
+    ): Result<String> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim().take(40).ifBlank { return Result.failure(IllegalArgumentException("Profile name required")) }
+            val profileId = sanitizeDocId("prof_${System.currentTimeMillis()}")
+            val ref = db.collection("users").document(uid).collection("profiles").document(profileId)
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "name" to cleanName,
+                    "avatarColorHex" to avatarColorHex.take(16),
+                    "kidFriendly" to kidFriendly,
+                    "preferredGenres" to preferredGenres.take(10),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(profileId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- WATCHLISTS ---
+
+    suspend fun createWatchlist(
+        profileId: String,
+        name: String,
+        description: String?,
+        iconKey: String
+    ): Result<String> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim().take(60)
+            require(cleanName.isNotEmpty()) { "Watchlist name cannot be empty" }
+            val watchlistId = sanitizeDocId("wl_${System.currentTimeMillis()}")
+            val ref = db.collection("users").document(uid).collection("watchlists").document(watchlistId)
+            path = ref.path
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "profileId" to profileId.take(64),
+                "name" to cleanName,
+                "description" to description?.trim()?.take(200)?.takeIf { it.isNotEmpty() },
+                "iconKey" to iconKey.take(32).ifBlank { "bookmark" },
+                "itemCount" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            @Suppress("UNCHECKED_CAST")
+            ref.set(payload as Map<String, Any>).await()
+            Result.success(watchlistId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteWatchlist(watchlistId: String): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeId = sanitizeDocId(watchlistId)
+            val userDoc = db.collection("users").document(uid)
+            val wlRef = userDoc.collection("watchlists").document(safeId)
+            path = wlRef.path
+            val itemsSnap = userDoc.collection("watchlist_items")
+                .whereEqualTo("watchlistId", safeId)
+                .get()
+                .await()
+            val batch = db.batch()
+            itemsSnap.documents.forEach { batch.delete(it.reference) }
+            batch.delete(wlRef)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addTitleToWatchlist(
+        watchlistId: String,
+        profileId: String,
+        title: VodTitle
+    ): Result<Boolean> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeWatchlistId = sanitizeDocId(watchlistId)
+            val safeMediaKey = sanitizeDocId(title.mediaKey)
+            val entryId = sanitizeDocId("${safeWatchlistId}_$safeMediaKey")
+            val itemsCol = db.collection("users").document(uid).collection("watchlist_items")
+            val ref = itemsCol.document(entryId)
+            path = ref.path
+
+            val directSnap = ref.get().await()
+            val existingInList = if (!directSnap.exists()) {
+                val snap = itemsCol.whereEqualTo("watchlistId", safeWatchlistId).get().await()
+                val normTitle = title.title.trim().lowercase()
+                snap.documents.firstOrNull { doc ->
+                    val docType = doc.getString("mediaType").orEmpty()
+                    val docTmdb = (doc.getLong("tmdbId") ?: 0L).toInt()
+                    val docTitle = doc.getString("title").orEmpty().trim().lowercase()
+                    val docYear = (doc.getLong("releaseYear") ?: 0L).toInt()
+                    (title.tmdbId > 0 && docTmdb == title.tmdbId && docType.equals(title.mediaType.apiValue, true)) ||
+                        (docType.equals(title.mediaType.apiValue, true) && docTitle == normTitle &&
+                            (title.releaseYear == 0 || docYear == 0 || docYear == title.releaseYear))
+                }
+            } else {
+                directSnap
+            }
+
+            val payload = mapOf(
+                "userId" to uid,
+                "watchlistId" to safeWatchlistId,
+                "profileId" to profileId.take(64),
+                "mediaKey" to title.mediaKey.take(80),
+                "mediaType" to title.mediaType.apiValue,
+                "tmdbId" to title.tmdbId.coerceAtLeast(0).toLong(),
+                "traktId" to title.traktId.coerceAtLeast(0).toLong(),
+                "title" to title.title.trim().take(200).ifBlank { "Untitled" },
+                "posterUrl" to title.posterUrl?.take(500),
+                "releaseYear" to title.releaseYear.coerceIn(0, 2100).toLong(),
+                "genresCsv" to title.genres.joinToString(",").take(200),
+                "contentRating" to title.contentRating.take(20),
+                "ratingScore" to title.primaryRating.coerceIn(0.0, 10.0),
+                "vodSourcesCsv" to title.vodApps.joinToString(",").take(120),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            if (existingInList != null && existingInList.exists()) {
+                val updateMap = payload.toMutableMap()
+                updateMap.remove("userId")
+                updateMap.remove("createdAt")
+                updateMap.remove("profileId")
+                updateMap.remove("mediaKey")
+                updateMap.remove("mediaType")
+                @Suppress("UNCHECKED_CAST")
+                existingInList.reference.update(updateMap as Map<String, Any>).await()
+                Result.success(false)
+            } else {
+                @Suppress("UNCHECKED_CAST")
+                ref.set(payload as Map<String, Any>).await()
+                db.collection("users").document(uid).collection("watchlists").document(safeWatchlistId)
+                    .update(
+                        mapOf(
+                            "itemCount" to FieldValue.increment(1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                Result.success(true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeWatchlistEntry(entryId: String, watchlistId: String): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeEntry = sanitizeDocId(entryId)
+            val safeWl = sanitizeDocId(watchlistId)
+            val ref = db.collection("users").document(uid).collection("watchlist_items").document(safeEntry)
+            path = ref.path
+            ref.delete().await()
+            val wlRef = db.collection("users").document(uid).collection("watchlists").document(safeWl)
+            val count = (wlRef.get().await().getLong("itemCount") ?: 0L)
+            if (count > 0L) {
+                wlRef.update(
+                    mapOf(
+                        "itemCount" to FieldValue.increment(-1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- WATCHED HISTORY & RATINGS ---
+
+    suspend fun upsertWatchedRecord(
+        profileId: String,
+        title: VodTitle,
+        watchedCompleted: Boolean,
+        progressPercent: Int,
+        userRating: Int? = null,
+        lastSeason: Int = 0,
+        lastEpisode: Int = 0
+    ): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val docId = sanitizeDocId("${profileId}_${title.mediaKey}")
+            val ref = db.collection("users").document(uid).collection("watched_history").document(docId)
+            path = ref.path
+            val existingSnap = ref.get().await()
+            val resolvedRating = (userRating ?: (existingSnap.getLong("userRating")?.toInt() ?: 0)).coerceIn(0, 10).toLong()
+
+            if (existingSnap.exists()) {
+                val updates = mutableMapOf<String, Any?>(
+                    "title" to title.title.trim().take(200).ifBlank { "Untitled" },
+                    "posterUrl" to title.posterUrl?.take(500),
+                    "genresCsv" to title.genres.joinToString(",").take(200),
+                    "releaseYear" to title.releaseYear.coerceIn(0, 2100).toLong(),
+                    "userRating" to resolvedRating,
+                    "watchedCompleted" to watchedCompleted,
+                    "progressPercent" to progressPercent.coerceIn(0, 100).toLong(),
+                    "runtimeMinutes" to title.runtimeMinutes.coerceIn(0, 600).toLong(),
+                    "lastSeason" to lastSeason.coerceIn(0, 200).toLong(),
+                    "lastEpisode" to lastEpisode.coerceIn(0, 2000).toLong(),
+                    "tmdbId" to title.tmdbId.coerceAtLeast(0).toLong(),
+                    "traktId" to title.traktId.coerceAtLeast(0).toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                @Suppress("UNCHECKED_CAST")
+                ref.update(updates as Map<String, Any>).await()
+            } else {
+                val createMap = mapOf(
+                    "userId" to uid,
+                    "profileId" to profileId.take(64),
+                    "mediaKey" to title.mediaKey.take(80),
+                    "mediaType" to title.mediaType.apiValue,
+                    "tmdbId" to title.tmdbId.coerceAtLeast(0).toLong(),
+                    "traktId" to title.traktId.coerceAtLeast(0).toLong(),
+                    "title" to title.title.trim().take(200).ifBlank { "Untitled" },
+                    "posterUrl" to title.posterUrl?.take(500),
+                    "genresCsv" to title.genres.joinToString(",").take(200),
+                    "releaseYear" to title.releaseYear.coerceIn(0, 2100).toLong(),
+                    "userRating" to resolvedRating,
+                    "watchedCompleted" to watchedCompleted,
+                    "progressPercent" to progressPercent.coerceIn(0, 100).toLong(),
+                    "runtimeMinutes" to title.runtimeMinutes.coerceIn(0, 600).toLong(),
+                    "lastSeason" to lastSeason.coerceIn(0, 200).toLong(),
+                    "lastEpisode" to lastEpisode.coerceIn(0, 2000).toLong(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                @Suppress("UNCHECKED_CAST")
+                ref.set(createMap as Map<String, Any>).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- EPISODE PROGRESS ---
+
+    suspend fun setEpisodeWatched(
+        profileId: String,
+        showMediaKey: String,
+        tmdbShowId: Int,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        episodeTitle: String,
+        watched: Boolean
+    ): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val epDocId = sanitizeDocId("${profileId}_${showMediaKey}_s${seasonNumber}_e${episodeNumber}")
+            val ref = db.collection("users").document(uid).collection("episode_progress").document(epDocId)
+            path = ref.path
+            val exists = ref.get().await().exists()
+            if (exists) {
+                ref.update(
+                    mapOf(
+                        "episodeTitle" to episodeTitle.take(200),
+                        "watched" to watched,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "profileId" to profileId.take(64),
+                        "showMediaKey" to showMediaKey.take(80),
+                        "tmdbShowId" to tmdbShowId.coerceAtLeast(0).toLong(),
+                        "seasonNumber" to seasonNumber.coerceIn(0, 200).toLong(),
+                        "episodeNumber" to episodeNumber.coerceIn(0, 2000).toLong(),
+                        "episodeTitle" to episodeTitle.take(200),
+                        "watched" to watched,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- PLAY ON TV REMOTE LAUNCH COMMANDS ---
+
+    fun observePendingTvCommands(userId: String): Flow<List<TvLaunchCommand>> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/tv_commands"
+        emitAll(
+            db.collection("users").document(userId).collection("tv_commands")
+                .whereEqualTo("status", "PENDING")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(TvLaunchCommand::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    handleStreamError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeTvCommandStatus(userId: String, commandId: String): Flow<String?> = flow {
+        if (userId.isBlank() || commandId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(null)
+            return@flow
+        }
+        val safeId = sanitizeDocId(commandId)
+        val path = "users/$userId/tv_commands/$safeId"
+        emitAll(
+            db.collection("users").document(userId).collection("tv_commands").document(safeId)
+                .snapshots()
+                .map { snap -> snap.getString("status") }
+                .catch { error ->
+                    handleStreamError(error, OperationType.GET, path, userId)
+                    emit(null)
+                }
+        )
+    }
+
+    suspend fun sendTvLaunchCommand(
+        sourceDeviceId: String,
+        sourceDeviceName: String,
+        item: VodTitle,
+        watchOnVseeBoxUrl: String,
+        targetVodApp: String,
+        seasonNumber: Int?,
+        episodeNumber: Int?,
+        episodeTitle: String?,
+        autoPlay: Boolean
+    ): Result<String> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val commandId = sanitizeDocId("cmd_${System.currentTimeMillis()}")
+            val ref = db.collection("users").document(uid).collection("tv_commands").document(commandId)
+            path = ref.path
+            val safeTarget = targetVodApp.takeIf { it in setOf("HEAT_VOD", "VOD_ULTRA", "ASK") } ?: "HEAT_VOD"
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "sourceDeviceId" to sourceDeviceId.trim().take(80).ifBlank { "dev_unknown" },
+                    "sourceDeviceName" to sourceDeviceName.trim().take(80).ifBlank { "Phone" },
+                    "status" to "PENDING",
+                    "mediaKey" to item.mediaKey.trim().take(80).ifBlank { "media_unknown" },
+                    "mediaType" to item.mediaType.apiValue,
+                    "title" to item.title.trim().take(200).ifBlank { "Untitled" },
+                    "tmdbId" to item.tmdbId.coerceAtLeast(0).toLong(),
+                    "imdbId" to item.imdbId.trim().take(32),
+                    "slug" to item.slug.trim().take(200),
+                    "watchOnVseeBoxUrl" to watchOnVseeBoxUrl.trim().take(600),
+                    "targetVodApp" to safeTarget,
+                    "seasonNumber" to (seasonNumber ?: 0).coerceIn(0, 200).toLong(),
+                    "episodeNumber" to (episodeNumber ?: 0).coerceIn(0, 2000).toLong(),
+                    "episodeTitle" to (episodeTitle ?: "").trim().take(200),
+                    "autoPlay" to autoPlay,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(commandId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTvCommandStatus(commandId: String, status: String): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeId = sanitizeDocId(commandId)
+            val safeStatus = status.takeIf { it in setOf("PENDING", "EXECUTED", "DISMISSED") } ?: "EXECUTED"
+            val ref = db.collection("users").document(uid).collection("tv_commands").document(safeId)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "status" to safeStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- CROSS-DEVICE CLOUD WATCHLISTS & PROGRESS SYNC (users/{uid}/watchlists & users/{uid}/progress) ---
+
+    fun observeCloudWatchlists(userId: String): Flow<List<CloudWatchlistDoc>> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/watchlists"
+        emitAll(
+            db.collection("users").document(userId).collection("watchlists")
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        val name = doc.getString("name")?.trim().orEmpty()
+                        if (name.isBlank()) return@mapNotNull null
+                        CloudWatchlistDoc(
+                            watchlistId = doc.id,
+                            name = name,
+                            description = doc.getString("description").orEmpty(),
+                            source = doc.getString("source").orEmpty().ifBlank { "local" },
+                            traktListId = doc.getString("traktListId").orEmpty(),
+                            traktSlug = doc.getString("traktSlug").orEmpty(),
+                            isVipList = doc.getBoolean("isVipList") ?: false,
+                            showOnHome = doc.getBoolean("showOnHome") ?: false,
+                            homeOrder = (doc.getLong("homeOrder") ?: 0L).toInt(),
+                            itemCount = (doc.getLong("itemCount") ?: 0L).toInt(),
+                            itemsJson = doc.getString("itemsJson").orEmpty(),
+                            updatedAtMs = doc.getLong("updatedAtMs")
+                                ?: doc.getTimestamp("updatedAt")?.toDate()?.time
+                                ?: 0L
+                        )
+                    }
+                }
+                .catch { error ->
+                    handleStreamError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    fun observeCloudProgress(userId: String): Flow<List<CloudProgressDoc>> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/progress"
+        emitAll(
+            db.collection("users").document(userId).collection("progress")
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        val mediaKey = doc.getString("mediaKey")?.trim().orEmpty().ifBlank { doc.id }
+                        if (mediaKey.isBlank()) return@mapNotNull null
+                        CloudProgressDoc(
+                            mediaKey = mediaKey,
+                            mediaType = doc.getString("mediaType").orEmpty().ifBlank { "MOVIE" },
+                            tmdbId = (doc.getLong("tmdbId") ?: 0L).toInt(),
+                            traktId = (doc.getLong("traktId") ?: 0L).toInt(),
+                            imdbId = doc.getString("imdbId").orEmpty(),
+                            title = doc.getString("title").orEmpty(),
+                            progress = (doc.getDouble("progress") ?: 0.0).toFloat().coerceIn(0f, 1f),
+                            percentComplete = (doc.getLong("percentComplete") ?: 0L).toInt().coerceIn(0, 100),
+                            isWatched = doc.getBoolean("isWatched") ?: false,
+                            lastWatchedAtMs = doc.getLong("lastWatchedAtMs"),
+                            episodesJson = doc.getString("episodesJson").orEmpty(),
+                            updatedAtMs = doc.getLong("updatedAtMs")
+                                ?: doc.getTimestamp("updatedAt")?.toDate()?.time
+                                ?: 0L
+                        )
+                    }
+                }
+                .catch { error ->
+                    handleStreamError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun upsertCloudWatchlist(
+        doc: CloudWatchlistDoc,
+        profileId: String = "prof_main"
+    ): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeId = sanitizeDocId(doc.watchlistId)
+            val ref = db.collection("users").document(uid).collection("watchlists").document(safeId)
+            path = ref.path
+            val exists = ref.get().await().exists()
+            val safeItemsJson = doc.itemsJson.take(195_000)
+            if (exists) {
+                ref.update(
+                    mapOf(
+                        "name" to doc.name.trim().take(80).ifBlank { "Watchlist" },
+                        "description" to doc.description.trim().take(300),
+                        "iconKey" to "bookmark",
+                        "itemCount" to doc.itemCount.coerceIn(0, 10_000).toLong(),
+                        "showOnHome" to doc.showOnHome,
+                        "homeOrder" to doc.homeOrder.coerceIn(0, 1000).toLong(),
+                        "source" to doc.source.take(32).ifBlank { "local" },
+                        "traktListId" to doc.traktListId.take(80),
+                        "traktSlug" to doc.traktSlug.take(120),
+                        "isVipList" to doc.isVipList,
+                        "itemsJson" to safeItemsJson,
+                        "updatedAtMs" to doc.updatedAtMs.coerceAtLeast(0L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "profileId" to profileId.take(64).ifBlank { "prof_main" },
+                        "name" to doc.name.trim().take(80).ifBlank { "Watchlist" },
+                        "description" to doc.description.trim().take(300),
+                        "iconKey" to "bookmark",
+                        "itemCount" to doc.itemCount.coerceIn(0, 10_000).toLong(),
+                        "showOnHome" to doc.showOnHome,
+                        "homeOrder" to doc.homeOrder.coerceIn(0, 1000).toLong(),
+                        "source" to doc.source.take(32).ifBlank { "local" },
+                        "traktListId" to doc.traktListId.take(80),
+                        "traktSlug" to doc.traktSlug.take(120),
+                        "isVipList" to doc.isVipList,
+                        "itemsJson" to safeItemsJson,
+                        "updatedAtMs" to doc.updatedAtMs.coerceAtLeast(0L),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertCloudProgress(doc: CloudProgressDoc): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeKey = sanitizeDocId(doc.mediaKey)
+            val ref = db.collection("users").document(uid).collection("progress").document(safeKey)
+            path = ref.path
+            val exists = ref.get().await().exists()
+            val safeMediaType = if (doc.mediaType.equals("SHOW", true) || doc.mediaType.equals("tv", true)) "SHOW" else "MOVIE"
+            val baseMap = mutableMapOf<String, Any>(
+                "mediaType" to safeMediaType,
+                "tmdbId" to doc.tmdbId.coerceAtLeast(0).toLong(),
+                "traktId" to doc.traktId.coerceAtLeast(0).toLong(),
+                "imdbId" to doc.imdbId.trim().take(32),
+                "title" to doc.title.trim().take(200),
+                "progress" to doc.progress.coerceIn(0f, 1f).toDouble(),
+                "percentComplete" to doc.percentComplete.coerceIn(0, 100).toLong(),
+                "isWatched" to doc.isWatched,
+                "episodesJson" to doc.episodesJson.take(195_000),
+                "updatedAtMs" to doc.updatedAtMs.coerceAtLeast(0L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            doc.lastWatchedAtMs?.takeIf { it >= 0L }?.let { baseMap["lastWatchedAtMs"] = it }
+
+            if (exists) {
+                ref.update(baseMap).await()
+            } else {
+                baseMap["userId"] = uid
+                baseMap["mediaKey"] = safeKey.take(100)
+                baseMap["createdAt"] = FieldValue.serverTimestamp()
+                ref.set(baseMap).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateHomePreferences(
+        homeWatchlistIdsJson: String? = null,
+        homeWatchlistOrderJson: String? = null,
+        watchedThreshold: Float? = null
+    ): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid)
+            path = ref.path
+            val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+            homeWatchlistIdsJson?.let { updates["homeWatchlistIdsJson"] = it.take(4000) }
+            homeWatchlistOrderJson?.let { updates["homeWatchlistOrderJson"] = it.take(4000) }
+            watchedThreshold?.let { updates["watchedThreshold"] = it.coerceIn(0.5f, 1.0f).toDouble() }
+            if (updates.size > 1) {
+                ref.update(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+}
+
+data class CloudWatchlistDoc(
+    val watchlistId: String,
+    val name: String,
+    val description: String = "",
+    val source: String = "local",
+    val traktListId: String = "",
+    val traktSlug: String = "",
+    val isVipList: Boolean = false,
+    val showOnHome: Boolean = false,
+    val homeOrder: Int = 0,
+    val itemCount: Int = 0,
+    val itemsJson: String = "[]",
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+data class CloudProgressDoc(
+    val mediaKey: String,
+    val mediaType: String, // MOVIE | SHOW
+    val tmdbId: Int = 0,
+    val traktId: Int = 0,
+    val imdbId: String = "",
+    val title: String = "",
+    val progress: Float = 0f,
+    val percentComplete: Int = 0,
+    val isWatched: Boolean = false,
+    val lastWatchedAtMs: Long? = null,
+    val episodesJson: String = "[]",
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+

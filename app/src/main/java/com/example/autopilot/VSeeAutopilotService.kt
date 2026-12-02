@@ -1,0 +1,1011 @@
+package com.example.autopilot
+
+import android.accessibilityservice.AccessibilityService
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
+import android.widget.Toast
+import com.example.model.MediaType
+
+/**
+ * Rebuilt vSeeTrakr Autopilot Accessibility Service with full Watch on vSeeBox parity
+ * for Android 14 / vSeeBox V6 Plus:
+ *
+ * 1. **Heat VOD (`com.google.heatvod`)**:
+ *    - Detects `.MainActivity` after splash sign-in so [HeatVodLaunchActivity] fires direct
+ *      PlayActivity/DetailActivity handoffs immediately.
+ *    - Runs full Accessibility / programmatic D-pad Autopilot when a Heat VOD [AutopilotJob]
+ *      is active: opens search, enters sanitized title, selects matching Movie or TV Show
+ *      (with year disambiguation), navigates to target Season & Episode, and starts playback
+ *      with zero additional user input.
+ * 2. **VOD Ultra (`com.google.heatvodultra`)**:
+ *    - Opens search, enters sanitized title (with clipboard paste + IME Enter fallback),
+ *      picks best matching card (year-aware), scrolls seasons & episodes with settle-wait
+ *      and programmatic D-pad fallback, starts playback automatically when `autoPlay` is ON,
+ *      and auto-confirms the "restore the last playback progress" dialog for 15 seconds.
+ * 3. **Live TV (`com.google.heatlive`, `com.google.liveultra`, `com.google.liveultraplus`)**:
+ *    - Auto-tunes channels via [LiveTuner] with a non-blocking "Switching to…" pill.
+ */
+class VSeeAutopilotService : AccessibilityService() {
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    private enum class DpadKey { UP, DOWN, LEFT, RIGHT, CENTER }
+
+    private enum class VodRunStage { Waiting, Searched, Opened }
+
+    private class VodRunState(val jobId: String, val targetPackage: String) {
+        var stage = VodRunStage.Waiting
+        var searchedAt = 0L
+        var scrolls = 0
+        var lastDown: Boolean? = null
+        var careful = false
+        var layout: String? = null
+        var scrolledAt: String? = null
+        var waits = 0
+        var focused = 0
+        var seasonClickAttempts = 0
+        var playAttempts = 0
+    }
+
+    private var vodState: VodRunState? = null
+    private var resumeUntil = 0L
+    private var resumeTargetPackage: String? = null
+    private val vodTick = Runnable { vodStep() }
+    private val resumeTick = Runnable { resumeStep() }
+
+    // --- Live TV tuning state ---
+    @Volatile
+    private var activeTune: LiveTuner.Tune? = null
+    private var tuneSeen = false
+    private var tuningOverlay: View? = null
+    private val tuneTick = Runnable { tuneStep() }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        runCatching {
+            AutopilotController.setServiceConnected(true, this)
+            Log.i(TAG, "vSeeTrakr Autopilot Accessibility Service connected (SDK ${Build.VERSION.SDK_INT})")
+        }.onFailure {
+            Log.w(TAG, "Error in onServiceConnected", it)
+        }
+    }
+
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        runCatching { cancelAllWork() }
+        AutopilotController.setServiceConnected(false, null)
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        runCatching { cancelAllWork() }
+        AutopilotController.setServiceConnected(false, null)
+        super.onDestroy()
+    }
+
+    override fun onInterrupt() {}
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        runCatching {
+            val pkg = event?.packageName?.toString()
+
+            // 1. Heat VOD splash-ready notification (used by direct HeatVodLaunchActivity handoff)
+            if (pkg == HeatVodLauncher.HEAT_VOD &&
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                event.className?.toString()?.endsWith(".MainActivity") == true
+            ) {
+                AutopilotController.onHeatVodHome?.invoke()
+            }
+
+            // 2. Live TV auto-tuning
+            if (pkg in LiveTuner.TUNABLE) {
+                val t = activeTune ?: return
+                handler.removeCallbacks(tuneTick)
+                handler.postDelayed(tuneTick, if (t.stage == LiveTuner.Stage.Search) 80L else 300L)
+                return
+            }
+
+            // 3. Unified VOD Autopilot (BOTH Heat VOD and VOD Ultra) & post-play resume confirmation
+            val job = AutopilotController.activeJob.value
+            if (job == null) {
+                if (SystemClock.elapsedRealtime() < resumeUntil &&
+                    (pkg == null || pkg == resumeTargetPackage || pkg in AutopilotController.SUPPORTED_VOD_PACKAGES)
+                ) {
+                    handler.removeCallbacks(resumeTick)
+                    handler.postDelayed(resumeTick, 200L)
+                }
+                return
+            }
+            if (pkg != null && pkg != job.targetPackage) return
+
+            handler.removeCallbacks(vodTick)
+            handler.postDelayed(vodTick, if (scrollingToEpisode(job)) 200L else 320L)
+        }.onFailure {
+            Log.w(TAG, "Error handling accessibility event", it)
+        }
+    }
+
+    internal fun kickVodJob() {
+        val job = AutopilotController.activeJob.value
+        vodState = job?.let { VodRunState(it.id, it.targetPackage) }
+        if (job != null) {
+            copyToClipboard(job.title)
+        }
+        handler.removeCallbacks(vodTick)
+        handler.postDelayed(vodTick, 450L)
+    }
+
+    internal fun startLiveTune(tune: LiveTuner.Tune) {
+        activeTune = tune
+        tuneSeen = false
+        handler.removeCallbacks(tuneTick)
+        handler.postDelayed(tuneTick, 500L)
+        handler.post { showTuningOverlay(tune.name) }
+    }
+
+    internal fun cancelAllWork() {
+        vodState = null
+        activeTune = null
+        tuneSeen = false
+        resumeUntil = 0L
+        resumeTargetPackage = null
+        handler.removeCallbacksAndMessages(null)
+        handler.post { hideTuningOverlay() }
+    }
+
+    // --- PROGRAMMATIC D-PAD & KEY DISPATCH (Android 13+/14 vSeeBox V6 Plus) ---
+
+    private fun pressDpad(key: DpadKey): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val action = when (key) {
+                DpadKey.UP -> GLOBAL_ACTION_DPAD_UP
+                DpadKey.DOWN -> GLOBAL_ACTION_DPAD_DOWN
+                DpadKey.LEFT -> GLOBAL_ACTION_DPAD_LEFT
+                DpadKey.RIGHT -> GLOBAL_ACTION_DPAD_RIGHT
+                DpadKey.CENTER -> GLOBAL_ACTION_DPAD_CENTER
+            }
+            if (runCatching { performGlobalAction(action) }.getOrDefault(false)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun copyToClipboard(text: String) {
+        runCatching {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            cm.setPrimaryClip(ClipData.newPlainText("vSeeTrakr Autopilot", text))
+        }
+    }
+
+    private fun enterQueryText(input: AccessibilityNodeInfo, query: String): Boolean {
+        input.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val setOk = input.performAction(
+            AccessibilityNodeInfo.ACTION_SET_TEXT,
+            Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, query)
+            }
+        )
+        if (!setOk) {
+            copyToClipboard(query)
+            input.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            input.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        }
+        return true
+    }
+
+    // --- LIVE TV TUNER ---
+
+    private fun tuneStep() {
+        val t = activeTune ?: return
+        handler.removeCallbacks(tuneTick)
+        handler.postDelayed(tuneTick, if (t.stage == LiveTuner.Stage.Search) 120L else 700L)
+
+        val root = rootInActiveWindow
+        val onScreen = root?.packageName?.toString()
+        if (onScreen == t.pkg) {
+            tuneSeen = true
+        } else if (tuneSeen && onScreen != null) {
+            activeTune = null
+            handler.removeCallbacks(tuneTick)
+            hideTuningOverlay()
+            Log.i(TAG, "live autopilot: ${t.number} ${t.name}: user left for $onScreen, stopped")
+            return
+        }
+
+        val result = LiveTuner.step(this, root, t)
+        if (result != null) {
+            activeTune = null
+            handler.removeCallbacks(tuneTick)
+            hideTuningOverlay()
+            Log.i(TAG, "live autopilot: ${t.number} ${t.name}: $result")
+            if (result != LiveTuner.Result.Tuned) {
+                LiveTuner.fallback(this, t)
+            }
+        }
+    }
+
+    private fun showTuningOverlay(channelName: String) {
+        hideTuningOverlay()
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val dp = resources.displayMetrics.density
+        val label = TextView(this).apply {
+            text = "Switching to $channelName…"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            setPadding((22 * dp).toInt(), (10 * dp).toInt(), (22 * dp).toInt(), (10 * dp).toInt())
+            background = GradientDrawable().apply {
+                cornerRadius = 24 * dp
+                setColor(Color.parseColor("#E60A0E16"))
+                setStroke((2 * dp).toInt(), Color.parseColor("#F5C518"))
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = (48 * dp).toInt()
+        }
+        runCatching {
+            wm.addView(label, params)
+            tuningOverlay = label
+        }.onFailure {
+            Log.w(TAG, "live autopilot: unable to show tuning overlay", it)
+        }
+    }
+
+    private fun hideTuningOverlay() {
+        val v = tuningOverlay ?: return
+        tuningOverlay = null
+        runCatching {
+            (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(v)
+        }
+    }
+
+    // --- POST-PLAY RESUME CONFIRMATION (BOTH VOD ULTRA & HEAT VOD) ---
+
+    private fun watchForResume(targetPackage: String) {
+        resumeTargetPackage = targetPackage
+        resumeUntil = SystemClock.elapsedRealtime() + RESUME_WATCH_MS
+        handler.removeCallbacks(resumeTick)
+        handler.postDelayed(resumeTick, 500L)
+    }
+
+    private fun resumeStep() {
+        if (SystemClock.elapsedRealtime() > resumeUntil) return
+        handler.removeCallbacks(resumeTick)
+        handler.postDelayed(resumeTick, 700L)
+        val root = rootInActiveWindow ?: return
+        val activePkg = root.packageName?.toString()
+        if (activePkg != resumeTargetPackage && activePkg !in AutopilotController.SUPPORTED_VOD_PACKAGES) return
+
+        val hasResumePrompt =
+            root.findAccessibilityNodeInfosByText("restore the last playback progress").isNotEmpty() ||
+                root.findAccessibilityNodeInfosByText("Continue watching").isNotEmpty() ||
+                root.findAccessibilityNodeInfosByText("Resume from").isNotEmpty()
+        if (!hasResumePrompt) return
+
+        val confirmNode = listOf("Confirm", "Resume", "Continue", "OK", "Yes").firstNotNullOfOrNull { label ->
+            root.findAccessibilityNodeInfosByText(label).firstOrNull {
+                it.isVisibleToUser && it.text?.toString()?.trim().equals(label, ignoreCase = true)
+            }
+        } ?: return
+
+        activateNode(confirmNode)
+        Log.i(TAG, "autopilot: confirmed resume dialog in $activePkg")
+        resumeUntil = 0L
+        resumeTargetPackage = null
+        handler.removeCallbacks(resumeTick)
+    }
+
+    // --- UNIFIED VOD AUTOPILOT LOOP ---
+
+    private fun vodStep() {
+        val job = AutopilotController.activeJob.value ?: return
+        if (job.targetPackage !in AutopilotController.SUPPORTED_VOD_PACKAGES) return
+
+        val state = vodState?.takeIf { it.jobId == job.id }
+            ?: VodRunState(job.id, job.targetPackage).also { vodState = it }
+
+        if (System.currentTimeMillis() > job.deadlineMs) {
+            Log.i(TAG, "autopilot: timed out on \"${job.title}\" in ${job.targetDisplayName} at ${state.stage}")
+            vodState = null
+            handler.removeCallbacks(vodTick)
+            AutopilotController.cancelJob("Autopilot timed out — title copied to clipboard")
+            showToast("Autopilot timed out — title is on your clipboard")
+            return
+        }
+
+        handler.removeCallbacks(vodTick)
+        handler.postDelayed(vodTick, if (scrollingToEpisode(job)) EPISODE_STEP_MS else 850L)
+
+        val root = rootInActiveWindow
+        if (root == null || root.packageName?.toString() != job.targetPackage) return
+
+        when (job.targetPackage) {
+            HeatVodLauncher.VOD_ULTRA -> stepVodUltra(root, state, job)
+            HeatVodLauncher.HEAT_VOD -> stepHeatVod(root, state, job)
+        }
+    }
+
+    // --- VOD ULTRA ENGINE (Verified Ember view IDs + D-pad / Year Disambiguation) ---
+
+    private fun stepVodUltra(
+        root: AccessibilityNodeInfo,
+        state: VodRunState,
+        job: AutopilotJob
+    ) {
+        val pkg = HeatVodLauncher.VOD_ULTRA
+        val epPair = if (job.isEpisodeLaunch) job.seasonNumber!! to job.episodeNumber!! else null
+
+        // 1. Title detail page with episode list (for specific episode launches)
+        if (epPair != null) {
+            node(root, pkg, "vgv_episode")?.let { seasons ->
+                val pageTitle = node(root, pkg, "movie_name")?.text
+                if (state.stage != VodRunStage.Opened &&
+                    AutopilotMatcher.normalizeTitle(pageTitle) != AutopilotMatcher.normalizeTitle(job.title)
+                ) {
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    return
+                }
+                AutopilotController.updateJob { it.copy(stage = AutopilotStage.SELECTING_SEASON_EPISODE) }
+                if (vodUltraEpisodeStep(root, seasons, state, job, epPair.first, epPair.second)) {
+                    val msg = if (job.autoPlay) {
+                        "Playing '${job.title}' (S%02dE%02d) in VOD Ultra".format(epPair.first, epPair.second)
+                    } else {
+                        "Ready: '${job.title}' (S%02dE%02d) in VOD Ultra".format(epPair.first, epPair.second)
+                    }
+                    finishJobSuccess(msg, pkg, job.autoPlay)
+                }
+                return
+            }
+        }
+
+        // 2. Title detail page (Play button visible)
+        (node(root, pkg, "play_text_v") ?: findPlayButtonGeneric(root))?.let { play ->
+            val pageTitle = node(root, pkg, "movie_name")?.text
+            val titleMatches = state.stage == VodRunStage.Opened ||
+                AutopilotMatcher.normalizeTitle(pageTitle) == AutopilotMatcher.normalizeTitle(job.title)
+            if (titleMatches) {
+                if (job.autoPlay) {
+                    AutopilotController.updateJob { it.copy(stage = AutopilotStage.TRIGGERING_PLAYBACK) }
+                    activateNode(play)
+                    finishJobSuccess("Playing '${job.title}' in VOD Ultra", pkg, autoPlay = true)
+                } else {
+                    finishJobSuccess("Opened '${job.title}' in VOD Ultra", pkg, autoPlay = false)
+                }
+                return
+            }
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            return
+        }
+
+        // 3. Search screen: enter sanitized query & select best matching card
+        (node(root, pkg, "tv_activity_vod_search_input") ?: findSearchEditText(root))?.let { input ->
+            val wanted = AutopilotMatcher.sanitizeSearchQuery(job.title)
+            if (input.text?.toString()?.equals(wanted, ignoreCase = true) != true) {
+                enterQueryText(input, wanted)
+                state.stage = VodRunStage.Searched
+                state.searchedAt = SystemClock.elapsedRealtime()
+                AutopilotController.updateJob { it.copy(stage = AutopilotStage.TYPING_QUERY) }
+                return
+            }
+            AutopilotController.updateJob { it.copy(stage = AutopilotStage.SELECTING_RESULT) }
+            val match = bestResultById(root, pkg, "movie_name", job) ?: findBestResultGeneric(root, job)
+            if (match != null) {
+                activateNode(match)
+                state.stage = VodRunStage.Opened
+            } else if (SystemClock.elapsedRealtime() - state.searchedAt > SEARCH_NO_MATCH_MS) {
+                Log.i(TAG, "autopilot: no result matches \"${job.title}\" in VOD Ultra")
+                vodState = null
+                handler.removeCallbacks(vodTick)
+                AutopilotController.cancelJob("No exact match for '${job.title}' in VOD Ultra")
+            }
+            return
+        }
+
+        // 4. Home screen: open Search
+        (node(root, pkg, "iv_activity_main_search") ?: findSearchButtonGeneric(root))?.let { search ->
+            if (state.stage == VodRunStage.Waiting) {
+                AutopilotController.updateJob { it.copy(stage = AutopilotStage.OPENING_SEARCH) }
+                activateNode(search)
+            }
+        }
+    }
+
+    private fun vodUltraEpisodeStep(
+        root: AccessibilityNodeInfo,
+        seasons: AccessibilityNodeInfo,
+        state: VodRunState,
+        job: AutopilotJob,
+        season: Int,
+        episode: Int
+    ): Boolean {
+        val pkg = HeatVodLauncher.VOD_ULTRA
+        if (state.scrolls > MAX_SCROLLS) {
+            giveUpOnEpisode(state, job, "couldn't reach S$season E$episode")
+            return false
+        }
+        val headers = all(root, pkg, "tv_item_detail_row_header").mapNotNull { h ->
+            AutopilotMatcher.parseSeasonNumber(h.text)?.let { it to h }
+        }
+        if (headers.isEmpty()) return false
+
+        val header = headers.firstOrNull { it.first == season }?.second
+        val layout = headers.joinToString(",") { (n, h) ->
+            "$n@" + Rect().also { h.getBoundsInScreen(it) }.top
+        }
+        if (header == null) {
+            val dir = AutopilotMatcher.computeScrollDirection(
+                visibleNumbersInOrder = headers.map { it.first },
+                target = season,
+                defaultDescending = true
+            )
+            if (dir == Int.MIN_VALUE) {
+                giveUpOnEpisode(state, job, "season $season not listed")
+                return false
+            }
+            scrollSeasons(state, job, seasons, layout, down = dir > 0, why = "season $season not found")
+            return false
+        }
+
+        val hb = Rect().also { header.getBoundsInScreen(it) }
+        val sb = Rect().also { seasons.getBoundsInScreen(it) }
+        val scrollUp = {
+            scrollSeasons(state, job, seasons, layout, true, "season $season episodes out of reach")
+            false
+        }
+        val row = all(root, pkg, "row_content")
+            .map { it to Rect().also { r -> it.getBoundsInScreen(r) } }
+            .filter { it.second.top >= hb.top }
+            .minByOrNull { it.second.top }?.first ?: return scrollUp()
+        val rb = Rect().also { row.getBoundsInScreen(it) }
+
+        val bringUp = {
+            val card = all(root, pkg, "movie_item_root_v").firstOrNull { c ->
+                val b = Rect().also { c.getBoundsInScreen(it) }
+                b.top >= rb.top && b.top < rb.bottom
+            }
+            if (card != null && state.focused < FOCUS_TRIES) {
+                state.focused++
+                state.scrolls++
+                if (!card.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) {
+                    if (!pressDpad(DpadKey.DOWN)) scrollUp()
+                }
+                false
+            } else {
+                scrollUp()
+            }
+        }
+
+        val eps = all(root, pkg, "tv_item_series_episode").mapNotNull { t ->
+            val b = Rect().also { t.getBoundsInScreen(it) }
+            if (b.top < rb.top || b.bottom > rb.bottom + 2) return@mapNotNull null
+            AutopilotMatcher.parseEpisodeNumber(t.text)?.let {
+                Triple(it, t, b.left)
+            }
+        }.sortedBy { it.third }
+
+        if (eps.isEmpty()) {
+            return if (rb.bottom >= sb.bottom - 4) bringUp() else false
+        }
+
+        eps.firstOrNull { it.first == episode }?.let { (_, epNode, _) ->
+            AutopilotController.updateJob {
+                it.copy(
+                    seasonSelected = true,
+                    stage = if (job.autoPlay) AutopilotStage.TRIGGERING_PLAYBACK else AutopilotStage.COMPLETED
+                )
+            }
+            if (job.autoPlay) {
+                activateNode(epNode)
+            } else {
+                focusCard(epNode)
+            }
+            return true
+        }
+
+        val numbers = eps.map { it.first }
+        val dir = AutopilotMatcher.computeScrollDirection(
+            visibleNumbersInOrder = numbers,
+            target = episode,
+            defaultDescending = true
+        )
+        if (dir == Int.MIN_VALUE) {
+            giveUpOnEpisode(state, job, "episode $episode not listed in season $season")
+            return false
+        }
+        state.scrolls++
+        val forward = dir > 0
+        val away = if (forward) {
+            kotlin.math.min(kotlin.math.abs(numbers.min() - episode), kotlin.math.abs(episode - numbers.max()))
+        } else {
+            kotlin.math.min(kotlin.math.abs(episode - numbers.max()), kotlin.math.abs(numbers.min() - episode))
+        }
+        val moves = away.coerceIn(1, ROW_MOVES)
+        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        var moved = 0
+        while (moved < moves && row.performAction(action)) moved++
+        if (moved == 0) {
+            val dpadOk = pressDpad(if (forward) DpadKey.RIGHT else DpadKey.LEFT)
+            if (!dpadOk) {
+                giveUpOnEpisode(state, job, "episode $episode not found in season $season")
+            }
+        }
+        return false
+    }
+
+    // --- HEAT VOD ENGINE (Full Search -> Select -> Season/Episode -> Auto-Play Parity) ---
+
+    private fun stepHeatVod(
+        root: AccessibilityNodeInfo,
+        state: VodRunState,
+        job: AutopilotJob
+    ) {
+        val pkg = HeatVodLauncher.HEAT_VOD
+        val epPair = if (job.isEpisodeLaunch) job.seasonNumber!! to job.episodeNumber!! else null
+
+        // 1. Heat VOD Episode / Season Detail Page
+        if (epPair != null && (state.stage == VodRunStage.Opened || hasEpisodeUi(root))) {
+            if (heatVodEpisodeStep(root, state, job, epPair.first, epPair.second)) {
+                val msg = if (job.autoPlay) {
+                    "Playing '${job.title}' (S%02dE%02d) in Heat VOD".format(epPair.first, epPair.second)
+                } else {
+                    "Ready: '${job.title}' (S%02dE%02d) in Heat VOD".format(epPair.first, epPair.second)
+                }
+                finishJobSuccess(msg, pkg, job.autoPlay)
+                return
+            }
+            if (hasEpisodeUi(root)) return
+        }
+
+        // 2. Heat VOD Title Detail Page (Play / Watch button)
+        val playButton = findHeatVodPlayButton(root, pkg)
+        if (playButton != null && (state.stage == VodRunStage.Opened || pageContainsTitle(root, job.title))) {
+            // If it's a show with a target episode and episodes aren't visible yet, check if we need to click "Episodes"
+            if (epPair != null) {
+                val episodesTab = findNodeByExactLabels(root, listOf("Episodes", "Episode", "Seasons", "Season ${epPair.first}"))
+                if (episodesTab != null && state.seasonClickAttempts < 3) {
+                    state.seasonClickAttempts++
+                    AutopilotController.updateJob { it.copy(stage = AutopilotStage.SELECTING_SEASON_EPISODE) }
+                    activateNode(episodesTab)
+                    return
+                }
+            }
+            if (job.autoPlay) {
+                AutopilotController.updateJob { it.copy(stage = AutopilotStage.TRIGGERING_PLAYBACK) }
+                activateNode(playButton)
+                finishJobSuccess("Playing '${job.title}' in Heat VOD", pkg, autoPlay = true)
+            } else {
+                finishJobSuccess("Opened '${job.title}' in Heat VOD", pkg, autoPlay = false)
+            }
+            return
+        }
+
+        // 3. Heat VOD Search Screen (EditText present)
+        val searchInput = findHeatVodSearchInput(root, pkg)
+        if (searchInput != null) {
+            val wanted = AutopilotMatcher.sanitizeSearchQuery(job.title)
+            val currentText = searchInput.text?.toString().orEmpty()
+            if (!currentText.equals(wanted, ignoreCase = true)) {
+                enterQueryText(searchInput, wanted)
+                // Also tap an explicit search/go button if Heat VOD exposes one beside the EditText
+                findNodeByExactLabels(root, listOf("Search", "Go", "OK"))?.let { btn ->
+                    if (btn != searchInput) activateNode(btn)
+                }
+                state.stage = VodRunStage.Searched
+                state.searchedAt = SystemClock.elapsedRealtime()
+                AutopilotController.updateJob { it.copy(stage = AutopilotStage.TYPING_QUERY) }
+                return
+            }
+            AutopilotController.updateJob { it.copy(stage = AutopilotStage.SELECTING_RESULT) }
+            val match = bestResultById(root, pkg, "tv_title", job)
+                ?: bestResultById(root, pkg, "movie_name", job)
+                ?: bestResultById(root, pkg, "tv_name", job)
+                ?: findBestResultGeneric(root, job)
+            if (match != null) {
+                activateNode(match)
+                state.stage = VodRunStage.Opened
+            } else if (SystemClock.elapsedRealtime() - state.searchedAt > SEARCH_NO_MATCH_MS) {
+                Log.i(TAG, "autopilot: no result matches \"${job.title}\" in Heat VOD")
+                vodState = null
+                handler.removeCallbacks(vodTick)
+                AutopilotController.cancelJob("No exact match for '${job.title}' in Heat VOD")
+            }
+            return
+        }
+
+        // 4. Heat VOD Home Screen: open Search (button or VodSearchActivity fallback)
+        if (state.stage == VodRunStage.Waiting) {
+            val searchBtn = findHeatVodSearchButton(root, pkg)
+            if (searchBtn != null) {
+                AutopilotController.updateJob { it.copy(stage = AutopilotStage.OPENING_SEARCH) }
+                activateNode(searchBtn)
+            } else {
+                // Direct search intent shortcut supported by Heat VOD
+                AutopilotController.updateJob { it.copy(stage = AutopilotStage.OPENING_SEARCH) }
+                if (HeatVodLauncher.searchInHeatVod(this, AutopilotMatcher.sanitizeSearchQuery(job.title))) {
+                    state.stage = VodRunStage.Searched
+                    state.searchedAt = SystemClock.elapsedRealtime()
+                }
+            }
+        }
+    }
+
+    private fun heatVodEpisodeStep(
+        root: AccessibilityNodeInfo,
+        state: VodRunState,
+        job: AutopilotJob,
+        season: Int,
+        episode: Int
+    ): Boolean {
+        if (state.scrolls > MAX_SCROLLS) {
+            giveUpOnEpisode(state, job, "couldn't reach S$season E$episode in Heat VOD")
+            return false
+        }
+
+        val allNodes = flattenVisibleNodes(root)
+        val seasonNodes = allNodes.mapNotNull { n ->
+            val label = n.text?.toString().orEmpty()
+            if (label.length > 24) return@mapNotNull null
+            val num = AutopilotMatcher.parseSeasonNumber(label) ?: return@mapNotNull null
+            num to n
+        }
+
+        // 1. Select the target season tab/row if visible and not yet selected
+        val targetSeasonNode = seasonNodes.firstOrNull { it.first == season }?.second
+        if (seasonNodes.isNotEmpty() && targetSeasonNode == null) {
+            val dir = AutopilotMatcher.computeScrollDirection(
+                visibleNumbersInOrder = seasonNodes.map { it.first },
+                target = season,
+                defaultDescending = false
+            )
+            if (dir == Int.MIN_VALUE) {
+                giveUpOnEpisode(state, job, "season $season not listed in Heat VOD")
+                return false
+            }
+            state.scrolls++
+            val container = findScrollableAncestor(seasonNodes.first().second)
+            val action = if (dir > 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            if (container?.performAction(action) != true) {
+                pressDpad(if (dir > 0) DpadKey.DOWN else DpadKey.UP)
+            }
+            return false
+        }
+        if (targetSeasonNode != null && !targetSeasonNode.isSelected && state.seasonClickAttempts < 2) {
+            state.seasonClickAttempts++
+            AutopilotController.updateJob { it.copy(stage = AutopilotStage.SELECTING_SEASON_EPISODE, seasonSelected = true) }
+            activateNode(targetSeasonNode)
+            return false
+        }
+
+        // 2. Locate target episode card/button in the visible episode grid or list
+        val episodeNodes = allNodes.mapNotNull { n ->
+            val label = n.text?.toString()?.trim().orEmpty()
+            if (label.isBlank() || label.length > 80) return@mapNotNull null
+            if (AutopilotMatcher.parseSeasonNumber(label) != null && !label.contains("E", ignoreCase = true)) {
+                return@mapNotNull null
+            }
+            val epNum = AutopilotMatcher.parseEpisodeNumber(label) ?: return@mapNotNull null
+            val bounds = Rect().also { n.getBoundsInScreen(it) }
+            Triple(epNum, n, bounds.top * 10_000 + bounds.left)
+        }.sortedBy { it.third }
+
+        if (episodeNodes.isEmpty()) return false
+
+        episodeNodes.firstOrNull { it.first == episode }?.let { (_, epNode, _) ->
+            AutopilotController.updateJob {
+                it.copy(
+                    seasonSelected = true,
+                    stage = if (job.autoPlay) AutopilotStage.TRIGGERING_PLAYBACK else AutopilotStage.COMPLETED
+                )
+            }
+            if (job.autoPlay) {
+                activateNode(epNode)
+            } else {
+                focusCard(epNode)
+            }
+            return true
+        }
+
+        val visibleEpNums = episodeNodes.map { it.first }.distinct()
+        val dir = AutopilotMatcher.computeScrollDirection(
+            visibleNumbersInOrder = visibleEpNums,
+            target = episode,
+            defaultDescending = false
+        )
+        if (dir == Int.MIN_VALUE) {
+            giveUpOnEpisode(state, job, "episode $episode not listed in Heat VOD season $season")
+            return false
+        }
+        state.scrolls++
+        val epContainer = findScrollableAncestor(episodeNodes.first().second)
+        val action = if (dir > 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        if (epContainer?.performAction(action) != true) {
+            if (!pressDpad(if (dir > 0) DpadKey.RIGHT else DpadKey.LEFT)) {
+                giveUpOnEpisode(state, job, "episode $episode not found in Heat VOD season $season")
+            }
+        }
+        return false
+    }
+
+    // --- SHARED HELPERS ---
+
+    private fun finishJobSuccess(msg: String, pkg: String, autoPlay: Boolean) {
+        Log.i(TAG, "autopilot: $msg")
+        vodState = null
+        handler.removeCallbacks(vodTick)
+        AutopilotController.completeJob(msg)
+        showToast(msg)
+        if (autoPlay) watchForResume(pkg)
+    }
+
+    private fun scrollSeasons(
+        state: VodRunState,
+        job: AutopilotJob,
+        seasons: AccessibilityNodeInfo,
+        layout: String,
+        down: Boolean,
+        why: String
+    ) {
+        state.lastDown?.let { if (it != down) state.careful = true }
+        state.lastDown = down
+        if (state.careful) {
+            val settled = layout == state.layout && layout != state.scrolledAt
+            state.layout = layout
+            if (!settled && state.waits++ < SETTLE_LOOKS) return
+            state.waits = 0
+            state.scrolledAt = layout
+        }
+        state.scrolls++
+        val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        if (!seasons.performAction(action)) {
+            if (!pressDpad(if (down) DpadKey.DOWN else DpadKey.UP)) {
+                giveUpOnEpisode(state, job, why)
+            }
+        }
+    }
+
+    private fun scrollingToEpisode(job: AutopilotJob): Boolean =
+        job.isEpisodeLaunch && vodState?.stage == VodRunStage.Opened
+
+    private fun giveUpOnEpisode(state: VodRunState, job: AutopilotJob, why: String) {
+        Log.i(TAG, "autopilot: \"${job.title}\": $why; leaving on title page")
+        if (vodState === state) vodState = null
+        handler.removeCallbacks(vodTick)
+        AutopilotController.completeJob("Opened '${job.title}' in ${job.targetDisplayName} ($why)")
+    }
+
+    private fun all(root: AccessibilityNodeInfo, pkg: String, id: String): List<AccessibilityNodeInfo> =
+        root.findAccessibilityNodeInfosByViewId("$pkg:id/$id").filter { it.isVisibleToUser }
+
+    private fun node(root: AccessibilityNodeInfo, pkg: String, id: String): AccessibilityNodeInfo? =
+        all(root, pkg, id).firstOrNull()
+
+    private fun bestResultById(
+        root: AccessibilityNodeInfo,
+        pkg: String,
+        id: String,
+        job: AutopilotJob
+    ): AccessibilityNodeInfo? {
+        val nodes = all(root, pkg, id)
+        if (nodes.isEmpty()) return null
+        val candidates = nodes.map { n ->
+            val txt = n.text?.toString().orEmpty()
+            val parentText = n.parent?.let { collectDirectChildText(it) }.orEmpty()
+            AutopilotMatcher.ResultCandidate(
+                title = txt,
+                year = AutopilotMatcher.extractYear(txt) ?: AutopilotMatcher.extractYear(parentText),
+                isShowHint = inferShowHint(parentText)
+            )
+        }
+        val bestIdx = AutopilotMatcher.pickBestResultIndex(
+            candidates = candidates,
+            wantedTitle = job.title,
+            wantedYear = job.releaseYear,
+            wantedIsShow = job.mediaType == MediaType.SHOW
+        ) ?: return null
+        return findClickableOrFocusableTarget(nodes[bestIdx])
+    }
+
+    private fun findBestResultGeneric(
+        root: AccessibilityNodeInfo,
+        job: AutopilotJob
+    ): AccessibilityNodeInfo? {
+        val visible = flattenVisibleNodes(root).filter { n ->
+            val txt = n.text?.toString()?.trim().orEmpty()
+            txt.length >= 2 && txt.length <= 90 &&
+                !n.className?.toString().orEmpty().contains("EditText", ignoreCase = true)
+        }
+        if (visible.isEmpty()) return null
+        val candidates = visible.map { n ->
+            val txt = n.text?.toString().orEmpty()
+            val parentText = n.parent?.let { collectDirectChildText(it) }.orEmpty()
+            AutopilotMatcher.ResultCandidate(
+                title = txt,
+                year = AutopilotMatcher.extractYear(txt) ?: AutopilotMatcher.extractYear(parentText),
+                isShowHint = inferShowHint(parentText)
+            )
+        }
+        val bestIdx = AutopilotMatcher.pickBestResultIndex(
+            candidates = candidates,
+            wantedTitle = job.title,
+            wantedYear = job.releaseYear,
+            wantedIsShow = job.mediaType == MediaType.SHOW
+        ) ?: return null
+        return findClickableOrFocusableTarget(visible[bestIdx])
+    }
+
+    private fun findHeatVodSearchButton(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? =
+        listOf("iv_search", "search_btn", "btn_search", "iv_activity_main_search", "tv_search")
+            .firstNotNullOfOrNull { node(root, pkg, it) }
+            ?: findSearchButtonGeneric(root)
+
+    private fun findHeatVodSearchInput(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? =
+        listOf("et_search", "search_input", "et_input", "tv_activity_vod_search_input")
+            .firstNotNullOfOrNull { node(root, pkg, it) }
+            ?: findSearchEditText(root)
+
+    private fun findHeatVodPlayButton(root: AccessibilityNodeInfo, pkg: String): AccessibilityNodeInfo? =
+        listOf("btn_play", "tv_play", "play_btn", "play_text_v", "ll_play")
+            .firstNotNullOfOrNull { node(root, pkg, it) }
+            ?: findPlayButtonGeneric(root)
+
+    private fun findSearchButtonGeneric(root: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        flattenVisibleNodes(root).firstOrNull { n ->
+            val label = (n.contentDescription?.toString() ?: n.text?.toString()).orEmpty().trim()
+            val id = n.viewIdResourceName.orEmpty().lowercase()
+            (label.equals("Search", ignoreCase = true) || id.contains("search")) &&
+                !n.className?.toString().orEmpty().contains("EditText", ignoreCase = true)
+        }
+
+    private fun findSearchEditText(root: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        flattenVisibleNodes(root).firstOrNull { n ->
+            n.isEditable || n.className?.toString().orEmpty().contains("EditText", ignoreCase = true)
+        }
+
+    private fun findPlayButtonGeneric(root: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        findNodeByExactLabels(root, listOf("Play", "Play Now", "Watch", "Watch Now", "Resume"))
+
+    private fun findNodeByExactLabels(root: AccessibilityNodeInfo, labels: List<String>): AccessibilityNodeInfo? {
+        for (label in labels) {
+            val hit = root.findAccessibilityNodeInfosByText(label).firstOrNull { n ->
+                n.isVisibleToUser && n.text?.toString()?.trim().equals(label, ignoreCase = true)
+            }
+            if (hit != null) return hit
+        }
+        return null
+    }
+
+    private fun hasEpisodeUi(root: AccessibilityNodeInfo): Boolean {
+        val visible = flattenVisibleNodes(root)
+        val seasonHits = visible.count { AutopilotMatcher.parseSeasonNumber(it.text) != null }
+        val episodeHits = visible.count { AutopilotMatcher.parseEpisodeNumber(it.text) != null }
+        return seasonHits >= 1 && episodeHits >= 1
+    }
+
+    private fun pageContainsTitle(root: AccessibilityNodeInfo, title: String): Boolean {
+        val want = AutopilotMatcher.normalizeTitle(title)
+        if (want.isBlank()) return false
+        return flattenVisibleNodes(root).any { n ->
+            val cand = AutopilotMatcher.normalizeTitle(n.text)
+            cand == want || (want.length >= 4 && cand.startsWith(want))
+        }
+    }
+
+    private fun inferShowHint(text: String): Boolean? = when {
+        text.contains("Season", ignoreCase = true) || text.contains("Episode", ignoreCase = true) ||
+            text.contains("TV", ignoreCase = true) -> true
+        text.contains("Movie", ignoreCase = true) || text.contains("Film", ignoreCase = true) -> false
+        else -> null
+    }
+
+    private fun collectDirectChildText(parent: AccessibilityNodeInfo): String {
+        val sb = StringBuilder()
+        for (i in 0 until parent.childCount) {
+            val child = parent.getChild(i) ?: continue
+            child.text?.let { sb.append(' ').append(it) }
+        }
+        return sb.toString()
+    }
+
+    private fun flattenVisibleNodes(root: AccessibilityNodeInfo, maxNodes: Int = 260): List<AccessibilityNodeInfo> {
+        val result = ArrayList<AccessibilityNodeInfo>(64)
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty() && result.size < maxNodes) {
+            val cur = queue.removeFirst()
+            if (cur.isVisibleToUser) {
+                result.add(cur)
+            }
+            for (i in 0 until cur.childCount) {
+                cur.getChild(i)?.let { queue.addLast(it) }
+            }
+        }
+        return result
+    }
+
+    private fun findScrollableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = node.parent
+        while (cur != null) {
+            if (cur.isScrollable) return cur
+            cur = cur.parent
+        }
+        return null
+    }
+
+    private fun findClickableOrFocusableTarget(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        var cur: AccessibilityNodeInfo? = node
+        while (cur != null) {
+            if (cur.isClickable || cur.isFocusable) return cur
+            cur = cur.parent
+        }
+        return node
+    }
+
+    /**
+     * Activates a UI node reliably on Android TV: tries `ACTION_CLICK` on the nearest clickable
+     * ancestor, and if rejected (common on Leanback TV cards), focuses the node and dispatches
+     * `GLOBAL_ACTION_DPAD_CENTER` via the Android 13+/14 Accessibility D-pad API.
+     */
+    private fun activateNode(n: AccessibilityNodeInfo): Boolean {
+        var target: AccessibilityNodeInfo? = n
+        while (target != null && !target.isClickable) target = target.parent
+        val clickable = target ?: n
+        if (clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
+        }
+        focusCard(n)
+        return pressDpad(DpadKey.CENTER)
+    }
+
+    private fun focusCard(n: AccessibilityNodeInfo) {
+        var target: AccessibilityNodeInfo? = n
+        while (target != null && !target.isFocusable && !target.isClickable) target = target.parent
+        (target ?: n).performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    }
+
+    private fun showToast(message: String) {
+        handler.post {
+            Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    companion object {
+        private const val TAG = "VSeeAutopilotService"
+        private const val MAX_SCROLLS = 40
+        private const val EPISODE_STEP_MS = 450L
+        private const val ROW_MOVES = 12
+        private const val SETTLE_LOOKS = 6
+        private const val FOCUS_TRIES = 4
+        private const val RESUME_WATCH_MS = 15_000L
+        private const val SEARCH_NO_MATCH_MS = 8_000L
+
+        internal fun searchText(title: String): String =
+            AutopilotMatcher.sanitizeSearchQuery(title)
+    }
+}
