@@ -23,9 +23,46 @@ class TmdbApi(
 ) {
     companion object {
         private const val BASE_URL = "https://api.themoviedb.org/3"
-        private const val IMG_W500 = "https://image.tmdb.org/t/p/w500"
-        private const val IMG_W780 = "https://image.tmdb.org/t/p/w780"
+        const val IMG_W342 = "https://image.tmdb.org/t/p/w342"
+        const val IMG_W780 = "https://image.tmdb.org/t/p/w780"
         private const val TAG = "TmdbApi"
+
+        private val TMDB_SIZE_REGEX = Regex("""(https?://image\.tmdb\.org/t/p/)([^/]+)(/.+)""", RegexOption.IGNORE_CASE)
+
+        private fun normalizeTmdbImage(rawPath: String?, targetWidth: String): String? {
+            val trimmed = rawPath?.trim().orEmpty()
+            if (trimmed.isBlank() || trimmed.equals("null", ignoreCase = true)) return null
+            val base = "https://image.tmdb.org/t/p/$targetWidth"
+            return when {
+                trimmed.startsWith("//") -> normalizeTmdbImage("https:$trimmed", targetWidth)
+                trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> {
+                    val match = TMDB_SIZE_REGEX.matchEntire(trimmed)
+                    if (match != null) {
+                        "https://image.tmdb.org/t/p/$targetWidth${match.groupValues[3]}"
+                    } else {
+                        trimmed
+                    }
+                }
+                trimmed.startsWith("/") -> "$base$trimmed"
+                else -> "$base/$trimmed"
+            }
+        }
+
+        /**
+         * Resolves a standard TMDB poster URL at `w342`, automatically falling back to
+         * [backdropFallbackPath] when [posterPath] is missing or null.
+         */
+        fun resolvePosterUrl(posterPath: String?, backdropFallbackPath: String? = null): String? =
+            normalizeTmdbImage(posterPath, "w342")
+                ?: normalizeTmdbImage(backdropFallbackPath, "w342")
+
+        /**
+         * Resolves a TMDB backdrop / still URL at `w780`, automatically falling back to
+         * [posterFallbackPath] when [backdropPath] is missing or null.
+         */
+        fun resolveBackdropUrl(backdropPath: String?, posterFallbackPath: String? = null): String? =
+            normalizeTmdbImage(backdropPath, "w780")
+                ?: normalizeTmdbImage(posterFallbackPath, "w780")
 
         private val MOVIE_GENRES = mapOf(
             28 to "Action", 12 to "Adventure", 16 to "Animation", 35 to "Comedy",
@@ -157,10 +194,19 @@ class TmdbApi(
                 val title = obj.optString("title").ifBlank { return@withContext null }
                 val releaseDate = obj.optString("release_date")
                 val year = releaseDate.take(4).toIntOrNull() ?: 0
-                val cert = extractUsMovieCert(obj.optJSONObject("release_dates"))
+                val releaseDatesObj = obj.optJSONObject("release_dates")
+                val cert = extractUsMovieCert(releaseDatesObj)
+                val (releaseTypes, releaseNotes) = extractMovieReleaseTypesAndNotes(releaseDatesObj)
                 val genres = extractGenreNames(obj.optJSONArray("genres"))
                 val imdbId = obj.optJSONObject("external_ids")?.optString("imdb_id").orEmpty()
                     .ifBlank { obj.optString("imdb_id") }
+                val rawPoster = obj.optString("poster_path")
+                val rawBackdrop = obj.optString("backdrop_path")
+                val isCam = com.example.data.repository.CamVideoDetector.isCam(
+                    title = title,
+                    tmdbReleaseTypes = releaseTypes,
+                    tmdbReleaseNotes = releaseNotes
+                )
 
                 VodTitle(
                     mediaKey = "movie_$tmdbId",
@@ -169,15 +215,16 @@ class TmdbApi(
                     tmdbId = tmdbId,
                     imdbId = imdbId,
                     overview = obj.optString("overview"),
-                    posterUrl = obj.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }?.let { "$IMG_W500$it" },
-                    backdropUrl = obj.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }?.let { "$IMG_W780$it" },
+                    posterUrl = resolvePosterUrl(rawPoster, backdropFallbackPath = rawBackdrop),
+                    backdropUrl = resolveBackdropUrl(rawBackdrop, posterFallbackPath = rawPoster),
                     releaseYear = year,
                     releaseDate = releaseDate,
                     genres = genres,
                     contentRating = cert,
                     tmdbRating = obj.optDouble("vote_average", 0.0).takeIf { !it.isNaN() } ?: 0.0,
                     runtimeMinutes = obj.optInt("runtime", 0),
-                    vodApps = emptyList()
+                    vodApps = emptyList(),
+                    isCam = isCam
                 )
             }
         } catch (e: Exception) {
@@ -231,6 +278,8 @@ class TmdbApi(
                         }
                     }
 
+                    val rawShowPoster = obj.optString("poster_path")
+                    val rawShowBackdrop = obj.optString("backdrop_path")
                     val seasons = mutableListOf<SeasonSummary>()
                     val seasonsArr = obj.optJSONArray("seasons")
                     if (seasonsArr != null) {
@@ -243,8 +292,7 @@ class TmdbApi(
                                     seasonNumber = sNum,
                                     name = sObj.optString("name").ifBlank { "Season $sNum" },
                                     episodeCount = sObj.optInt("episode_count", 0),
-                                    posterUrl = sObj.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }
-                                        ?.let { "$IMG_W500$it" },
+                                    posterUrl = resolvePosterUrl(sObj.optString("poster_path"), backdropFallbackPath = rawShowPoster),
                                     airDate = sObj.optString("air_date")
                                 )
                             )
@@ -258,10 +306,8 @@ class TmdbApi(
                         tmdbId = tmdbId,
                         imdbId = imdbId,
                         overview = obj.optString("overview"),
-                        posterUrl = obj.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }
-                            ?.let { "$IMG_W500$it" },
-                        backdropUrl = obj.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }
-                            ?.let { "$IMG_W780$it" },
+                        posterUrl = resolvePosterUrl(rawShowPoster, backdropFallbackPath = rawShowBackdrop),
+                        backdropUrl = resolveBackdropUrl(rawShowBackdrop, posterFallbackPath = rawShowPoster),
                         releaseYear = year,
                         releaseDate = firstAir,
                         genres = genres,
@@ -283,29 +329,51 @@ class TmdbApi(
             }
         }
 
-    suspend fun fetchTvSeason(tmdbId: Int, seasonNumber: Int): List<EpisodeSummary> =
+    suspend fun fetchTvSeason(
+        tmdbId: Int,
+        seasonNumber: Int,
+        showStatus: String? = null,
+        lastMainSeasonNumber: Int = 0
+    ): List<EpisodeSummary> =
         withContext(Dispatchers.IO) {
-            if (!isConfigured() || tmdbId <= 0 || seasonNumber <= 0) return@withContext emptyList()
+            if (!isConfigured() || tmdbId <= 0 || seasonNumber < 0) return@withContext emptyList()
             try {
                 val builder = "$BASE_URL/tv/$tmdbId/season/$seasonNumber".toHttpUrl().newBuilder()
                 client.newCall(buildRequest(builder)).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext emptyList()
                     val obj = JSONObject(resp.body?.string() ?: "{}")
                     val epsArr = obj.optJSONArray("episodes") ?: return@withContext emptyList()
+                    val seasonPoster = obj.optString("poster_path")
+                    var maxEpNum = epsArr.length()
+                    for (i in 0 until epsArr.length()) {
+                        val epNum = epsArr.optJSONObject(i)?.optInt("episode_number", i + 1) ?: (i + 1)
+                        if (epNum > maxEpNum) maxEpNum = epNum
+                    }
                     val result = mutableListOf<EpisodeSummary>()
                     for (i in 0 until epsArr.length()) {
                         val ep = epsArr.optJSONObject(i) ?: continue
+                        val epNumber = ep.optInt("episode_number", i + 1)
+                        val milestones = com.example.data.repository.EpisodeMilestoneTagger.computeFlags(
+                            seasonNumber = seasonNumber,
+                            episodeNumber = epNumber,
+                            totalEpisodesInSeason = maxEpNum,
+                            showStatus = showStatus,
+                            lastMainSeasonNumber = lastMainSeasonNumber
+                        )
                         result.add(
                             EpisodeSummary(
                                 seasonNumber = seasonNumber,
-                                episodeNumber = ep.optInt("episode_number", i + 1),
-                                title = ep.optString("name").ifBlank { "Episode ${i + 1}" },
+                                episodeNumber = epNumber,
+                                title = ep.optString("name").ifBlank { "Episode $epNumber" },
                                 overview = ep.optString("overview"),
-                                airDate = ep.optString("air_date"),
-                                runtimeMinutes = ep.optInt("runtime", 45).takeIf { it > 0 } ?: 45,
-                                stillUrl = ep.optString("still_path").takeIf { it.isNotBlank() && it != "null" }
-                                    ?.let { "$IMG_W500$it" },
-                                voteAverage = ep.optDouble("vote_average", 0.0).takeIf { !it.isNaN() } ?: 0.0
+                                airDate = ep.optString("air_date").takeIf { !it.equals("null", ignoreCase = true) }.orEmpty(),
+                                runtimeMinutes = ep.optInt("runtime", 0).takeIf { it > 0 } ?: 45,
+                                stillUrl = resolveBackdropUrl(ep.optString("still_path"), posterFallbackPath = seasonPoster),
+                                voteAverage = ep.optDouble("vote_average", 0.0).takeIf { !it.isNaN() } ?: 0.0,
+                                isSeasonPremiere = milestones.isSeasonPremiere,
+                                isSeriesPremiere = milestones.isSeriesPremiere,
+                                isSeasonFinale = milestones.isSeasonFinale,
+                                isSeriesFinale = milestones.isSeriesFinale
                             )
                         )
                     }
@@ -537,6 +605,8 @@ class TmdbApi(
                         lookup[genreIdsArr.optInt(g)]?.let { genres.add(it) }
                     }
                 }
+                val rawPoster = obj.optString("poster_path")
+                val rawBackdrop = obj.optString("backdrop_path")
                 list.add(
                     VodTitle(
                         mediaKey = "${if (type == MediaType.SHOW) "tv" else "movie"}_$tmdbId",
@@ -544,13 +614,14 @@ class TmdbApi(
                         mediaType = type,
                         tmdbId = tmdbId,
                         overview = obj.optString("overview"),
-                        posterUrl = obj.optString("poster_path").takeIf { it.isNotBlank() && it != "null" }?.let { "$IMG_W500$it" },
-                        backdropUrl = obj.optString("backdrop_path").takeIf { it.isNotBlank() && it != "null" }?.let { "$IMG_W780$it" },
+                        posterUrl = resolvePosterUrl(rawPoster, backdropFallbackPath = rawBackdrop),
+                        backdropUrl = resolveBackdropUrl(rawBackdrop, posterFallbackPath = rawPoster),
                         releaseYear = year,
                         releaseDate = date,
                         genres = genres,
                         tmdbRating = obj.optDouble("vote_average", 0.0).takeIf { !it.isNaN() } ?: 0.0,
-                        vodApps = emptyList()
+                        vodApps = emptyList(),
+                        isCam = com.example.data.repository.CamVideoDetector.isCam(title = title)
                     )
                 )
             }
@@ -565,6 +636,24 @@ class TmdbApi(
             arr.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }?.let { list.add(it) }
         }
         return list
+    }
+
+    private fun extractMovieReleaseTypesAndNotes(releaseDates: JSONObject?): Pair<List<Int>, List<String>> {
+        val results = releaseDates?.optJSONArray("results") ?: return emptyList<Int>() to emptyList()
+        val types = mutableListOf<Int>()
+        val notes = mutableListOf<String>()
+        for (i in 0 until results.length()) {
+            val countryObj = results.optJSONObject(i) ?: continue
+            val relArr = countryObj.optJSONArray("release_dates") ?: continue
+            for (j in 0 until relArr.length()) {
+                val entry = relArr.optJSONObject(j) ?: continue
+                val type = entry.optInt("type", 0)
+                if (type > 0) types.add(type)
+                val note = entry.optString("note").trim()
+                if (note.isNotBlank()) notes.add(note)
+            }
+        }
+        return types to notes
     }
 
     private fun extractUsMovieCert(releaseDates: JSONObject?): String {

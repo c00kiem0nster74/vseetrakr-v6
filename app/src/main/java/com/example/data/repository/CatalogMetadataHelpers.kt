@@ -9,6 +9,14 @@ import java.util.Locale
  * (e.g., "Camera", "Camp", "Camille").
  */
 object CamVideoDetector {
+    /** TMDB /movie/{id}/release_dates `type` codes. */
+    const val TMDB_RELEASE_PREMIERE = 1
+    const val TMDB_RELEASE_THEATRICAL_LIMITED = 2
+    const val TMDB_RELEASE_THEATRICAL = 3
+    const val TMDB_RELEASE_DIGITAL = 4
+    const val TMDB_RELEASE_PHYSICAL = 5
+    const val TMDB_RELEASE_TV = 6
+
     private val CAM_QUALITY_TOKENS = setOf(
         "CAM", "CAMRIP", "CAM-RIP", "HDCAM", "HD-CAM", "HQCAM", "HQ-CAM",
         "TS", "HDTS", "HD-TS", "TELESYNC", "TELECINE", "TC", "HDTC",
@@ -37,18 +45,64 @@ object CamVideoDetector {
         return CAM_TITLE_TAG_REGEX.containsMatchIn(cleaned)
     }
 
+    /**
+     * Evaluates TMDB `/movie/{id}/release_dates` release type codes & notes:
+     * - Returns true if any release note explicitly contains a CAM/TS/Screener tag.
+     * - Returns true if [releaseTypes] only contain Premiere/Theatrical releases (1, 2, 3) with NO
+     *   Digital (4), Physical (5), or TV (6) release available yet (the theatrical-only CAM window).
+     */
+    fun isCamTmdbRelease(
+        releaseTypes: Collection<Int>,
+        releaseNotes: Collection<String> = emptyList()
+    ): Boolean {
+        if (releaseNotes.any { isCamQuality(it) || isCamTitleTag(it) }) return true
+        val validTypes = releaseTypes.filter { it in TMDB_RELEASE_PREMIERE..TMDB_RELEASE_TV }
+        if (validTypes.isEmpty()) return false
+        val hasTheatricalOrPremiere = validTypes.any {
+            it == TMDB_RELEASE_PREMIERE ||
+                it == TMDB_RELEASE_THEATRICAL_LIMITED ||
+                it == TMDB_RELEASE_THEATRICAL
+        }
+        val hasHomeRelease = validTypes.any {
+            it == TMDB_RELEASE_DIGITAL ||
+                it == TMDB_RELEASE_PHYSICAL ||
+                it == TMDB_RELEASE_TV
+        }
+        return hasTheatricalOrPremiere && !hasHomeRelease
+    }
+
     fun isCam(
         quality: String? = null,
         qualityBadges: Collection<String> = emptyList(),
         title: String? = null,
-        explicitCamFlag: Boolean = false
+        explicitCamFlag: Boolean = false,
+        tmdbReleaseTypes: Collection<Int> = emptyList(),
+        tmdbReleaseNotes: Collection<String> = emptyList()
     ): Boolean {
         if (explicitCamFlag) return true
         if (isCamQuality(quality)) return true
         if (qualityBadges.any { isCamQuality(it) }) return true
         if (isCamTitleTag(title)) return true
+        if (isCamTmdbRelease(tmdbReleaseTypes, tmdbReleaseNotes)) return true
         return false
     }
+
+    /**
+     * Unified repository filter predicate: returns true if an item with [isCam] should be kept
+     * under the active [hideCamVideos] preference.
+     */
+    fun shouldInclude(isCam: Boolean, hideCamVideos: Boolean): Boolean =
+        !hideCamVideos || !isCam
+
+    fun camFilterPredicate(hideCamVideos: Boolean): (Boolean) -> Boolean = { isCam ->
+        shouldInclude(isCam = isCam, hideCamVideos = hideCamVideos)
+    }
+
+    fun <T> filterItems(
+        items: List<T>,
+        hideCamVideos: Boolean,
+        isCamSelector: (T) -> Boolean
+    ): List<T> = if (!hideCamVideos) items else items.filterNot(isCamSelector)
 }
 
 /**

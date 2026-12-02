@@ -20,6 +20,7 @@ import com.example.autopilot.LiveLauncher
 import com.example.data.local.CachedEpisodeEntity
 import com.example.data.local.CachedMediaEntity
 import com.example.data.local.OfflineSyncOpEntity
+import com.example.data.local.UserPreferencesDataStore
 import com.example.data.local.VSeeTrakrDao
 import com.example.data.remote.ApiResult
 import com.example.data.remote.ImportedWatchlistCandidate
@@ -299,7 +300,8 @@ class MediaHubRepository(
                     deepLinkUrl = v.deepLinkUrl ?: match.deepLinkUrl,
                     heatVodLink = v.heatVodLink ?: match.heatVodLink,
                     vodUltraLink = v.vodUltraLink ?: match.vodUltraLink,
-                    vseeContentId = v.vseeContentId.ifBlank { match.vseeContentId }
+                    vseeContentId = v.vseeContentId.ifBlank { match.vseeContentId },
+                    isCam = v.isCamRelease || match.isCamRelease
                 )
             } else {
                 byKey[v.mediaKey] = v
@@ -328,12 +330,24 @@ class MediaHubRepository(
                         imdbRating = if (titleDup.imdbRating > 0.0) titleDup.imdbRating else t.imdbRating,
                         rtScore = if (titleDup.rtScore > 0) titleDup.rtScore else t.rtScore,
                         genres = if (titleDup.genres.isNotEmpty()) titleDup.genres else t.genres,
-                        contentRating = titleDup.contentRating.ifBlank { t.contentRating }
+                        contentRating = titleDup.contentRating.ifBlank { t.contentRating },
+                        isCam = titleDup.isCamRelease || t.isCamRelease
                     )
                 }
             }
         }
         return byKey.values.toList()
+    }
+
+    fun filterCatalogItems(
+        items: List<VodTitle>,
+        hideCamVideos: Boolean = UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS
+    ): List<VodTitle> = CamVideoDetector.filterItems(items, hideCamVideos) { it.isCamRelease }
+
+    fun observeCachedMediaFiltered(
+        hideCamVideos: Boolean = UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS
+    ): Flow<List<VodTitle>> = dao.observeCachedMediaFiltered(hideCamVideos).map { rows ->
+        filterCatalogItems(rows.map { it.toVodTitle() }, hideCamVideos)
     }
 
     fun applyFiltersAndSort(
@@ -350,8 +364,9 @@ class MediaHubRepository(
             val yearToOk = filter.yearTo == null || item.releaseYear == 0 || item.releaseYear <= filter.yearTo
             val ratingOk = filter.contentRating == null || item.contentRating.equals(filter.contentRating, ignoreCase = true)
             val qualityOk = !filter.only4k || item.qualityBadges.any { it.contains("4K", ignoreCase = true) }
+            val camOk = CamVideoDetector.shouldInclude(item.isCamRelease, filter.hideCam)
             val sourceOk = filter.vodSourceFilter == null || item.vodApps.any { it.contains(filter.vodSourceFilter, ignoreCase = true) }
-            typeOk && genreOk && yearFromOk && yearToOk && ratingOk && qualityOk && sourceOk
+            typeOk && genreOk && yearFromOk && yearToOk && ratingOk && qualityOk && camOk && sourceOk
         }
 
         return when (filter.sortOption) {

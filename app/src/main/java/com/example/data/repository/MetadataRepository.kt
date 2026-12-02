@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
@@ -303,13 +304,63 @@ class MetadataRepository(
                 else -> start
             }
         }
+        /**
+         * Resolves a standard TMDB poster URL at `w342`, automatically falling back to
+         * [fallbackBackdropPath] (sized `w342`) when [posterPath] is missing or null.
+         */
+        fun resolvePosterWithFallback(posterPath: String?, fallbackBackdropPath: String? = null): String? =
+            EmberCard.resolvePosterUrl(posterPath, width = 342)
+                ?: EmberCard.resolvePosterUrl(fallbackBackdropPath, width = 342)
+
+        /**
+         * Resolves a TMDB backdrop / still URL at `w780`, automatically falling back to
+         * [fallbackPosterPath] (sized `w780`) when [backdropPath] is missing or null.
+         */
+        fun resolveBackdropWithFallback(backdropPath: String?, fallbackPosterPath: String? = null): String? =
+            EmberCard.resolvePosterUrl(backdropPath, width = 780)
+                ?: EmberCard.resolvePosterUrl(fallbackPosterPath, width = 780)
+
+        /**
+         * Unified repository CAM filter for curated Discover / Seasonal / Hallmark items.
+         */
+        fun filterCuratedItems(
+            items: List<CuratedDiscoverItem>,
+            hideCamVideos: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS
+        ): List<CuratedDiscoverItem> = CamVideoDetector.filterItems(items, hideCamVideos) { it.isCam }
     }
+
+    /**
+     * Thread-safe 7-day L1 in-memory cache for OMDb responses (Rotten Tomatoes %, Metascore, IMDb
+     * votes/rating), sitting in front of Room's 7-day `omdb_cache` table to prevent rate-limit throttling.
+     */
+    private val omdbMemoryCache = ConcurrentHashMap<String, OmdbCacheEntity>()
 
     private fun isTmdbConfigured(): Boolean = MetadataApiFactory.isKeyConfigured(tmdbApiKeyProvider())
     private fun isOmdbConfigured(): Boolean = MetadataApiFactory.isKeyConfigured(omdbApiKeyProvider())
 
+    fun getMemoryCachedOmdb(imdbId: String): OmdbCacheEntity? {
+        val cleanKey = imdbId.trim()
+        if (cleanKey.isBlank()) return null
+        val entry = omdbMemoryCache[cleanKey] ?: return null
+        if ((nowProvider() - entry.cachedAtMs) < OMDB_TTL_MS) {
+            return entry
+        }
+        omdbMemoryCache.remove(cleanKey, entry)
+        return null
+    }
+
+    fun evictExpiredOmdbMemoryCache() {
+        val now = nowProvider()
+        omdbMemoryCache.entries.removeIf { (_, entry) -> (now - entry.cachedAtMs) >= OMDB_TTL_MS }
+    }
+
+    fun clearOmdbMemoryCache() {
+        omdbMemoryCache.clear()
+    }
+
     /**
-     * Fetches OMDb data by IMDb ID (or series IMDb ID + season/episode), backed by a 7-day Room cache.
+     * Fetches OMDb data by IMDb ID (or series IMDb ID + season/episode), backed by a 7-day
+     * L1 in-memory cache and 7-day L2 Room cache to protect against OMDb rate-limit throttling.
      */
     suspend fun getOrFetchOmdb(
         cacheKeyImdbId: String,
@@ -321,8 +372,15 @@ class MetadataRepository(
         if (cleanKey.isBlank()) return@withContext null to false
 
         val now = nowProvider()
+        // 1. Fast L1 7-day in-memory cache check
+        getMemoryCachedOmdb(cleanKey)?.let { memCached ->
+            return@withContext memCached to true
+        }
+
+        // 2. Durable L2 7-day Room cache check
         val cached = runCatching { omdbCacheDao.getByImdbId(cleanKey) }.getOrNull()
         if (cached != null && (now - cached.cachedAtMs) < OMDB_TTL_MS) {
+            omdbMemoryCache[cleanKey] = cached
             return@withContext cached to true
         }
 
@@ -357,11 +415,14 @@ class MetadataRepository(
                 plot = cleanOmdbField(response.plot),
                 cachedAtMs = now
             )
+            omdbMemoryCache[cleanKey] = entity
             runCatching { omdbCacheDao.upsert(entity) }
             // Also cache under actual episode imdbID if returned
             val returnedImdbId = cleanOmdbField(response.imdbId)
             if (returnedImdbId.startsWith("tt", true) && returnedImdbId != cleanKey) {
-                runCatching { omdbCacheDao.upsert(entity.copy(imdbId = returnedImdbId)) }
+                val aliasEntity = entity.copy(imdbId = returnedImdbId)
+                omdbMemoryCache[returnedImdbId] = aliasEntity
+                runCatching { omdbCacheDao.upsert(aliasEntity) }
             }
             return@withContext entity to false
         }
@@ -480,8 +541,7 @@ class MetadataRepository(
                     todayIso = todayIso
                 ),
                 runtimeMinutes = ep.runtime ?: 0,
-                stillUrl = ep.stillPath?.takeIf { it.isNotBlank() && it != "null" }
-                    ?.let { "${MetadataApiFactory.TMDB_IMG_W500}$it" },
+                stillUrl = resolveBackdropWithFallback(ep.stillPath),
                 voteAverage = ep.voteAverage ?: 0.0,
                 isSeasonPremiere = milestones.isSeasonPremiere,
                 isSeriesPremiere = milestones.isSeriesPremiere,
@@ -815,14 +875,14 @@ class MetadataRepository(
 
         if (!isTmdbConfigured()) return@withContext null
 
-        // 2. Direct TMDB lookup by tmdbId
+        // 2. Direct TMDB lookup by tmdbId (w342 posters with automatic backdrop fallback; w780 backdrops)
         if (tmdbId > 0) {
             if (isShow) {
                 val tv = runCatching { tmdbService.getTvDetails(tmdbId, appendToResponse = "external_ids") }.getOrNull()
-                val fullPoster = EmberCard.resolvePosterUrl(tv?.posterPath, width = 342)
+                val fullPoster = resolvePosterWithFallback(tv?.posterPath, tv?.backdropPath)
                 if (!fullPoster.isNullOrBlank()) {
                     val resolvedImdb = tv?.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) } ?: cleanImdb
-                    val fullBackdrop = EmberCard.resolvePosterUrl(tv?.backdropPath, width = 780)
+                    val fullBackdrop = resolveBackdropWithFallback(tv?.backdropPath, tv?.posterPath)
                     cachePoster(tmdbId, "show", resolvedImdb, fullPoster, fullBackdrop)
                     return@withContext ResolvedPosterResult(
                         posterUrl = fullPoster,
@@ -835,12 +895,12 @@ class MetadataRepository(
                 }
             } else {
                 val movie = runCatching { tmdbService.getMovieDetails(tmdbId, appendToResponse = "external_ids") }.getOrNull()
-                val fullPoster = EmberCard.resolvePosterUrl(movie?.posterPath, width = 342)
+                val fullPoster = resolvePosterWithFallback(movie?.posterPath, movie?.backdropPath)
                 if (!fullPoster.isNullOrBlank()) {
                     val resolvedImdb = movie?.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }
                         ?: movie?.imdbId?.takeIf { it.startsWith("tt", true) }
                         ?: cleanImdb
-                    val fullBackdrop = EmberCard.resolvePosterUrl(movie?.backdropPath, width = 780)
+                    val fullBackdrop = resolveBackdropWithFallback(movie?.backdropPath, movie?.posterPath)
                     cachePoster(tmdbId, "movie", resolvedImdb, fullPoster, fullBackdrop)
                     return@withContext ResolvedPosterResult(
                         posterUrl = fullPoster,
@@ -909,8 +969,8 @@ class MetadataRepository(
         val resp = runCatching { tmdbService.findByExternalId(clean) }.getOrNull() ?: return@withContext null
         val movie = resp.movieResults.firstOrNull()
         if (movie != null && movie.id > 0) {
-            val fullPoster = EmberCard.resolvePosterUrl(movie.posterPath, width = 342)
-            val fullBackdrop = EmberCard.resolvePosterUrl(movie.backdropPath, width = 780)
+            val fullPoster = resolvePosterWithFallback(movie.posterPath, movie.backdropPath)
+            val fullBackdrop = resolveBackdropWithFallback(movie.backdropPath, movie.posterPath)
             if (!fullPoster.isNullOrBlank()) {
                 cachePoster(movie.id, "movie", clean, fullPoster, fullBackdrop)
             }
@@ -927,8 +987,8 @@ class MetadataRepository(
         }
         val tv = resp.tvResults.firstOrNull()
         if (tv != null && tv.id > 0) {
-            val fullPoster = EmberCard.resolvePosterUrl(tv.posterPath, width = 342)
-            val fullBackdrop = EmberCard.resolvePosterUrl(tv.backdropPath, width = 780)
+            val fullPoster = resolvePosterWithFallback(tv.posterPath, tv.backdropPath)
+            val fullBackdrop = resolveBackdropWithFallback(tv.backdropPath, tv.posterPath)
             if (!fullPoster.isNullOrBlank()) {
                 cachePoster(tv.id, "show", clean, fullPoster, fullBackdrop)
             }
@@ -964,8 +1024,8 @@ class MetadataRepository(
                     runCatching { tmdbService.searchMovie(cleaned, year = null) }.getOrNull()?.results?.firstOrNull()
                 } else null
             if (movieHit != null && movieHit.id > 0) {
-                val fullPoster = EmberCard.resolvePosterUrl(movieHit.posterPath, width = 342)
-                val fullBackdrop = EmberCard.resolvePosterUrl(movieHit.backdropPath, width = 780)
+                val fullPoster = resolvePosterWithFallback(movieHit.posterPath, movieHit.backdropPath)
+                val fullBackdrop = resolveBackdropWithFallback(movieHit.backdropPath, movieHit.posterPath)
                 if (!fullPoster.isNullOrBlank()) {
                     cachePoster(movieHit.id, "movie", "", fullPoster, fullBackdrop)
                 }
@@ -987,8 +1047,8 @@ class MetadataRepository(
                 runCatching { tmdbService.searchTv(cleaned, firstAirDateYear = null) }.getOrNull()?.results?.firstOrNull()
             } else null
         if (tvHit != null && tvHit.id > 0) {
-            val fullPoster = EmberCard.resolvePosterUrl(tvHit.posterPath, width = 342)
-            val fullBackdrop = EmberCard.resolvePosterUrl(tvHit.backdropPath, width = 780)
+            val fullPoster = resolvePosterWithFallback(tvHit.posterPath, tvHit.backdropPath)
+            val fullBackdrop = resolveBackdropWithFallback(tvHit.backdropPath, tvHit.posterPath)
             if (!fullPoster.isNullOrBlank()) {
                 cachePoster(tvHit.id, "show", "", fullPoster, fullBackdrop)
             }
@@ -1007,8 +1067,8 @@ class MetadataRepository(
             val movieHit = runCatching { tmdbService.searchMovie(cleaned, year = year?.takeIf { it > 1900 }) }
                 .getOrNull()?.results?.firstOrNull()
             if (movieHit != null && movieHit.id > 0) {
-                val fullPoster = EmberCard.resolvePosterUrl(movieHit.posterPath, width = 342)
-                val fullBackdrop = EmberCard.resolvePosterUrl(movieHit.backdropPath, width = 780)
+                val fullPoster = resolvePosterWithFallback(movieHit.posterPath, movieHit.backdropPath)
+                val fullBackdrop = resolveBackdropWithFallback(movieHit.backdropPath, movieHit.posterPath)
                 if (!fullPoster.isNullOrBlank()) {
                     cachePoster(movieHit.id, "movie", "", fullPoster, fullBackdrop)
                 }
@@ -1040,7 +1100,8 @@ class MetadataRepository(
         if (!isTmdbConfigured() || tmdbId <= 0) {
             val cleanImdb = fallbackImdbId.trim()
             if (cleanImdb.startsWith("tt", true)) {
-                val cachedOmdb = runCatching { omdbCacheDao.getByImdbId(cleanImdb) }.getOrNull()
+                val cachedOmdb = getMemoryCachedOmdb(cleanImdb)
+                    ?: runCatching { omdbCacheDao.getByImdbId(cleanImdb) }.getOrNull()
                 if (cachedOmdb != null) {
                     return@withContext HeroMetadataEnrichment(
                         yearDisplay = cachedOmdb.year,
@@ -1059,7 +1120,8 @@ class MetadataRepository(
             val resolvedImdbId = tv.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }
                 ?: fallbackImdbId.trim()
             val cachedOmdb = if (resolvedImdbId.startsWith("tt", true)) {
-                runCatching { omdbCacheDao.getByImdbId(resolvedImdbId) }.getOrNull()
+                getMemoryCachedOmdb(resolvedImdbId)
+                    ?: runCatching { omdbCacheDao.getByImdbId(resolvedImdbId) }.getOrNull()
             } else null
 
             val usRating = tv.contentRatings?.results
@@ -1083,8 +1145,8 @@ class MetadataRepository(
                 null
             }
 
-            val fullPoster = EmberCard.resolvePosterUrl(tv.posterPath, width = 342)
-            val fullBackdrop = EmberCard.resolvePosterUrl(tv.backdropPath, width = 780)
+            val fullPoster = resolvePosterWithFallback(tv.posterPath, tv.backdropPath)
+            val fullBackdrop = resolveBackdropWithFallback(tv.backdropPath, tv.posterPath)
             if (!fullPoster.isNullOrBlank()) {
                 cachePoster(tmdbId, "show", resolvedImdbId, fullPoster, fullBackdrop)
             }
@@ -1114,7 +1176,8 @@ class MetadataRepository(
                 ?: movie.imdbId?.takeIf { it.startsWith("tt", true) }
                 ?: fallbackImdbId.trim()
             val cachedOmdb = if (resolvedImdbId.startsWith("tt", true)) {
-                runCatching { omdbCacheDao.getByImdbId(resolvedImdbId) }.getOrNull()
+                getMemoryCachedOmdb(resolvedImdbId)
+                    ?: runCatching { omdbCacheDao.getByImdbId(resolvedImdbId) }.getOrNull()
             } else null
 
             val usCert = movie.releaseDates?.results
@@ -1125,8 +1188,8 @@ class MetadataRepository(
                 .ifBlank { cachedOmdb?.rated.orEmpty() }
 
             val runMin = movie.runtime ?: 0
-            val fullPoster = EmberCard.resolvePosterUrl(movie.posterPath, width = 342)
-            val fullBackdrop = EmberCard.resolvePosterUrl(movie.backdropPath, width = 780)
+            val fullPoster = resolvePosterWithFallback(movie.posterPath, movie.backdropPath)
+            val fullBackdrop = resolveBackdropWithFallback(movie.backdropPath, movie.posterPath)
             if (!fullPoster.isNullOrBlank()) {
                 cachePoster(tmdbId, "movie", resolvedImdbId, fullPoster, fullBackdrop)
             }
@@ -1159,7 +1222,7 @@ class MetadataRepository(
     suspend fun fetchSeasonalPicks(
         holiday: SeasonalHoliday? = null,
         mediaType: String? = null,
-        hideCam: Boolean = false,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         limit: Int = DEFAULT_DISCOVER_LIMIT
     ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
@@ -1223,7 +1286,7 @@ class MetadataRepository(
      */
     suspend fun fetchAllYearRoundHolidayPicks(
         mediaType: String? = null,
-        hideCam: Boolean = false,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         limitPerHoliday: Int = 12
     ): Map<SeasonalHoliday, List<CuratedDiscoverItem>> = withContext(Dispatchers.IO) {
         val out = LinkedHashMap<SeasonalHoliday, List<CuratedDiscoverItem>>()
@@ -1244,7 +1307,7 @@ class MetadataRepository(
      */
     suspend fun fetchHallmarkCatalog(
         mediaType: String? = null,
-        hideCam: Boolean = false,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         limit: Int = 24
     ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
         if (!isTmdbConfigured()) return@withContext emptyList()
@@ -1304,7 +1367,7 @@ class MetadataRepository(
     suspend fun fetchDiscoverCategory(
         category: DiscoverCategory,
         mediaType: String? = null,
-        hideCam: Boolean = false,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         watchHistory: List<WatchHistorySeed> = emptyList(),
         geminiProvider: GeminiRecommendationProvider? = null,
         catalogNewCards: List<EmberCard> = emptyList(),
@@ -1363,7 +1426,7 @@ class MetadataRepository(
     suspend fun fetchRecommendedForYou(
         watchHistory: List<WatchHistorySeed>,
         mediaType: String? = null,
-        hideCam: Boolean = false,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         geminiProvider: GeminiRecommendationProvider? = null,
         limit: Int = DEFAULT_DISCOVER_LIMIT
     ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
@@ -1519,7 +1582,7 @@ class MetadataRepository(
      */
     suspend fun fetchNewlyAvailable(
         mediaType: String? = null,
-        hideCam: Boolean = false,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         catalogNewCards: List<EmberCard> = emptyList(),
         limit: Int = DEFAULT_DISCOVER_LIMIT
@@ -1607,7 +1670,7 @@ class MetadataRepository(
      */
     suspend fun fetchPopularLast3Months(
         mediaType: String? = null,
-        hideCam: Boolean = false,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         limit: Int = DEFAULT_DISCOVER_LIMIT
     ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
@@ -1689,7 +1752,7 @@ class MetadataRepository(
      */
     suspend fun fetchComingSoon(
         mediaType: String? = null,
-        hideCam: Boolean = false,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         limit: Int = DEFAULT_DISCOVER_LIMIT
     ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
@@ -1760,7 +1823,7 @@ class MetadataRepository(
      * and YouTube trailer key.
      */
     suspend fun fetchInTheatresNow(
-        hideCam: Boolean = false,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         limit: Int = DEFAULT_DISCOVER_LIMIT
     ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
@@ -1778,8 +1841,10 @@ class MetadataRepository(
                 categoryTag = DiscoverCategory.IN_THEATRES_NOW.label,
                 sourceReason = "In Theatres Now"
             )
-            if (hideCam && base.isCam) continue
-            results += enrichDiscoverItemWithImdbAndTrailer(base)
+            if (!CamVideoDetector.shouldInclude(base.isCam, hideCam)) continue
+            val enriched = enrichDiscoverItemWithImdbAndTrailer(base)
+            if (!CamVideoDetector.shouldInclude(enriched.isCam, hideCam)) continue
+            results += enriched
         }
         results
     }
@@ -1892,18 +1957,29 @@ class MetadataRepository(
             val resolvedRating = omdb?.imdbRating?.takeIf { it.isNotBlank() }
                 ?: formatRatingOneDecimal(movie?.voteAverage).ifBlank { base.imdbRating }
             val releaseIso = movie?.releaseDate?.takeIf { it.isNotBlank() } ?: base.releaseDate
+            val releaseEntries = movie?.releaseDates?.results.orEmpty().flatMap { it.releaseDates }
+            val releaseTypes = releaseEntries.map { it.type }.filter { it > 0 }
+            val releaseNotes = releaseEntries.mapNotNull { it.note?.takeIf { n -> n.isNotBlank() } }
+            val isCamMovie = CamVideoDetector.isCam(
+                title = base.card.title,
+                explicitCamFlag = base.isCam,
+                tmdbReleaseTypes = releaseTypes,
+                tmdbReleaseNotes = releaseNotes
+            )
             base.copy(
                 card = base.card.copy(
                     imdbId = imdbId.takeIf { it.isNotBlank() } ?: base.card.imdbId,
                     imdb = resolvedRating.toDoubleOrNull() ?: base.card.imdb,
-                    runtime = movie?.runtime?.takeIf { it > 0 } ?: base.card.runtime
+                    runtime = movie?.runtime?.takeIf { it > 0 } ?: base.card.runtime,
+                    isCam = isCamMovie
                 ),
                 overview = movie?.overview?.takeIf { it.isNotBlank() } ?: base.overview,
                 releaseDate = releaseIso,
                 expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(releaseIso),
                 imdbId = imdbId,
                 imdbRating = resolvedRating,
-                youtubeTrailerKey = trailerKey
+                youtubeTrailerKey = trailerKey,
+                isCam = isCamMovie
             )
         }
     }
@@ -1922,7 +1998,7 @@ class MetadataRepository(
             ?: "Untitled"
         val releaseIso = (if (isShow) dto.firstAirDate else dto.releaseDate)?.trim()?.take(10).orEmpty()
         val year = releaseIso.take(4).toIntOrNull()
-        val fullPoster = EmberCard.resolvePosterUrl(dto.posterPath, width = 342)
+        val fullPoster = resolvePosterWithFallback(dto.posterPath, dto.backdropPath)
         val isCam = CamVideoDetector.isCam(title = title)
         val kind = if (isShow) "show" else "movie"
         val card = EmberCard(
@@ -2011,7 +2087,7 @@ class MetadataRepository(
         val imdbId = detail.externalIds?.imdbId?.takeIf { it.startsWith("nm", true) }
             ?: detail.imdbId?.takeIf { it.startsWith("nm", true) }
             ?: ""
-        val profileUrl = EmberCard.resolvePosterUrl(detail.profilePath, width = 500) ?: resolvedProfileFallback
+        val profileUrl = EmberCard.resolvePosterUrl(detail.profilePath, width = 342) ?: resolvedProfileFallback
 
         val rawCastCredits = detail.combinedCredits?.cast.orEmpty().mapNotNull { w ->
             val mt = when (w.mediaType?.lowercase(Locale.US)) {

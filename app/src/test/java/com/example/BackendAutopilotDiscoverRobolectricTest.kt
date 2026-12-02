@@ -119,8 +119,12 @@ class BackendAutopilotDiscoverRobolectricTest {
         assertFalse(hideCamFilters.matchesCamPolicy(camCard))
         assertTrue(hideCamFilters.matchesCamPolicy(cleanCard))
 
-        // DataStore persistence
+        // DataStore persistence (hideCamVideos defaults to true)
+        assertTrue(prefs.getHideCam())
+        assertTrue(prefs.getHideCamVideos())
+        prefs.setHideCamVideos(false)
         assertFalse(prefs.getHideCam())
+        assertFalse(prefs.hideCamVideos.first())
         prefs.setHideCam(true)
         assertTrue(prefs.getHideCam())
         assertTrue(prefs.hideCamFlow.first())

@@ -24,6 +24,7 @@ class UserPreferencesDataStore(private val context: Context) {
         const val DEFAULT_WATCHED_THRESHOLD: Float = 0.90f
         const val MIN_WATCHED_THRESHOLD: Float = 0.50f
         const val MAX_WATCHED_THRESHOLD: Float = 1.00f
+        const val DEFAULT_HIDE_CAM_VIDEOS: Boolean = true
 
         fun encodeIdListJson(ids: Collection<String>): String {
             val arr = org.json.JSONArray()
@@ -154,8 +155,14 @@ class UserPreferencesDataStore(private val context: Context) {
     }
 
     val hideCamFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
-        prefs[Keys.HIDE_CAM] ?: false
+        prefs[Keys.HIDE_CAM] ?: DEFAULT_HIDE_CAM_VIDEOS
     }
+
+    /**
+     * Global CAM filtering preference (defaults to true so CAM/telesync releases are hidden across
+     * Home, Watchlists, Home Rails, and Discover unless explicitly enabled by the user).
+     */
+    val hideCamVideos: Flow<Boolean> = hideCamFlow
 
     val showTraktHubFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
         prefs[Keys.SHOW_TRAKT_HUB] ?: false
@@ -194,6 +201,10 @@ class UserPreferencesDataStore(private val context: Context) {
     suspend fun setHideCam(hide: Boolean) {
         context.vseeDataStore.edit { it[Keys.HIDE_CAM] = hide }
     }
+
+    suspend fun getHideCamVideos(): Boolean = hideCamVideos.first()
+
+    suspend fun setHideCamVideos(hide: Boolean) = setHideCam(hide)
 
     suspend fun getShowTraktHub(): Boolean = showTraktHubFlow.first()
 
@@ -309,5 +320,9 @@ class UserPreferencesDataStore(private val context: Context) {
 
     suspend fun saveLastKnownEpisodesJson(json: String) {
         context.vseeDataStore.edit { it[Keys.LAST_KNOWN_EPISODES_JSON] = json }
+    }
+
+    internal suspend fun clearAll() {
+        context.vseeDataStore.edit { it.clear() }
     }
 }

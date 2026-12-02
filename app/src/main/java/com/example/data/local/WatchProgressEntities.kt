@@ -290,6 +290,33 @@ interface WatchProgressDao {
             progress = :progress,
             lastWatchedAtMs = :lastWatchedAtMs,
             updatedAtMs = :updatedAtMs
+        WHERE showMediaKey = :showMediaKey
+          AND seasonNumber = :seasonNumber
+          AND isAvailable = 1
+          AND airDate IS NOT NULL
+          AND LENGTH(TRIM(airDate)) >= 10
+          AND SUBSTR(TRIM(airDate), 5, 1) = '-'
+          AND SUBSTR(TRIM(airDate), 8, 1) = '-'
+          AND SUBSTR(TRIM(airDate), 1, 10) <= :todayIso
+        """
+    )
+    suspend fun updateAiredSeasonWatchedState(
+        showMediaKey: String,
+        seasonNumber: Int,
+        todayIso: String,
+        watched: Boolean,
+        progress: Float,
+        lastWatchedAtMs: Long?,
+        updatedAtMs: Long
+    )
+
+    @Query(
+        """
+        UPDATE episode_watch_progress
+        SET isWatched = :watched,
+            progress = :progress,
+            lastWatchedAtMs = :lastWatchedAtMs,
+            updatedAtMs = :updatedAtMs
         WHERE episodeKey = :episodeKey
         """
     )
@@ -314,6 +341,8 @@ interface WatchProgressDao {
           AND isAvailable = 1
           AND airDate IS NOT NULL
           AND LENGTH(TRIM(airDate)) >= 10
+          AND SUBSTR(TRIM(airDate), 5, 1) = '-'
+          AND SUBSTR(TRIM(airDate), 8, 1) = '-'
           AND SUBSTR(TRIM(airDate), 1, 10) <= :todayIso
         """
     )
@@ -327,6 +356,8 @@ interface WatchProgressDao {
           AND isAvailable = 1
           AND airDate IS NOT NULL
           AND LENGTH(TRIM(airDate)) >= 10
+          AND SUBSTR(TRIM(airDate), 5, 1) = '-'
+          AND SUBSTR(TRIM(airDate), 8, 1) = '-'
           AND SUBSTR(TRIM(airDate), 1, 10) <= :todayIso
         """
     )
@@ -344,6 +375,8 @@ interface WatchProgressDao {
           AND isAvailable = 1
           AND airDate IS NOT NULL
           AND LENGTH(TRIM(airDate)) >= 10
+          AND SUBSTR(TRIM(airDate), 5, 1) = '-'
+          AND SUBSTR(TRIM(airDate), 8, 1) = '-'
           AND SUBSTR(TRIM(airDate), 1, 10) <= :todayIso
         GROUP BY showMediaKey
         """
@@ -358,6 +391,8 @@ interface WatchProgressDao {
           AND isAvailable = 1
           AND airDate IS NOT NULL
           AND LENGTH(TRIM(airDate)) >= 10
+          AND SUBSTR(TRIM(airDate), 5, 1) = '-'
+          AND SUBSTR(TRIM(airDate), 8, 1) = '-'
           AND SUBSTR(TRIM(airDate), 1, 10) <= :todayIso
         GROUP BY showMediaKey
         """

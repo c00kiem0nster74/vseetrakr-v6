@@ -639,6 +639,12 @@ class TraktHubManager(
                 val ids = obj.optJSONObject("ids") ?: JSONObject()
                 val title = obj.optString("title").trim()
                 if (title.isBlank()) continue
+                val qualityTag = entry.optString("quality").ifBlank { obj.optString("quality") }
+                val isCam = com.example.data.repository.CamVideoDetector.isCam(
+                    quality = qualityTag,
+                    title = title,
+                    explicitCamFlag = entry.optBoolean("is_cam", false) || obj.optBoolean("is_cam", false)
+                )
                 add(
                     TraktMediaItem(
                         title = title,
@@ -647,7 +653,8 @@ class TraktHubManager(
                         traktId = ids.optInt("trakt", 0),
                         tmdbId = ids.optInt("tmdb", 0),
                         imdbId = ids.optString("imdb").takeIf { it.isNotBlank() },
-                        overview = obj.optString("overview").takeIf { it.isNotBlank() }
+                        overview = obj.optString("overview").takeIf { it.isNotBlank() },
+                        isCam = isCam
                     )
                 )
             }
@@ -688,7 +695,8 @@ data class TraktMediaItem(
     val traktId: Int,
     val tmdbId: Int,
     val imdbId: String? = null,
-    val overview: String? = null
+    val overview: String? = null,
+    val isCam: Boolean = false
 )
 
 data class TraktCustomList(

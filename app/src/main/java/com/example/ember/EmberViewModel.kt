@@ -1681,12 +1681,36 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleEpisodeWatchedOnTrakt(card: EmberCard, season: Int, episode: Int) {
         val currentlyWatched = (season to episode) in _uiState.value.watchedEpisodes
         val nextWatched = !currentlyWatched
-        val traktId = _uiState.value.activeTraktId
+        val existingTraktId = _uiState.value.activeTraktId
         val mediaKey = card.toProgressMediaKey()
         val matchedEp = _uiState.value.activeSeasons
             .firstOrNull { it.number == season }
             ?.episodes?.firstOrNull { it.episode == episode }
         viewModelScope.launch {
+            val resolvedTraktId = when {
+                existingTraktId > 0 -> existingTraktId
+                _uiState.value.isTraktConnected && card.tmdbId > 0 ->
+                    runCatching { traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId) }
+                        .getOrDefault(0)
+                else -> 0
+            }
+            if (resolvedTraktId > 0 && _uiState.value.activeTraktId == 0) {
+                _uiState.update { it.copy(activeTraktId = resolvedTraktId) }
+            }
+
+            // Immediate Trakt sync when connected; enqueue WorkManager retry if offline or direct call fails
+            val traktSyncedDirectly = if (_uiState.value.isTraktConnected) {
+                runCatching {
+                    if (nextWatched) {
+                        traktHub.markAsWatched(true, resolvedTraktId, card.tmdbId, season, episode)
+                    } else {
+                        traktHub.removeFromHistory(true, resolvedTraktId, card.tmdbId, season, episode)
+                    }
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+
             runCatching {
                 watchProgressRepo.toggleEpisodeWatched(
                     showMediaKey = mediaKey,
@@ -1697,53 +1721,63 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     showImdbId = card.imdbId.orEmpty(),
                     title = matchedEp?.title.orEmpty(),
                     airDate = matchedEp?.airDate?.takeIf { it.isNotBlank() },
-                    traktId = traktId,
+                    traktId = resolvedTraktId,
                     emberCardKey = card.key,
-                    enqueueSync = true
+                    enqueueSync = !traktSyncedDirectly
                 )
             }
-            if (currentlyWatched) {
-                EmberWatchedStore.unmarkLocal(appContext, card.key, season, episode)
-                _uiState.update { state ->
-                    state.copy(
-                        watchedEpisodes = state.watchedEpisodes - (season to episode),
-                        selectedEpisodeDetail = state.selectedEpisodeDetail?.let { detail ->
-                            if (detail.showMediaKey == mediaKey && detail.seasonNumber == season && detail.episodeNumber == episode) {
-                                detail.copy(isWatched = false, percentComplete = 0, progressFraction = 0f, lastWatchedDate = "")
-                            } else detail
-                        }
-                    )
-                }
-                if (_uiState.value.isTraktConnected) {
-                    val ok = traktHub.removeFromHistory(true, traktId, card.tmdbId, season, episode)
-                    showMessage(if (ok) "Removed S${season}E${episode} from Trakt history" else "Marked unwatched locally")
-                    if (ok) refreshTraktAll()
-                } else {
-                    showMessage("Marked S${season}E${episode} unwatched")
-                }
-            } else {
+
+            if (nextWatched) {
                 EmberWatchedStore.markLocal(appContext, card.key, season, episode)
-                val nowLabel = WatchProgressRepository.formatEpochDate(System.currentTimeMillis())
-                _uiState.update { state ->
-                    state.copy(
-                        watchedEpisodes = state.watchedEpisodes + (season to episode),
-                        selectedEpisodeDetail = state.selectedEpisodeDetail?.let { detail ->
-                            if (detail.showMediaKey == mediaKey && detail.seasonNumber == season && detail.episodeNumber == episode) {
-                                detail.copy(isWatched = true, percentComplete = 100, progressFraction = 1f, lastWatchedDate = nowLabel)
-                            } else detail
-                        }
-                    )
-                }
                 if (session.token != null) {
                     runCatching { api.markWatched(card, season, episode) }
                 }
-                if (_uiState.value.isTraktConnected) {
-                    val ok = traktHub.markAsWatched(true, traktId, card.tmdbId, season, episode)
-                    showMessage(if (ok) "Marked S${season}E${episode} watched on Trakt" else "Marked watched locally")
-                    if (ok) refreshTraktAll()
+            } else {
+                EmberWatchedStore.unmarkLocal(appContext, card.key, season, episode)
+            }
+
+            val updatedSummary = runCatching {
+                watchProgressRepo.getShowWatchSummary(
+                    showMediaKey = mediaKey,
+                    fallbackFirstAirDate = card.year?.let { "$it-01-01" }
+                )
+            }.getOrNull()
+            val nowLabel = if (nextWatched) WatchProgressRepository.formatEpochDate(System.currentTimeMillis()) else ""
+
+            _uiState.update { state ->
+                val nextWatchedSet = if (nextWatched) {
+                    state.watchedEpisodes + (season to episode)
                 } else {
-                    showMessage("Marked S${season}E${episode} watched")
+                    state.watchedEpisodes - (season to episode)
                 }
+                state.copy(
+                    watchedEpisodes = nextWatchedSet,
+                    activeWatchSummary = if (state.activeCard?.toProgressMediaKey() == mediaKey && updatedSummary != null) {
+                        updatedSummary
+                    } else state.activeWatchSummary,
+                    selectedEpisodeDetail = state.selectedEpisodeDetail?.let { detail ->
+                        if (detail.showMediaKey == mediaKey && detail.seasonNumber == season && detail.episodeNumber == episode) {
+                            detail.copy(
+                                isWatched = nextWatched,
+                                percentComplete = if (nextWatched) 100 else 0,
+                                progressFraction = if (nextWatched) 1f else 0f,
+                                lastWatchedDate = nowLabel
+                            )
+                        } else detail
+                    }
+                )
+            }
+
+            val code = WatchProgressRepository.formatEpisodeCode(season, episode)
+            if (_uiState.value.isTraktConnected) {
+                if (traktSyncedDirectly) {
+                    showMessage(if (nextWatched) "Marked $code watched on Trakt" else "Removed $code from Trakt history")
+                    refreshTraktAll()
+                } else {
+                    showMessage(if (nextWatched) "Marked $code watched locally (sync queued)" else "Marked $code unwatched locally (sync queued)")
+                }
+            } else {
+                showMessage(if (nextWatched) "Marked $code watched" else "Marked $code unwatched")
             }
         }
     }
@@ -1753,21 +1787,69 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val card = state.activeCard ?: return
         if (!card.isShow) return
         val season = state.activeSeasons.firstOrNull { it.number == seasonNumber }
+        val detail = state.activeDetail
         val mediaKey = card.toProgressMediaKey()
-        val traktId = state.activeTraktId
+        val existingTraktId = state.activeTraktId
+        val todayIso = WatchProgressRepository.todayIsoDate()
+        val seasonHasVodUltra = season != null && EmberAvailability.episodeAvailableOnVodUltra(detail, season)
+        val totalInSeason = season?.episodes?.maxOfOrNull { it.episode } ?: season?.episodes?.size ?: 0
+        val lastMainSeason = state.activeSeasons.filter { it.number > 0 }.maxOfOrNull { it.number } ?: 0
         val seeds = season?.episodes?.map { ep ->
+            val cleanAirDate = ep.airDate.takeIf { it.isNotBlank() }
+            val availableOnPlatform = if (detail != null) {
+                ep.heatId.isNotBlank() || seasonHasVodUltra
+            } else {
+                true
+            }
+            val flags = EpisodeMilestoneTagger.computeFlags(
+                seasonNumber = seasonNumber,
+                episodeNumber = ep.episode,
+                totalEpisodesInSeason = totalInSeason,
+                lastMainSeasonNumber = lastMainSeason
+            )
             EpisodeMetadataSeed(
                 seasonNumber = seasonNumber,
                 episodeNumber = ep.episode,
                 title = ep.title,
-                airDate = ep.airDate.takeIf { it.isNotBlank() },
-                isAvailable = true,
+                airDate = cleanAirDate,
+                isAvailable = WatchProgressRepository.isAiredAndAvailable(
+                    airDate = cleanAirDate,
+                    isAvailable = availableOnPlatform,
+                    todayIso = todayIso
+                ),
                 runtimeMinutes = ep.minutes ?: 0,
-                stillUrl = ep.image.takeIf { it.isNotBlank() }
+                stillUrl = ep.image.takeIf { it.isNotBlank() },
+                isSeasonPremiere = flags.isSeasonPremiere,
+                isSeriesPremiere = flags.isSeriesPremiere,
+                isSeasonFinale = flags.isSeasonFinale,
+                isSeriesFinale = flags.isSeriesFinale
             )
         }.orEmpty()
 
         viewModelScope.launch {
+            val resolvedTraktId = when {
+                existingTraktId > 0 -> existingTraktId
+                _uiState.value.isTraktConnected && card.tmdbId > 0 ->
+                    runCatching { traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId) }
+                        .getOrDefault(0)
+                else -> 0
+            }
+            if (resolvedTraktId > 0 && _uiState.value.activeTraktId == 0) {
+                _uiState.update { it.copy(activeTraktId = resolvedTraktId) }
+            }
+
+            val traktSyncedDirectly = if (_uiState.value.isTraktConnected) {
+                runCatching {
+                    if (watched) {
+                        traktHub.markAsWatched(true, resolvedTraktId, card.tmdbId, fullSeasonNumber = seasonNumber)
+                    } else {
+                        traktHub.removeFromHistory(true, resolvedTraktId, card.tmdbId, fullSeasonNumber = seasonNumber)
+                    }
+                }.getOrDefault(false)
+            } else {
+                false
+            }
+
             val updatedRows = runCatching {
                 watchProgressRepo.setSeasonWatched(
                     showMediaKey = mediaKey,
@@ -1776,28 +1858,65 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     showTmdbId = card.tmdbId,
                     showImdbId = card.imdbId.orEmpty(),
                     showTitle = card.title,
-                    traktId = traktId,
+                    traktId = resolvedTraktId,
                     emberCardKey = card.key,
-                    seedEpisodes = seeds
+                    seedEpisodes = seeds,
+                    enqueueSync = !traktSyncedDirectly
                 )
             }.getOrDefault(emptyList())
 
-            val affectedPairs = (seeds.map { it.seasonNumber to it.episodeNumber } +
-                updatedRows.map { it.seasonNumber to it.episodeNumber }).toSet()
+            val affectedPairs = if (watched) {
+                updatedRows.filter { it.isWatched }.map { it.seasonNumber to it.episodeNumber }.toSet()
+            } else {
+                (seeds.map { it.seasonNumber to it.episodeNumber } +
+                    updatedRows.map { it.seasonNumber to it.episodeNumber }).toSet()
+            }
 
             affectedPairs.forEach { (s, e) ->
                 if (watched) EmberWatchedStore.markLocal(appContext, card.key, s, e)
                 else EmberWatchedStore.unmarkLocal(appContext, card.key, s, e)
             }
 
+            val updatedSummary = runCatching {
+                watchProgressRepo.getShowWatchSummary(
+                    showMediaKey = mediaKey,
+                    fallbackFirstAirDate = card.year?.let { "$it-01-01" }
+                )
+            }.getOrNull()
+            val nowLabel = if (watched) WatchProgressRepository.formatEpochDate(System.currentTimeMillis()) else ""
+
             _uiState.update { current ->
                 val nextWatched = if (watched) current.watchedEpisodes + affectedPairs
                 else current.watchedEpisodes - affectedPairs
-                current.copy(watchedEpisodes = nextWatched)
+                current.copy(
+                    watchedEpisodes = nextWatched,
+                    activeWatchSummary = if (current.activeCard?.toProgressMediaKey() == mediaKey && updatedSummary != null) {
+                        updatedSummary
+                    } else current.activeWatchSummary,
+                    selectedEpisodeDetail = current.selectedEpisodeDetail?.let { epDetail ->
+                        if (epDetail.showMediaKey == mediaKey && (epDetail.seasonNumber to epDetail.episodeNumber) in affectedPairs) {
+                            epDetail.copy(
+                                isWatched = watched,
+                                percentComplete = if (watched) 100 else 0,
+                                progressFraction = if (watched) 1f else 0f,
+                                lastWatchedDate = nowLabel
+                            )
+                        } else epDetail
+                    }
+                )
             }
 
             val label = if (seasonNumber == 0) "Specials" else "Season $seasonNumber"
-            showMessage(if (watched) "Marked $label watched" else "Marked $label unwatched")
+            if (_uiState.value.isTraktConnected) {
+                if (traktSyncedDirectly) {
+                    showMessage(if (watched) "Marked $label watched on Trakt" else "Removed $label from Trakt history")
+                    refreshTraktAll()
+                } else {
+                    showMessage(if (watched) "Marked $label watched locally (sync queued)" else "Marked $label unwatched locally (sync queued)")
+                }
+            } else {
+                showMessage(if (watched) "Marked $label watched" else "Marked $label unwatched")
+            }
         }
     }
 
@@ -1806,14 +1925,26 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val card = state.activeCard ?: return
         if (!card.isShow || state.activeSeasons.isEmpty()) return
         val mediaKey = card.toProgressMediaKey()
-        val traktId = state.activeTraktId
+        val existingTraktId = state.activeTraktId
         val detail = state.activeDetail
         val todayIso = WatchProgressRepository.todayIsoDate()
+        val lastMainSeason = state.activeSeasons.filter { it.number > 0 }.maxOfOrNull { it.number } ?: 0
         val allSeeds = state.activeSeasons.flatMap { season ->
             val seasonHasVodUltra = EmberAvailability.episodeAvailableOnVodUltra(detail, season)
+            val totalInSeason = season.episodes.maxOfOrNull { it.episode } ?: season.episodes.size
             season.episodes.map { ep ->
                 val cleanAirDate = ep.airDate.takeIf { it.isNotBlank() }
-                val availableOnPlatform = ep.heatId.isNotBlank() || seasonHasVodUltra
+                val availableOnPlatform = if (detail != null) {
+                    ep.heatId.isNotBlank() || seasonHasVodUltra
+                } else {
+                    true
+                }
+                val flags = EpisodeMilestoneTagger.computeFlags(
+                    seasonNumber = season.number,
+                    episodeNumber = ep.episode,
+                    totalEpisodesInSeason = totalInSeason,
+                    lastMainSeasonNumber = lastMainSeason
+                )
                 EpisodeMetadataSeed(
                     seasonNumber = season.number,
                     episodeNumber = ep.episode,
@@ -1825,13 +1956,42 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         todayIso = todayIso
                     ),
                     runtimeMinutes = ep.minutes ?: 0,
-                    stillUrl = ep.image.takeIf { it.isNotBlank() }
+                    stillUrl = ep.image.takeIf { it.isNotBlank() },
+                    isSeasonPremiere = flags.isSeasonPremiere,
+                    isSeriesPremiere = flags.isSeriesPremiere,
+                    isSeasonFinale = flags.isSeasonFinale,
+                    isSeriesFinale = flags.isSeriesFinale
                 )
             }
         }
-        val seasonNums = state.activeSeasons.map { it.number }
+        val seasonNums = state.activeSeasons.map { it.number }.distinct().sorted()
 
         viewModelScope.launch {
+            val resolvedTraktId = when {
+                existingTraktId > 0 -> existingTraktId
+                _uiState.value.isTraktConnected && card.tmdbId > 0 ->
+                    runCatching { traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId) }
+                        .getOrDefault(0)
+                else -> 0
+            }
+            if (resolvedTraktId > 0 && _uiState.value.activeTraktId == 0) {
+                _uiState.update { it.copy(activeTraktId = resolvedTraktId) }
+            }
+
+            var allSeasonsSyncedOnTrakt = _uiState.value.isTraktConnected && seasonNums.isNotEmpty()
+            if (_uiState.value.isTraktConnected) {
+                for (sNum in seasonNums) {
+                    val ok = runCatching {
+                        if (watched) {
+                            traktHub.markAsWatched(true, resolvedTraktId, card.tmdbId, fullSeasonNumber = sNum)
+                        } else {
+                            traktHub.removeFromHistory(true, resolvedTraktId, card.tmdbId, fullSeasonNumber = sNum)
+                        }
+                    }.getOrDefault(false)
+                    if (!ok) allSeasonsSyncedOnTrakt = false
+                }
+            }
+
             val updatedRows = runCatching {
                 watchProgressRepo.setAllSeasonsWatched(
                     showMediaKey = mediaKey,
@@ -1840,27 +2000,64 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     showTmdbId = card.tmdbId,
                     showImdbId = card.imdbId.orEmpty(),
                     showTitle = card.title,
-                    traktId = traktId,
+                    traktId = resolvedTraktId,
                     emberCardKey = card.key,
-                    seedEpisodes = allSeeds
+                    seedEpisodes = allSeeds,
+                    enqueueSync = !allSeasonsSyncedOnTrakt
                 )
             }.getOrDefault(emptyList())
 
-            val affectedPairs = (allSeeds.map { it.seasonNumber to it.episodeNumber } +
-                updatedRows.map { it.seasonNumber to it.episodeNumber }).toSet()
+            val affectedPairs = if (watched) {
+                updatedRows.filter { it.isWatched }.map { it.seasonNumber to it.episodeNumber }.toSet()
+            } else {
+                (allSeeds.map { it.seasonNumber to it.episodeNumber } +
+                    updatedRows.map { it.seasonNumber to it.episodeNumber }).toSet()
+            }
 
             affectedPairs.forEach { (s, e) ->
                 if (watched) EmberWatchedStore.markLocal(appContext, card.key, s, e)
                 else EmberWatchedStore.unmarkLocal(appContext, card.key, s, e)
             }
 
+            val updatedSummary = runCatching {
+                watchProgressRepo.getShowWatchSummary(
+                    showMediaKey = mediaKey,
+                    fallbackFirstAirDate = card.year?.let { "$it-01-01" }
+                )
+            }.getOrNull()
+            val nowLabel = if (watched) WatchProgressRepository.formatEpochDate(System.currentTimeMillis()) else ""
+
             _uiState.update { current ->
                 val nextWatched = if (watched) current.watchedEpisodes + affectedPairs
                 else current.watchedEpisodes - affectedPairs
-                current.copy(watchedEpisodes = nextWatched)
+                current.copy(
+                    watchedEpisodes = nextWatched,
+                    activeWatchSummary = if (current.activeCard?.toProgressMediaKey() == mediaKey && updatedSummary != null) {
+                        updatedSummary
+                    } else current.activeWatchSummary,
+                    selectedEpisodeDetail = current.selectedEpisodeDetail?.let { epDetail ->
+                        if (epDetail.showMediaKey == mediaKey && (epDetail.seasonNumber to epDetail.episodeNumber) in affectedPairs) {
+                            epDetail.copy(
+                                isWatched = watched,
+                                percentComplete = if (watched) 100 else 0,
+                                progressFraction = if (watched) 1f else 0f,
+                                lastWatchedDate = nowLabel
+                            )
+                        } else epDetail
+                    }
+                )
             }
 
-            showMessage(if (watched) "Marked all seasons watched" else "Marked all seasons unwatched")
+            if (_uiState.value.isTraktConnected) {
+                if (allSeasonsSyncedOnTrakt) {
+                    showMessage(if (watched) "Marked all aired seasons watched on Trakt" else "Removed all seasons from Trakt history")
+                    refreshTraktAll()
+                } else {
+                    showMessage(if (watched) "Marked all aired seasons watched locally (sync queued)" else "Marked all seasons unwatched locally (sync queued)")
+                }
+            } else {
+                showMessage(if (watched) "Marked all aired seasons watched" else "Marked all seasons unwatched")
+            }
         }
     }
 

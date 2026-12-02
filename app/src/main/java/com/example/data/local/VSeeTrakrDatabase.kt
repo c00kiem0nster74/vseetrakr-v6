@@ -15,6 +15,11 @@ import com.example.model.MediaType
 import com.example.model.VodTitle
 import kotlinx.coroutines.flow.Flow
 
+/**
+ * Alias exposing the cached media Room entity (carrying `isCam: Boolean`) as `MediaItemEntity`.
+ */
+typealias MediaItemEntity = CachedMediaEntity
+
 @Entity(tableName = "cached_media")
 data class CachedMediaEntity(
     @PrimaryKey val mediaKey: String,
@@ -126,7 +131,11 @@ data class CachedEpisodeEntity(
     val runtimeMinutes: Int,
     val stillUrl: String?,
     val voteAverage: Double,
-    val cachedAtMs: Long = System.currentTimeMillis()
+    val cachedAtMs: Long = System.currentTimeMillis(),
+    val isSeasonPremiere: Boolean = false,
+    val isSeriesPremiere: Boolean = false,
+    val isSeasonFinale: Boolean = false,
+    val isSeriesFinale: Boolean = false
 ) {
     fun toEpisodeSummary(): EpisodeSummary = EpisodeSummary(
         seasonNumber = seasonNumber,
@@ -136,7 +145,11 @@ data class CachedEpisodeEntity(
         airDate = airDate,
         runtimeMinutes = runtimeMinutes,
         stillUrl = stillUrl,
-        voteAverage = voteAverage
+        voteAverage = voteAverage,
+        isSeasonPremiere = isSeasonPremiere,
+        isSeriesPremiere = isSeriesPremiere,
+        isSeasonFinale = isSeasonFinale,
+        isSeriesFinale = isSeriesFinale
     )
 
     companion object {
@@ -151,7 +164,11 @@ data class CachedEpisodeEntity(
                 airDate = ep.airDate,
                 runtimeMinutes = ep.runtimeMinutes,
                 stillUrl = ep.stillUrl,
-                voteAverage = ep.voteAverage
+                voteAverage = ep.voteAverage,
+                isSeasonPremiere = ep.isSeasonPremiere,
+                isSeriesPremiere = ep.isSeriesPremiere,
+                isSeasonFinale = ep.isSeasonFinale,
+                isSeriesFinale = ep.isSeriesFinale
             )
     }
 }
@@ -170,6 +187,9 @@ data class OfflineSyncOpEntity(
 interface VSeeTrakrDao {
     @Query("SELECT * FROM cached_media ORDER BY cachedAtMs DESC LIMIT 200")
     fun observeAllCachedMedia(): Flow<List<CachedMediaEntity>>
+
+    @Query("SELECT * FROM cached_media WHERE (:hideCam = 0 OR isCam = 0) ORDER BY cachedAtMs DESC LIMIT 200")
+    fun observeCachedMediaFiltered(hideCam: Boolean): Flow<List<CachedMediaEntity>>
 
     @Query("SELECT * FROM cached_media WHERE pinnedForOffline = 1 ORDER BY cachedAtMs DESC")
     fun observePinnedOfflineMedia(): Flow<List<CachedMediaEntity>>
@@ -223,7 +243,7 @@ interface VSeeTrakrDao {
         SyncedWatchlistItemEntity::class,
         TmdbPosterCacheEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class VSeeTrakrDatabase : RoomDatabase() {
@@ -389,6 +409,15 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : androidx.room.migration.Migration(4, 5) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `cached_episodes` ADD COLUMN `isSeasonPremiere` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cached_episodes` ADD COLUMN `isSeriesPremiere` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cached_episodes` ADD COLUMN `isSeasonFinale` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `cached_episodes` ADD COLUMN `isSeriesFinale` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): VSeeTrakrDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -396,7 +425,7 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
                     VSeeTrakrDatabase::class.java,
                     "vseetrakr_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

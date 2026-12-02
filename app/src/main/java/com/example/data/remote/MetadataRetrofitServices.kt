@@ -42,7 +42,10 @@ data class TmdbReviewsResponseDto(
 
 @JsonClass(generateAdapter = true)
 data class TmdbReleaseDateEntryDto(
-    @param:Json(name = "certification") val certification: String? = null
+    @param:Json(name = "certification") val certification: String? = null,
+    @param:Json(name = "type") val type: Int = 0,
+    @param:Json(name = "note") val note: String? = null,
+    @param:Json(name = "release_date") val releaseDate: String? = null
 )
 
 @JsonClass(generateAdapter = true)

@@ -59,6 +59,7 @@ class TraktListSyncRepository(
                         put("rating", item.rating)
                         put("position", item.position)
                         put("addedAtMs", item.addedAtMs)
+                        put("isCam", item.isCam)
                     }
                 )
             }
@@ -73,6 +74,10 @@ class TraktListSyncRepository(
                     val mediaKey = obj.optString("mediaKey").trim()
                     val title = obj.optString("title").trim()
                     if (mediaKey.isBlank() || title.isBlank()) continue
+                    val isCam = CamVideoDetector.isCam(
+                        title = title,
+                        explicitCamFlag = obj.optBoolean("isCam", false)
+                    )
                     add(
                         SyncedWatchlistItemEntity(
                             entryKey = SyncedWatchlistItemEntity.buildKey(watchlistId, mediaKey),
@@ -88,11 +93,22 @@ class TraktListSyncRepository(
                             backdropUrl = obj.optString("backdropUrl").takeIf { it.isNotBlank() },
                             rating = obj.optDouble("rating", 0.0).takeIf { !it.isNaN() } ?: 0.0,
                             position = obj.optInt("position", i),
-                            addedAtMs = obj.optLong("addedAtMs", 0L)
+                            addedAtMs = obj.optLong("addedAtMs", 0L),
+                            isCam = isCam
                         )
                     )
                 }
             }
+        }
+
+        /**
+         * Unified repository CAM filter for synced watchlist items.
+         */
+        fun filterWatchlistItems(
+            items: List<SyncedWatchlistItemEntity>,
+            hideCamVideos: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS
+        ): List<SyncedWatchlistItemEntity> = CamVideoDetector.filterItems(items, hideCamVideos) { item ->
+            CamVideoDetector.isCam(title = item.title, explicitCamFlag = item.isCam)
         }
 
         fun serializeEpisodesProgress(episodes: List<EpisodeWatchProgressEntity>): String {
@@ -386,7 +402,8 @@ class TraktListSyncRepository(
             backdropUrl = resolvedBackdrop,
             rating = prev?.rating ?: 0.0,
             position = idx,
-            addedAtMs = prev?.addedAtMs ?: nowMs
+            addedAtMs = prev?.addedAtMs ?: nowMs,
+            isCam = CamVideoDetector.isCam(title = item.title, explicitCamFlag = item.isCam || (prev?.isCam == true))
         )
     }
 }
