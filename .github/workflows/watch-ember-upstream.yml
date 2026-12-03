@@ -78,13 +78,11 @@ jobs:
 
           echo "PR_BRANCH=$BRANCH_NAME" >> "$GITHUB_ENV"
 
-      - name: Generate Pull Request with AI Studio Prompt
+      - name: Publish Sync Report & PR Link
         if: env.NEW_CHANGES == 'true' && env.CHANGED_FILES != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           SHORT_SHA="${UPSTREAM_HEAD:0:7}"
-          cat <<EOF > pr_body.md
+          cat <<EOF > .github/LAST_EMBER_SYNC_REPORT.md
           ### 🚨 Upstream Ember Updates Detected
 
           New functional logic is available from \`zebfross/watch-on-vseebox-tv\`.
@@ -102,7 +100,7 @@ jobs:
           ---
 
           ### 🤖 Google AI Studio UI-Locked Prompt
-          Copy and paste the prompt below into Google AI Studio (Build Mode) connected to \`c00kiem0nster74/vseetrakr-v6\` on this branch:
+          Copy and paste the prompt below into Google AI Studio (Build Mode) connected to \`c00kiem0nster74/vseetrakr-v6\`:
 
           \`\`\`text
           Act as a senior Android TV Kotlin developer. Refactor the backend logic in vSeeTrakr to incorporate the following functional changes from upstream target (${UPSTREAM_HEAD}).
@@ -114,8 +112,13 @@ jobs:
           \`\`\`
           EOF
 
-          gh pr create \
-            --title "Ember Upstream Sync (${SHORT_SHA})" \
-            --body-file pr_body.md \
-            --head "$PR_BRANCH" \
-            --base "main"
+          git add .github/LAST_EMBER_SYNC_REPORT.md
+          git commit -m "docs: add upstream sync report for ${SHORT_SHA}"
+          git push origin "$PR_BRANCH" --force
+
+          {
+            echo "## ✅ Upstream Ember Sync Ready (\`${SHORT_SHA}\`)"
+            echo "**[👉 Click Here to Review & Open Pull Request](https://github.com/${{ github.repository }}/compare/main...${PR_BRANCH}?expand=1)**"
+            echo ""
+            cat .github/LAST_EMBER_SYNC_REPORT.md
+          } >> "$GITHUB_STEP_SUMMARY"
