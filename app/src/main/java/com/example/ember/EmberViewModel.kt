@@ -188,6 +188,15 @@ data class EmberUiState(
     val traktCustomLists: List<TraktResolvedList> = emptyList(),
     val selectedTraktTab: String = "up_next",
 
+    // Trakt.tv Weekly Grid & Day-Grouped Agenda Calendar controls
+    val calendarWeekStartIso: String = "",
+    val calendarViewMode: String = "grid",
+    val calendarMediaType: String = "all",
+    val calendarShowWatched: Boolean = true,
+    val calendarPremieresFinalesOnly: Boolean = false,
+    val isCalendarLoading: Boolean = false,
+    val watchedEpisodeKeys: Set<String> = emptySet(),
+
     // Optional Watch on vSeeBox account & lists
     val vseeEmail: String? = null,
     val vseeLists: List<EmberWatchList> = emptyList(),
@@ -397,6 +406,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private var cloudWatchlistsJob: Job? = null
     private var cloudProgressJob: Job? = null
     private var localImportServer: LocalImportHttpServer? = null
+    private var calendarLoadJob: Job? = null
+    private val calendarWeekCache = java.util.concurrent.ConcurrentHashMap<String, List<CalendarEntry>>()
     private var watchedMovieTmdbIds: Set<Int> = emptySet()
     private var watchlistTmdbKeys: Set<String> = emptySet()
     private val heroMetadataCache = mutableMapOf<String, HeroMetadataEnrichment>()
@@ -580,7 +591,36 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             EpisodeMilestoneFlags()
                         }
                     }
-                _uiState.update { it.copy(episodeMilestonesByShowKey = milestones) }
+                val watchedEpKeys = allEps
+                    .asSequence()
+                    .filter { it.isWatched }
+                    .flatMap { ep ->
+                        val base = ep.showMediaKey
+                        val alt = when {
+                            base.startsWith("show_") -> "tv_${base.removePrefix("show_")}"
+                            base.startsWith("tv_") -> "show_${base.removePrefix("tv_")}"
+                            else -> base
+                        }
+                        sequenceOf(
+                            "${base}_s${ep.seasonNumber}_e${ep.episodeNumber}",
+                            "${alt}_s${ep.seasonNumber}_e${ep.episodeNumber}"
+                        )
+                    }
+                    .toSet()
+                _uiState.update { state ->
+                    state.copy(
+                        episodeMilestonesByShowKey = milestones,
+                        watchedEpisodeKeys = watchedEpKeys,
+                        traktCalendar = state.traktCalendar.map { entry ->
+                            if (entry.mediaType == MediaType.SHOW && entry.seasonNumber != null && entry.episodeNumber != null) {
+                                val epKey = "${entry.mediaKey}_s${entry.seasonNumber}_e${entry.episodeNumber}"
+                                val tmdbKey = if (entry.tmdbId > 0) "tv_${entry.tmdbId}_s${entry.seasonNumber}_e${entry.episodeNumber}" else ""
+                                val isW = entry.isWatched || epKey in watchedEpKeys || (tmdbKey.isNotEmpty() && tmdbKey in watchedEpKeys)
+                                if (isW != entry.isWatched) entry.copy(isWatched = isW) else entry
+                            } else entry
+                        }
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -707,8 +747,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             "calendar" -> {
-                if (_uiState.value.isTraktConnected && _uiState.value.traktCalendar.isEmpty() && !_uiState.value.isTraktSyncing) {
-                    refreshTraktAll()
+                if (_uiState.value.isTraktConnected && _uiState.value.traktCalendar.isEmpty() && !_uiState.value.isCalendarLoading) {
+                    loadCalendarWeek(activeCalendarWeekMondayIso())
                 }
             }
             "watchlists" -> {
@@ -1678,11 +1718,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshTraktAll() {
         if (!_uiState.value.isTraktConnected) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isTraktSyncing = true) }
-            val startDateIso = calendarStartDateIso()
+            val activeMonday = activeCalendarWeekMondayIso()
+            _uiState.update {
+                it.copy(
+                    isTraktSyncing = true,
+                    isCalendarLoading = true,
+                    calendarWeekStartIso = activeMonday
+                )
+            }
             val profileDef = async { traktHub.fetchUserProfile() }
             val upNextDef = async { traktHub.fetchUpNextEpisodes(limit = 16) }
-            val calendarDef = async { traktHub.fetchCalendarShows(startDateIso = startDateIso, days = 42) }
+            val calendarDef = async {
+                traktHub.fetchCalendarWeek(weekStartIso = activeMonday, includeMovies = true)
+            }
             val watchlistDef = async { traktHub.fetchWatchlistMedia() }
             val listsDef = async { traktHub.fetchCustomListsWithItems() }
             val watchedMoviesDef = async { traktHub.fetchWatchedMovieTmdbIds() }
@@ -1696,6 +1744,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             watchlistTmdbKeys = watchlistRaw.mapNotNull { item ->
                 if (item.tmdbId > 0) "${if (item.isShow) "show" else "movie"}_${item.tmdbId}" else null
             }.toSet()
+
+            // Hydrate calendar entries with Heat VOD / VOD Ultra badges, high-res fanart/backdrop, and watched flags
+            val hydratedCalendar = hydrateCalendarEntries(calendarRaw)
+            calendarWeekCache[activeMonday] = hydratedCalendar
 
             // Resolve Up Next items against watchonvseebox.com + Room/TMDB poster cache
             val resolvedUpNext = coroutineScope {
@@ -1750,11 +1802,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val active = state.activeCard
                 state.copy(
                     isTraktSyncing = false,
+                    isCalendarLoading = false,
+                    calendarWeekStartIso = activeMonday,
                     traktUsername = profile?.username?.takeIf { it.isNotBlank() } ?: state.traktUsername,
                     traktDisplayName = profile?.name?.takeIf { it.isNotBlank() } ?: state.traktDisplayName,
                     traktIsVip = profile?.isVip ?: state.traktIsVip,
                     traktUpNext = resolvedUpNext,
-                    traktCalendar = calendarRaw,
+                    traktCalendar = hydratedCalendar,
                     traktWatchlist = resolvedWatchlist,
                     traktCustomLists = resolvedLists,
                     isMovieWatchedOnTrakt = active != null && !active.isShow && (active.tmdbId in watchedMovieTmdbIds || state.movieWatchedMap[active.toProgressMediaKey()] == true),
@@ -1766,27 +1820,181 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun calendarStartDateIso(): String {
-        val cal = Calendar.getInstance()
-        cal.add(Calendar.DAY_OF_YEAR, -7)
-        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    private fun currentWeekMondayIso(): String =
+        java.time.LocalDate.now()
+            .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+            .toString()
+
+    private fun activeCalendarWeekMondayIso(): String {
+        val current = _uiState.value.calendarWeekStartIso.trim()
+        return if (current.isNotBlank()) current else currentWeekMondayIso()
+    }
+
+    fun previousCalendarWeek() {
+        val monday = runCatching { java.time.LocalDate.parse(activeCalendarWeekMondayIso()) }
+            .getOrElse {
+                java.time.LocalDate.now()
+                    .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+            }
+        loadCalendarWeek(monday.minusWeeks(1).toString())
+    }
+
+    fun nextCalendarWeek() {
+        val monday = runCatching { java.time.LocalDate.parse(activeCalendarWeekMondayIso()) }
+            .getOrElse {
+                java.time.LocalDate.now()
+                    .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+            }
+        loadCalendarWeek(monday.plusWeeks(1).toString())
+    }
+
+    fun jumpCalendarToToday() {
+        loadCalendarWeek(currentWeekMondayIso())
+    }
+
+    fun refreshCalendarWeek() {
+        loadCalendarWeek(activeCalendarWeekMondayIso(), forceRefresh = true)
+    }
+
+    fun setCalendarViewMode(mode: String) {
+        val normalized = if (mode == "agenda") "agenda" else "grid"
+        _uiState.update { it.copy(calendarViewMode = normalized) }
+    }
+
+    fun setCalendarMediaType(mediaType: String) {
+        val normalized = when (mediaType.lowercase(Locale.US)) {
+            "shows", "show" -> "shows"
+            "movies", "movie" -> "movies"
+            else -> "all"
+        }
+        _uiState.update { it.copy(calendarMediaType = normalized) }
+    }
+
+    fun setCalendarShowWatched(showWatched: Boolean) {
+        _uiState.update { it.copy(calendarShowWatched = showWatched) }
+    }
+
+    fun setCalendarPremieresFinalesOnly(only: Boolean) {
+        _uiState.update { it.copy(calendarPremieresFinalesOnly = only) }
+    }
+
+    fun loadCalendarWeek(weekStartIso: String, forceRefresh: Boolean = false) {
+        val normalizedMonday = runCatching {
+            java.time.LocalDate.parse(weekStartIso.take(10))
+                .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+                .toString()
+        }.getOrElse { currentWeekMondayIso() }
+
+        val cached = if (!forceRefresh) calendarWeekCache[normalizedMonday] else null
+        _uiState.update {
+            it.copy(
+                calendarWeekStartIso = normalizedMonday,
+                isCalendarLoading = cached == null && it.isTraktConnected,
+                traktCalendar = cached ?: it.traktCalendar
+            )
+        }
+        if (!_uiState.value.isTraktConnected) return
+        if (cached != null && !forceRefresh) return
+
+        calendarLoadJob?.cancel()
+        calendarLoadJob = viewModelScope.launch {
+            _uiState.update { it.copy(isCalendarLoading = true, calendarWeekStartIso = normalizedMonday) }
+            val raw = runCatching {
+                traktHub.fetchCalendarWeek(weekStartIso = normalizedMonday, includeMovies = true)
+            }.getOrDefault(emptyList())
+            val hydrated = hydrateCalendarEntries(raw)
+            calendarWeekCache[normalizedMonday] = hydrated
+            _uiState.update { state ->
+                if (state.calendarWeekStartIso == normalizedMonday) {
+                    state.copy(
+                        traktCalendar = hydrated,
+                        isCalendarLoading = false
+                    )
+                } else {
+                    state.copy(isCalendarLoading = false)
+                }
+            }
+        }
+    }
+
+    private suspend fun hydrateCalendarEntries(raw: List<CalendarEntry>): List<CalendarEntry> = coroutineScope {
+        val state = _uiState.value
+        val watchedEps = state.watchedEpisodeKeys
+        val watchedMoviesMap = state.movieWatchedMap
+        raw.map { entry ->
+            async {
+                val isShow = entry.mediaType == MediaType.SHOW
+                val year = entry.airDate.take(4).toIntOrNull()
+                val detail = runCatching {
+                    api.resolveTraktTitle(entry.title, isShow = isShow, tmdbId = entry.tmdbId, year = year)
+                }.getOrNull()
+                val hasHeat = EmberAvailability.hasHeatVod(detail)
+                val hasUltra = EmberAvailability.hasVodUltra(detail)
+                val apps = buildList {
+                    if (hasHeat) add("Heat VOD")
+                    if (hasUltra) add("VOD Ultra")
+                }
+                val (tmdbPoster, tmdbBackdrop) = runCatching {
+                    api.fetchTmdbArtwork(isShow = isShow, tmdbId = entry.tmdbId)
+                }.getOrDefault(null to null)
+                val cachedPoster = detail?.card?.posterAt(342)
+                    ?: tmdbPoster
+                    ?: entry.posterUrl
+                    ?: runCatching {
+                        metadataRepo.resolveAndCachePoster(
+                            tmdbId = entry.tmdbId,
+                            isShow = isShow,
+                            imdbId = entry.imdbId,
+                            title = entry.title,
+                            year = year
+                        )?.posterUrl
+                    }.getOrNull()
+                val isWatched = if (isShow && entry.seasonNumber != null && entry.episodeNumber != null) {
+                    val k1 = "${entry.mediaKey}_s${entry.seasonNumber}_e${entry.episodeNumber}"
+                    val k2 = if (entry.tmdbId > 0) "tv_${entry.tmdbId}_s${entry.seasonNumber}_e${entry.episodeNumber}" else ""
+                    entry.isWatched || k1 in watchedEps || (k2.isNotEmpty() && k2 in watchedEps)
+                } else {
+                    val movieKey = if (entry.tmdbId > 0) "movie_${entry.tmdbId}" else entry.mediaKey
+                    entry.isWatched ||
+                        (entry.tmdbId > 0 && entry.tmdbId in watchedMovieTmdbIds) ||
+                        watchedMoviesMap[movieKey] == true
+                }
+                val isCam = entry.isCam || detail?.isCamRelease == true
+                entry.copy(
+                    posterUrl = cachedPoster,
+                    backdropUrl = tmdbBackdrop ?: entry.backdropUrl,
+                    vodApps = if (apps.isNotEmpty()) apps else entry.vodApps,
+                    hasHeatVod = hasHeat || entry.resolvedHasHeatVod,
+                    hasVodUltra = hasUltra || entry.resolvedHasVodUltra,
+                    imdbRating = detail?.card?.imdb ?: entry.imdbRating,
+                    isWatched = isWatched,
+                    isCam = isCam
+                )
+            }
+        }.awaitAll()
     }
 
     fun openCalendarEntry(entry: CalendarEntry) {
         viewModelScope.launch {
+            val isShow = entry.mediaType == MediaType.SHOW
+            val kind = if (isShow) "show" else "movie"
+            val year = entry.airDate.take(4).toIntOrNull()
             val resolved = runCatching {
-                api.resolveTraktTitle(entry.title, isShow = true, tmdbId = entry.tmdbId, year = null)
+                api.resolveTraktTitle(entry.title, isShow = isShow, tmdbId = entry.tmdbId, year = year)
             }.getOrNull()
             val fallbackCard = EmberCard(
-                key = "show/${if (entry.tmdbId > 0) entry.tmdbId else entry.traktId}",
-                type = "show",
+                key = "$kind/${if (entry.tmdbId > 0) entry.tmdbId else entry.traktId}",
+                type = kind,
                 title = entry.title,
-                poster = entry.posterUrl,
-                imdbId = entry.imdbId.takeIf { it.isNotBlank() }
+                year = year,
+                poster = entry.posterUrl ?: entry.backdropUrl,
+                imdb = entry.imdbRating.takeIf { it > 0.0 } ?: entry.tmdbRating.takeIf { it > 0.0 },
+                imdbId = entry.imdbId.takeIf { it.isNotBlank() },
+                isCam = entry.isCam
             )
             openTitle(
                 card = resolved?.card ?: fallbackCard,
-                initialSeason = entry.seasonNumber,
+                initialSeason = if (isShow) entry.seasonNumber else null,
                 knownTraktId = entry.traktId
             )
         }

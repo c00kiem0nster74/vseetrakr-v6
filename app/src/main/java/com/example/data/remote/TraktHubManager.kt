@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.data.repository.CamVideoDetector
 import com.example.model.CalendarEntry
 import com.example.model.MediaType
 import com.example.model.UpNextItem
@@ -159,6 +160,43 @@ class TraktHubManager(
             .sortedWith(compareBy<CalendarEntry> { it.airDate }.thenBy { it.title.lowercase(Locale.US) })
     }
 
+    /**
+     * Fetches an exact 7-day Trakt calendar week (Monday through Sunday) starting at [weekStartIso]
+     * (`yyyy-MM-dd`).
+     *
+     * Queries `/calendars/my/shows/{weekStartIso}/7?extended=full` and
+     * `/calendars/my/movies/{weekStartIso}/7?extended=full`, returning merged entries sorted
+     * chronologically by air date and air timestamp.
+     */
+    suspend fun fetchCalendarWeek(
+        weekStartIso: String,
+        includeMovies: Boolean = true,
+        todayDate: java.time.LocalDate = java.time.LocalDate.now()
+    ): List<CalendarEntry> = withContext(Dispatchers.IO) {
+        val startDate = runCatching { java.time.LocalDate.parse(weekStartIso.take(10)) }
+            .getOrElse { todayDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)) }
+        val endDate = startDate.plusDays(6)
+        val normalizedStart = startDate.toString()
+
+        val shows = fetchCalendarShows(startDateIso = normalizedStart, days = WEEKLY_CALENDAR_DAYS, todayDate = todayDate)
+        val movies = if (includeMovies) {
+            fetchCalendarMovies(startDateIso = normalizedStart, days = WEEKLY_CALENDAR_DAYS, todayDate = todayDate)
+        } else {
+            emptyList()
+        }
+
+        (shows + movies)
+            .filter { entry ->
+                val air = runCatching { java.time.LocalDate.parse(entry.airDate.take(10)) }.getOrNull()
+                air != null && !air.isBefore(startDate) && !air.isAfter(endDate)
+            }
+            .sortedWith(
+                compareBy<CalendarEntry> { it.airDate }
+                    .thenBy { it.firstAiredIso.ifBlank { "9999" } }
+                    .thenBy { it.title.lowercase(Locale.US) }
+            )
+    }
+
     suspend fun fetchCalendarMovies(
         startDateIso: String,
         days: Int = CALENDAR_WINDOW_DAYS,
@@ -180,25 +218,42 @@ class TraktHubManager(
                 val tmdbId = ids.optInt("tmdb", 0)
                 val traktId = ids.optInt("trakt", 0)
                 val imdbId = ids.optString("imdb")
+                val slug = ids.optString("slug")
+                val title = movieObj.optString("title")
                 val mediaKey = if (tmdbId > 0) "movie_$tmdbId" else "trakt_movie_$traktId"
                 val parsedDate = runCatching { java.time.LocalDate.parse(releaseDate) }.getOrNull()
+                val cert = movieObj.optString("certification").trim()
+                val status = movieObj.optString("status").trim()
+                val rating = movieObj.optDouble("rating", 0.0).takeIf { !it.isNaN() } ?: 0.0
+                val networkLabel = when {
+                    cert.isNotBlank() -> "Theatrical • $cert"
+                    status.equals("in theaters", ignoreCase = true) -> "In Theaters"
+                    else -> "Theatrical"
+                }
+                val isCam = CamVideoDetector.isCam(title = title)
                 results.add(
                     CalendarEntry(
                         id = "trakt_movie_${mediaKey}_$releaseDate",
                         mediaKey = mediaKey,
-                        title = movieObj.optString("title"),
+                        title = title,
                         mediaType = MediaType.MOVIE,
                         tmdbId = tmdbId,
                         traktId = traktId,
                         imdbId = imdbId,
+                        slug = slug,
                         seasonNumber = null,
                         episodeNumber = null,
-                        episodeTitle = "",
+                        episodeTitle = movieObj.optString("tagline").trim(),
                         overview = movieObj.optString("overview"),
                         airDate = releaseDate,
-                        runtimeMinutes = movieObj.optInt("runtime", 105),
+                        firstAiredIso = "${releaseDate}T00:00:00Z",
+                        airTimeLabel = "Release",
+                        network = networkLabel,
+                        runtimeMinutes = movieObj.optInt("runtime", 105).takeIf { it > 0 } ?: 105,
+                        tmdbRating = rating,
                         isReleased = parsedDate != null && !parsedDate.isAfter(todayDate),
-                        isTracked = true
+                        isTracked = true,
+                        isCam = isCam
                     )
                 )
             }
@@ -208,9 +263,12 @@ class TraktHubManager(
         results
     }
 
-    suspend fun fetchCalendarShows(startDateIso: String, days: Int = CALENDAR_WINDOW_DAYS): List<CalendarEntry> =
+    suspend fun fetchCalendarShows(
+        startDateIso: String,
+        days: Int = CALENDAR_WINDOW_DAYS,
+        todayDate: java.time.LocalDate = java.time.LocalDate.now()
+    ): List<CalendarEntry> =
         withContext(Dispatchers.IO) {
-            val todayDate = java.time.LocalDate.now()
             val results = mutableListOf<CalendarEntry>()
             try {
                 val resp = executeAuthenticated { token ->
@@ -220,7 +278,8 @@ class TraktHubManager(
                 val arr = JSONArray(resp.body.ifBlank { "[]" })
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val airDate = obj.optString("first_aired").take(10)
+                    val firstAiredRaw = obj.optString("first_aired").trim()
+                    val airDate = firstAiredRaw.take(10)
                     if (airDate.isBlank()) continue
                     val showObj = obj.optJSONObject("show") ?: continue
                     val epObj = obj.optJSONObject("episode") ?: continue
@@ -228,27 +287,53 @@ class TraktHubManager(
                     val tmdbId = ids.optInt("tmdb", 0)
                     val traktId = ids.optInt("trakt", 0)
                     val imdbId = ids.optString("imdb")
+                    val slug = ids.optString("slug")
+                    val title = showObj.optString("title")
                     val sNum = epObj.optInt("season", 1)
                     val eNum = epObj.optInt("number", 1)
                     val mediaKey = if (tmdbId > 0) "tv_$tmdbId" else "trakt_tv_$traktId"
                     val parsedDate = runCatching { java.time.LocalDate.parse(airDate) }.getOrNull()
+                    val network = showObj.optString("network").trim()
+                    val epTypeRaw = epObj.optString("episode_type").trim().lowercase(Locale.US)
+                    val epType = when {
+                        epTypeRaw.isNotBlank() -> epTypeRaw
+                        sNum == 1 && eNum == 1 -> "series_premiere"
+                        sNum > 1 && eNum == 1 -> "season_premiere"
+                        else -> ""
+                    }
+                    val isPremiere = epType == "series_premiere" || epType == "season_premiere"
+                    val isFinale = epType == "series_finale" || epType == "season_finale" || epType == "mid_season_finale"
+                    val epRating = epObj.optDouble("rating", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+                        ?: showObj.optDouble("rating", 0.0).takeIf { !it.isNaN() }
+                        ?: 0.0
+                    val epTitle = epObj.optString("title").ifBlank { "Episode $eNum" }
+                    val isCam = CamVideoDetector.isCam(title = title) || CamVideoDetector.isCam(title = epTitle)
                     results.add(
                         CalendarEntry(
                             id = "trakt_${mediaKey}_s${sNum}_e${eNum}",
                             mediaKey = mediaKey,
-                            title = showObj.optString("title"),
+                            title = title,
                             mediaType = MediaType.SHOW,
                             tmdbId = tmdbId,
                             traktId = traktId,
                             imdbId = imdbId,
+                            slug = slug,
                             seasonNumber = sNum,
                             episodeNumber = eNum,
-                            episodeTitle = epObj.optString("title", "Episode $eNum"),
-                            overview = epObj.optString("overview"),
+                            episodeTitle = epTitle,
+                            overview = epObj.optString("overview").ifBlank { showObj.optString("overview") },
                             airDate = airDate,
-                            runtimeMinutes = epObj.optInt("runtime", showObj.optInt("runtime", 45)),
+                            firstAiredIso = firstAiredRaw,
+                            airTimeLabel = formatTraktAirTime(firstAiredRaw),
+                            network = network,
+                            runtimeMinutes = epObj.optInt("runtime", showObj.optInt("runtime", 45)).takeIf { it > 0 } ?: 45,
+                            tmdbRating = epRating,
                             isReleased = parsedDate != null && !parsedDate.isAfter(todayDate),
-                            isTracked = true
+                            isTracked = true,
+                            episodeType = epType,
+                            isPremiere = isPremiere,
+                            isFinale = isFinale,
+                            isCam = isCam
                         )
                     )
                 }
@@ -1043,6 +1128,26 @@ class TraktHubManager(
         const val CALENDAR_LOOKBACK_DAYS = 14L
         const val CALENDAR_LOOKAHEAD_DAYS = 7L
         const val CALENDAR_WINDOW_DAYS = 21
+        const val WEEKLY_CALENDAR_DAYS = 7
+
+        fun formatTraktAirTime(
+            firstAiredIso: String,
+            zoneId: java.time.ZoneId = java.time.ZoneId.systemDefault()
+        ): String {
+            val trimmed = firstAiredIso.trim()
+            if (trimmed.length <= 10 || !trimmed.contains("T")) return ""
+            return runCatching {
+                val instant = java.time.Instant.parse(trimmed)
+                val local = instant.atZone(zoneId)
+                java.time.format.DateTimeFormatter.ofPattern("h:mm a", Locale.US).format(local)
+            }.getOrElse {
+                runCatching {
+                    val odt = java.time.OffsetDateTime.parse(trimmed)
+                    val local = odt.atZoneSameInstant(zoneId)
+                    java.time.format.DateTimeFormatter.ofPattern("h:mm a", Locale.US).format(local)
+                }.getOrDefault("")
+            }
+        }
     }
 }
 

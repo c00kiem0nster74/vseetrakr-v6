@@ -94,6 +94,13 @@ fun EmberTraktScreen(
     onMarkUpNextWatched: (TraktUpNextCard) -> Unit,
     onOpenCalendarEntry: (CalendarEntry) -> Unit = {},
     onOpenCard: (EmberCard, Int) -> Unit,
+    onPreviousCalendarWeek: (() -> Unit)? = null,
+    onTodayCalendarWeek: (() -> Unit)? = null,
+    onNextCalendarWeek: (() -> Unit)? = null,
+    onCalendarViewModeChange: ((String) -> Unit)? = null,
+    onCalendarMediaTypeChange: ((String) -> Unit)? = null,
+    onCalendarShowWatchedChange: ((Boolean) -> Unit)? = null,
+    onCalendarPremieresFinalesChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -287,30 +294,21 @@ fun EmberTraktScreen(
                 }
             }
             state.selectedTraktTab == "calendar" -> {
-                if (!state.isTraktSyncing && state.traktCalendar.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "No upcoming or recently aired episodes found on your Trakt calendar.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 330.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(state.traktCalendar, key = { it.id }) { entry ->
-                            TraktCalendarItemCard(
-                                entry = entry,
-                                onOpen = { onOpenCalendarEntry(entry) }
-                            )
-                        }
-                    }
-                }
+                EmberCalendarSection(
+                    state = state,
+                    onConnectTrakt = onConnectTrakt,
+                    onCancelPairing = onCancelPairing,
+                    onOpenSettings = onOpenSettings,
+                    onRefreshTrakt = onRefreshTrakt,
+                    onOpenCalendarEntry = onOpenCalendarEntry,
+                    onPreviousWeek = onPreviousCalendarWeek,
+                    onToday = onTodayCalendarWeek,
+                    onNextWeek = onNextCalendarWeek,
+                    onViewModeChange = onCalendarViewModeChange,
+                    onMediaTypeChange = onCalendarMediaTypeChange,
+                    onShowWatchedChange = onCalendarShowWatchedChange,
+                    onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange
+                )
             }
             state.selectedTraktTab == "watchlist" -> {
                 if (!state.isTraktSyncing && state.traktWatchlist.isEmpty()) {
@@ -395,7 +393,7 @@ fun EmberTraktScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TraktInlinePairingPanel(
+internal fun TraktInlinePairingPanel(
     state: EmberUiState,
     onConnectTrakt: () -> Unit,
     onCancelPairing: () -> Unit,
@@ -700,213 +698,6 @@ private fun SecretReadinessBadge(
                 style = MaterialTheme.typography.labelSmall,
                 color = fg
             )
-        }
-    }
-}
-
-@Composable
-internal fun EmberCalendarSection(
-    state: EmberUiState,
-    onConnectTrakt: () -> Unit,
-    onCancelPairing: () -> Unit = {},
-    onOpenSettings: () -> Unit = {},
-    onRefreshTrakt: () -> Unit,
-    onOpenCalendarEntry: (CalendarEntry) -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 12.dp)
-            .testTag("ember_calendar_section"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.CalendarMonth,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(26.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Trakt Calendar",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = if (state.isTraktConnected) {
-                        "Catch-up & upcoming episode schedule synced from Trakt.tv (${state.traktCalendar.size} episodes)"
-                    } else {
-                        "Connect your Trakt.tv account to view recently aired catch-up episodes and upcoming releases"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (state.isTraktConnected) {
-                IconButton(
-                    onClick = onRefreshTrakt,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                        .testTag("calendar_refresh_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh calendar",
-                        tint = Color.White
-                    )
-                }
-            }
-        }
-
-        if (!state.isTraktConnected) {
-            TraktInlinePairingPanel(
-                state = state,
-                onConnectTrakt = onConnectTrakt,
-                onCancelPairing = onCancelPairing,
-                onOpenSettings = onOpenSettings
-            )
-            return@Column
-        }
-
-        if (state.isTraktSyncing) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-            )
-        }
-
-        if (!state.isTraktSyncing && state.traktCalendar.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "No upcoming or recently aired episodes found on your Trakt calendar.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 330.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(state.traktCalendar, key = { it.id }) { entry ->
-                    TraktCalendarItemCard(
-                        entry = entry,
-                        onOpen = { onOpenCalendarEntry(entry) }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TraktCalendarItemCard(
-    entry: CalendarEntry,
-    onOpen: () -> Unit
-) {
-    val shape = RoundedCornerShape(16.dp)
-    val openInteraction = remember { MutableInteractionSource() }
-    val openFocused by openInteraction.collectIsFocusedAsState()
-
-    Card(
-        shape = shape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("trakt_calendar_${entry.id}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.width(86.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.CalendarMonth,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = entry.airDate.ifBlank { "TBA" },
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1
-                    )
-                    entry.codeLabel?.let { code ->
-                        Text(
-                            text = code,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (entry.episodeTitle.isNotBlank()) {
-                    Text(
-                        text = entry.episodeTitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Button(
-                    onClick = onOpen,
-                    interactionSource = openInteraction,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .heightIn(min = 48.dp)
-                        .tvFocusBorderOverlay(focused = openFocused, shape = RoundedCornerShape(24.dp))
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Open Show")
-                }
-            }
         }
     }
 }

@@ -350,7 +350,11 @@ data class CalendarEntry(
     val episodeTitle: String = "",
     val overview: String = "",
     val airDate: String,
+    val firstAiredIso: String = "",
+    val airTimeLabel: String = "",
+    val network: String = "",
     val posterUrl: String? = null,
+    val backdropUrl: String? = null,
     val stillUrl: String? = null,
     val runtimeMinutes: Int = 45,
     val tmdbRating: Double = 0.0,
@@ -362,7 +366,13 @@ data class CalendarEntry(
     val deepLinkUrl: String? = null,
     val isReleased: Boolean = true,
     val isTracked: Boolean = false,
-    val isWatched: Boolean = false
+    val isWatched: Boolean = false,
+    val episodeType: String = "",
+    val isPremiere: Boolean = false,
+    val isFinale: Boolean = false,
+    val hasHeatVod: Boolean = false,
+    val hasVodUltra: Boolean = false,
+    val isCam: Boolean = false
 ) {
     val codeLabel: String?
         get() = if (mediaType == MediaType.SHOW && seasonNumber != null && episodeNumber != null) {
@@ -370,6 +380,38 @@ data class CalendarEntry(
         } else {
             null
         }
+
+    val premiereOrFinaleLabel: String?
+        get() = when (episodeType.trim().lowercase()) {
+            "series_premiere" -> "SERIES PREMIERE"
+            "season_premiere" -> "SEASON PREMIERE"
+            "series_finale" -> "SERIES FINALE"
+            "season_finale" -> "SEASON FINALE"
+            "mid_season_finale" -> "MID-SEASON FINALE"
+            else -> when {
+                isPremiere && seasonNumber == 1 && episodeNumber == 1 -> "SERIES PREMIERE"
+                isPremiere -> "PREMIERE"
+                isFinale -> "FINALE"
+                else -> null
+            }
+        }
+
+    val isPremiereOrFinale: Boolean
+        get() = isPremiere || isFinale || premiereOrFinaleLabel != null
+
+    val resolvedHasHeatVod: Boolean
+        get() = hasHeatVod || vodApps.any { app ->
+            val lower = app.lowercase()
+            lower.contains("heat") && !lower.contains("ultra")
+        }
+
+    val resolvedHasVodUltra: Boolean
+        get() = hasVodUltra || vodApps.any { it.contains("ultra", ignoreCase = true) }
+
+    val fanartUrl: String?
+        get() = backdropUrl?.takeIf { it.isNotBlank() }
+            ?: stillUrl?.takeIf { it.isNotBlank() }
+            ?: posterUrl?.takeIf { it.isNotBlank() }
 
     fun toVodTitle(): VodTitle = VodTitle(
         mediaKey = mediaKey,

@@ -109,10 +109,17 @@ class EmberApi(
      * Optional TMDB poster lookup (uses TMDB_API_KEY secret when configured) so Trakt items not yet
      * in vSeeBox still render with crisp poster art.
      */
-    suspend fun fetchTmdbPoster(isShow: Boolean, tmdbId: Int): String? = withContext(Dispatchers.IO) {
-        if (tmdbId <= 0) return@withContext null
+    suspend fun fetchTmdbPoster(isShow: Boolean, tmdbId: Int): String? =
+        fetchTmdbArtwork(isShow = isShow, tmdbId = tmdbId).first
+
+    /**
+     * Fetches both poster (`w342`) and high-resolution fanart/backdrop (`w780`) URLs from TMDB
+     * so Calendar Day-Grouped Agenda wide cards and the live TV D-pad preview render rich artwork.
+     */
+    suspend fun fetchTmdbArtwork(isShow: Boolean, tmdbId: Int): Pair<String?, String?> = withContext(Dispatchers.IO) {
+        if (tmdbId <= 0) return@withContext (null to null)
         val key = BuildConfig.TMDB_API_KEY.trim()
-        if (key.isBlank() || key.startsWith("MY_")) return@withContext null
+        if (key.isBlank() || key.startsWith("MY_")) return@withContext (null to null)
         val path = if (isShow) "tv/$tmdbId" else "movie/$tmdbId"
         val isJwt = key.startsWith("eyJ")
         val url = if (isJwt) {
@@ -125,13 +132,19 @@ class EmberApi(
         }.build()
         runCatching {
             http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use null
-                val posterPath = JSONObject(res.body?.string() ?: "{}").optString("poster_path")
-                if (posterPath.isNotBlank() && posterPath != "null") {
+                if (!res.isSuccessful) return@use (null to null)
+                val obj = JSONObject(res.body?.string() ?: "{}")
+                val posterPath = obj.optString("poster_path")
+                val backdropPath = obj.optString("backdrop_path")
+                val poster = if (posterPath.isNotBlank() && posterPath != "null") {
                     "https://image.tmdb.org/t/p/w342$posterPath"
                 } else null
+                val backdrop = if (backdropPath.isNotBlank() && backdropPath != "null") {
+                    "https://image.tmdb.org/t/p/w780$backdropPath"
+                } else null
+                poster to backdrop
             }
-        }.getOrNull()
+        }.getOrDefault(null to null)
     }
 
     // ---- Optional watchonvseebox.com Account & Lists ----

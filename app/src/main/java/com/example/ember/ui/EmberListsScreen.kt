@@ -114,7 +114,15 @@ fun EmberListsScreen(
     onSelectSmartList: (String) -> Unit = {},
     onApplySmartListToHome: (SmartFilterList) -> Unit = {},
     onEditSmartList: (SmartFilterList) -> Unit = {},
-    onDeleteSmartList: (String) -> Unit = {}
+    onDeleteSmartList: (String) -> Unit = {},
+    onPreviousCalendarWeek: (() -> Unit)? = null,
+    onTodayCalendarWeek: (() -> Unit)? = null,
+    onNextCalendarWeek: (() -> Unit)? = null,
+    onRefreshCalendarWeek: (() -> Unit)? = null,
+    onCalendarViewModeChange: ((String) -> Unit)? = null,
+    onCalendarMediaTypeChange: ((String) -> Unit)? = null,
+    onCalendarShowWatchedChange: ((Boolean) -> Unit)? = null,
+    onCalendarPremieresFinalesChange: ((Boolean) -> Unit)? = null
 ) {
     val enabledRailCount = remember(state.homeRailConfigs, state.homeWatchlistRails) {
         if (state.homeRailConfigs.isNotEmpty()) state.homeRailConfigs.count { it.isEnabled }
@@ -281,8 +289,15 @@ fun EmberListsScreen(
                     onConnectTrakt = onConnectTrakt,
                     onCancelPairing = onCancelPairing,
                     onOpenSettings = onOpenSettings,
-                    onRefreshTrakt = onRefreshTrakt,
-                    onOpenCalendarEntry = onOpenCalendarEntry
+                    onRefreshTrakt = onRefreshCalendarWeek ?: onRefreshTrakt,
+                    onOpenCalendarEntry = onOpenCalendarEntry,
+                    onPreviousWeek = onPreviousCalendarWeek,
+                    onToday = onTodayCalendarWeek,
+                    onNextWeek = onNextCalendarWeek,
+                    onViewModeChange = onCalendarViewModeChange,
+                    onMediaTypeChange = onCalendarMediaTypeChange,
+                    onShowWatchedChange = onCalendarShowWatchedChange,
+                    onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange
                 )
                 "trakt" -> if (state.showTraktHub) {
                     EmberTraktScreen(
@@ -295,7 +310,14 @@ fun EmberListsScreen(
                         onOpenUpNext = onOpenUpNext,
                         onMarkUpNextWatched = onMarkUpNextWatched,
                         onOpenCalendarEntry = onOpenCalendarEntry,
-                        onOpenCard = onOpenTraktCard
+                        onOpenCard = onOpenTraktCard,
+                        onPreviousCalendarWeek = onPreviousCalendarWeek,
+                        onTodayCalendarWeek = onTodayCalendarWeek,
+                        onNextCalendarWeek = onNextCalendarWeek,
+                        onCalendarViewModeChange = onCalendarViewModeChange,
+                        onCalendarMediaTypeChange = onCalendarMediaTypeChange,
+                        onCalendarShowWatchedChange = onCalendarShowWatchedChange,
+                        onCalendarPremieresFinalesChange = onCalendarPremieresFinalesChange
                     )
                 } else {
                     EmberCalendarSection(
@@ -303,8 +325,15 @@ fun EmberListsScreen(
                         onConnectTrakt = onConnectTrakt,
                         onCancelPairing = onCancelPairing,
                         onOpenSettings = onOpenSettings,
-                        onRefreshTrakt = onRefreshTrakt,
-                        onOpenCalendarEntry = onOpenCalendarEntry
+                        onRefreshTrakt = onRefreshCalendarWeek ?: onRefreshTrakt,
+                        onOpenCalendarEntry = onOpenCalendarEntry,
+                        onPreviousWeek = onPreviousCalendarWeek,
+                        onToday = onTodayCalendarWeek,
+                        onNextWeek = onNextCalendarWeek,
+                        onViewModeChange = onCalendarViewModeChange,
+                        onMediaTypeChange = onCalendarMediaTypeChange,
+                        onShowWatchedChange = onCalendarShowWatchedChange,
+                        onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange
                     )
                 }
                 "home_rails" -> EmberHomeRailsManagerSection(
