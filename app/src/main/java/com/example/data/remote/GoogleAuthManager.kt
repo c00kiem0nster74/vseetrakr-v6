@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -8,6 +9,8 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.BuildConfig
 import com.example.R
@@ -21,6 +24,7 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -42,11 +46,25 @@ data class GoogleDeviceCode(
     val verificationUrlComplete: String,
     val expiresInSec: Int,
     val intervalSec: Int
-)
+) {
+    /**
+     * Generates a high-contrast TV-scannable QR bitmap encoding [verificationUrlComplete]
+     * (or [verificationUrl] if blank) using [QrCodeGenerator].
+     */
+    fun generateQrBitmap(sizePx: Int = 420): Bitmap? {
+        val targetUrl = verificationUrlComplete.ifBlank { verificationUrl }
+        if (targetUrl.isBlank()) return null
+        return QrCodeGenerator.generateQrBitmap(targetUrl, sizePx = sizePx)
+    }
+}
 
 sealed class GoogleSignInResult {
     data class Success(val user: GoogleUserSummary) : GoogleSignInResult()
-    data class FallbackToDeviceQr(val reason: String) : GoogleSignInResult()
+    data class FallbackToDeviceQr(
+        val reason: String,
+        val deviceCode: GoogleDeviceCode? = null,
+        val qrBitmap: Bitmap? = null
+    ) : GoogleSignInResult()
     data object Cancelled : GoogleSignInResult()
     data class Error(val message: String) : GoogleSignInResult()
 }
@@ -208,6 +226,20 @@ class GoogleAuthManager(
             } else {
                 GoogleSignInResult.Error("No Google account found on this TV box. Sign into a Google account in Android TV Settings, or continue using vSeeTrakr offline with Trakt.tv.")
             }
+        } catch (e: GetCredentialUnsupportedException) {
+            Log.w(TAG, "CredentialManager unsupported on TV: ${e.message}")
+            if (isDeviceFlowConfigured()) {
+                GoogleSignInResult.FallbackToDeviceQr("Credential Manager unsupported on this TV box — scan QR on your phone.")
+            } else {
+                GoogleSignInResult.Error("Google account picker is unsupported on this TV box. Continue offline or sync with Trakt.tv.")
+            }
+        } catch (e: GetCredentialProviderConfigurationException) {
+            Log.w(TAG, "CredentialManager provider missing on TV: ${e.message}")
+            if (isDeviceFlowConfigured()) {
+                GoogleSignInResult.FallbackToDeviceQr("Google credential provider unavailable on TV — scan QR on your phone.")
+            } else {
+                GoogleSignInResult.Error("Google credential provider is unavailable on this TV box. Continue offline or sync with Trakt.tv.")
+            }
         } catch (e: GetCredentialException) {
             Log.w(TAG, "CredentialManager failed on TV: ${e.message}")
             if (isDeviceFlowConfigured()) {
@@ -224,6 +256,39 @@ class GoogleAuthManager(
             }
         }
     }
+
+    /**
+     * Unified sign-in entry point for Android TV:
+     * 1. Attempts Credential Manager (`GetSignInWithGoogleOption`).
+     * 2. Whenever Credential Manager falls back (`FallbackToDeviceQr`), immediately requests a
+     *    Google OAuth 2.0 Device Authorization code and generates a ready-to-render TV QR `Bitmap`
+     *    via [QrCodeGenerator].
+     */
+    suspend fun signInWithCredentialManagerOrDeviceQr(
+        activityContext: Context,
+        qrSizePx: Int = 420
+    ): GoogleSignInResult {
+        val primary = signInWithCredentialManager(activityContext)
+        if (primary !is GoogleSignInResult.FallbackToDeviceQr) return primary
+        return when (val codeRes = requestDeviceAuthorizationCode()) {
+            is GoogleDeviceCodeResult.Ready -> {
+                val bitmap = generateDeviceQrBitmap(codeRes.code, sizePx = qrSizePx)
+                GoogleSignInResult.FallbackToDeviceQr(
+                    reason = primary.reason,
+                    deviceCode = codeRes.code,
+                    qrBitmap = bitmap
+                )
+            }
+            is GoogleDeviceCodeResult.MissingConfig -> GoogleSignInResult.Error(codeRes.message)
+            is GoogleDeviceCodeResult.Error -> GoogleSignInResult.Error(codeRes.message)
+        }
+    }
+
+    /**
+     * Generates a scannable QR code [Bitmap] for a Google OAuth Device Flow code.
+     */
+    fun generateDeviceQrBitmap(code: GoogleDeviceCode, sizePx: Int = 420): Bitmap? =
+        code.generateQrBitmap(sizePx = sizePx)
 
     /**
      * Requests a Google OAuth 2.0 Device Authorization code for TV / limited-input devices.
@@ -324,10 +389,11 @@ class GoogleAuthManager(
     }
 
     /**
-     * Signs out cleanly from Credential Manager & FirebaseAuth.
+     * Signs out cleanly from Credential Manager & FirebaseAuth under `NonCancellable` so
+     * cancelling a UI scope never leaves half-signed-out state.
      * Callers MUST cancel active Firestore snapshot listeners BEFORE invoking signOut.
      */
-    suspend fun signOut(context: Context) {
+    suspend fun signOut(context: Context) = withContext(NonCancellable) {
         runCatching {
             CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
         }

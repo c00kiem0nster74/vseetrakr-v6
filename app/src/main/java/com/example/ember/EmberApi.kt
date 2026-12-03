@@ -147,19 +147,43 @@ class EmberApi(
         }
     }
 
-    suspend fun checkPairing(pairing: EmberPairing): EmberPairStatus = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url("$base/api/tv/pair/claim")
-            .post(body(buildJsonObject { put("secret", pairing.secret) }.toString()))
+    suspend fun checkPairing(pairing: EmberPairing): EmberPairStatus =
+        claimPairing(secret = pairing.secret, claimPath = "/api/tv/pair/claim")
+
+    /**
+     * Claims a pairing secret against `/api/tv/pair/claim` (or fallback `/claim`), extracting
+     * the `Bearer wovb_...` token from either the JSON response body or the `Authorization` header
+     * via [WovbAuthTokenExtractor] and persisting it into [EmberSession].
+     */
+    suspend fun claimPairing(
+        secret: String,
+        claimPath: String = "/api/tv/pair/claim"
+    ): EmberPairStatus = withContext(Dispatchers.IO) {
+        val cleanSecret = secret.trim()
+        if (cleanSecret.isBlank()) throw EmberApiException(400, "Pairing secret is blank.")
+        val normalizedPath = if (claimPath.startsWith("/")) claimPath else "/$claimPath"
+        val req = Request.Builder().url("$base$normalizedPath")
+            .post(body(buildJsonObject { put("secret", cleanSecret) }.toString()))
             .build()
         http.newCall(req).execute().use { res ->
             val text = res.body?.string().orEmpty()
+            val authHeader = res.header("Authorization")
             when (res.code) {
                 202 -> EmberPairStatus.Waiting
                 410 -> EmberPairStatus.Expired
                 200 -> {
-                    val key = json.decodeFromString<EmberPairedKey>(text)
-                    session.saveAccount(key.token, key.email)
-                    EmberPairStatus.SignedIn(key.email)
+                    val extractedToken = WovbAuthTokenExtractor.extractToken(
+                        responseBody = text,
+                        authorizationHeader = authHeader
+                    )
+                    val parsed = runCatching { json.decodeFromString<EmberPairedKey>(text) }.getOrNull()
+                    val finalToken = extractedToken
+                        ?: parsed?.token?.let { WovbAuthTokenExtractor.stripBearerPrefix(it) }
+                        ?: throw EmberApiException(502, "Pairing response did not include a valid wovb token.")
+                    val email = parsed?.email?.takeIf { it.isNotBlank() }
+                        ?: runCatching { JSONObject(text).optString("email") }.getOrDefault("")
+                    session.saveAccount(finalToken, email)
+                    EmberPairStatus.SignedIn(email)
                 }
                 else -> throw failure(res.code, text)
             }
@@ -183,14 +207,15 @@ class EmberApi(
         val token = http.newCall(makeKey).execute().use { res ->
             val text = res.body?.string().orEmpty()
             if (!res.isSuccessful) throw failure(res.code, text)
-            json.decodeFromString<EmberNewKeyResponse>(text).token
+            WovbAuthTokenExtractor.extractToken(text, res.header("Authorization"))
+                ?: json.decodeFromString<EmberNewKeyResponse>(text).token
         }
         runCatching {
             http.newCall(
                 Request.Builder().url("$base/api/logout").header("Cookie", cookie).post(body("{}")).build()
             ).execute().close()
         }
-        session.saveAccount(token, email)
+        session.saveAccount(WovbAuthTokenExtractor.stripBearerPrefix(token), email)
     }
 
     suspend fun me(): EmberMe? = get<EmberMe?>("/api/me")
@@ -251,7 +276,11 @@ class EmberApi(
         )
 
     private suspend inline fun <reified T> call(builder: Request.Builder): T = withContext(Dispatchers.IO) {
-        session.token?.let { builder.header("Authorization", "Bearer $it") }
+        session.token?.let { rawToken ->
+            WovbAuthTokenExtractor.formatBearerHeader(rawToken)?.let { headerVal ->
+                builder.header("Authorization", headerVal)
+            }
+        }
         http.newCall(builder.build()).execute().use { res ->
             val text = res.body?.string().orEmpty()
             if (!res.isSuccessful) {
@@ -267,4 +296,65 @@ class EmberApi(
         val message = text?.let { runCatching { json.decodeFromString<EmberApiError>(it).error }.getOrNull() }
         return EmberApiException(status, message ?: "Request failed ($status).")
     }
+}
+
+/**
+ * Extracts, validates, formats, and redacts Watch on vSeeBox `Bearer wovb_...` tokens returned
+ * from `POST /api/tv/pair` and `POST /api/tv/pair/claim` (or `/claim`).
+ */
+object WovbAuthTokenExtractor {
+    const val WOVB_PREFIX = "wovb_"
+    private val WOVB_TOKEN_REGEX = Regex("\\b(wovb_[A-Za-z0-9_\\-.]{8,256})\\b")
+
+    fun stripBearerPrefix(raw: String): String =
+        raw.trim().removePrefix("Bearer ").removePrefix("bearer ").trim()
+
+    fun isValidWovbToken(token: String?): Boolean {
+        val clean = token?.let(::stripBearerPrefix).orEmpty()
+        return clean.startsWith(WOVB_PREFIX) && clean.length >= WOVB_PREFIX.length + 8 && !clean.any { it.isWhitespace() }
+    }
+
+    /**
+     * Extracts a `wovb_...` token from an HTTP `Authorization` header or JSON body
+     * (`token`, `api_key`, `access_token`, `key`, or nested `data.token`), falling back to
+     * regex token extraction if embedded in a structured response.
+     */
+    fun extractToken(responseBody: String?, authorizationHeader: String? = null): String? {
+        authorizationHeader?.let { hdr ->
+            val candidate = stripBearerPrefix(hdr)
+            if (isValidWovbToken(candidate)) return candidate
+        }
+        if (responseBody.isNullOrBlank()) return null
+
+        val fromJson = runCatching {
+            val root = JSONObject(responseBody)
+            val candidates = buildList {
+                add(root.optString("token"))
+                add(root.optString("api_key"))
+                add(root.optString("access_token"))
+                add(root.optString("key"))
+                root.optJSONObject("data")?.let { data ->
+                    add(data.optString("token"))
+                    add(data.optString("api_key"))
+                    add(data.optString("access_token"))
+                }
+            }.map(::stripBearerPrefix)
+            candidates.firstOrNull { isValidWovbToken(it) }
+                ?: candidates.firstOrNull { it.length >= 16 && !it.any(Char::isWhitespace) }
+        }.getOrNull()
+
+        if (!fromJson.isNullOrBlank()) return fromJson
+        return WOVB_TOKEN_REGEX.find(responseBody)?.groupValues?.getOrNull(1)
+    }
+
+    fun formatBearerHeader(rawToken: String?): String? {
+        val clean = rawToken?.let(::stripBearerPrefix).orEmpty()
+        if (clean.isBlank()) return null
+        return "Bearer $clean"
+    }
+
+    fun redactForLog(rawText: String): String =
+        rawText
+            .replace(Regex("(?i)Bearer\\s+[A-Za-z0-9_\\-.=+/]{6,}"), "Bearer [REDACTED]")
+            .replace(Regex("wovb_[A-Za-z0-9_\\-.]{4,}"), "wovb_[REDACTED]")
 }

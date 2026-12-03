@@ -45,12 +45,16 @@ class EmberSession(context: Context) {
             prefs.edit().putBoolean(KEY_LIVE_TV_ENABLED, value).apply()
         }
 
+    val hasWovbToken: Boolean
+        get() = WovbAuthTokenExtractor.isValidWovbToken(token)
+
     fun saveAccount(token: String, email: String) {
+        val cleanToken = WovbAuthTokenExtractor.stripBearerPrefix(token)
         prefs.edit()
-            .putString(KEY_TOKEN, token)
-            .putString(KEY_EMAIL, email)
+            .putString(KEY_TOKEN, cleanToken)
+            .putString(KEY_EMAIL, email.trim())
             .apply()
-        _signedIn.value = true
+        _signedIn.value = cleanToken.isNotBlank()
     }
 
     fun clearAccount() {

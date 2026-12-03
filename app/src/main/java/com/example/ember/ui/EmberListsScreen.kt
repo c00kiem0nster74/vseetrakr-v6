@@ -51,7 +51,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -98,7 +106,8 @@ fun EmberListsScreen(
     modifier: Modifier = Modifier,
     onOpenDiscover: () -> Unit = {},
     onOpenManageLists: () -> Unit = onOpenImportOverlay,
-    onOpenBuiltinRail: (String) -> Unit = {}
+    onOpenBuiltinRail: (String) -> Unit = {},
+    onResetHomeRails: () -> Unit = {}
 ) {
     val enabledRailCount = remember(state.homeRailConfigs, state.homeWatchlistRails) {
         if (state.homeRailConfigs.isNotEmpty()) state.homeRailConfigs.count { it.isEnabled }
@@ -250,7 +259,8 @@ fun EmberListsScreen(
                     onToggleWatchlistOnHome = onToggleWatchlistOnHome,
                     onMoveHomeWatchlistRail = onMoveHomeWatchlistRail,
                     onOpenManageLists = onOpenManageLists,
-                    onOpenBuiltinRail = onOpenBuiltinRail
+                    onOpenBuiltinRail = onOpenBuiltinRail,
+                    onResetHomeRails = onResetHomeRails
                 )
                 else -> EmberWatchlistsScreen(
                     state = state,
@@ -278,7 +288,8 @@ private fun EmberHomeRailsManagerSection(
     onToggleWatchlistOnHome: (String, Boolean) -> Unit,
     onMoveHomeWatchlistRail: (String, Boolean) -> Unit,
     onOpenManageLists: () -> Unit,
-    onOpenBuiltinRail: (String) -> Unit
+    onOpenBuiltinRail: (String) -> Unit,
+    onResetHomeRails: () -> Unit = {}
 ) {
     val resolvedConfigs = remember(state.homeRailConfigs, state.syncedWatchlists) {
         if (state.homeRailConfigs.isNotEmpty()) {
@@ -299,48 +310,65 @@ private fun EmberHomeRailsManagerSection(
                         )
                     )
                 }
-                add(
-                    HomeRailConfigItem(
-                        railId = HomeRailConfigItem.BUILTIN_SEASONAL_PICKS,
-                        name = "Seasonal Picks",
-                        source = "curated",
-                        sourceLabel = "CURATED",
-                        itemCount = 0,
-                        isEnabled = false,
-                        sortOrder = size,
-                        isBuiltinCurated = true
+                HomeRailConfigItem.ALL_BUILTIN_SPECS.forEach { spec ->
+                    add(
+                        HomeRailConfigItem(
+                            railId = spec.railId,
+                            name = spec.title,
+                            source = "curated",
+                            sourceLabel = spec.sourceLabel,
+                            itemCount = 0,
+                            isEnabled = spec.isDefaultEnabled,
+                            sortOrder = size,
+                            isBuiltinCurated = true
+                        )
                     )
-                )
-                add(
-                    HomeRailConfigItem(
-                        railId = HomeRailConfigItem.BUILTIN_HALLMARK,
-                        name = "Hallmark",
-                        source = "curated",
-                        sourceLabel = "CURATED",
-                        itemCount = 0,
-                        isEnabled = false,
-                        sortOrder = size,
-                        isBuiltinCurated = true
-                    )
-                )
+                }
             }
         }
     }
     val enabledRails = remember(resolvedConfigs) { resolvedConfigs.filter { it.isEnabled } }
     val availableRails = remember(resolvedConfigs) { resolvedConfigs.filter { !it.isEnabled } }
 
-    // Preserve D-pad focus locked on the exact same rail's Up or Down arrow across reordering!
-    val arrowFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    var pendingFocusArrowKey by remember { mutableStateOf<String?>(null) }
+    // Strict D-pad focus lock across rail reordering & vertical navigation
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val controlRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    var pendingFocusKey by remember { mutableStateOf<String?>(null) }
+    var pendingScrollRailId by remember { mutableStateOf<String?>(null) }
     var pendingFocusTick by remember { mutableIntStateOf(0) }
     val enabledOrderSignature = remember(enabledRails) { enabledRails.joinToString(",") { it.railId } }
+    val availableOrderSignature = remember(availableRails) { availableRails.joinToString(",") { it.railId } }
 
-    LaunchedEffect(enabledOrderSignature, pendingFocusTick) {
-        val targetKey = pendingFocusArrowKey ?: return@LaunchedEffect
-        // Wait one frame for LazyColumn to commit the reordered item positions before re-locking focus
+    LaunchedEffect(enabledOrderSignature, availableOrderSignature, pendingFocusTick) {
+        val targetKey = pendingFocusKey ?: return@LaunchedEffect
+        val railIdToScroll = pendingScrollRailId
+        if (railIdToScroll != null) {
+            val enabledIdx = enabledRails.indexOfFirst { it.railId == railIdToScroll }
+            val availableIdx = availableRails.indexOfFirst { it.railId == railIdToScroll }
+            val lazyIndex = when {
+                enabledIdx >= 0 -> 2 + enabledIdx
+                availableIdx >= 0 -> 2 + (if (enabledRails.isEmpty()) 1 else enabledRails.size) + 1 + availableIdx
+                else -> -1
+            }
+            if (lazyIndex >= 0) {
+                runCatching { listState.scrollToItem((lazyIndex - 1).coerceAtLeast(0)) }
+            }
+        }
+        // Wait two frames so LazyColumn finishes laying out moved rows before locking focus
         withFrameNanos { }
-        runCatching { arrowFocusRequesters[targetKey]?.requestFocus() }
-        pendingFocusArrowKey = null
+        withFrameNanos { }
+        runCatching { controlRequesters[targetKey]?.requestFocus() }
+        pendingFocusKey = null
+        pendingScrollRailId = null
+    }
+
+    fun requestRowFocus(targetKey: String, listIndex: Int) {
+        scope.launch {
+            runCatching { listState.animateScrollToItem((listIndex - 1).coerceAtLeast(0)) }
+            withFrameNanos { }
+            runCatching { controlRequesters[targetKey]?.requestFocus() }
+        }
     }
 
     Column(
@@ -363,27 +391,43 @@ private fun EmberHomeRailsManagerSection(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Toggle watchlists and curated rails (Seasonal Picks, Hallmark) ON/OFF and reorder them below Continue Watching.",
+                    text = "Toggle all 11 curated rails and watchlists ON/OFF and reorder them below Continue Watching.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Spacer(Modifier.width(12.dp))
-            Button(
-                onClick = onOpenManageLists,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier
-                    .heightIn(min = 42.dp)
-                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
-                    .testTag("home_rails_manage_lists_button")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Manage Lists")
+                OutlinedButton(
+                    onClick = onResetHomeRails,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .heightIn(min = 42.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                        .testTag("home_rails_reset_defaults_button")
+                ) {
+                    Text("Reset 11 Rails")
+                }
+                Button(
+                    onClick = onOpenManageLists,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .heightIn(min = 42.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                        .testTag("home_rails_manage_lists_button")
+                ) {
+                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Manage Lists")
+                }
             }
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -487,12 +531,17 @@ private fun EmberHomeRailsManagerSection(
                 itemsIndexed(enabledRails, key = { _, rail -> "enabled_${rail.railId}" }) { idx, rail ->
                     val upKey = "up_${rail.railId}"
                     val downKey = "down_${rail.railId}"
-                    val upRequester = remember(upKey) {
-                        arrowFocusRequesters.getOrPut(upKey) { FocusRequester() }
-                    }
-                    val downRequester = remember(downKey) {
-                        arrowFocusRequesters.getOrPut(downKey) { FocusRequester() }
-                    }
+                    val switchKey = "switch_${rail.railId}"
+                    val exploreKey = "explore_${rail.railId}"
+                    val upRequester = remember(upKey) { controlRequesters.getOrPut(upKey) { FocusRequester() } }
+                    val downRequester = remember(downKey) { controlRequesters.getOrPut(downKey) { FocusRequester() } }
+                    val switchRequester = remember(switchKey) { controlRequesters.getOrPut(switchKey) { FocusRequester() } }
+                    val exploreRequester = remember(exploreKey) { controlRequesters.getOrPut(exploreKey) { FocusRequester() } }
+                    val prevRailId = enabledRails.getOrNull(idx - 1)?.railId
+                    val nextEnabledRailId = enabledRails.getOrNull(idx + 1)?.railId
+                    val firstAvailRailId = availableRails.firstOrNull()?.railId
+                    val availableSectionStartIdx = 2 + enabledRails.size + 1
+
                     HomeRailConfigRow(
                         rail = rail,
                         rankNumber = idx + 2,
@@ -500,23 +549,55 @@ private fun EmberHomeRailsManagerSection(
                         canMoveDown = idx < enabledRails.lastIndex,
                         upFocusRequester = upRequester,
                         downFocusRequester = downRequester,
+                        switchFocusRequester = switchRequester,
+                        exploreFocusRequester = exploreRequester,
+                        onDpadNavigateVertical = { column, moveUpDir ->
+                            if (moveUpDir) {
+                                if (prevRailId != null) {
+                                    requestRowFocus("${column}_$prevRailId", listIndex = 2 + (idx - 1))
+                                    true
+                                } else {
+                                    // Stay locked at row 0 instead of jumping randomly to top bar
+                                    false
+                                }
+                            } else {
+                                when {
+                                    nextEnabledRailId != null -> {
+                                        requestRowFocus("${column}_$nextEnabledRailId", listIndex = 2 + (idx + 1))
+                                        true
+                                    }
+                                    firstAvailRailId != null -> {
+                                        requestRowFocus("switch_$firstAvailRailId", listIndex = availableSectionStartIdx)
+                                        true
+                                    }
+                                    else -> true // Lock at bottom row so focus never escapes randomly
+                                }
+                            }
+                        },
                         onMoveUp = {
                             if (idx > 0) {
-                                val nextIndex = idx - 1
-                                pendingFocusArrowKey = if (nextIndex > 0) upKey else downKey
+                                // Keep focus strictly locked on this exact Up button as the row moves up!
+                                pendingFocusKey = upKey
+                                pendingScrollRailId = rail.railId
                                 pendingFocusTick++
                                 onMoveHomeWatchlistRail(rail.railId, true)
                             }
                         },
                         onMoveDown = {
                             if (idx < enabledRails.lastIndex) {
-                                val nextIndex = idx + 1
-                                pendingFocusArrowKey = if (nextIndex < enabledRails.lastIndex) downKey else upKey
+                                // Keep focus strictly locked on this exact Down button as the row moves down!
+                                pendingFocusKey = downKey
+                                pendingScrollRailId = rail.railId
                                 pendingFocusTick++
                                 onMoveHomeWatchlistRail(rail.railId, false)
                             }
                         },
-                        onToggle = { enabled -> onToggleWatchlistOnHome(rail.railId, enabled) },
+                        onToggle = { enabled ->
+                            pendingFocusKey = switchKey
+                            pendingScrollRailId = rail.railId
+                            pendingFocusTick++
+                            onToggleWatchlistOnHome(rail.railId, enabled)
+                        },
                         onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
                             { onOpenBuiltinRail(rail.railId) }
                         } else null
@@ -535,7 +616,16 @@ private fun EmberHomeRailsManagerSection(
                         modifier = Modifier.padding(top = 10.dp)
                     )
                 }
-                itemsIndexed(availableRails, key = { _, rail -> "avail_${rail.railId}" }) { _, rail ->
+                itemsIndexed(availableRails, key = { _, rail -> "avail_${rail.railId}" }) { availIdx, rail ->
+                    val switchKey = "switch_${rail.railId}"
+                    val exploreKey = "explore_${rail.railId}"
+                    val switchRequester = remember(switchKey) { controlRequesters.getOrPut(switchKey) { FocusRequester() } }
+                    val exploreRequester = remember(exploreKey) { controlRequesters.getOrPut(exploreKey) { FocusRequester() } }
+                    val availableBaseIdx = 2 + (if (enabledRails.isEmpty()) 1 else enabledRails.size) + 1
+                    val prevAvailId = availableRails.getOrNull(availIdx - 1)?.railId
+                    val nextAvailId = availableRails.getOrNull(availIdx + 1)?.railId
+                    val lastEnabledId = enabledRails.lastOrNull()?.railId
+
                     HomeRailConfigRow(
                         rail = rail,
                         rankNumber = null,
@@ -543,9 +633,38 @@ private fun EmberHomeRailsManagerSection(
                         canMoveDown = false,
                         upFocusRequester = null,
                         downFocusRequester = null,
+                        switchFocusRequester = switchRequester,
+                        exploreFocusRequester = exploreRequester,
+                        onDpadNavigateVertical = { _, moveUpDir ->
+                            if (moveUpDir) {
+                                when {
+                                    prevAvailId != null -> {
+                                        requestRowFocus("switch_$prevAvailId", listIndex = availableBaseIdx + availIdx - 1)
+                                        true
+                                    }
+                                    lastEnabledId != null -> {
+                                        requestRowFocus("switch_$lastEnabledId", listIndex = 2 + enabledRails.lastIndex)
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            } else {
+                                if (nextAvailId != null) {
+                                    requestRowFocus("switch_$nextAvailId", listIndex = availableBaseIdx + availIdx + 1)
+                                    true
+                                } else {
+                                    true // Lock at last row
+                                }
+                            }
+                        },
                         onMoveUp = {},
                         onMoveDown = {},
-                        onToggle = { enabled -> onToggleWatchlistOnHome(rail.railId, enabled) },
+                        onToggle = { enabled ->
+                            pendingFocusKey = switchKey
+                            pendingScrollRailId = rail.railId
+                            pendingFocusTick++
+                            onToggleWatchlistOnHome(rail.railId, enabled)
+                        },
                         onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
                             { onOpenBuiltinRail(rail.railId) }
                         } else null
@@ -564,6 +683,9 @@ private fun HomeRailConfigRow(
     canMoveDown: Boolean,
     upFocusRequester: FocusRequester?,
     downFocusRequester: FocusRequester?,
+    switchFocusRequester: FocusRequester? = null,
+    exploreFocusRequester: FocusRequester? = null,
+    onDpadNavigateVertical: ((column: String, moveUp: Boolean) -> Boolean)? = null,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -579,6 +701,18 @@ private fun HomeRailConfigRow(
         rail.sourceLabel == "LETTERBOXD" -> Color(0xFF10B981)
         else -> MaterialTheme.colorScheme.primary
     }
+
+    fun verticalKeyModifier(column: String): Modifier = if (onDpadNavigateVertical != null) {
+        Modifier.onPreviewKeyEvent { ev ->
+            if (ev.type == KeyEventType.KeyDown) {
+                when (ev.key) {
+                    Key.DirectionUp -> onDpadNavigateVertical(column, true)
+                    Key.DirectionDown -> onDpadNavigateVertical(column, false)
+                    else -> false
+                }
+            } else false
+        }
+    } else Modifier
 
     Surface(
         color = if (rail.isEnabled) {
@@ -667,6 +801,8 @@ private fun HomeRailConfigRow(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier
                         .heightIn(min = 36.dp)
+                        .then(if (exploreFocusRequester != null) Modifier.focusRequester(exploreFocusRequester) else Modifier)
+                        .then(verticalKeyModifier("explore"))
                         .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
                         .testTag("rail_open_${rail.railId}")
                 ) {
@@ -680,36 +816,40 @@ private fun HomeRailConfigRow(
             }
 
             if (rail.isEnabled) {
+                // Keep Move Up / Move Down ALWAYS focusable (enabled = true) so reaching index 0 or lastIndex
+                // never ejects TV D-pad focus to the top bar or sidebar!
                 val upMod = Modifier
                     .size(48.dp)
                     .then(if (upFocusRequester != null) Modifier.focusRequester(upFocusRequester) else Modifier)
+                    .then(verticalKeyModifier("up"))
                     .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                     .testTag("rail_move_up_${rail.railId}")
                 IconButton(
-                    onClick = onMoveUp,
-                    enabled = canMoveUp,
+                    onClick = { if (canMoveUp) onMoveUp() },
+                    enabled = true,
                     modifier = upMod
                 ) {
                     Icon(
                         imageVector = Icons.Default.ArrowUpward,
                         contentDescription = "Move ${rail.name} rail up",
-                        tint = if (canMoveUp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        tint = if (canMoveUp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
                     )
                 }
                 val downMod = Modifier
                     .size(48.dp)
                     .then(if (downFocusRequester != null) Modifier.focusRequester(downFocusRequester) else Modifier)
+                    .then(verticalKeyModifier("down"))
                     .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                     .testTag("rail_move_down_${rail.railId}")
                 IconButton(
-                    onClick = onMoveDown,
-                    enabled = canMoveDown,
+                    onClick = { if (canMoveDown) onMoveDown() },
+                    enabled = true,
                     modifier = downMod
                 ) {
                     Icon(
                         imageVector = Icons.Default.ArrowDownward,
                         contentDescription = "Move ${rail.name} rail down",
-                        tint = if (canMoveDown) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        tint = if (canMoveDown) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
                     )
                 }
             }
@@ -718,6 +858,8 @@ private fun HomeRailConfigRow(
                 checked = rail.isEnabled,
                 onCheckedChange = onToggle,
                 modifier = Modifier
+                    .then(if (switchFocusRequester != null) Modifier.focusRequester(switchFocusRequester) else Modifier)
+                    .then(verticalKeyModifier("switch"))
                     .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
                     .testTag("rail_toggle_${rail.railId}")
             )

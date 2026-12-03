@@ -1850,6 +1850,468 @@ class MetadataRepository(
     }
 
     /**
+     * Upcoming Trailers: upcoming & theatrical movies and shows enriched with fresh YouTube trailers.
+     */
+    suspend fun fetchUpcomingTrailers(
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured()) return@withContext emptyList()
+        val capped = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
+        val candidates = LinkedHashMap<String, CuratedDiscoverItem>()
+
+        val upcomingMovies = runCatching { tmdbService.getUpcomingMovies(region = "US", page = 1) }
+            .getOrNull()?.results.orEmpty()
+        upcomingMovies.take(12).forEach { dto ->
+            val item = mapTmdbSearchItemToCurated(
+                dto = dto,
+                isShow = false,
+                categoryTag = "Upcoming Trailers",
+                sourceReason = "Fresh Trailer"
+            )
+            if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                candidates.putIfAbsent(item.card.key, item)
+            }
+        }
+
+        val upcomingTv = runCatching {
+            tmdbService.discoverTv(
+                sortBy = "popularity.desc",
+                firstAirDateGte = todayIso,
+                firstAirDateLte = addMonthsIso(todayIso, COMING_SOON_TV_MONTHS),
+                page = 1
+            )
+        }.getOrNull()?.results.orEmpty()
+        upcomingTv.take(10).forEach { dto ->
+            val item = mapTmdbSearchItemToCurated(
+                dto = dto,
+                isShow = true,
+                categoryTag = "Upcoming Trailers",
+                sourceReason = "Fresh Trailer"
+            )
+            if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                candidates.putIfAbsent(item.card.key, item)
+            }
+        }
+
+        val withTrailers = mutableListOf<CuratedDiscoverItem>()
+        val withoutTrailers = mutableListOf<CuratedDiscoverItem>()
+        for (item in candidates.values) {
+            if (withTrailers.size >= capped) break
+            val videos = runCatching {
+                if (item.card.isShow) tmdbService.getTvVideos(item.card.tmdbId)
+                else tmdbService.getMovieVideos(item.card.tmdbId)
+            }.getOrNull()
+            val key = extractYoutubeTrailerKey(videos)
+            val updated = if (!key.isNullOrBlank()) {
+                item.copy(
+                    card = item.card.copy(trailerKey = key),
+                    youtubeTrailerKey = key,
+                    sourceReason = "Official Trailer"
+                )
+            } else {
+                item
+            }
+            if (!key.isNullOrBlank()) {
+                withTrailers += updated
+            } else {
+                withoutTrailers += updated
+            }
+        }
+        (withTrailers + withoutTrailers).take(capped)
+    }
+
+    /**
+     * Upcoming Movies: unreleased future theatrical & digital movies from TMDB `/movie/upcoming`
+     * supplemented with future `/discover/movie`.
+     */
+    suspend fun fetchUpcomingMovies(
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured()) return@withContext emptyList()
+        val capped = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
+        val tomorrowIso = addDaysIso(todayIso, 1)
+        val endIso = addMonthsIso(todayIso, COMING_SOON_MOVIE_MONTHS)
+        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+
+        runCatching { tmdbService.getUpcomingMovies(region = "US", page = 1) }
+            .getOrNull()?.results.orEmpty()
+            .forEach { dto ->
+                val releaseIso = dto.releaseDate?.trim()?.take(10).orEmpty()
+                if (releaseIso.length == 10 && releaseIso >= tomorrowIso) {
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = false,
+                        categoryTag = "Upcoming Movies",
+                        sourceReason = "Releases ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
+                    )
+                    if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
+                }
+            }
+
+        if (collected.size < capped) {
+            runCatching {
+                tmdbService.discoverMovies(
+                    sortBy = "primary_release_date.asc",
+                    primaryReleaseDateGte = tomorrowIso,
+                    primaryReleaseDateLte = endIso,
+                    page = 1
+                )
+            }.getOrNull()?.results.orEmpty().forEach { dto ->
+                val releaseIso = dto.releaseDate?.trim()?.take(10).orEmpty()
+                if (releaseIso.length == 10 && releaseIso in tomorrowIso..endIso) {
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = false,
+                        categoryTag = "Upcoming Movies",
+                        sourceReason = "Releases ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
+                    )
+                    if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
+                }
+            }
+        }
+
+        collected.values
+            .sortedBy { it.releaseDate }
+            .take(capped)
+    }
+
+    /**
+     * Upcoming TV Shows: unreleased future TV series from TMDB `/discover/tv` (`first_air_date.gte` tomorrow).
+     */
+    suspend fun fetchUpcomingTvShows(
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured()) return@withContext emptyList()
+        val capped = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
+        val tomorrowIso = addDaysIso(todayIso, 1)
+        val endIso = addMonthsIso(todayIso, COMING_SOON_TV_MONTHS)
+        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+
+        runCatching {
+            tmdbService.discoverTv(
+                sortBy = "first_air_date.asc",
+                firstAirDateGte = tomorrowIso,
+                firstAirDateLte = endIso,
+                page = 1
+            )
+        }.getOrNull()?.results.orEmpty().forEach { dto ->
+            val releaseIso = dto.firstAirDate?.trim()?.take(10).orEmpty()
+            if (releaseIso.length == 10 && releaseIso >= tomorrowIso) {
+                val item = mapTmdbSearchItemToCurated(
+                    dto = dto,
+                    isShow = true,
+                    categoryTag = "Upcoming TV Shows",
+                    sourceReason = "Premieres ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
+                )
+                if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                    collected.putIfAbsent(item.card.key, item)
+                }
+            }
+        }
+
+        if (collected.size < capped) {
+            runCatching { tmdbService.getOnTheAirTv(page = 1) }
+                .getOrNull()?.results.orEmpty().forEach { dto ->
+                    val releaseIso = dto.firstAirDate?.trim()?.take(10).orEmpty()
+                    if (releaseIso.length == 10 && releaseIso >= tomorrowIso) {
+                        val item = mapTmdbSearchItemToCurated(
+                            dto = dto,
+                            isShow = true,
+                            categoryTag = "Upcoming TV Shows",
+                            sourceReason = "Premieres ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
+                        )
+                        if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                            collected.putIfAbsent(item.card.key, item)
+                        }
+                    }
+                }
+        }
+
+        collected.values
+            .sortedBy { it.releaseDate }
+            .take(capped)
+    }
+
+    /**
+     * Popular Movies: TMDB `/movie/popular` merged with optional Trakt popular movies.
+     */
+    suspend fun fetchPopularMovies(
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
+        traktPopularMovies: List<EmberCard> = emptyList(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        val capped = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
+        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+
+        if (isTmdbConfigured()) {
+            val popular = runCatching { tmdbService.getPopularMovies(region = "US", page = 1) }
+                .getOrNull()?.results.orEmpty()
+                .ifEmpty {
+                    runCatching {
+                        tmdbService.discoverMovies(sortBy = "popularity.desc", page = 1)
+                    }.getOrNull()?.results.orEmpty()
+                }
+            popular.forEach { dto ->
+                val item = mapTmdbSearchItemToCurated(
+                    dto = dto,
+                    isShow = false,
+                    categoryTag = "Popular Movies",
+                    sourceReason = "Popular on TMDB"
+                )
+                if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                    collected.putIfAbsent(item.card.key, item)
+                }
+            }
+        }
+
+        traktPopularMovies.forEach { card ->
+            if (!card.isShow && CamVideoDetector.shouldInclude(card.isCamRelease, hideCam)) {
+                collected.putIfAbsent(
+                    card.key,
+                    CuratedDiscoverItem(
+                        card = card,
+                        imdbId = card.imdbId.orEmpty(),
+                        imdbRating = formatRatingOneDecimal(card.imdb),
+                        categoryTag = "Popular Movies",
+                        isCam = card.isCamRelease,
+                        sourceReason = "Popular on Trakt"
+                    )
+                )
+            }
+        }
+
+        collected.values.take(capped)
+    }
+
+    /**
+     * Popular TV: TMDB `/tv/popular` merged with optional Trakt popular TV shows.
+     */
+    suspend fun fetchPopularTvShows(
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
+        traktPopularShows: List<EmberCard> = emptyList(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        val capped = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
+        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+
+        if (isTmdbConfigured()) {
+            val popular = runCatching { tmdbService.getPopularTv(page = 1) }
+                .getOrNull()?.results.orEmpty()
+                .ifEmpty {
+                    runCatching {
+                        tmdbService.discoverTv(sortBy = "popularity.desc", page = 1)
+                    }.getOrNull()?.results.orEmpty()
+                }
+            popular.forEach { dto ->
+                val item = mapTmdbSearchItemToCurated(
+                    dto = dto,
+                    isShow = true,
+                    categoryTag = "Popular TV",
+                    sourceReason = "Popular on TMDB"
+                )
+                if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                    collected.putIfAbsent(item.card.key, item)
+                }
+            }
+        }
+
+        traktPopularShows.forEach { card ->
+            if (card.isShow && CamVideoDetector.shouldInclude(card.isCamRelease, hideCam)) {
+                collected.putIfAbsent(
+                    card.key,
+                    CuratedDiscoverItem(
+                        card = card,
+                        imdbId = card.imdbId.orEmpty(),
+                        imdbRating = formatRatingOneDecimal(card.imdb),
+                        categoryTag = "Popular TV",
+                        isCam = card.isCamRelease,
+                        sourceReason = "Popular on Trakt"
+                    )
+                )
+            }
+        }
+
+        collected.values.take(capped)
+    }
+
+    /**
+     * Top Rated Movies: TMDB `/movie/top_rated`.
+     */
+    suspend fun fetchTopRatedMovies(
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured()) return@withContext emptyList()
+        val capped = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
+        val topRated = runCatching { tmdbService.getTopRatedMovies(region = "US", page = 1) }
+            .getOrNull()?.results.orEmpty()
+            .ifEmpty {
+                runCatching {
+                    tmdbService.discoverMovies(
+                        sortBy = "vote_average.desc",
+                        voteCountGte = 250,
+                        page = 1
+                    )
+                }.getOrNull()?.results.orEmpty()
+            }
+        topRated.mapNotNull { dto ->
+            val item = mapTmdbSearchItemToCurated(
+                dto = dto,
+                isShow = false,
+                categoryTag = "Top Rated Movies",
+                sourceReason = "Top Rated • ${formatRatingOneDecimal(dto.voteAverage)}/10"
+            )
+            if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) item else null
+        }.distinctBy { it.card.key }.take(capped)
+    }
+
+    /**
+     * Top Rated TV: TMDB `/tv/top_rated`.
+     */
+    suspend fun fetchTopRatedTvShows(
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured()) return@withContext emptyList()
+        val capped = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
+        val topRated = runCatching { tmdbService.getTopRatedTv(page = 1) }
+            .getOrNull()?.results.orEmpty()
+            .ifEmpty {
+                runCatching {
+                    tmdbService.discoverTv(
+                        sortBy = "vote_average.desc",
+                        voteCountGte = 150,
+                        page = 1
+                    )
+                }.getOrNull()?.results.orEmpty()
+            }
+        topRated.mapNotNull { dto ->
+            val item = mapTmdbSearchItemToCurated(
+                dto = dto,
+                isShow = true,
+                categoryTag = "Top Rated TV",
+                sourceReason = "Top Rated • ${formatRatingOneDecimal(dto.voteAverage)}/10"
+            )
+            if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) item else null
+        }.distinctBy { it.card.key }.take(capped)
+    }
+
+    /**
+     * Unified dispatcher fetching any of the 11 Nabo-style curated Home screen rails (plus Hallmark).
+     */
+    suspend fun fetchCuratedHomeRail(
+        railId: String,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
+        watchHistory: List<WatchHistorySeed> = emptyList(),
+        traktRecommendations: List<EmberCard> = emptyList(),
+        traktPopularMovies: List<EmberCard> = emptyList(),
+        traktPopularShows: List<EmberCard> = emptyList(),
+        catalogNewCards: List<EmberCard> = emptyList(),
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        limit: Int = DEFAULT_DISCOVER_LIMIT
+    ): List<CuratedDiscoverItem> = when (railId) {
+        com.example.ember.HomeRailConfigItem.BUILTIN_SEASONAL_PICKS -> fetchSeasonalPicks(
+            holiday = null,
+            mediaType = null,
+            hideCam = hideCam,
+            todayIso = todayIso,
+            limit = limit
+        )
+        com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU -> {
+            val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+            traktRecommendations.forEach { card ->
+                if (CamVideoDetector.shouldInclude(card.isCamRelease, hideCam)) {
+                    collected.putIfAbsent(
+                        card.key,
+                        CuratedDiscoverItem(
+                            card = card,
+                            imdbId = card.imdbId.orEmpty(),
+                            imdbRating = formatRatingOneDecimal(card.imdb),
+                            categoryTag = "Recommended for You",
+                            isCam = card.isCamRelease,
+                            sourceReason = "Trakt Personal Recommendation"
+                        )
+                    )
+                }
+            }
+            if (collected.size < limit) {
+                fetchRecommendedForYou(
+                    watchHistory = watchHistory,
+                    mediaType = null,
+                    hideCam = hideCam,
+                    limit = limit
+                ).forEach { item ->
+                    if (collected.size < limit) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
+                }
+            }
+            collected.values.take(limit)
+        }
+        com.example.ember.HomeRailConfigItem.BUILTIN_IN_THEATERS_NOW -> fetchInTheatresNow(
+            hideCam = hideCam,
+            todayIso = todayIso,
+            limit = limit
+        )
+        com.example.ember.HomeRailConfigItem.BUILTIN_NEWLY_AVAILABLE -> fetchNewlyAvailable(
+            mediaType = null,
+            hideCam = hideCam,
+            todayIso = todayIso,
+            catalogNewCards = catalogNewCards,
+            limit = limit
+        )
+        com.example.ember.HomeRailConfigItem.BUILTIN_UPCOMING_TRAILERS -> fetchUpcomingTrailers(
+            hideCam = hideCam,
+            todayIso = todayIso,
+            limit = limit
+        )
+        com.example.ember.HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES -> fetchUpcomingMovies(
+            hideCam = hideCam,
+            todayIso = todayIso,
+            limit = limit
+        )
+        com.example.ember.HomeRailConfigItem.BUILTIN_UPCOMING_TV_SHOWS -> fetchUpcomingTvShows(
+            hideCam = hideCam,
+            todayIso = todayIso,
+            limit = limit
+        )
+        com.example.ember.HomeRailConfigItem.BUILTIN_POPULAR_MOVIES -> fetchPopularMovies(
+            hideCam = hideCam,
+            traktPopularMovies = traktPopularMovies,
+            limit = limit
+        )
+        com.example.ember.HomeRailConfigItem.BUILTIN_POPULAR_TV -> fetchPopularTvShows(
+            hideCam = hideCam,
+            traktPopularShows = traktPopularShows,
+            limit = limit
+        )
+        com.example.ember.HomeRailConfigItem.BUILTIN_TOP_RATED_MOVIES -> fetchTopRatedMovies(
+            hideCam = hideCam,
+            limit = limit
+        )
+        com.example.ember.HomeRailConfigItem.BUILTIN_TOP_RATED_TV -> fetchTopRatedTvShows(
+            hideCam = hideCam,
+            limit = limit
+        )
+        com.example.ember.HomeRailConfigItem.BUILTIN_HALLMARK -> fetchHallmarkCatalog(
+            mediaType = null,
+            hideCam = hideCam,
+            limit = limit
+        )
+        else -> emptyList()
+    }
+
+    /**
      * Enriches TV show Discover items with premiere/finale milestone flags (`SERIES PREMIERE`,
      * `SEASON PREMIERE`, `SEASON FINALE`, `SERIES FINALE`) from TMDB show details.
      */
@@ -2008,7 +2470,10 @@ class MetadataRepository(
             year = year,
             poster = fullPoster,
             imdb = dto.voteAverage?.takeIf { it > 0.0 },
-            isCam = isCam
+            votes = dto.voteCount?.takeIf { it > 0 },
+            genres = TmdbGenreCatalog.mapIds(dto.genreIds),
+            isCam = isCam,
+            releaseDate = releaseIso.takeIf { it.isNotBlank() }
         )
         return CuratedDiscoverItem(
             card = card,

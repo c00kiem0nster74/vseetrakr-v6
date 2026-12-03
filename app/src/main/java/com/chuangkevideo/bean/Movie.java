@@ -2,12 +2,14 @@ package com.chuangkevideo.bean;
 
 import android.os.Parcel;
 import android.os.Parcelable;
+import androidx.annotation.Keep;
 
 /**
  * Heat VOD's own Movie, field for field in its parcel order (decompiled
  * com.chuangkevideo.bean.Movie.writeToParcel), so Heat VOD can read it cleanly
  * for both movies and TV show episodes without "invalid Source -6" mismatches.
  */
+@Keep
 public class Movie implements Parcelable {
     public String contentId = "";
     public String casts = "";

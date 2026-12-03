@@ -387,8 +387,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private val vseeListsFlow = MutableStateFlow<List<EmberWatchList>>(emptyList())
     private val vseeListCardsByIdFlow = MutableStateFlow<Map<Int, List<EmberCard>>>(emptyMap())
     private val vseeFetchingListIds = mutableSetOf<Int>()
+    private val vseeCatalogCardsFlow = MutableStateFlow<List<EmberCard>>(emptyList())
     private val builtinRailCardsFlow = MutableStateFlow<Map<String, List<EmberCard>>>(emptyMap())
     private val builtinRailLoadingIds = mutableSetOf<String>()
+    private val builtinRailAttemptedIds = mutableSetOf<String>()
     private val appCloseSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastAppOpenSyncMs: Long = 0L
     private var lastAppCloseSyncMs: Long = 0L
@@ -724,6 +726,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }.filter { state.filters.matchesCamPolicy(it) }
                 val merged = if (reset) normalizedResults else (state.cards + normalizedResults).distinctBy { it.key }
+                if (normalizedResults.isNotEmpty()) {
+                    vseeCatalogCardsFlow.update { existing ->
+                        (existing + normalizedResults).distinctBy { it.key }
+                    }
+                }
                 _uiState.update {
                     it.copy(
                         cards = merged,
@@ -2688,8 +2695,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     vseeCardsMap = vseeCardsMap
                 )
             }
-            val localDataFlow = combine(userListsFlow, builtinRailCardsFlow) { snap, builtinMap ->
-                snap.copy(builtinRailCards = builtinMap)
+            val localDataFlow = combine(
+                userListsFlow,
+                builtinRailCardsFlow,
+                vseeCatalogCardsFlow
+            ) { snap, builtinMap, catalogCards ->
+                snap.copy(builtinRailCards = builtinMap) to catalogCards
             }
             combine(
                 localDataFlow,
@@ -2697,7 +2708,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 prefs.hasCustomHomeRailSelectionFlow,
                 prefs.homeWatchlistOrderFlow,
                 roomPosterMapFlow
-            ) { snapshot, enabledRailIds, hasCustomSelection, customOrder, posterMap ->
+            ) { localPair, enabledRailIds, hasCustomSelection, customOrder, posterMap ->
+                val snapshot = localPair.first
+                val catalogCards = localPair.second
+                val allVseeCatalogCards = buildList {
+                    addAll(catalogCards)
+                    snapshot.vseeCardsMap.values.forEach { addAll(it) }
+                }
+                val vseeCatalogIndex = com.example.data.repository.VSeeBoxCatalogCrossReferencer.buildIndex(allVseeCatalogCards)
+                val todayIso = WatchProgressRepository.todayIsoDate()
                 val itemsByList = snapshot.roomItems.groupBy { it.watchlistId }
                 val orderMap = customOrder.withIndex().associate { it.value to it.index }
 
@@ -2839,40 +2858,31 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     unifiedCardsById[railId] = cards
                 }
 
-                // 5. Built-in Curated Home Rails: Seasonal Picks & Hallmark (toggleable ON/OFF & reorderable)
-                val seasonalCards = snapshot.builtinRailCards[HomeRailConfigItem.BUILTIN_SEASONAL_PICKS]
-                    .orEmpty()
-                    .map { applyCachedPoster(it, posterMap) }
-                candidates[HomeRailConfigItem.BUILTIN_SEASONAL_PICKS] = RailCandidate(
-                    railId = HomeRailConfigItem.BUILTIN_SEASONAL_PICKS,
-                    name = "Seasonal Picks",
-                    source = "curated",
-                    sourceLabel = "CURATED",
-                    isVipList = false,
-                    roomShowOnHome = false,
-                    roomHomeOrder = 300,
-                    updatedAtMs = 0L,
-                    itemCount = seasonalCards.size,
-                    cards = seasonalCards,
-                    isBuiltinCurated = true
-                )
-
-                val hallmarkCards = snapshot.builtinRailCards[HomeRailConfigItem.BUILTIN_HALLMARK]
-                    .orEmpty()
-                    .map { applyCachedPoster(it, posterMap) }
-                candidates[HomeRailConfigItem.BUILTIN_HALLMARK] = RailCandidate(
-                    railId = HomeRailConfigItem.BUILTIN_HALLMARK,
-                    name = "Hallmark",
-                    source = "curated",
-                    sourceLabel = "CURATED",
-                    isVipList = false,
-                    roomShowOnHome = false,
-                    roomHomeOrder = 301,
-                    updatedAtMs = 0L,
-                    itemCount = hallmarkCards.size,
-                    cards = hallmarkCards,
-                    isBuiltinCurated = true
-                )
+                // 5. All 11 Nabo-style Built-in Curated Home Rails (plus optional Hallmark)
+                // Cross-referenced live against vSeeBox Heat VOD / VOD Ultra catalog state
+                HomeRailConfigItem.ALL_BUILTIN_SPECS.forEach { spec ->
+                    val rawCards = snapshot.builtinRailCards[spec.railId].orEmpty()
+                    val enrichedCards = com.example.data.repository.VSeeBoxCatalogCrossReferencer
+                        .crossReferenceRail(
+                            cards = rawCards.map { applyCachedPoster(it, posterMap) },
+                            index = vseeCatalogIndex,
+                            railId = spec.railId,
+                            todayIso = todayIso
+                        )
+                    candidates[spec.railId] = RailCandidate(
+                        railId = spec.railId,
+                        name = spec.title,
+                        source = "curated",
+                        sourceLabel = spec.sourceLabel,
+                        isVipList = false,
+                        roomShowOnHome = spec.isDefaultEnabled,
+                        roomHomeOrder = spec.defaultOrder,
+                        updatedAtMs = 0L,
+                        itemCount = enrichedCards.size,
+                        cards = enrichedCards,
+                        isBuiltinCurated = true
+                    )
+                }
 
                 val enabledCandidates = candidates.values
                     .filter { c ->
@@ -3039,33 +3049,120 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun ensureBuiltinRailLoaded(railId: String) {
+    private fun ensureBuiltinRailLoaded(railId: String, forceRefresh: Boolean = false) {
         if (!HomeRailConfigItem.isBuiltinRailId(railId)) return
+        if (!forceRefresh && railId in builtinRailAttemptedIds) return
         if (!builtinRailLoadingIds.add(railId)) return
+        builtinRailAttemptedIds.add(railId)
         viewModelScope.launch {
             try {
-                val curated = when (railId) {
-                    HomeRailConfigItem.BUILTIN_SEASONAL_PICKS -> metadataRepo.fetchSeasonalPicks(
-                        holiday = null,
-                        mediaType = null,
-                        hideCam = _uiState.value.filters.hideCam,
-                        limit = 20
+                val hideCam = _uiState.value.filters.hideCam
+                val watchHistory = if (railId == HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU) {
+                    buildWatchHistorySeeds()
+                } else emptyList()
+
+                val traktRecCards = if (railId == HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU && _uiState.value.isTraktConnected) {
+                    runCatching { traktHub.fetchPersonalRecommendations(limit = 20) }
+                        .getOrDefault(emptyList())
+                        .map { traktItemToEmberCard(it) }
+                } else emptyList()
+
+                val traktPopMovies = if (railId == HomeRailConfigItem.BUILTIN_POPULAR_MOVIES) {
+                    runCatching { traktHub.fetchPopularMovies(limit = 20) }
+                        .getOrDefault(emptyList())
+                        .map { traktItemToEmberCard(it) }
+                } else emptyList()
+
+                val traktPopShows = if (railId == HomeRailConfigItem.BUILTIN_POPULAR_TV) {
+                    runCatching { traktHub.fetchPopularShows(limit = 20) }
+                        .getOrDefault(emptyList())
+                        .map { traktItemToEmberCard(it) }
+                } else emptyList()
+
+                val catalogNewCards = if (railId == HomeRailConfigItem.BUILTIN_NEWLY_AVAILABLE) {
+                    vseeCatalogCardsFlow.value.take(20)
+                } else emptyList()
+
+                val curated = metadataRepo.fetchCuratedHomeRail(
+                    railId = railId,
+                    hideCam = hideCam,
+                    watchHistory = watchHistory,
+                    traktRecommendations = traktRecCards,
+                    traktPopularMovies = traktPopMovies,
+                    traktPopularShows = traktPopShows,
+                    catalogNewCards = catalogNewCards,
+                    limit = 20
+                )
+
+                val vseeIndex = com.example.data.repository.VSeeBoxCatalogCrossReferencer.buildIndex(
+                    vseeCatalogCardsFlow.value
+                )
+                val resolvedCards = curated.map { item ->
+                    val base = item.card.copy(
+                        releaseDate = item.releaseDate.takeIf { it.isNotBlank() } ?: item.card.releaseDate,
+                        trailerKey = item.youtubeTrailerKey ?: item.card.trailerKey,
+                        imdbId = item.imdbId.takeIf { it.isNotBlank() } ?: item.card.imdbId,
+                        isCam = item.isCam || item.card.isCamRelease
                     )
-                    HomeRailConfigItem.BUILTIN_HALLMARK -> metadataRepo.fetchHallmarkCatalog(
-                        mediaType = null,
-                        hideCam = _uiState.value.filters.hideCam,
-                        limit = 20
+                    com.example.data.repository.VSeeBoxCatalogCrossReferencer.crossReferenceCard(
+                        card = base,
+                        index = vseeIndex,
+                        railId = railId
                     )
-                    else -> emptyList()
                 }
-                val cards = curated.map { it.card }
-                if (cards.isNotEmpty()) {
-                    builtinRailCardsFlow.update { it + (railId to cards) }
-                    backfillMissingPosters(cards)
+
+                if (resolvedCards.isNotEmpty()) {
+                    builtinRailCardsFlow.update { it + (railId to resolvedCards) }
+                    backfillMissingPosters(resolvedCards)
+                } else {
+                    // Allow retry once TMDB/catalog initializes
+                    builtinRailAttemptedIds.remove(railId)
                 }
             } finally {
                 builtinRailLoadingIds.remove(railId)
             }
+        }
+    }
+
+    private fun traktItemToEmberCard(item: TraktMediaItem): EmberCard {
+        val kind = if (item.isShow) "show" else "movie"
+        val idPart = if (item.tmdbId > 0) item.tmdbId.toString() else "trakt_${item.traktId}"
+        val cachedPoster = if (item.tmdbId > 0) {
+            roomPosterMapFlow.value[TmdbPosterCacheEntity.buildKey(item.tmdbId, kind)]
+        } else null
+        return EmberCard(
+            key = "$kind/$idPart",
+            type = kind,
+            title = item.title,
+            year = item.year?.takeIf { it > 1900 },
+            poster = cachedPoster,
+            imdb = item.rating?.takeIf { it > 0.0 },
+            genres = item.genres,
+            imdbId = item.imdbId?.takeIf { it.isNotBlank() },
+            isCam = item.isCam
+        )
+    }
+
+    fun resetHomeRailsToDefaults() {
+        viewModelScope.launch {
+            val defaultEnabled = HomeRailConfigItem.DEFAULT_ENABLED_CURATED_RAIL_IDS
+            val allOtherIds = _uiState.value.homeRailConfigs
+                .map { it.railId }
+                .filter { it !in defaultEnabled }
+            val fullOrder = (defaultEnabled + allOtherIds).distinct()
+            prefs.setEnabledHomeRailIds(defaultEnabled)
+            prefs.setHomeWatchlistOrder(fullOrder)
+            defaultEnabled.forEach { ensureBuiltinRailLoaded(it, forceRefresh = false) }
+            if (Firebase.auth.currentUser != null) {
+                runCatching {
+                    firestoreRepo?.updateHomePreferences(
+                        homeWatchlistIdsJson = UserPreferencesDataStore.encodeIdListJson(defaultEnabled),
+                        homeWatchlistOrderJson = UserPreferencesDataStore.encodeIdListJson(fullOrder),
+                        watchedThreshold = _uiState.value.watchedThreshold
+                    )
+                }
+            }
+            showMessage("Restored all 11 curated Home screen rails")
         }
     }
 
@@ -4561,12 +4658,33 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openBuiltinRail(railId: String) {
-        val category = when (railId) {
-            HomeRailConfigItem.BUILTIN_SEASONAL_PICKS -> DiscoverCategory.SEASONAL_PICKS
-            HomeRailConfigItem.BUILTIN_HALLMARK -> DiscoverCategory.HALLMARK
+        when (railId) {
+            HomeRailConfigItem.BUILTIN_SEASONAL_PICKS ->
+                openDiscover(mediaType = "all", category = DiscoverCategory.SEASONAL_PICKS)
+            HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU ->
+                openDiscover(mediaType = _uiState.value.filters.type ?: "show", category = DiscoverCategory.RECOMMENDED_FOR_YOU)
+            HomeRailConfigItem.BUILTIN_IN_THEATERS_NOW ->
+                openDiscover(mediaType = "movie", category = DiscoverCategory.IN_THEATRES_NOW)
+            HomeRailConfigItem.BUILTIN_NEWLY_AVAILABLE ->
+                openDiscover(mediaType = _uiState.value.filters.type ?: "show", category = DiscoverCategory.NEWLY_AVAILABLE)
+            HomeRailConfigItem.BUILTIN_UPCOMING_TRAILERS ->
+                openDiscover(mediaType = "movie", category = DiscoverCategory.COMING_SOON)
+            HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES ->
+                openDiscover(mediaType = "movie", category = DiscoverCategory.COMING_SOON)
+            HomeRailConfigItem.BUILTIN_UPCOMING_TV_SHOWS ->
+                openDiscover(mediaType = "show", category = DiscoverCategory.COMING_SOON)
+            HomeRailConfigItem.BUILTIN_POPULAR_MOVIES ->
+                openDiscover(mediaType = "movie", category = DiscoverCategory.POPULAR)
+            HomeRailConfigItem.BUILTIN_POPULAR_TV ->
+                openDiscover(mediaType = "show", category = DiscoverCategory.POPULAR)
+            HomeRailConfigItem.BUILTIN_TOP_RATED_MOVIES ->
+                openDiscover(mediaType = "movie", category = DiscoverCategory.POPULAR)
+            HomeRailConfigItem.BUILTIN_TOP_RATED_TV ->
+                openDiscover(mediaType = "show", category = DiscoverCategory.POPULAR)
+            HomeRailConfigItem.BUILTIN_HALLMARK ->
+                openDiscover(mediaType = "all", category = DiscoverCategory.HALLMARK)
             else -> return
         }
-        openDiscover(mediaType = "all", category = category)
     }
 
     private fun handleUploadedPayload(payload: UploadedWatchlistPayload) {

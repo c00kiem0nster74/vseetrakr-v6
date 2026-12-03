@@ -459,7 +459,8 @@ private fun EmberScreenHost(
             onContinueWatchingFocused = viewModel::onHomeContinueWatchingFocused,
             onToggleWatchlistOnHome = viewModel::toggleWatchlistOnHome,
             onMoveHomeWatchlistRail = viewModel::moveHomeWatchlistRail,
-            onOpenBuiltinRail = viewModel::openBuiltinRail
+            onOpenBuiltinRail = viewModel::openBuiltinRail,
+            onResetHomeRails = viewModel::resetHomeRailsToDefaults
         )
         EmberScreen.Lists, EmberScreen.Trakt, EmberScreen.Watchlists -> EmberListsScreen(
             state = state,
@@ -490,6 +491,7 @@ private fun EmberScreenHost(
             onOpenImportOverlay = { viewModel.openManageLists(initialTab = "import") },
             onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
             onOpenBuiltinRail = viewModel::openBuiltinRail,
+            onResetHomeRails = viewModel::resetHomeRailsToDefaults,
             onSignInGoogle = viewModel::signInWithGoogle,
             onSyncCloudNow = viewModel::syncAllCloudAndTraktNow,
             onOpenDiscover = {
@@ -540,7 +542,8 @@ private fun EmberScreenHost(
                 onContinueWatchingFocused = viewModel::onHomeContinueWatchingFocused,
                 onToggleWatchlistOnHome = viewModel::toggleWatchlistOnHome,
                 onMoveHomeWatchlistRail = viewModel::moveHomeWatchlistRail,
-                onOpenBuiltinRail = viewModel::openBuiltinRail
+                onOpenBuiltinRail = viewModel::openBuiltinRail,
+                onResetHomeRails = viewModel::resetHomeRailsToDefaults
             )
         }
         EmberScreen.Settings -> EmberSettingsScreen(

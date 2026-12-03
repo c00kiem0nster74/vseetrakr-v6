@@ -29,7 +29,11 @@ data class EmberCard(
     val slug: String? = null,
     val quality: String? = null,
     val seasons: Int? = null,
-    @SerialName("is_cam") val isCam: Boolean = false
+    @SerialName("is_cam") val isCam: Boolean = false,
+    @SerialName("catalog_status") val catalogStatus: String? = null,
+    @SerialName("available_on_vseebox") val availableOnVseeBox: Boolean = false,
+    @SerialName("release_date") val releaseDate: String? = null,
+    @SerialName("trailer_key") val trailerKey: String? = null
 ) {
     /** "movie" or "show". */
     val kind: String get() = key.substringBefore('/')
@@ -163,8 +167,23 @@ data class ContinueWatchingRailItem(
 )
 
 /**
+ * Metadata spec for each of the 11 Nabo-style built-in curated home screen rails
+ * (plus optional legacy Hallmark collection).
+ */
+data class CuratedHomeRailSpec(
+    val railId: String,
+    val title: String,
+    val sourceLabel: String,
+    val defaultOrder: Int,
+    val mediaTypeHint: String? = null, // "movie", "show", or null for mixed
+    val isDefaultEnabled: Boolean = true,
+    val isUpcomingByDefault: Boolean = false
+)
+
+/**
  * Unified list entry displayed in the Nabo-style "Home Screen Rails" configuration panel.
- * Covers Trakt Watchlist, Trakt VIP/Personal Lists, Watch on vSeeBox lists, Local & Imported lists.
+ * Covers all 11 Nabo-style Curated Rails, Trakt Watchlist, Trakt VIP/Personal Lists,
+ * Watch on vSeeBox lists, Local & Imported lists.
  */
 data class HomeRailConfigItem(
     val railId: String,
@@ -178,11 +197,143 @@ data class HomeRailConfigItem(
     val isBuiltinCurated: Boolean = false
 ) {
     companion object {
+        // The 11 Nabo-style Curated Home Rails (exact order 1..11)
         const val BUILTIN_SEASONAL_PICKS = "builtin_seasonal_picks"
+        const val BUILTIN_RECOMMENDED_FOR_YOU = "builtin_recommended_for_you"
+        const val BUILTIN_IN_THEATERS_NOW = "builtin_in_theaters_now"
+        const val BUILTIN_NEWLY_AVAILABLE = "builtin_newly_available"
+        const val BUILTIN_UPCOMING_TRAILERS = "builtin_upcoming_trailers"
+        const val BUILTIN_UPCOMING_MOVIES = "builtin_upcoming_movies"
+        const val BUILTIN_UPCOMING_TV_SHOWS = "builtin_upcoming_tv_shows"
+        const val BUILTIN_POPULAR_MOVIES = "builtin_popular_movies"
+        const val BUILTIN_POPULAR_TV = "builtin_popular_tv"
+        const val BUILTIN_TOP_RATED_MOVIES = "builtin_top_rated_movies"
+        const val BUILTIN_TOP_RATED_TV = "builtin_top_rated_tv"
+
+        // Optional legacy curated rail preserved for compatibility
         const val BUILTIN_HALLMARK = "builtin_hallmark"
 
-        fun isBuiltinRailId(railId: String): Boolean =
-            railId == BUILTIN_SEASONAL_PICKS || railId == BUILTIN_HALLMARK
+        /** All 11 Nabo-style curated home rails in default display order. */
+        val CURATED_11_SPECS: List<CuratedHomeRailSpec> = listOf(
+            CuratedHomeRailSpec(
+                railId = BUILTIN_SEASONAL_PICKS,
+                title = "Seasonal Picks",
+                sourceLabel = "CURATED • SEASONAL",
+                defaultOrder = 1,
+                mediaTypeHint = null,
+                isDefaultEnabled = true,
+                isUpcomingByDefault = false
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_RECOMMENDED_FOR_YOU,
+                title = "Recommended for You",
+                sourceLabel = "CURATED • TRAKT",
+                defaultOrder = 2,
+                mediaTypeHint = null,
+                isDefaultEnabled = true,
+                isUpcomingByDefault = false
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_IN_THEATERS_NOW,
+                title = "In Theaters Now",
+                sourceLabel = "CURATED • TMDB",
+                defaultOrder = 3,
+                mediaTypeHint = "movie",
+                isDefaultEnabled = true,
+                isUpcomingByDefault = true
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_NEWLY_AVAILABLE,
+                title = "Newly Available",
+                sourceLabel = "CURATED • VOD",
+                defaultOrder = 4,
+                mediaTypeHint = null,
+                isDefaultEnabled = true,
+                isUpcomingByDefault = false
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_UPCOMING_TRAILERS,
+                title = "Upcoming Trailers",
+                sourceLabel = "CURATED • TRAILERS",
+                defaultOrder = 5,
+                mediaTypeHint = null,
+                isDefaultEnabled = true,
+                isUpcomingByDefault = true
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_UPCOMING_MOVIES,
+                title = "Upcoming Movies",
+                sourceLabel = "CURATED • TMDB",
+                defaultOrder = 6,
+                mediaTypeHint = "movie",
+                isDefaultEnabled = true,
+                isUpcomingByDefault = true
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_UPCOMING_TV_SHOWS,
+                title = "Upcoming TV Shows",
+                sourceLabel = "CURATED • TMDB",
+                defaultOrder = 7,
+                mediaTypeHint = "show",
+                isDefaultEnabled = true,
+                isUpcomingByDefault = true
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_POPULAR_MOVIES,
+                title = "Popular Movies",
+                sourceLabel = "CURATED • TMDB / TRAKT",
+                defaultOrder = 8,
+                mediaTypeHint = "movie",
+                isDefaultEnabled = true,
+                isUpcomingByDefault = false
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_POPULAR_TV,
+                title = "Popular TV",
+                sourceLabel = "CURATED • TMDB / TRAKT",
+                defaultOrder = 9,
+                mediaTypeHint = "show",
+                isDefaultEnabled = true,
+                isUpcomingByDefault = false
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_TOP_RATED_MOVIES,
+                title = "Top Rated Movies",
+                sourceLabel = "CURATED • TMDB",
+                defaultOrder = 10,
+                mediaTypeHint = "movie",
+                isDefaultEnabled = true,
+                isUpcomingByDefault = false
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_TOP_RATED_TV,
+                title = "Top Rated TV",
+                sourceLabel = "CURATED • TMDB",
+                defaultOrder = 11,
+                mediaTypeHint = "show",
+                isDefaultEnabled = true,
+                isUpcomingByDefault = false
+            )
+        )
+
+        val ALL_BUILTIN_SPECS: List<CuratedHomeRailSpec> = CURATED_11_SPECS + CuratedHomeRailSpec(
+            railId = BUILTIN_HALLMARK,
+            title = "Hallmark",
+            sourceLabel = "CURATED • NETWORK",
+            defaultOrder = 12,
+            mediaTypeHint = null,
+            isDefaultEnabled = false,
+            isUpcomingByDefault = false
+        )
+
+        val DEFAULT_ENABLED_CURATED_RAIL_IDS: List<String> = CURATED_11_SPECS.map { it.railId }
+
+        private val BUILTIN_SPEC_MAP: Map<String, CuratedHomeRailSpec> =
+            ALL_BUILTIN_SPECS.associateBy { it.railId }
+
+        fun isBuiltinRailId(railId: String): Boolean = railId in BUILTIN_SPEC_MAP
+
+        fun curatedRailSpec(railId: String): CuratedHomeRailSpec? = BUILTIN_SPEC_MAP[railId]
     }
 }
 
@@ -482,6 +633,100 @@ data class EmberFilters(
                 hideCam = hideCamRaw == "1" || hideCamRaw == "true",
                 sort = p["sort"]?.takeIf { s -> EmberSorts.all.any { it.first == s } }
             )
+        }
+    }
+}
+
+/**
+ * Pure filtering and sorting engine applying Search queries and all Simple/Advanced [EmberFilters]
+ * consistently across the 11 curated home rails, watchlists, and catalog results.
+ */
+object EmberCardFilterEngine {
+    fun matches(
+        card: EmberCard,
+        query: String = "",
+        filters: EmberFilters = EmberFilters()
+    ): Boolean {
+        if (!filters.matchesCamPolicy(card)) return false
+
+        when (filters.type) {
+            "show" -> if (!card.isShow) return false
+            "movie" -> if (card.isShow) return false
+        }
+
+        val cleanQuery = query.trim().lowercase(Locale.US)
+        if (cleanQuery.isNotEmpty()) {
+            val matchesTitle = card.title.lowercase(Locale.US).contains(cleanQuery)
+            val matchesGenre = card.genres.any { it.lowercase(Locale.US).contains(cleanQuery) }
+            val matchesYear = card.year?.toString()?.contains(cleanQuery) == true
+            val matchesStatus = card.catalogStatus?.lowercase(Locale.US)?.contains(cleanQuery) == true
+            if (!matchesTitle && !matchesGenre && !matchesYear && !matchesStatus) {
+                return false
+            }
+        }
+
+        if (filters.genres.isNotEmpty()) {
+            val cardGenres = card.genres.map { it.trim().lowercase(Locale.US) }.toSet()
+            val wanted = filters.genres.map { it.trim().lowercase(Locale.US) }.filter { it.isNotEmpty() }
+            if (wanted.isNotEmpty()) {
+                val ok = if (filters.allGenres) {
+                    wanted.all { g -> cardGenres.any { it == g || it.contains(g) || g.contains(it) } }
+                } else {
+                    wanted.any { g -> cardGenres.any { it == g || it.contains(g) || g.contains(it) } }
+                }
+                if (!ok) return false
+            }
+        }
+
+        if (filters.langs.isNotEmpty() && !card.lang.isNullOrBlank()) {
+            val langNorm = card.lang.trim().lowercase(Locale.US)
+            if (filters.langs.none { it.trim().lowercase(Locale.US) == langNorm }) {
+                return false
+            }
+        }
+
+        filters.yearMin?.let { minY ->
+            val y = card.year ?: return false
+            if (y < minY) return false
+        }
+        filters.yearMax?.let { maxY ->
+            val y = card.year ?: return false
+            if (y > maxY) return false
+        }
+        filters.imdbMin?.let { minImdb ->
+            val rating = card.imdb ?: return false
+            if (rating < minImdb) return false
+        }
+        filters.rtMin?.let { minRt ->
+            val rt = card.rt ?: return false
+            if (rt < minRt.toDouble()) return false
+        }
+        filters.votesMin?.let { minVotes ->
+            val votes = card.votes ?: return false
+            if (votes < minVotes) return false
+        }
+        if (filters.fourK) {
+            val q = card.quality.orEmpty().uppercase(Locale.US)
+            if (!q.contains("4K") && !q.contains("2160") && !q.contains("UHD")) {
+                return false
+            }
+        }
+
+        return true
+    }
+
+    fun filterAndSort(
+        cards: List<EmberCard>,
+        query: String = "",
+        filters: EmberFilters = EmberFilters()
+    ): List<EmberCard> {
+        val filtered = cards.filter { matches(it, query, filters) }
+        return when (filters.sort) {
+            "imdb" -> filtered.sortedWith(compareByDescending<EmberCard> { it.imdb ?: -1.0 }.thenBy { it.title.lowercase(Locale.US) })
+            "rt" -> filtered.sortedWith(compareByDescending<EmberCard> { it.rt ?: -1.0 }.thenByDescending { it.imdb ?: -1.0 })
+            "year" -> filtered.sortedWith(compareByDescending<EmberCard> { it.year ?: 0 }.thenByDescending { it.releaseDate.orEmpty() })
+            "title" -> filtered.sortedBy { it.title.lowercase(Locale.US) }
+            else -> filtered
         }
     }
 }

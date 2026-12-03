@@ -122,9 +122,95 @@ class TraktHubManager(
         results
     }
 
-    suspend fun fetchCalendarShows(startDateIso: String, days: Int = 43): List<CalendarEntry> =
+    /**
+     * Fetches the 21-day Trakt calendar window covering **-14 days (catch-up)** through
+     * **+7 days (upcoming)** relative to [todayIso] (`yyyy-MM-dd`).
+     *
+     * Queries `/calendars/my/shows/{today-14}/21?extended=full` and optionally
+     * `/calendars/my/movies/{today-14}/21?extended=full`, returning entries sorted chronologically
+     * with `isReleased` accurately computed via `LocalDate` comparison.
+     */
+    suspend fun fetchCalendar21Days(
+        todayIso: String = java.time.LocalDate.now().toString(),
+        includeMovies: Boolean = true
+    ): List<CalendarEntry> = withContext(Dispatchers.IO) {
+        val todayDate = runCatching { java.time.LocalDate.parse(todayIso.take(10)) }
+            .getOrElse { java.time.LocalDate.now() }
+        val startDate = todayDate.minusDays(CALENDAR_LOOKBACK_DAYS)
+        val endDate = todayDate.plusDays(CALENDAR_LOOKAHEAD_DAYS)
+        val startIso = startDate.toString()
+
+        val shows = fetchCalendarShows(startDateIso = startIso, days = CALENDAR_WINDOW_DAYS)
+            .map { entry ->
+                val air = runCatching { java.time.LocalDate.parse(entry.airDate.take(10)) }.getOrNull()
+                entry.copy(isReleased = air != null && !air.isAfter(todayDate))
+            }
+        val movies = if (includeMovies) {
+            fetchCalendarMovies(startDateIso = startIso, days = CALENDAR_WINDOW_DAYS, todayDate = todayDate)
+        } else {
+            emptyList()
+        }
+
+        (shows + movies)
+            .filter { entry ->
+                val air = runCatching { java.time.LocalDate.parse(entry.airDate.take(10)) }.getOrNull()
+                air != null && !air.isBefore(startDate) && !air.isAfter(endDate)
+            }
+            .sortedWith(compareBy<CalendarEntry> { it.airDate }.thenBy { it.title.lowercase(Locale.US) })
+    }
+
+    suspend fun fetchCalendarMovies(
+        startDateIso: String,
+        days: Int = CALENDAR_WINDOW_DAYS,
+        todayDate: java.time.LocalDate = java.time.LocalDate.now()
+    ): List<CalendarEntry> = withContext(Dispatchers.IO) {
+        val results = mutableListOf<CalendarEntry>()
+        try {
+            val resp = executeAuthenticated { token ->
+                buildGet("$baseUrl/calendars/my/movies/$startDateIso/$days?extended=full", token)
+            } ?: return@withContext emptyList()
+            if (!resp.isSuccessful) return@withContext emptyList()
+            val arr = JSONArray(resp.body.ifBlank { "[]" })
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val releaseDate = obj.optString("released").take(10)
+                if (releaseDate.isBlank()) continue
+                val movieObj = obj.optJSONObject("movie") ?: continue
+                val ids = movieObj.optJSONObject("ids") ?: JSONObject()
+                val tmdbId = ids.optInt("tmdb", 0)
+                val traktId = ids.optInt("trakt", 0)
+                val imdbId = ids.optString("imdb")
+                val mediaKey = if (tmdbId > 0) "movie_$tmdbId" else "trakt_movie_$traktId"
+                val parsedDate = runCatching { java.time.LocalDate.parse(releaseDate) }.getOrNull()
+                results.add(
+                    CalendarEntry(
+                        id = "trakt_movie_${mediaKey}_$releaseDate",
+                        mediaKey = mediaKey,
+                        title = movieObj.optString("title"),
+                        mediaType = MediaType.MOVIE,
+                        tmdbId = tmdbId,
+                        traktId = traktId,
+                        imdbId = imdbId,
+                        seasonNumber = null,
+                        episodeNumber = null,
+                        episodeTitle = "",
+                        overview = movieObj.optString("overview"),
+                        airDate = releaseDate,
+                        runtimeMinutes = movieObj.optInt("runtime", 105),
+                        isReleased = parsedDate != null && !parsedDate.isAfter(todayDate),
+                        isTracked = true
+                    )
+                )
+            }
+        } catch (_: Exception) {
+            // Return partial/empty
+        }
+        results
+    }
+
+    suspend fun fetchCalendarShows(startDateIso: String, days: Int = CALENDAR_WINDOW_DAYS): List<CalendarEntry> =
         withContext(Dispatchers.IO) {
-            val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+            val todayDate = java.time.LocalDate.now()
             val results = mutableListOf<CalendarEntry>()
             try {
                 val resp = executeAuthenticated { token ->
@@ -145,6 +231,7 @@ class TraktHubManager(
                     val sNum = epObj.optInt("season", 1)
                     val eNum = epObj.optInt("number", 1)
                     val mediaKey = if (tmdbId > 0) "tv_$tmdbId" else "trakt_tv_$traktId"
+                    val parsedDate = runCatching { java.time.LocalDate.parse(airDate) }.getOrNull()
                     results.add(
                         CalendarEntry(
                             id = "trakt_${mediaKey}_s${sNum}_e${eNum}",
@@ -160,7 +247,7 @@ class TraktHubManager(
                             overview = epObj.optString("overview"),
                             airDate = airDate,
                             runtimeMinutes = epObj.optInt("runtime", showObj.optInt("runtime", 45)),
-                            isReleased = airDate <= todayIso,
+                            isReleased = parsedDate != null && !parsedDate.isAfter(todayDate),
                             isTracked = true
                         )
                     )
@@ -491,43 +578,228 @@ class TraktHubManager(
         }
     }
 
-    suspend fun fetchCustomListsWithItems(): List<TraktCustomList> = withContext(Dispatchers.IO) {
-        val lists = mutableListOf<TraktCustomList>()
-        try {
-            val metaResp = executeAuthenticated { token ->
-                buildGet("$baseUrl/users/me/lists", token)
+    /**
+     * Fetches Trakt personal recommendations (`GET /recommendations/movies` and `/recommendations/shows`).
+     * Requires authenticated Trakt OAuth session; returns empty list gracefully if disconnected.
+     */
+    suspend fun fetchPersonalRecommendations(
+        mediaType: String? = null,
+        limit: Int = 20
+    ): List<TraktMediaItem> = withContext(Dispatchers.IO) {
+        val capped = limit.coerceIn(1, 40)
+        val includeMovies = mediaType == null || mediaType.equals("movie", true)
+        val includeShows = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
+        val perKind = if (includeMovies && includeShows) (capped + 1) / 2 else capped
+        val collected = mutableListOf<TraktMediaItem>()
+
+        if (includeShows) {
+            runCatching {
+                val resp = executeAuthenticated { token ->
+                    buildGet("$baseUrl/recommendations/shows?extended=full&limit=$perKind&ignore_collected=false&ignore_watchlisted=false", token)
+                }
+                if (resp != null && resp.isSuccessful) {
+                    collected += parseDirectTraktObjects(resp.body.ifBlank { "[]" }, MediaType.SHOW)
+                }
             }
-            val meta = if (metaResp != null && metaResp.isSuccessful) {
-                val arr = JSONArray(metaResp.body.ifBlank { "[]" })
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.optJSONObject(i) ?: continue
-                        val name = obj.optString("name").trim()
-                        val ids = obj.optJSONObject("ids")
-                        val slug = ids?.optString("slug").orEmpty()
-                        val traktId = ids?.optInt("trakt", 0)?.takeIf { it > 0 }?.toString().orEmpty()
-                        val key = slug.ifBlank { traktId }
-                        if (name.isNotBlank() && key.isNotBlank()) {
-                            add(Triple(traktId.ifBlank { key }, key, name))
+        }
+        if (includeMovies) {
+            runCatching {
+                val resp = executeAuthenticated { token ->
+                    buildGet("$baseUrl/recommendations/movies?extended=full&limit=$perKind&ignore_collected=false&ignore_watchlisted=false", token)
+                }
+                if (resp != null && resp.isSuccessful) {
+                    collected += parseDirectTraktObjects(resp.body.ifBlank { "[]" }, MediaType.MOVIE)
+                }
+            }
+        }
+        collected.distinctBy { "${it.isShow}_${it.tmdbId}_${it.traktId}" }.take(capped)
+    }
+
+    /**
+     * Fetches Trakt popular movies (`GET /movies/popular?extended=full`).
+     * Works with Client-ID public headers or authenticated OAuth token.
+     */
+    suspend fun fetchPopularMovies(limit: Int = 20): List<TraktMediaItem> = withContext(Dispatchers.IO) {
+        fetchPublicOrAuthList(
+            url = "$baseUrl/movies/popular?extended=full&limit=${limit.coerceIn(1, 40)}",
+            mediaType = MediaType.MOVIE
+        )
+    }
+
+    /**
+     * Fetches Trakt popular TV shows (`GET /shows/popular?extended=full`).
+     * Works with Client-ID public headers or authenticated OAuth token.
+     */
+    suspend fun fetchPopularShows(limit: Int = 20): List<TraktMediaItem> = withContext(Dispatchers.IO) {
+        fetchPublicOrAuthList(
+            url = "$baseUrl/shows/popular?extended=full&limit=${limit.coerceIn(1, 40)}",
+            mediaType = MediaType.SHOW
+        )
+    }
+
+    private suspend fun fetchPublicOrAuthList(
+        url: String,
+        mediaType: MediaType
+    ): List<TraktMediaItem> {
+        val authed = executeAuthenticated { token -> buildGet(url, token) }
+        val body = when {
+            authed != null && authed.isSuccessful -> authed.body
+            authManager.clientId.isNotBlank() -> runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("Content-Type", "application/json")
+                    .header("trakt-api-version", "2")
+                    .header("trakt-api-key", authManager.clientId)
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                }
+            }.getOrDefault("")
+            else -> ""
+        }
+        if (body.isBlank()) return emptyList()
+        return parseDirectTraktObjects(body, mediaType)
+    }
+
+    private fun parseDirectTraktObjects(json: String, mediaType: MediaType): List<TraktMediaItem> {
+        val results = mutableListOf<TraktMediaItem>()
+        runCatching {
+            val arr = JSONArray(json)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val title = obj.optString("title").trim()
+                if (title.isBlank()) continue
+                val ids = obj.optJSONObject("ids")
+                val genres = buildList {
+                    val gArr = obj.optJSONArray("genres")
+                    if (gArr != null) {
+                        for (g in 0 until gArr.length()) {
+                            val name = gArr.optString(g).trim()
+                            if (name.isNotBlank()) add(name.replaceFirstChar { it.uppercase(Locale.US) })
                         }
                     }
                 }
-            } else emptyList()
-
-            for ((id, slug, name) in meta.take(50)) {
-                val resp = executeAuthenticated { token ->
-                    buildGet("$baseUrl/users/me/lists/$slug/items?extended=full", token)
-                }
-                if (resp != null && resp.isSuccessful) {
-                    val items = parseTraktMediaItems(resp.body.ifBlank { "[]" })
-                    lists.add(TraktCustomList(id = id, slug = slug, name = name, items = items))
-                }
+                val parsedYear = obj.optInt("year", 0).takeIf { it > 1900 }
+                val parsedRating = obj.optDouble("rating", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+                results += TraktMediaItem(
+                    title = title,
+                    year = parsedYear,
+                    isShow = mediaType == MediaType.SHOW,
+                    traktId = ids?.optInt("trakt", 0) ?: 0,
+                    tmdbId = ids?.optInt("tmdb", 0) ?: 0,
+                    imdbId = ids?.optString("imdb", "")?.takeIf { it.isNotBlank() },
+                    overview = obj.optString("overview", "").trim().takeIf { it.isNotBlank() },
+                    isCam = false,
+                    rating = parsedRating,
+                    genres = genres
+                )
             }
-        } catch (_: Exception) {
-            // Return whatever loaded
         }
-        lists
+        return results
     }
+
+    suspend fun fetchVipCapabilities(): TraktVipCapabilities = withContext(Dispatchers.IO) {
+        val resp = executeAuthenticated { token ->
+            buildGet("$baseUrl/users/settings", token)
+        } ?: return@withContext TraktVipCapabilities()
+        if (!resp.isSuccessful) return@withContext TraktVipCapabilities()
+        runCatching {
+            val root = JSONObject(resp.body.ifBlank { "{}" })
+            val user = root.optJSONObject("user") ?: JSONObject()
+            val limits = root.optJSONObject("limits") ?: JSONObject()
+            val listLimits = limits.optJSONObject("list") ?: JSONObject()
+            val isVip = user.optBoolean("vip", false) || user.optBoolean("vip_ep", false)
+            val maxLists = listLimits.optInt("count", if (isVip) 100 else 2).coerceAtLeast(2)
+            val maxItems = listLimits.optInt("item_count", if (isVip) 10_000 else 100).coerceAtLeast(100)
+            TraktVipCapabilities(
+                isVip = isVip,
+                maxCustomLists = maxLists,
+                maxItemsPerList = maxItems,
+                supportsUnlimitedLists = isVip || maxLists > 2
+            )
+        }.getOrDefault(TraktVipCapabilities())
+    }
+
+    /**
+     * Fetches personal and Trakt VIP custom lists (`GET /users/me/lists` + each list's items).
+     * Automatically detects VIP status so VIP users can sync up to 100+ custom lists while
+     * preserving description, privacy, updated timestamp, and VIP tagging.
+     */
+    suspend fun fetchVipListsWithItems(maxLists: Int = 100): List<TraktCustomList> =
+        fetchCustomListsWithItemsInternal(maxLists = maxLists.coerceIn(1, 250))
+
+    suspend fun fetchCustomListsWithItems(): List<TraktCustomList> =
+        fetchCustomListsWithItemsInternal(maxLists = 100)
+
+    private suspend fun fetchCustomListsWithItemsInternal(maxLists: Int): List<TraktCustomList> =
+        withContext(Dispatchers.IO) {
+            val lists = mutableListOf<TraktCustomList>()
+            try {
+                val vipCaps = fetchVipCapabilities()
+                val metaResp = executeAuthenticated { token ->
+                    buildGet("$baseUrl/users/me/lists", token)
+                }
+                data class ListMeta(
+                    val id: String,
+                    val slug: String,
+                    val name: String,
+                    val description: String,
+                    val privacy: String,
+                    val updatedAt: String
+                )
+                val meta = if (metaResp != null && metaResp.isSuccessful) {
+                    val arr = JSONArray(metaResp.body.ifBlank { "[]" })
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val name = obj.optString("name").trim()
+                            val ids = obj.optJSONObject("ids")
+                            val slug = ids?.optString("slug").orEmpty()
+                            val traktId = ids?.optInt("trakt", 0)?.takeIf { it > 0 }?.toString().orEmpty()
+                            val key = slug.ifBlank { traktId }
+                            if (name.isNotBlank() && key.isNotBlank()) {
+                                add(
+                                    ListMeta(
+                                        id = traktId.ifBlank { key },
+                                        slug = key,
+                                        name = name,
+                                        description = obj.optString("description").trim(),
+                                        privacy = obj.optString("privacy", "private").ifBlank { "private" },
+                                        updatedAt = obj.optString("updated_at").trim()
+                                    )
+                                )
+                            }
+                        }
+                    }
+                } else emptyList()
+
+                val limit = if (vipCaps.isVip) maxLists else minOf(maxLists, vipCaps.maxCustomLists.coerceAtLeast(50))
+                meta.take(limit).forEachIndexed { index, m ->
+                    val resp = executeAuthenticated { token ->
+                        buildGet("$baseUrl/users/me/lists/${m.slug}/items?extended=full", token)
+                    }
+                    if (resp != null && resp.isSuccessful) {
+                        val items = parseTraktMediaItems(resp.body.ifBlank { "[]" })
+                        lists.add(
+                            TraktCustomList(
+                                id = m.id,
+                                slug = m.slug,
+                                name = m.name,
+                                items = items,
+                                description = m.description,
+                                privacy = m.privacy,
+                                isVipList = vipCaps.isVip || index >= 2,
+                                updatedAt = m.updatedAt
+                            )
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                // Return whatever loaded
+            }
+            lists
+        }
 
     suspend fun addToWatchlist(isTvShow: Boolean, traktId: Int, tmdbId: Int): Boolean =
         updateWatchlist("$baseUrl/sync/watchlist", isTvShow, traktId, tmdbId)
@@ -548,16 +820,66 @@ class TraktHubManager(
     }
 
     /**
-     * Creates a new personal list on Trakt (`POST /users/me/lists`) and returns its Trakt slug/id if successful.
+     * Batch adds multiple movies/shows to a Trakt custom/VIP list in a single API call.
      */
-    suspend fun createCustomList(name: String, description: String = "Created in vSeeTrakr"): Pair<String, String>? =
+    suspend fun addItemsBatchToCustomList(
+        listSlug: String,
+        items: List<TraktMediaItem>
+    ): Boolean = updateBatchListItems("$baseUrl/users/me/lists/${listSlug.trim()}/items", listSlug, items)
+
+    /**
+     * Batch removes multiple movies/shows from a Trakt custom/VIP list in a single API call.
+     */
+    suspend fun removeItemsBatchFromCustomList(
+        listSlug: String,
+        items: List<TraktMediaItem>
+    ): Boolean = updateBatchListItems("$baseUrl/users/me/lists/${listSlug.trim()}/items/remove", listSlug, items)
+
+    private suspend fun updateBatchListItems(
+        url: String,
+        listSlug: String,
+        items: List<TraktMediaItem>
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (listSlug.isBlank() || items.isEmpty()) return@withContext false
+        val moviesArr = JSONArray()
+        val showsArr = JSONArray()
+        items.forEach { item ->
+            val ids = JSONObject().apply {
+                if (item.traktId > 0) put("trakt", item.traktId)
+                if (item.tmdbId > 0) put("tmdb", item.tmdbId)
+                if (!item.imdbId.isNullOrBlank()) put("imdb", item.imdbId)
+            }
+            if (ids.length() > 0) {
+                val entry = JSONObject().put("ids", ids)
+                if (item.isShow) showsArr.put(entry) else moviesArr.put(entry)
+            }
+        }
+        if (moviesArr.length() == 0 && showsArr.length() == 0) return@withContext false
+        val payload = JSONObject().apply {
+            if (moviesArr.length() > 0) put("movies", moviesArr)
+            if (showsArr.length() > 0) put("shows", showsArr)
+        }.toString()
+        runCatching {
+            executeAuthenticated { token -> buildPost(url, payload, token) }?.isSuccessful == true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Creates a new personal or VIP list on Trakt (`POST /users/me/lists`) and returns its Trakt id/slug.
+     */
+    suspend fun createCustomList(
+        name: String,
+        description: String = "Created in vSeeTrakr",
+        privacy: String = "private"
+    ): Pair<String, String>? =
         withContext(Dispatchers.IO) {
             val trimmed = name.trim()
             if (trimmed.isBlank()) return@withContext null
+            val safePrivacy = privacy.lowercase(Locale.US).takeIf { it in setOf("private", "friends", "public") } ?: "private"
             val bodyStr = JSONObject().apply {
                 put("name", trimmed)
                 put("description", description)
-                put("privacy", "private")
+                put("privacy", safePrivacy)
                 put("display_numbers", false)
                 put("allow_comments", false)
             }.toString()
@@ -577,7 +899,43 @@ class TraktHubManager(
         }
 
     /**
-     * Deletes a personal list from Trakt (`DELETE /users/me/lists/{id}`).
+     * Updates an existing personal/VIP list's name, description, or privacy (`PUT /users/me/lists/{id}`).
+     */
+    suspend fun updateCustomList(
+        listSlugOrId: String,
+        name: String,
+        description: String? = null,
+        privacy: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        val clean = listSlugOrId.trim()
+        val trimmedName = name.trim()
+        if (clean.isBlank() || trimmedName.isBlank()) return@withContext false
+        val bodyStr = JSONObject().apply {
+            put("name", trimmedName)
+            description?.let { put("description", it.trim()) }
+            privacy?.lowercase(Locale.US)?.takeIf { it in setOf("private", "friends", "public") }?.let {
+                put("privacy", it)
+            }
+        }.toString()
+        try {
+            val resp = executeAuthenticated { token ->
+                Request.Builder()
+                    .url("$baseUrl/users/me/lists/$clean")
+                    .put(bodyStr.toRequestBody(jsonMediaType))
+                    .header("Content-Type", "application/json")
+                    .header("trakt-api-version", "2")
+                    .header("trakt-api-key", authManager.clientId)
+                    .header("Authorization", "Bearer $token")
+                    .build()
+            } ?: return@withContext false
+            resp.isSuccessful
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Deletes a personal/VIP list from Trakt (`DELETE /users/me/lists/{id}`).
      */
     suspend fun deleteCustomList(listSlugOrId: String): Boolean = withContext(Dispatchers.IO) {
         val clean = listSlugOrId.trim()
@@ -680,12 +1038,25 @@ class TraktHubManager(
             .header("trakt-api-version", "2")
             .header("trakt-api-key", authManager.clientId)
             .build()
+
+    companion object {
+        const val CALENDAR_LOOKBACK_DAYS = 14L
+        const val CALENDAR_LOOKAHEAD_DAYS = 7L
+        const val CALENDAR_WINDOW_DAYS = 21
+    }
 }
 
 data class TraktUserProfile(
     val username: String,
     val name: String,
     val isVip: Boolean = false
+)
+
+data class TraktVipCapabilities(
+    val isVip: Boolean = false,
+    val maxCustomLists: Int = 2,
+    val maxItemsPerList: Int = 100,
+    val supportsUnlimitedLists: Boolean = false
 )
 
 data class TraktMediaItem(
@@ -696,12 +1067,18 @@ data class TraktMediaItem(
     val tmdbId: Int,
     val imdbId: String? = null,
     val overview: String? = null,
-    val isCam: Boolean = false
+    val isCam: Boolean = false,
+    val rating: Double? = null,
+    val genres: List<String> = emptyList()
 )
 
 data class TraktCustomList(
     val id: String,
     val slug: String,
     val name: String,
-    val items: List<TraktMediaItem>
+    val items: List<TraktMediaItem>,
+    val description: String = "",
+    val privacy: String = "private",
+    val isVipList: Boolean = false,
+    val updatedAt: String = ""
 )

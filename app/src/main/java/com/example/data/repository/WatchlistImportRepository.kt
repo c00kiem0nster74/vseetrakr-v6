@@ -510,6 +510,9 @@ class WatchlistImportRepository(
         val baseName = payload.fileName.substringBeforeLast('.').ifBlank { "Imported List" }
         val trimmed = payload.content.removePrefix("\uFEFF").trim()
         val hint = payload.sourceHint.lowercase(Locale.US)
+        if (hint == "vseebox" || hint == "vseebox_json") {
+            return parseWatchOnVseeBoxJson(trimmed, baseName)
+        }
         if (hint == "imdb") return previewImdbCsv(trimmed, resolveViaTmdb, baseName)
         if (hint == "letterboxd") {
             val isWatched = payload.fileName.contains("watched", ignoreCase = true)
@@ -518,6 +521,9 @@ class WatchlistImportRepository(
         if (hint == "custom") return previewCustomJsonOrCsv(trimmed, resolveViaTmdb, baseName)
 
         if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+            if (trimmed.contains("\"watchonvseebox\"", ignoreCase = true) || trimmed.contains("\"contentId\"")) {
+                return parseWatchOnVseeBoxJson(trimmed, baseName)
+            }
             return previewCustomJsonOrCsv(trimmed, resolveViaTmdb, baseName)
         }
         val firstLine = trimmed.lineSequence().firstOrNull().orEmpty().lowercase(Locale.US)

@@ -391,6 +391,33 @@ interface TmdbV3Service {
         @Query("page") page: Int = 1
     ): TmdbSearchResponseDto = TmdbSearchResponseDto()
 
+    @GET("movie/popular")
+    suspend fun getPopularMovies(
+        @Query("region") region: String = "US",
+        @Query("page") page: Int = 1
+    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+
+    @GET("tv/popular")
+    suspend fun getPopularTv(
+        @Query("page") page: Int = 1
+    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+
+    @GET("movie/top_rated")
+    suspend fun getTopRatedMovies(
+        @Query("region") region: String = "US",
+        @Query("page") page: Int = 1
+    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+
+    @GET("tv/top_rated")
+    suspend fun getTopRatedTv(
+        @Query("page") page: Int = 1
+    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+
+    @GET("tv/on_the_air")
+    suspend fun getOnTheAirTv(
+        @Query("page") page: Int = 1
+    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+
     @GET("movie/{movie_id}/recommendations")
     suspend fun getMovieRecommendations(
         @Path("movie_id") movieId: Int,

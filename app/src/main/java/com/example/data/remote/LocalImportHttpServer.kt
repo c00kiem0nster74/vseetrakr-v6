@@ -121,11 +121,23 @@ class LocalImportHttpServer(
     @Volatile
     private var activeExportPayload: ExportedWatchlistPayload? = null
 
+    @Volatile
+    private var exportProvider: ((formatKey: String) -> ExportedWatchlistPayload?)? = null
+
     fun setExportPayload(payload: ExportedWatchlistPayload?) {
         activeExportPayload = payload
     }
 
     fun getExportPayload(): ExportedWatchlistPayload? = activeExportPayload
+
+    /**
+     * Registers a dynamic multi-format export callback (e.g., backed by `DataImportExportManager`)
+     * so `GET /export?pin=XXXX&format=trakt_json|trakt_csv|imdb_csv|letterboxd_csv|vseebox_json|custom_json|custom_csv`
+     * generates and serves the requested format on demand over LAN.
+     */
+    fun setDynamicExportProvider(provider: ((formatKey: String) -> ExportedWatchlistPayload?)?) {
+        exportProvider = provider
+    }
 
     fun getActivePin(): String = activePin
 
@@ -253,7 +265,12 @@ class LocalImportHttpServer(
             )
             return
         }
-        val export = activeExportPayload
+        val requestedFormat = queryParams["format"]?.trim()?.lowercase(Locale.US).orEmpty()
+        val export = if (requestedFormat.isNotBlank()) {
+            runCatching { exportProvider?.invoke(requestedFormat) }.getOrNull() ?: activeExportPayload
+        } else {
+            activeExportPayload ?: runCatching { exportProvider?.invoke("custom_json") }.getOrNull()
+        }
         if (export == null) {
             writeResponse(
                 output = output,
@@ -532,18 +549,59 @@ class LocalImportHttpServer(
     }
 
     private fun renderUploadPageHtml(): String {
-        val exportCard = activeExportPayload?.let { export ->
-            val safeName = escapeHtml(export.watchlistName)
-            val safeFile = escapeHtml(export.fileName)
-            val safePin = escapeHtml(activePin)
-            """
-            <div class="card" style="margin-bottom: 16px; border-color: #22C55E;">
-              <h1 style="color: #4ADE80;">Download Exported Watchlist</h1>
-              <p><strong>$safeName</strong> ($safeFile) is ready to download from your TV.</p>
-              <a href="/export?pin=$safePin" style="display:block;text-align:center;padding:13px;border-radius:10px;background:#16A34A;color:#FFFFFF;font-weight:700;text-decoration:none;">Download $safeFile</a>
-            </div>
-            """.trimIndent()
-        }.orEmpty()
+        val exportCard = when {
+            activeExportPayload != null -> {
+                val export = activeExportPayload!!
+                val safeName = escapeHtml(export.watchlistName)
+                val safeFile = escapeHtml(export.fileName)
+                """
+                <div class="card" style="margin-bottom: 16px; border-color: #22C55E;">
+                  <h1 style="color: #4ADE80;">Download Exported Watchlist</h1>
+                  <p><strong>$safeName</strong> ($safeFile) is ready. Enter your 4-digit TV PIN to download.</p>
+                  <form method="GET" action="/export">
+                    <label for="exportPin">4-Digit TV PIN</label>
+                    <input id="exportPin" name="pin" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required placeholder="Enter PIN shown on TV" />
+                    <label for="exportFormat">Export Format</label>
+                    <select id="exportFormat" name="format">
+                      <option value="">Default ($safeFile)</option>
+                      <option value="trakt_json">Trakt JSON</option>
+                      <option value="trakt_csv">Trakt CSV</option>
+                      <option value="imdb_csv">IMDb CSV</option>
+                      <option value="letterboxd_csv">Letterboxd CSV</option>
+                      <option value="vseebox_json">Watch on vSeeBox JSON</option>
+                      <option value="custom_json">Custom JSON</option>
+                      <option value="custom_csv">Custom CSV</option>
+                    </select>
+                    <button type="submit" style="background:#16A34A;color:#FFFFFF;">Download Export</button>
+                  </form>
+                </div>
+                """.trimIndent()
+            }
+            exportProvider != null -> {
+                """
+                <div class="card" style="margin-bottom: 16px; border-color: #22C55E;">
+                  <h1 style="color: #4ADE80;">Export Watchlists from TV</h1>
+                  <p>Enter your 4-digit TV PIN and select any supported export format.</p>
+                  <form method="GET" action="/export">
+                    <label for="exportPin">4-Digit TV PIN</label>
+                    <input id="exportPin" name="pin" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required placeholder="Enter PIN shown on TV" />
+                    <label for="exportFormat">Export Format</label>
+                    <select id="exportFormat" name="format">
+                      <option value="trakt_json">Trakt JSON</option>
+                      <option value="trakt_csv">Trakt CSV</option>
+                      <option value="imdb_csv">IMDb CSV</option>
+                      <option value="letterboxd_csv">Letterboxd CSV</option>
+                      <option value="vseebox_json">Watch on vSeeBox JSON</option>
+                      <option value="custom_json">Custom JSON</option>
+                      <option value="custom_csv">Custom CSV</option>
+                    </select>
+                    <button type="submit" style="background:#16A34A;color:#FFFFFF;">Download Export</button>
+                  </form>
+                </div>
+                """.trimIndent()
+            }
+            else -> ""
+        }
         return """
         <!DOCTYPE html>
         <html lang="en">
@@ -566,16 +624,18 @@ class LocalImportHttpServer(
           $exportCard
           <div class="card">
             <h1>vSeeTrakr TV Importer</h1>
-            <p>Upload an IMDb CSV, Letterboxd CSV, or Custom JSON/CSV export directly to your Android TV box.</p>
+            <p>Upload Trakt JSON/CSV, IMDb CSV, Letterboxd CSV, Watch on vSeeBox JSON, or Custom JSON/CSV directly to your Android TV box.</p>
             <form method="POST" action="/upload" enctype="multipart/form-data">
               <label for="pin">4-Digit TV PIN</label>
               <input id="pin" name="pin" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required placeholder="Enter PIN shown on TV" />
 
               <label for="source">Import Format</label>
               <select id="source" name="source">
-                <option value="auto">Auto-Detect (IMDb / Letterboxd / Custom)</option>
+                <option value="auto">Auto-Detect (Trakt / IMDb / Letterboxd / vSeeBox / Custom)</option>
+                <option value="trakt">Trakt JSON or CSV</option>
                 <option value="imdb">IMDb CSV Export</option>
                 <option value="letterboxd">Letterboxd CSV Export</option>
+                <option value="vseebox">Watch on vSeeBox JSON</option>
                 <option value="custom">Custom JSON or CSV</option>
               </select>
 

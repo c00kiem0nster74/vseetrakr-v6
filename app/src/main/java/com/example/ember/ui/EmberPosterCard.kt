@@ -252,25 +252,7 @@ fun EmberPosterCard(
                             color = Color.White.copy(alpha = 0.85f)
                         )
 
-                        if (card.isCamRelease) {
-                            Surface(
-                                color = Color(0xFFDC2626),
-                                shape = RoundedCornerShape(3.dp),
-                                modifier = Modifier.testTag("cam_badge_${card.key}")
-                            ) {
-                                Text(
-                                    text = "CAM",
-                                    style = if (compact) {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp)
-                                    } else {
-                                        MaterialTheme.typography.labelSmall
-                                    },
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = if (compact) 2.5.dp else 5.dp, vertical = 1.dp)
-                                )
-                            }
-                        } else if (card.quality?.equals("4k", ignoreCase = true) == true) {
+                        if (!card.isCamRelease && card.quality?.equals("4k", ignoreCase = true) == true) {
                             Surface(
                                 color = MaterialTheme.colorScheme.primary,
                                 shape = RoundedCornerShape(3.dp)
@@ -291,56 +273,117 @@ fun EmberPosterCard(
                     }
                 }
 
-                if (!milestoneBadgeText.isNullOrBlank()) {
-                    val milestoneBg = when {
-                        milestoneBadgeText.contains("SERIES PREMIERE", ignoreCase = true) -> Color(0xFF059669)
-                        milestoneBadgeText.contains("SEASON PREMIERE", ignoreCase = true) -> Color(0xFF0284C7)
-                        milestoneBadgeText.contains("SERIES FINALE", ignoreCase = true) -> Color(0xFFDC2626)
-                        milestoneBadgeText.contains("SEASON FINALE", ignoreCase = true) -> Color(0xFFD97706)
-                        else -> MaterialTheme.colorScheme.tertiary
-                    }
-                    Surface(
-                        color = milestoneBg.copy(alpha = 0.95f),
-                        shape = RoundedCornerShape(4.dp),
-                        shadowElevation = 2.dp,
+                // Top-Left Badge Stack:
+                // 1) Prominent Red "CAM" badge strictly at top-left whenever isCam == true
+                // 2) Milestone badge (Premiere/Finale), Continue Watching badge, or Dynamic Status ("Streaming Now" vs "Coming Soon")
+                val statusTag = card.catalogStatus?.takeIf { it.isNotBlank() }
+                if (card.isCamRelease || !milestoneBadgeText.isNullOrBlank() || !badgeText.isNullOrBlank() || statusTag != null) {
+                    Column(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(if (compact) 3.dp else 6.dp)
-                            .testTag("milestone_badge_${card.key}")
+                            .padding(if (compact) 3.dp else 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
                     ) {
-                        Text(
-                            text = milestoneBadgeText,
-                            style = if (compact) {
-                                MaterialTheme.typography.labelSmall.copy(fontSize = 6.2.sp, lineHeight = 8.sp)
-                            } else {
-                                MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp)
-                            },
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = if (compact) 3.dp else 6.dp, vertical = 1.dp)
-                        )
-                    }
-                } else if (!badgeText.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(if (compact) 3.dp else 6.dp)
-                    ) {
-                        Text(
-                            text = badgeText,
-                            style = if (compact) {
-                                MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp)
-                            } else {
-                                MaterialTheme.typography.labelSmall
-                            },
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = if (compact) 3.dp else 6.dp, vertical = 1.dp)
-                        )
+                        if (card.isCamRelease) {
+                            Surface(
+                                color = Color(0xFFDC2626),
+                                shape = RoundedCornerShape(4.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.9f)),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.testTag("cam_badge_${card.key}")
+                            ) {
+                                Text(
+                                    text = "CAM",
+                                    style = if (compact) {
+                                        MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp, lineHeight = 9.sp)
+                                    } else {
+                                        MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp)
+                                    },
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(
+                                        horizontal = if (compact) 4.dp else 6.dp,
+                                        vertical = 1.dp
+                                    )
+                                )
+                            }
+                        }
+
+                        if (!milestoneBadgeText.isNullOrBlank()) {
+                            val milestoneBg = when {
+                                milestoneBadgeText.contains("SERIES PREMIERE", ignoreCase = true) -> Color(0xFF059669)
+                                milestoneBadgeText.contains("SEASON PREMIERE", ignoreCase = true) -> Color(0xFF0284C7)
+                                milestoneBadgeText.contains("SERIES FINALE", ignoreCase = true) -> Color(0xFFDC2626)
+                                milestoneBadgeText.contains("SEASON FINALE", ignoreCase = true) -> Color(0xFFD97706)
+                                else -> MaterialTheme.colorScheme.tertiary
+                            }
+                            Surface(
+                                color = milestoneBg.copy(alpha = 0.95f),
+                                shape = RoundedCornerShape(4.dp),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier.testTag("milestone_badge_${card.key}")
+                            ) {
+                                Text(
+                                    text = milestoneBadgeText,
+                                    style = if (compact) {
+                                        MaterialTheme.typography.labelSmall.copy(fontSize = 6.2.sp, lineHeight = 8.sp)
+                                    } else {
+                                        MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp)
+                                    },
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = if (compact) 3.dp else 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        } else if (!badgeText.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    style = if (compact) {
+                                        MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp)
+                                    } else {
+                                        MaterialTheme.typography.labelSmall
+                                    },
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = if (compact) 3.dp else 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        } else if (statusTag != null) {
+                            val isStreamingNow = statusTag.equals(
+                                com.example.data.repository.VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW,
+                                ignoreCase = true
+                            )
+                            Surface(
+                                color = if (isStreamingNow) {
+                                    Color(0xFF059669).copy(alpha = 0.94f)
+                                } else {
+                                    Color(0xFFD97706).copy(alpha = 0.94f)
+                                },
+                                shape = RoundedCornerShape(4.dp),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier.testTag("status_badge_${card.key}")
+                            ) {
+                                Text(
+                                    text = statusTag,
+                                    style = if (compact) {
+                                        MaterialTheme.typography.labelSmall.copy(fontSize = 6.2.sp, lineHeight = 8.sp)
+                                    } else {
+                                        MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp)
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = if (compact) 3.dp else 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                     }
                 }
 

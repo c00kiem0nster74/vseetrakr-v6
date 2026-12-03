@@ -927,6 +927,323 @@ class FirestoreSyncRepository(
             Result.failure(e)
         }
     }
+
+    // --- ONE-SHOT CLOUD FETCHERS & BIDIRECTIONAL TIMESTAMP CONFLICT RESOLUTION ---
+
+    suspend fun fetchCloudWatchlists(userId: String = requireUserId()): Result<List<CloudWatchlistDoc>> {
+        val path = "users/$userId/watchlists"
+        return try {
+            val uid = requireUserId()
+            if (uid != userId) return Result.failure(SecurityException("Cross-user Firestore read denied."))
+            val snap = db.collection("users").document(uid).collection("watchlists").get().await()
+            val docs = snap.documents.mapNotNull { doc ->
+                val name = doc.getString("name")?.trim().orEmpty()
+                if (name.isBlank()) return@mapNotNull null
+                CloudWatchlistDoc(
+                    watchlistId = doc.id,
+                    name = name,
+                    description = doc.getString("description").orEmpty(),
+                    source = doc.getString("source").orEmpty().ifBlank { "local" },
+                    traktListId = doc.getString("traktListId").orEmpty(),
+                    traktSlug = doc.getString("traktSlug").orEmpty(),
+                    isVipList = doc.getBoolean("isVipList") ?: false,
+                    showOnHome = doc.getBoolean("showOnHome") ?: false,
+                    homeOrder = (doc.getLong("homeOrder") ?: 0L).toInt(),
+                    itemCount = (doc.getLong("itemCount") ?: 0L).toInt(),
+                    itemsJson = doc.getString("itemsJson").orEmpty(),
+                    updatedAtMs = doc.getLong("updatedAtMs")
+                        ?: doc.getTimestamp("updatedAt")?.toDate()?.time
+                        ?: 0L
+                )
+            }
+            Result.success(docs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchCloudProgress(userId: String = requireUserId()): Result<List<CloudProgressDoc>> {
+        val path = "users/$userId/progress"
+        return try {
+            val uid = requireUserId()
+            if (uid != userId) return Result.failure(SecurityException("Cross-user Firestore read denied."))
+            val snap = db.collection("users").document(uid).collection("progress").get().await()
+            val docs = snap.documents.mapNotNull { doc ->
+                val mediaKey = doc.getString("mediaKey")?.trim().orEmpty().ifBlank { doc.id }
+                if (mediaKey.isBlank()) return@mapNotNull null
+                CloudProgressDoc(
+                    mediaKey = mediaKey,
+                    mediaType = doc.getString("mediaType").orEmpty().ifBlank { "MOVIE" },
+                    tmdbId = (doc.getLong("tmdbId") ?: 0L).toInt(),
+                    traktId = (doc.getLong("traktId") ?: 0L).toInt(),
+                    imdbId = doc.getString("imdbId").orEmpty(),
+                    title = doc.getString("title").orEmpty(),
+                    progress = (doc.getDouble("progress") ?: 0.0).toFloat().coerceIn(0f, 1f),
+                    percentComplete = (doc.getLong("percentComplete") ?: 0L).toInt().coerceIn(0, 100),
+                    isWatched = doc.getBoolean("isWatched") ?: false,
+                    lastWatchedAtMs = doc.getLong("lastWatchedAtMs"),
+                    episodesJson = doc.getString("episodesJson").orEmpty(),
+                    updatedAtMs = doc.getLong("updatedAtMs")
+                        ?: doc.getTimestamp("updatedAt")?.toDate()?.time
+                        ?: 0L
+                )
+            }
+            Result.success(docs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Timestamp-guarded cloud write under `users/{uid}/watchlists/{watchlistId}`.
+     * Returns `true` if local document won and was pushed, or `false` if remote was newer.
+     */
+    suspend fun upsertCloudWatchlistIfNewer(
+        doc: CloudWatchlistDoc,
+        profileId: String = "prof_main"
+    ): Result<Boolean> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeId = sanitizeDocId(doc.watchlistId)
+            val ref = db.collection("users").document(uid).collection("watchlists").document(safeId)
+            path = ref.path
+            val existing = ref.get().await()
+            val remoteUpdatedAt = existing.getLong("updatedAtMs")
+                ?: existing.getTimestamp("updatedAt")?.toDate()?.time
+                ?: 0L
+            if (existing.exists() && remoteUpdatedAt > doc.updatedAtMs) {
+                return Result.success(false)
+            }
+            upsertCloudWatchlist(doc, profileId).map { true }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Timestamp-guarded cloud write under `users/{uid}/progress/{mediaKey}`.
+     * Returns `true` if local document won and was pushed, or `false` if remote was newer.
+     */
+    suspend fun upsertCloudProgressIfNewer(doc: CloudProgressDoc): Result<Boolean> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeKey = sanitizeDocId(doc.mediaKey)
+            val ref = db.collection("users").document(uid).collection("progress").document(safeKey)
+            path = ref.path
+            val existing = ref.get().await()
+            val remoteUpdatedAt = existing.getLong("updatedAtMs")
+                ?: existing.getTimestamp("updatedAt")?.toDate()?.time
+                ?: 0L
+            if (existing.exists() && remoteUpdatedAt > doc.updatedAtMs) {
+                return Result.success(false)
+            }
+            upsertCloudProgress(doc).map { true }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCloudWatchlist(watchlistId: String): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeId = sanitizeDocId(watchlistId)
+            val ref = db.collection("users").document(uid).collection("watchlists").document(safeId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCloudProgress(mediaKey: String): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeKey = sanitizeDocId(mediaKey)
+            val ref = db.collection("users").document(uid).collection("progress").document(safeKey)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Full bidirectional sync for `users/{uid}/watchlists` using latest-`updatedAtMs`-wins
+     * conflict resolution: pushes newer local watchlists to Firestore and invokes
+     * [onApplyRemote] for newer cloud watchlists.
+     */
+    suspend fun syncBidirectionalWatchlists(
+        localWatchlists: List<CloudWatchlistDoc>,
+        onApplyRemote: suspend (CloudWatchlistDoc) -> Unit,
+        profileId: String = "prof_main"
+    ): Result<BidirectionalSyncReport> {
+        return try {
+            val uid = requireUserId()
+            val remote = fetchCloudWatchlists(uid).getOrThrow()
+            val plan = TimestampConflictResolver.resolveByTimestamp(
+                localItems = localWatchlists,
+                remoteItems = remote,
+                keySelector = { sanitizeDocId(it.watchlistId) },
+                updatedAtSelector = { it.updatedAtMs }
+            )
+            var pushed = 0
+            plan.toPushToCloud.forEach { localDoc ->
+                if (upsertCloudWatchlist(localDoc, profileId).isSuccess) pushed++
+            }
+            var pulled = 0
+            plan.toApplyLocally.forEach { remoteDoc ->
+                onApplyRemote(remoteDoc)
+                pulled++
+            }
+            Result.success(
+                BidirectionalSyncReport(
+                    collection = "users/$uid/watchlists",
+                    pushedCount = pushed,
+                    pulledCount = pulled,
+                    unchangedCount = plan.unchangedCount,
+                    conflictsResolvedCount = plan.conflictsResolvedCount
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Full bidirectional sync for `users/{uid}/progress` using latest-`updatedAtMs`-wins
+     * conflict resolution: pushes newer local progress to Firestore and invokes
+     * [onApplyRemote] for newer cloud progress.
+     */
+    suspend fun syncBidirectionalProgress(
+        localProgress: List<CloudProgressDoc>,
+        onApplyRemote: suspend (CloudProgressDoc) -> Unit
+    ): Result<BidirectionalSyncReport> {
+        return try {
+            val uid = requireUserId()
+            val remote = fetchCloudProgress(uid).getOrThrow()
+            val plan = TimestampConflictResolver.resolveByTimestamp(
+                localItems = localProgress,
+                remoteItems = remote,
+                keySelector = { sanitizeDocId(it.mediaKey) },
+                updatedAtSelector = { it.updatedAtMs }
+            )
+            var pushed = 0
+            plan.toPushToCloud.forEach { localDoc ->
+                if (upsertCloudProgress(localDoc).isSuccess) pushed++
+            }
+            var pulled = 0
+            plan.toApplyLocally.forEach { remoteDoc ->
+                onApplyRemote(remoteDoc)
+                pulled++
+            }
+            Result.success(
+                BidirectionalSyncReport(
+                    collection = "users/$uid/progress",
+                    pushedCount = pushed,
+                    pulledCount = pulled,
+                    unchangedCount = plan.unchangedCount,
+                    conflictsResolvedCount = plan.conflictsResolvedCount
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}
+
+data class BidirectionalSyncReport(
+    val collection: String,
+    val pushedCount: Int,
+    val pulledCount: Int,
+    val unchangedCount: Int,
+    val conflictsResolvedCount: Int
+)
+
+data class TimestampSyncPlan<T>(
+    val toPushToCloud: List<T>,
+    val toApplyLocally: List<T>,
+    val unchangedCount: Int,
+    val conflictsResolvedCount: Int
+)
+
+/**
+ * Pure, deterministic latest-timestamp-wins conflict resolver shared by
+ * `users/{uid}/watchlists` and `users/{uid}/progress` bidirectional sync.
+ */
+object TimestampConflictResolver {
+    fun <T> resolveByTimestamp(
+        localItems: List<T>,
+        remoteItems: List<T>,
+        keySelector: (T) -> String,
+        updatedAtSelector: (T) -> Long
+    ): TimestampSyncPlan<T> {
+        val localByKey = localItems.associateBy(keySelector)
+        val remoteByKey = remoteItems.associateBy(keySelector)
+        val allKeys = (localByKey.keys + remoteByKey.keys)
+
+        val toPush = mutableListOf<T>()
+        val toPull = mutableListOf<T>()
+        var unchanged = 0
+        var conflicts = 0
+
+        for (key in allKeys) {
+            val local = localByKey[key]
+            val remote = remoteByKey[key]
+            when {
+                local != null && remote == null -> toPush.add(local)
+                local == null && remote != null -> toPull.add(remote)
+                local != null && remote != null -> {
+                    val localTs = updatedAtSelector(local)
+                    val remoteTs = updatedAtSelector(remote)
+                    when {
+                        localTs > remoteTs -> {
+                            toPush.add(local)
+                            conflicts++
+                        }
+                        remoteTs > localTs -> {
+                            toPull.add(remote)
+                            conflicts++
+                        }
+                        else -> unchanged++
+                    }
+                }
+            }
+        }
+        return TimestampSyncPlan(
+            toPushToCloud = toPush,
+            toApplyLocally = toPull,
+            unchangedCount = unchanged,
+            conflictsResolvedCount = conflicts
+        )
+    }
 }
 
 data class CloudWatchlistDoc(

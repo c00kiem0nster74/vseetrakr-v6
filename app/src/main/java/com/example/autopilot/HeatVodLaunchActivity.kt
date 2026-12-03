@@ -138,28 +138,100 @@ object HeatVodLauncher {
     }
 
     fun openVodUltra(context: Context, fresh: Boolean = false): Boolean {
-        val intent = context.packageManager.getLaunchIntentForPackage(VOD_ULTRA)
-            ?: context.packageManager.getLeanbackLaunchIntentForPackage(VOD_ULTRA)
-            ?: Intent().setComponent(ComponentName(VOD_ULTRA, "com.google.chuangke.page.SplashActivity"))
+        val intent = VSeeBoxIntentDispatcher.buildNativeLaunchIntent(
+            context = context,
+            app = VSeeBoxNativeApp.VOD_ULTRA,
+            freshTask = fresh
+        )
         return try {
-            context.startActivity(
-                intent.addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or if (fresh) Intent.FLAG_ACTIVITY_CLEAR_TASK else 0
-                )
-            )
+            context.startActivity(intent)
             true
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't open VOD Ultra", e)
             false
         }
     }
+
+    /**
+     * Builds a translucent splash/overlay trampoline intent targeting [HeatVodLaunchActivity]
+     * for any supported vSeeBox native app (`com.google.heatvod`, `com.google.heatvodultra`,
+     * `com.google.heatlive`, `com.google.liveultra`, `com.google.liveultraplus`).
+     */
+    fun buildTrampolineIntent(
+        context: Context,
+        targetApp: VSeeBoxNativeApp,
+        contentId: String = "",
+        title: String = "",
+        isShow: Boolean = false,
+        year: Int = 0,
+        autoPlay: Boolean = true,
+        channelNumber: Int? = null,
+        channelName: String? = null,
+        episode: EpisodeLaunchPayload? = null
+    ): Intent = Intent(context, HeatVodLaunchActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        putExtra(HeatVodLaunchActivity.EXTRA_TARGET_PACKAGE, targetApp.packageName)
+        putExtra(HeatVodLaunchActivity.EXTRA_ID, contentId)
+        putExtra(HeatVodLaunchActivity.EXTRA_TITLE, title)
+        putExtra(HeatVodLaunchActivity.EXTRA_SHOW, isShow)
+        putExtra(HeatVodLaunchActivity.EXTRA_YEAR, year)
+        putExtra(HeatVodLaunchActivity.EXTRA_AUTO_PLAY, autoPlay)
+        channelNumber?.let { putExtra(HeatVodLaunchActivity.EXTRA_CHANNEL_NUMBER, it) }
+        channelName?.let { putExtra(HeatVodLaunchActivity.EXTRA_CHANNEL_NAME, it) }
+        if (episode != null) {
+            putExtra(HeatVodLaunchActivity.EXTRA_SEASON, episode.season)
+                .putExtra(HeatVodLaunchActivity.EXTRA_EPISODE, episode.episode)
+                .putExtra(HeatVodLaunchActivity.EXTRA_EP_INDEX, episode.index)
+                .putStringArrayListExtra(HeatVodLaunchActivity.EXTRA_EP_IDS, episode.ids)
+                .putStringArrayListExtra(HeatVodLaunchActivity.EXTRA_EP_TITLES, episode.titles)
+        }
+    }
+
+    fun openViaSplashTrampoline(
+        context: Context,
+        targetApp: VSeeBoxNativeApp,
+        contentId: String = "",
+        title: String = "",
+        isShow: Boolean = false,
+        year: Int = 0,
+        autoPlay: Boolean = true,
+        channelNumber: Int? = null,
+        channelName: String? = null,
+        episode: EpisodeLaunchPayload? = null
+    ): Boolean {
+        if (!isInstalled(context, targetApp.packageName)) return false
+        return try {
+            context.startActivity(
+                buildTrampolineIntent(
+                    context = context,
+                    targetApp = targetApp,
+                    contentId = contentId,
+                    title = title,
+                    isShow = isShow,
+                    year = year,
+                    autoPlay = autoPlay,
+                    channelNumber = channelNumber,
+                    channelName = channelName,
+                    episode = episode
+                )
+            )
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to open splash trampoline for ${targetApp.packageName}", e)
+            false
+        }
+    }
 }
 
 /**
- * Invisible translucent trampoline activity for Heat VOD.
- * Starts Heat VOD's SplashActivity to authenticate it, then opens PlayActivity or DetailActivity
- * inside Android's background-launch grace window once Heat VOD's home screen is ready.
+ * Invisible translucent splash/overlay trampoline activity for vSeeBox native apps.
+ * - For Heat VOD (`com.google.heatvod`): starts `SplashActivity` to authenticate it, then opens
+ *   `PlayActivity` or `DetailActivity` inside Android's background-launch grace window once home is ready.
+ * - For VOD Ultra (`com.google.heatvodultra`): primes the splash/app and hands off to [UltraAutopilot].
+ * - For Live TV (`com.google.heatlive`, `com.google.liveultra`, `com.google.liveultraplus`):
+ *   primes splash and arms [LiveTuner] via [VSeeBoxIntentDispatcher].
  */
+@androidx.annotation.Keep
 class HeatVodLaunchActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var opened = false
@@ -170,6 +242,16 @@ class HeatVodLaunchActivity : ComponentActivity() {
             finish()
             return
         }
+
+        val targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE)?.takeIf { it.isNotBlank() }
+            ?: HeatVodLauncher.HEAT_VOD
+        val targetApp = VSeeBoxNativeApp.fromPackage(targetPackage) ?: VSeeBoxNativeApp.HEAT_VOD
+
+        if (targetApp != VSeeBoxNativeApp.HEAT_VOD) {
+            handleNativeTrampoline(targetApp)
+            return
+        }
+
         val id = intent.getStringExtra(EXTRA_ID)
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         if (id.isNullOrBlank()) {
@@ -233,6 +315,43 @@ class HeatVodLaunchActivity : ComponentActivity() {
         }
     }
 
+    private fun handleNativeTrampoline(targetApp: VSeeBoxNativeApp) {
+        if (targetApp.isLiveTv) {
+            val channelNum = intent.getIntExtra(EXTRA_CHANNEL_NUMBER, -1).takeIf { it > 0 }
+            val channelName = intent.getStringExtra(EXTRA_CHANNEL_NAME)
+            VSeeBoxIntentDispatcher.dispatchLiveChannel(
+                context = this,
+                app = targetApp,
+                channelNumber = channelNum,
+                channelName = channelName
+            )
+            finish()
+            return
+        }
+
+        // VOD Ultra splash + UltraAutopilot handoff
+        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        val isShow = intent.getBooleanExtra(EXTRA_SHOW, false)
+        val year = intent.getIntExtra(EXTRA_YEAR, 0).takeIf { it > 1900 }
+        val autoPlay = intent.getBooleanExtra(EXTRA_AUTO_PLAY, true)
+        val season = intent.getIntExtra(EXTRA_SEASON, -1).takeIf { it >= 0 }
+        val episode = intent.getIntExtra(EXTRA_EPISODE, -1).takeIf { it > 0 }
+        if (title.isNotBlank()) {
+            UltraAutopilot.launchAndAutopilot(
+                context = this,
+                title = title,
+                mediaType = if (isShow) com.example.model.MediaType.SHOW else com.example.model.MediaType.MOVIE,
+                releaseYear = year,
+                seasonNumber = season,
+                episodeNumber = episode,
+                autoPlay = autoPlay
+            )
+        } else {
+            HeatVodLauncher.openVodUltra(this, fresh = false)
+        }
+        finish()
+    }
+
     private fun open(first: Intent, detail: Intent, title: String) {
         if (opened) return
         opened = true
@@ -259,6 +378,7 @@ class HeatVodLaunchActivity : ComponentActivity() {
     }
 
     companion object {
+        const val EXTRA_TARGET_PACKAGE = "target_package"
         const val EXTRA_ID = "id"
         const val EXTRA_TITLE = "title"
         const val EXTRA_SHOW = "show"
@@ -269,6 +389,8 @@ class HeatVodLaunchActivity : ComponentActivity() {
         const val EXTRA_EP_INDEX = "ep_index"
         const val EXTRA_EP_IDS = "ep_ids"
         const val EXTRA_EP_TITLES = "ep_titles"
+        const val EXTRA_CHANNEL_NUMBER = "channel_number"
+        const val EXTRA_CHANNEL_NAME = "channel_name"
 
         private const val READY_DELAY_MS = 400L
         private const val WATCHED_MAX_WAIT_MS = 12_000L
