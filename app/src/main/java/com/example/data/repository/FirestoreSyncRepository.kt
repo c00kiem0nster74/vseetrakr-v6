@@ -13,12 +13,14 @@ import com.example.model.WatchedRecord
 import com.example.model.WatchlistEntry
 import com.example.model.handleFirestoreError
 import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -1177,6 +1179,169 @@ class FirestoreSyncRepository(
             Result.failure(e)
         }
     }
+
+    // --- PER-PROFILE CLOUD SYNC (users/{uid}/profiles/{profileId} for non-kids profiles) ---
+
+    fun profileDocumentPath(uid: String, profileId: String): String =
+        "users/$uid/profiles/${sanitizeDocId(profileId)}"
+
+    fun profileWatchlistsCollectionPath(uid: String, profileId: String): String =
+        "${profileDocumentPath(uid, profileId)}/watchlists"
+
+    fun profileProgressCollectionPath(uid: String, profileId: String): String =
+        "${profileDocumentPath(uid, profileId)}/progress"
+
+    /**
+     * Syncs an individual household profile to its own distinct Firestore subcollection
+     * (`users/{uid}/profiles/{profileId}`, plus nested `watchlists` and `progress`).
+     *
+     * Kids profiles (`isKidsProfile == true`) are intentionally kept strictly device-local
+     * and skipped during cloud sync. Raw 4-digit PIN codes are never uploaded to Firestore.
+     */
+    suspend fun syncNonKidsProfileToCloud(
+        profile: com.example.data.local.UserProfileEntity,
+        settingsSnapshot: com.example.data.local.ProfilePreferencesSnapshot,
+        localWatchlists: List<CloudWatchlistDoc>,
+        localProgress: List<CloudProgressDoc>
+    ): Result<ProfileCloudSyncOutcome> {
+        if (profile.isKidsProfile) {
+            return Result.success(ProfileCloudSyncOutcome.SkippedKidsProfile(profile.id))
+        }
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeProfileId = sanitizeDocId(profile.id)
+            val profileRef = db.collection("users")
+                .document(uid)
+                .collection("profiles")
+                .document(safeProfileId)
+            path = profileRef.path
+
+            val now = Timestamp.now()
+            val existing = profileRef.get().await()
+            val createdAt = existing.getTimestamp("createdAt") ?: now
+
+            val payload = hashMapOf<String, Any>(
+                "userId" to uid,
+                "name" to profile.name.trim().take(40).ifBlank { "Profile" },
+                "avatarColorHex" to profile.avatarColorHex.ifBlank { "#6366F1" },
+                "avatarInitials" to profile.avatarInitials.take(4).ifBlank { "P" },
+                "kidFriendly" to false,
+                "isKidsProfile" to false,
+                "askOnStartup" to profile.askOnStartup,
+                "hasPin" to profile.isPinProtected,
+                "preferredGenres" to emptyList<String>(),
+                "defaultFilterJson" to settingsSnapshot.defaultFilterJson.take(8_000),
+                "smartListsJson" to settingsSnapshot.smartListsJson.take(32_000),
+                "homeWatchlistIdsJson" to settingsSnapshot.homeWatchlistIdsJson.take(4_000),
+                "homeWatchlistOrderJson" to settingsSnapshot.homeWatchlistOrderJson.take(4_000),
+                "watchedThreshold" to settingsSnapshot.watchedThreshold.toDouble(),
+                "hideCam" to settingsSnapshot.hideCam,
+                "updatedAtMs" to System.currentTimeMillis(),
+                "createdAt" to createdAt,
+                "updatedAt" to now
+            )
+            profileRef.set(payload, SetOptions.merge()).await()
+
+            // Sync profile-isolated watchlists under users/{uid}/profiles/{profileId}/watchlists
+            var watchlistsPushed = 0
+            localWatchlists.forEach { wl ->
+                val safeWlId = sanitizeDocId(wl.watchlistId)
+                val wlRef = profileRef.collection("watchlists").document(safeWlId)
+                val wlExisting = wlRef.get().await()
+                val wlCreatedAt = wlExisting.getTimestamp("createdAt") ?: now
+                val wlData = hashMapOf<String, Any>(
+                    "userId" to uid,
+                    "profileId" to safeProfileId,
+                    "name" to wl.name.take(80),
+                    "description" to wl.description.take(300),
+                    "iconKey" to "list",
+                    "itemCount" to wl.itemCount.coerceIn(0, 10_000),
+                    "showOnHome" to wl.showOnHome,
+                    "homeOrder" to wl.homeOrder.coerceIn(0, 1000),
+                    "source" to wl.source.take(32),
+                    "traktListId" to wl.traktListId.take(80),
+                    "traktSlug" to wl.traktSlug.take(120),
+                    "isVipList" to wl.isVipList,
+                    "itemsJson" to wl.itemsJson.take(190_000),
+                    "updatedAtMs" to wl.updatedAtMs.coerceAtLeast(0L),
+                    "createdAt" to wlCreatedAt,
+                    "updatedAt" to now
+                )
+                wlRef.set(wlData, SetOptions.merge()).await()
+                watchlistsPushed++
+            }
+
+            // Sync profile-isolated progress under users/{uid}/profiles/{profileId}/progress
+            var progressPushed = 0
+            localProgress.forEach { prog ->
+                val safeKey = sanitizeDocId(prog.mediaKey)
+                val progRef = profileRef.collection("progress").document(safeKey)
+                val progExisting = progRef.get().await()
+                val progCreatedAt = progExisting.getTimestamp("createdAt") ?: now
+                val progData = hashMapOf<String, Any>(
+                    "userId" to uid,
+                    "mediaKey" to prog.mediaKey.take(100),
+                    "mediaType" to if (prog.mediaType.equals("SHOW", true)) "SHOW" else "MOVIE",
+                    "tmdbId" to prog.tmdbId.coerceAtLeast(0),
+                    "traktId" to prog.traktId.coerceAtLeast(0),
+                    "imdbId" to prog.imdbId.take(32),
+                    "title" to prog.title.take(200),
+                    "progress" to prog.progress.coerceIn(0f, 1f).toDouble(),
+                    "percentComplete" to prog.percentComplete.coerceIn(0, 100),
+                    "isWatched" to prog.isWatched,
+                    "lastWatchedAtMs" to (prog.lastWatchedAtMs ?: 0L).coerceAtLeast(0L),
+                    "episodesJson" to prog.episodesJson.take(190_000),
+                    "updatedAtMs" to prog.updatedAtMs.coerceAtLeast(0L),
+                    "createdAt" to progCreatedAt,
+                    "updatedAt" to now
+                )
+                progRef.set(progData, SetOptions.merge()).await()
+                progressPushed++
+            }
+
+            Result.success(
+                ProfileCloudSyncOutcome.Synced(
+                    profileId = profile.id,
+                    firestorePath = profileRef.path,
+                    watchlistsSynced = watchlistsPushed,
+                    progressSynced = progressPushed
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    companion object {
+        private fun sanitizeStaticDocId(raw: String): String =
+            raw.trim().replace(Regex("[^a-zA-Z0-9._:-]"), "_").take(120).ifBlank { "default" }
+
+        fun profileDocumentPath(uid: String, profileId: String): String =
+            "users/$uid/profiles/${sanitizeStaticDocId(profileId)}"
+
+        fun profileWatchlistsCollectionPath(uid: String, profileId: String): String =
+            "${profileDocumentPath(uid, profileId)}/watchlists"
+
+        fun profileProgressCollectionPath(uid: String, profileId: String): String =
+            "${profileDocumentPath(uid, profileId)}/progress"
+
+        fun isEligibleForCloudSync(profile: com.example.data.local.UserProfileEntity): Boolean =
+            !profile.isKidsProfile
+    }
+}
+
+sealed interface ProfileCloudSyncOutcome {
+    data class SkippedKidsProfile(val profileId: String) : ProfileCloudSyncOutcome
+    data class Synced(
+        val profileId: String,
+        val firestorePath: String,
+        val watchlistsSynced: Int,
+        val progressSynced: Int
+    ) : ProfileCloudSyncOutcome
 }
 
 data class BidirectionalSyncReport(

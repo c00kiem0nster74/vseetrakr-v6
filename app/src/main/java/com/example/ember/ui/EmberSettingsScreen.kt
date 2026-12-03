@@ -44,6 +44,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -77,9 +81,25 @@ fun EmberSettingsScreen(
     onSignOutGoogle: (Context) -> Unit = {},
     onSyncCloudNow: () -> Unit = {},
     onOpenImportOverlay: () -> Unit = {},
-    onSetShowTraktHub: (Boolean) -> Unit = {}
+    onSetShowTraktHub: (Boolean) -> Unit = {},
+    onOpenProfilePicker: () -> Unit = {},
+    onSelectProfile: (com.example.data.local.UserProfileEntity) -> Unit = {},
+    onSaveProfile: (
+        existingId: String?,
+        name: String,
+        avatarColorHex: String,
+        avatarInitials: String,
+        pinCode: String?,
+        isKidsProfile: Boolean,
+        askOnStartup: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onDeleteProfile: (String) -> Unit = {},
+    onSetShowProfilePickerOnLaunch: (Boolean) -> Unit = {},
+    onSetProfileKidsMode: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    var showCreateProfileDialog by remember { mutableStateOf(false) }
+    var editingSettingsProfile by remember { mutableStateOf<com.example.data.local.UserProfileEntity?>(null) }
     LaunchedEffect(Unit) {
         onRefreshStatus()
     }
@@ -378,6 +398,227 @@ fun EmberSettingsScreen(
             }
         }
 
+        // 1B. Household Profiles (Settings -> Profiles)
+        item {
+            SettingsCard(title = "Profiles (Who's Watching?)") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.testTag("settings_profiles_section")
+                ) {
+                    val activeProfile = state.activeProfile
+
+                    // Ask on Launch Toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ask \"Who's Watching?\" on Launch",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Show the household profile picker whenever vSeeTrakr opens",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = state.showProfilePickerOnLaunch,
+                            onCheckedChange = onSetShowProfilePickerOnLaunch,
+                            modifier = Modifier.testTag("settings_ask_on_launch_switch")
+                        )
+                    }
+
+                    // Active Profile & Per-Profile Trakt Authentication Summary
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            ProfileAvatarBadge(
+                                initials = activeProfile.avatarInitials,
+                                colorHex = activeProfile.avatarColorHex,
+                                size = 44.dp,
+                                isKidsProfile = activeProfile.isKidsProfile,
+                                isPinProtected = activeProfile.isPinProtected
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Active Profile: ${activeProfile.name}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(
+                                            if (activeProfile.isKidsProfile) {
+                                                "Kids Mode • PG / TV-PG ceiling (Local-only)"
+                                            } else {
+                                                "Cloud Sync: users/{uid}/profiles/${activeProfile.id}"
+                                            }
+                                        )
+                                        append(" • ")
+                                        append(
+                                            if (state.isTraktConnected) {
+                                                "Trakt Connected (${state.traktUsername ?: "Active"})"
+                                            } else {
+                                                "Trakt Not Connected"
+                                            }
+                                        )
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (state.isTraktConnected) onDisconnectTrakt() else onConnectTrakt()
+                                },
+                                modifier = Modifier
+                                    .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                    .testTag("settings_profile_trakt_button")
+                            ) {
+                                Text(
+                                    text = if (state.isTraktConnected) {
+                                        "Disconnect Trakt (${activeProfile.name})"
+                                    } else {
+                                        "Connect Trakt (${activeProfile.name})"
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // Household Profiles List with Switch, Kids PG/TV-PG toggle, Edit, Delete
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        state.profiles.forEach { profile ->
+                            val isActive = profile.id == state.activeProfileId
+                            val hasTrakt = state.profileTraktConnectedMap[profile.id] == true
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_profile_row_${profile.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    ProfileAvatarBadge(
+                                        initials = profile.avatarInitials,
+                                        colorHex = profile.avatarColorHex,
+                                        size = 38.dp,
+                                        isKidsProfile = profile.isKidsProfile,
+                                        isPinProtected = profile.isPinProtected
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = buildString {
+                                                append(profile.name)
+                                                if (profile.isPrimary) append(" (Primary)")
+                                                if (isActive) append(" • Active")
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = buildList {
+                                                if (profile.isKidsProfile) add("Kids PG / TV-PG")
+                                                if (profile.isPinProtected) add("4-Digit PIN")
+                                                if (hasTrakt) add("Trakt Linked")
+                                                if (isEmpty()) add("Standard Profile")
+                                            }.joinToString(" • "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (!isActive) {
+                                        OutlinedButton(
+                                            onClick = { onSelectProfile(profile) },
+                                            modifier = Modifier
+                                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                                .testTag("settings_profile_switch_${profile.id}")
+                                        ) {
+                                            Text("Switch")
+                                        }
+                                    }
+                                    if (!profile.isPrimary) {
+                                        OutlinedButton(
+                                            onClick = { onSetProfileKidsMode(profile.id, !profile.isKidsProfile) },
+                                            modifier = Modifier
+                                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                                .testTag("settings_profile_kids_toggle_${profile.id}")
+                                        ) {
+                                            Text(if (profile.isKidsProfile) "Kids PG: ON" else "Kids PG: OFF")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { editingSettingsProfile = profile },
+                                        modifier = Modifier
+                                            .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                            .testTag("settings_profile_edit_${profile.id}")
+                                    ) {
+                                        Text("Edit")
+                                    }
+                                    if (!profile.isPrimary) {
+                                        OutlinedButton(
+                                            onClick = { onDeleteProfile(profile.id) },
+                                            modifier = Modifier
+                                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                                .testTag("settings_profile_delete_${profile.id}")
+                                        ) {
+                                            Text("Delete")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Action Row: + Create Profile & Open Who's Watching?
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { showCreateProfileDialog = true },
+                            modifier = Modifier
+                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .testTag("settings_create_profile_button")
+                        ) {
+                            Text("+ Create Profile")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenProfilePicker,
+                            modifier = Modifier
+                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .testTag("settings_open_whos_watching_button")
+                        ) {
+                            Text("Open \"Who's Watching?\"")
+                        }
+                    }
+                }
+            }
+        }
+
         // 2. VOD & Accessibility Autopilot Card
         item {
             SettingsCard(title = "vSeeBox Playback & Autopilot") {
@@ -576,6 +817,28 @@ fun EmberSettingsScreen(
                 }
             }
         }
+    }
+
+    if (showCreateProfileDialog || editingSettingsProfile != null) {
+        val target = editingSettingsProfile
+        ProfileEditorDialog(
+            existingProfile = target,
+            onSave = { name, colorHex, initials, pin, isKids, askOnStartup ->
+                onSaveProfile(target?.id, name, colorHex, initials, pin, isKids, askOnStartup)
+                showCreateProfileDialog = false
+                editingSettingsProfile = null
+            },
+            onDelete = if (target != null && !target.isPrimary) {
+                {
+                    onDeleteProfile(target.id)
+                    editingSettingsProfile = null
+                }
+            } else null,
+            onDismiss = {
+                showCreateProfileDialog = false
+                editingSettingsProfile = null
+            }
+        )
     }
 }
 

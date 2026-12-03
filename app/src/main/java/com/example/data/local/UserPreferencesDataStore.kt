@@ -26,6 +26,8 @@ class UserPreferencesDataStore(private val context: Context) {
         const val MAX_WATCHED_THRESHOLD: Float = 1.00f
         const val DEFAULT_HIDE_CAM_VIDEOS: Boolean = true
 
+        private val PROFILE_KEY_SANITIZER = Regex("[^a-zA-Z0-9_]")
+
         fun encodeIdListJson(ids: Collection<String>): String {
             val arr = org.json.JSONArray()
             ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach { arr.put(it) }
@@ -45,37 +47,83 @@ class UserPreferencesDataStore(private val context: Context) {
                 }
             }.getOrDefault(emptyList())
         }
+
+        internal fun sanitizeProfilePrefix(profileId: String): String {
+            val trimmed = profileId.trim()
+            if (trimmed.isEmpty() || trimmed == UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID) return ""
+            return "p_${trimmed.replace(PROFILE_KEY_SANITIZER, "_")}_"
+        }
     }
 
     private object Keys {
-        val TRAKT_ACCESS_TOKEN = stringPreferencesKey("trakt_access_token")
-        val TRAKT_REFRESH_TOKEN = stringPreferencesKey("trakt_refresh_token")
-        val TRAKT_EXPIRES_AT = longPreferencesKey("trakt_expires_at")
+        // Device / global keys
         val DARK_MODE = booleanPreferencesKey("dark_mode")
         val EPISODE_NOTIFICATIONS = booleanPreferencesKey("episode_notifications")
-        val LAST_KNOWN_EPISODES_JSON = stringPreferencesKey("last_known_episodes_json")
         val ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
-        val UP_NEXT_VIEW_MODE = stringPreferencesKey("up_next_view_mode")
+        val SHOW_PROFILE_PICKER_ON_LAUNCH = booleanPreferencesKey("show_profile_picker_on_launch")
         val UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
         val TV_PREVIEW_LANDSCAPE = booleanPreferencesKey("tv_preview_landscape")
-        val HOME_WATCHLIST_IDS_JSON = stringPreferencesKey("home_watchlist_ids_json")
-        val HOME_WATCHLIST_ORDER_JSON = stringPreferencesKey("home_watchlist_order_json")
-        val DISMISSED_UP_NEXT_JSON = stringPreferencesKey("dismissed_up_next_json")
-        val DISMISSED_RECOMMENDED_JSON = stringPreferencesKey("dismissed_recommended_json")
         val VOD_LAUNCH_MODE = stringPreferencesKey("vod_launch_mode")
         val AUTO_PLAY_ON_LAUNCH = booleanPreferencesKey("auto_play_on_launch")
         val TV_RECEIVER_ENABLED = booleanPreferencesKey("tv_receiver_enabled")
         val DEVICE_ID = stringPreferencesKey("device_id")
-        val STARRED_LIVE_CHANNELS_JSON = stringPreferencesKey("starred_live_channels_json")
-        val WATCHED_THRESHOLD = floatPreferencesKey("watched_threshold")
-        val HIDE_CAM = booleanPreferencesKey("hide_cam")
-        val SHOW_TRAKT_HUB = booleanPreferencesKey("show_trakt_hub")
-        val DEFAULT_FILTER_JSON = stringPreferencesKey("default_filter_json")
-        val SMART_LISTS_JSON = stringPreferencesKey("smart_lists_json")
-        val TRAKT_FILTER_DRAWER_MODE = stringPreferencesKey("trakt_filter_drawer_mode")
-        val THEATRE_REMINDERS_JSON = stringPreferencesKey("theatre_reminders_json")
+
+        // Base names for per-profile isolated keys (Primary profile uses legacy bare names;
+        // additional profiles use `p_<profileId>_<baseName>` for full isolation)
+        const val TRAKT_ACCESS_TOKEN_NAME = "trakt_access_token"
+        const val TRAKT_REFRESH_TOKEN_NAME = "trakt_refresh_token"
+        const val TRAKT_EXPIRES_AT_NAME = "trakt_expires_at"
+        const val LAST_KNOWN_EPISODES_JSON_NAME = "last_known_episodes_json"
+        const val UP_NEXT_VIEW_MODE_NAME = "up_next_view_mode"
+        const val HOME_WATCHLIST_IDS_JSON_NAME = "home_watchlist_ids_json"
+        const val HOME_WATCHLIST_ORDER_JSON_NAME = "home_watchlist_order_json"
+        const val DISMISSED_UP_NEXT_JSON_NAME = "dismissed_up_next_json"
+        const val DISMISSED_RECOMMENDED_JSON_NAME = "dismissed_recommended_json"
+        const val STARRED_LIVE_CHANNELS_JSON_NAME = "starred_live_channels_json"
+        const val WATCHED_THRESHOLD_NAME = "watched_threshold"
+        const val HIDE_CAM_NAME = "hide_cam"
+        const val SHOW_TRAKT_HUB_NAME = "show_trakt_hub"
+        const val DEFAULT_FILTER_JSON_NAME = "default_filter_json"
+        const val SMART_LISTS_JSON_NAME = "smart_lists_json"
+        const val TRAKT_FILTER_DRAWER_MODE_NAME = "trakt_filter_drawer_mode"
+        const val THEATRE_REMINDERS_JSON_NAME = "theatre_reminders_json"
+
+        val ALL_SCOPED_STRING_NAMES = listOf(
+            TRAKT_ACCESS_TOKEN_NAME,
+            TRAKT_REFRESH_TOKEN_NAME,
+            LAST_KNOWN_EPISODES_JSON_NAME,
+            UP_NEXT_VIEW_MODE_NAME,
+            HOME_WATCHLIST_IDS_JSON_NAME,
+            HOME_WATCHLIST_ORDER_JSON_NAME,
+            DISMISSED_UP_NEXT_JSON_NAME,
+            DISMISSED_RECOMMENDED_JSON_NAME,
+            STARRED_LIVE_CHANNELS_JSON_NAME,
+            DEFAULT_FILTER_JSON_NAME,
+            SMART_LISTS_JSON_NAME,
+            TRAKT_FILTER_DRAWER_MODE_NAME,
+            THEATRE_REMINDERS_JSON_NAME
+        )
+        val ALL_SCOPED_LONG_NAMES = listOf(TRAKT_EXPIRES_AT_NAME)
+        val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME)
+        val ALL_SCOPED_BOOL_NAMES = listOf(HIDE_CAM_NAME, SHOW_TRAKT_HUB_NAME)
     }
+
+    private fun activeProfileOf(prefs: Preferences): String =
+        prefs[Keys.ACTIVE_PROFILE_ID]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID
+
+    private fun stringKey(profileId: String, baseName: String): Preferences.Key<String> =
+        stringPreferencesKey("${sanitizeProfilePrefix(profileId)}$baseName")
+
+    private fun booleanKey(profileId: String, baseName: String): Preferences.Key<Boolean> =
+        booleanPreferencesKey("${sanitizeProfilePrefix(profileId)}$baseName")
+
+    private fun floatKey(profileId: String, baseName: String): Preferences.Key<Float> =
+        floatPreferencesKey("${sanitizeProfilePrefix(profileId)}$baseName")
+
+    private fun longKey(profileId: String, baseName: String): Preferences.Key<Long> =
+        longPreferencesKey("${sanitizeProfilePrefix(profileId)}$baseName")
 
     private fun isAndroidTvHardware(): Boolean {
         val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
@@ -84,9 +132,88 @@ class UserPreferencesDataStore(private val context: Context) {
         return isTvMode || hasLeanback
     }
 
-    val isTraktConnected: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
-        !prefs[Keys.TRAKT_ACCESS_TOKEN].isNullOrBlank() || !prefs[Keys.TRAKT_REFRESH_TOKEN].isNullOrBlank()
+    // ── Profile Selection & Startup Picker Preferences ──────────────────────
+
+    val activeProfileIdFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        activeProfileOf(prefs)
     }
+
+    suspend fun getActiveProfileId(): String = activeProfileIdFlow.first()
+
+    suspend fun setActiveProfileId(profileId: String) {
+        val clean = profileId.trim().ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        context.vseeDataStore.edit { it[Keys.ACTIVE_PROFILE_ID] = clean }
+    }
+
+    val showProfilePickerOnLaunchFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
+        prefs[Keys.SHOW_PROFILE_PICKER_ON_LAUNCH] ?: false
+    }
+
+    suspend fun getShowProfilePickerOnLaunch(): Boolean = showProfilePickerOnLaunchFlow.first()
+
+    suspend fun setShowProfilePickerOnLaunch(show: Boolean) {
+        context.vseeDataStore.edit { it[Keys.SHOW_PROFILE_PICKER_ON_LAUNCH] = show }
+    }
+
+    // ── Per-Profile Isolated Trakt Credentials ──────────────────────────────
+
+    val isTraktConnected: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        !prefs[stringKey(pid, Keys.TRAKT_ACCESS_TOKEN_NAME)].isNullOrBlank() ||
+            !prefs[stringKey(pid, Keys.TRAKT_REFRESH_TOKEN_NAME)].isNullOrBlank()
+    }
+
+    suspend fun isTraktConnectedForProfile(profileId: String): Boolean {
+        val prefs = context.vseeDataStore.data.first()
+        return !prefs[stringKey(profileId, Keys.TRAKT_ACCESS_TOKEN_NAME)].isNullOrBlank() ||
+            !prefs[stringKey(profileId, Keys.TRAKT_REFRESH_TOKEN_NAME)].isNullOrBlank()
+    }
+
+    suspend fun saveTraktTokens(accessToken: String, refreshToken: String, expiresAtSec: Long) {
+        saveTraktTokensForProfile(getActiveProfileId(), accessToken, refreshToken, expiresAtSec)
+    }
+
+    suspend fun saveTraktTokensForProfile(
+        profileId: String,
+        accessToken: String,
+        refreshToken: String,
+        expiresAtSec: Long
+    ) {
+        context.vseeDataStore.edit { prefs ->
+            prefs[stringKey(profileId, Keys.TRAKT_ACCESS_TOKEN_NAME)] = accessToken
+            prefs[stringKey(profileId, Keys.TRAKT_REFRESH_TOKEN_NAME)] = refreshToken
+            prefs[longKey(profileId, Keys.TRAKT_EXPIRES_AT_NAME)] = expiresAtSec
+        }
+    }
+
+    suspend fun clearTraktTokens() {
+        clearTraktTokensForProfile(getActiveProfileId())
+    }
+
+    suspend fun clearTraktTokensForProfile(profileId: String) {
+        context.vseeDataStore.edit { prefs ->
+            prefs.remove(stringKey(profileId, Keys.TRAKT_ACCESS_TOKEN_NAME))
+            prefs.remove(stringKey(profileId, Keys.TRAKT_REFRESH_TOKEN_NAME))
+            prefs.remove(longKey(profileId, Keys.TRAKT_EXPIRES_AT_NAME))
+        }
+    }
+
+    suspend fun getTraktAccessToken(): String? = getTraktAccessTokenForProfile(getActiveProfileId())
+
+    suspend fun getTraktAccessTokenForProfile(profileId: String): String? =
+        context.vseeDataStore.data.first()[stringKey(profileId, Keys.TRAKT_ACCESS_TOKEN_NAME)]
+
+    suspend fun getTraktRefreshToken(): String? = getTraktRefreshTokenForProfile(getActiveProfileId())
+
+    suspend fun getTraktRefreshTokenForProfile(profileId: String): String? =
+        context.vseeDataStore.data.first()[stringKey(profileId, Keys.TRAKT_REFRESH_TOKEN_NAME)]
+
+    suspend fun getTraktExpiresAt(): Long = getTraktExpiresAtForProfile(getActiveProfileId())
+
+    suspend fun getTraktExpiresAtForProfile(profileId: String): Long =
+        context.vseeDataStore.data.first()[longKey(profileId, Keys.TRAKT_EXPIRES_AT_NAME)] ?: 0L
+
+    // ── Device-Global Preferences ───────────────────────────────────────────
 
     val darkModeFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
         prefs[Keys.DARK_MODE] ?: true
@@ -94,14 +221,6 @@ class UserPreferencesDataStore(private val context: Context) {
 
     val notificationsEnabledFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
         prefs[Keys.EPISODE_NOTIFICATIONS] ?: true
-    }
-
-    val activeProfileIdFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
-        prefs[Keys.ACTIVE_PROFILE_ID] ?: "prof_main"
-    }
-
-    val upNextViewModeFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
-        prefs[Keys.UP_NEXT_VIEW_MODE] ?: "BOTH"
     }
 
     val updateFeedUrlFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
@@ -116,31 +235,6 @@ class UserPreferencesDataStore(private val context: Context) {
         prefs[Keys.TV_PREVIEW_LANDSCAPE] ?: true
     }
 
-    val homeWatchlistIdsJsonFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
-        prefs[Keys.HOME_WATCHLIST_IDS_JSON] ?: "{}"
-    }
-
-    /**
-     * True once the user has explicitly configured their Home Screen Rails selection
-     * (stored as a JSON array in HOME_WATCHLIST_IDS_JSON, distinguishing from legacy "{}" default).
-     */
-    val hasCustomHomeRailSelectionFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
-        val raw = prefs[Keys.HOME_WATCHLIST_IDS_JSON]?.trim().orEmpty()
-        raw.startsWith("[")
-    }
-
-    val enabledHomeRailIdsFlow: Flow<Set<String>> = context.vseeDataStore.data.map { prefs ->
-        decodeIdListJson(prefs[Keys.HOME_WATCHLIST_IDS_JSON]).toSet()
-    }
-
-    val dismissedUpNextJsonFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
-        prefs[Keys.DISMISSED_UP_NEXT_JSON] ?: "{}"
-    }
-
-    val dismissedRecommendedJsonFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
-        prefs[Keys.DISMISSED_RECOMMENDED_JSON] ?: "{}"
-    }
-
     val vodLaunchModeFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
         prefs[Keys.VOD_LAUNCH_MODE] ?: "BUILT_IN_AUTOPILOT"
     }
@@ -153,43 +247,81 @@ class UserPreferencesDataStore(private val context: Context) {
         prefs[Keys.TV_RECEIVER_ENABLED] ?: isAndroidTvHardware()
     }
 
+    // ── Per-Profile Isolated User Settings, Home Rails, Filters & Smart Lists ─
+
+    val upNextViewModeFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        prefs[stringKey(pid, Keys.UP_NEXT_VIEW_MODE_NAME)] ?: "BOTH"
+    }
+
+    val homeWatchlistIdsJsonFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        prefs[stringKey(pid, Keys.HOME_WATCHLIST_IDS_JSON_NAME)] ?: "{}"
+    }
+
+    val hasCustomHomeRailSelectionFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        val raw = prefs[stringKey(pid, Keys.HOME_WATCHLIST_IDS_JSON_NAME)]?.trim().orEmpty()
+        raw.startsWith("[")
+    }
+
+    val enabledHomeRailIdsFlow: Flow<Set<String>> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        decodeIdListJson(prefs[stringKey(pid, Keys.HOME_WATCHLIST_IDS_JSON_NAME)]).toSet()
+    }
+
+    val homeWatchlistOrderFlow: Flow<List<String>> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        decodeIdListJson(prefs[stringKey(pid, Keys.HOME_WATCHLIST_ORDER_JSON_NAME)])
+    }
+
+    val dismissedUpNextJsonFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        prefs[stringKey(pid, Keys.DISMISSED_UP_NEXT_JSON_NAME)] ?: "{}"
+    }
+
+    val dismissedRecommendedJsonFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        prefs[stringKey(pid, Keys.DISMISSED_RECOMMENDED_JSON_NAME)] ?: "{}"
+    }
+
     val watchedThresholdFlow: Flow<Float> = context.vseeDataStore.data.map { prefs ->
-        (prefs[Keys.WATCHED_THRESHOLD] ?: DEFAULT_WATCHED_THRESHOLD)
+        val pid = activeProfileOf(prefs)
+        (prefs[floatKey(pid, Keys.WATCHED_THRESHOLD_NAME)] ?: DEFAULT_WATCHED_THRESHOLD)
             .coerceIn(MIN_WATCHED_THRESHOLD, MAX_WATCHED_THRESHOLD)
     }
 
     val hideCamFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
-        prefs[Keys.HIDE_CAM] ?: DEFAULT_HIDE_CAM_VIDEOS
+        val pid = activeProfileOf(prefs)
+        prefs[booleanKey(pid, Keys.HIDE_CAM_NAME)] ?: DEFAULT_HIDE_CAM_VIDEOS
     }
 
-    /**
-     * Global CAM filtering preference (defaults to true so CAM/telesync releases are hidden across
-     * Home, Watchlists, Home Rails, and Discover unless explicitly enabled by the user).
-     */
     val hideCamVideos: Flow<Boolean> = hideCamFlow
 
     val showTraktHubFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
-        prefs[Keys.SHOW_TRAKT_HUB] ?: false
+        val pid = activeProfileOf(prefs)
+        prefs[booleanKey(pid, Keys.SHOW_TRAKT_HUB_NAME)] ?: false
     }
 
     val defaultFilterFlow: Flow<com.example.ember.EmberFilters?> = context.vseeDataStore.data.map { prefs ->
-        com.example.ember.EmberFilters.fromJson(prefs[Keys.DEFAULT_FILTER_JSON])
+        val pid = activeProfileOf(prefs)
+        com.example.ember.EmberFilters.fromJson(prefs[stringKey(pid, Keys.DEFAULT_FILTER_JSON_NAME)])
     }
 
     val smartListsFlow: Flow<List<com.example.ember.SmartFilterList>> = context.vseeDataStore.data.map { prefs ->
-        com.example.ember.SmartFilterList.decodeListJson(prefs[Keys.SMART_LISTS_JSON])
+        val pid = activeProfileOf(prefs)
+        com.example.ember.SmartFilterList.decodeListJson(prefs[stringKey(pid, Keys.SMART_LISTS_JSON_NAME)])
     }
 
     val traktFilterDrawerModeFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
-        prefs[Keys.TRAKT_FILTER_DRAWER_MODE]?.takeIf { it == "simple" || it == "advanced" } ?: "simple"
-    }
-
-    val homeWatchlistOrderFlow: Flow<List<String>> = context.vseeDataStore.data.map { prefs ->
-        decodeIdListJson(prefs[Keys.HOME_WATCHLIST_ORDER_JSON])
+        val pid = activeProfileOf(prefs)
+        prefs[stringKey(pid, Keys.TRAKT_FILTER_DRAWER_MODE_NAME)]
+            ?.takeIf { it == "simple" || it == "advanced" } ?: "simple"
     }
 
     val starredLiveChannelsFlow: Flow<Set<String>> = context.vseeDataStore.data.map { prefs ->
-        val raw = prefs[Keys.STARRED_LIVE_CHANNELS_JSON].orEmpty()
+        val pid = activeProfileOf(prefs)
+        val raw = prefs[stringKey(pid, Keys.STARRED_LIVE_CHANNELS_JSON_NAME)].orEmpty()
         if (raw.isBlank()) {
             emptySet()
         } else {
@@ -205,17 +337,27 @@ class UserPreferencesDataStore(private val context: Context) {
         }
     }
 
+    val theatreRemindersFlow: Flow<List<com.example.data.repository.TheatreReleaseReminder>> =
+        context.vseeDataStore.data.map { prefs ->
+            val pid = activeProfileOf(prefs)
+            decodeTheatreRemindersJson(prefs[stringKey(pid, Keys.THEATRE_REMINDERS_JSON_NAME)])
+        }
+
+    // ── Active-Profile & Profile-Scoped Mutators ────────────────────────────
+
     suspend fun getWatchedThreshold(): Float = watchedThresholdFlow.first()
 
     suspend fun setWatchedThreshold(threshold: Float) {
+        val pid = getActiveProfileId()
         val clamped = threshold.coerceIn(MIN_WATCHED_THRESHOLD, MAX_WATCHED_THRESHOLD)
-        context.vseeDataStore.edit { it[Keys.WATCHED_THRESHOLD] = clamped }
+        context.vseeDataStore.edit { it[floatKey(pid, Keys.WATCHED_THRESHOLD_NAME)] = clamped }
     }
 
     suspend fun getHideCam(): Boolean = hideCamFlow.first()
 
     suspend fun setHideCam(hide: Boolean) {
-        context.vseeDataStore.edit { it[Keys.HIDE_CAM] = hide }
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { it[booleanKey(pid, Keys.HIDE_CAM_NAME)] = hide }
     }
 
     suspend fun getHideCamVideos(): Boolean = hideCamVideos.first()
@@ -225,53 +367,91 @@ class UserPreferencesDataStore(private val context: Context) {
     suspend fun getShowTraktHub(): Boolean = showTraktHubFlow.first()
 
     suspend fun setShowTraktHub(show: Boolean) {
-        context.vseeDataStore.edit { it[Keys.SHOW_TRAKT_HUB] = show }
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { it[booleanKey(pid, Keys.SHOW_TRAKT_HUB_NAME)] = show }
     }
 
     suspend fun getDefaultFilter(): com.example.ember.EmberFilters? = defaultFilterFlow.first()
 
+    suspend fun getDefaultFilterForProfile(profileId: String): com.example.ember.EmberFilters? {
+        val prefs = context.vseeDataStore.data.first()
+        return com.example.ember.EmberFilters.fromJson(prefs[stringKey(profileId, Keys.DEFAULT_FILTER_JSON_NAME)])
+    }
+
     suspend fun saveDefaultFilter(filters: com.example.ember.EmberFilters) {
-        context.vseeDataStore.edit { it[Keys.DEFAULT_FILTER_JSON] = filters.toJson() }
+        saveDefaultFilterForProfile(getActiveProfileId(), filters)
+    }
+
+    suspend fun saveDefaultFilterForProfile(profileId: String, filters: com.example.ember.EmberFilters) {
+        context.vseeDataStore.edit { it[stringKey(profileId, Keys.DEFAULT_FILTER_JSON_NAME)] = filters.toJson() }
     }
 
     suspend fun clearDefaultFilter() {
-        context.vseeDataStore.edit { it.remove(Keys.DEFAULT_FILTER_JSON) }
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { it.remove(stringKey(pid, Keys.DEFAULT_FILTER_JSON_NAME)) }
     }
 
     suspend fun getSmartLists(): List<com.example.ember.SmartFilterList> = smartListsFlow.first()
 
-    suspend fun saveSmartList(smartList: com.example.ember.SmartFilterList): List<com.example.ember.SmartFilterList> {
-        val existing = getSmartLists().filterNot { it.id == smartList.id }
+    suspend fun getSmartListsForProfile(profileId: String): List<com.example.ember.SmartFilterList> {
+        val prefs = context.vseeDataStore.data.first()
+        return com.example.ember.SmartFilterList.decodeListJson(prefs[stringKey(profileId, Keys.SMART_LISTS_JSON_NAME)])
+    }
+
+    suspend fun saveSmartList(smartList: com.example.ember.SmartFilterList): List<com.example.ember.SmartFilterList> =
+        saveSmartListForProfile(getActiveProfileId(), smartList)
+
+    suspend fun saveSmartListForProfile(
+        profileId: String,
+        smartList: com.example.ember.SmartFilterList
+    ): List<com.example.ember.SmartFilterList> {
+        val existing = getSmartListsForProfile(profileId).filterNot { it.id == smartList.id }
         val updated = listOf(smartList) + existing
         context.vseeDataStore.edit {
-            it[Keys.SMART_LISTS_JSON] = com.example.ember.SmartFilterList.encodeListJson(updated)
+            it[stringKey(profileId, Keys.SMART_LISTS_JSON_NAME)] =
+                com.example.ember.SmartFilterList.encodeListJson(updated)
         }
         return updated
     }
 
     suspend fun deleteSmartList(smartListId: String): List<com.example.ember.SmartFilterList> {
-        val updated = getSmartLists().filterNot { it.id == smartListId }
+        val pid = getActiveProfileId()
+        val updated = getSmartListsForProfile(pid).filterNot { it.id == smartListId }
         context.vseeDataStore.edit {
-            it[Keys.SMART_LISTS_JSON] = com.example.ember.SmartFilterList.encodeListJson(updated)
+            it[stringKey(pid, Keys.SMART_LISTS_JSON_NAME)] =
+                com.example.ember.SmartFilterList.encodeListJson(updated)
         }
         return updated
     }
 
     suspend fun setTraktFilterDrawerMode(mode: String) {
+        val pid = getActiveProfileId()
         val clean = if (mode == "advanced") "advanced" else "simple"
-        context.vseeDataStore.edit { it[Keys.TRAKT_FILTER_DRAWER_MODE] = clean }
+        context.vseeDataStore.edit { it[stringKey(pid, Keys.TRAKT_FILTER_DRAWER_MODE_NAME)] = clean }
     }
 
     suspend fun getEnabledHomeRailIds(): Set<String> = enabledHomeRailIdsFlow.first()
 
     suspend fun setEnabledHomeRailIds(railIds: Collection<String>) {
-        context.vseeDataStore.edit { it[Keys.HOME_WATCHLIST_IDS_JSON] = encodeIdListJson(railIds) }
+        setEnabledHomeRailIdsForProfile(getActiveProfileId(), railIds)
+    }
+
+    suspend fun setEnabledHomeRailIdsForProfile(profileId: String, railIds: Collection<String>) {
+        context.vseeDataStore.edit {
+            it[stringKey(profileId, Keys.HOME_WATCHLIST_IDS_JSON_NAME)] = encodeIdListJson(railIds)
+        }
     }
 
     suspend fun getHomeWatchlistOrder(): List<String> = homeWatchlistOrderFlow.first()
 
     suspend fun setHomeWatchlistOrder(watchlistIds: List<String>) {
-        context.vseeDataStore.edit { it[Keys.HOME_WATCHLIST_ORDER_JSON] = encodeIdListJson(watchlistIds) }
+        setHomeWatchlistOrderForProfile(getActiveProfileId(), watchlistIds)
+    }
+
+    suspend fun setHomeWatchlistOrderForProfile(profileId: String, watchlistIds: List<String>) {
+        context.vseeDataStore.edit {
+            it[stringKey(profileId, Keys.HOME_WATCHLIST_ORDER_JSON_NAME)] = encodeIdListJson(watchlistIds)
+        }
     }
 
     suspend fun setDarkMode(enabled: Boolean) {
@@ -282,12 +462,9 @@ class UserPreferencesDataStore(private val context: Context) {
         context.vseeDataStore.edit { it[Keys.EPISODE_NOTIFICATIONS] = enabled }
     }
 
-    suspend fun setActiveProfileId(profileId: String) {
-        context.vseeDataStore.edit { it[Keys.ACTIVE_PROFILE_ID] = profileId }
-    }
-
     suspend fun setUpNextViewMode(modeKey: String) {
-        context.vseeDataStore.edit { it[Keys.UP_NEXT_VIEW_MODE] = modeKey }
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { it[stringKey(pid, Keys.UP_NEXT_VIEW_MODE_NAME)] = modeKey }
     }
 
     suspend fun setUpdateFeedUrl(url: String) {
@@ -303,15 +480,18 @@ class UserPreferencesDataStore(private val context: Context) {
     }
 
     suspend fun setHomeWatchlistIdsJson(json: String) {
-        context.vseeDataStore.edit { it[Keys.HOME_WATCHLIST_IDS_JSON] = json }
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { it[stringKey(pid, Keys.HOME_WATCHLIST_IDS_JSON_NAME)] = json }
     }
 
     suspend fun setDismissedUpNextJson(json: String) {
-        context.vseeDataStore.edit { it[Keys.DISMISSED_UP_NEXT_JSON] = json }
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { it[stringKey(pid, Keys.DISMISSED_UP_NEXT_JSON_NAME)] = json }
     }
 
     suspend fun setDismissedRecommendedJson(json: String) {
-        context.vseeDataStore.edit { it[Keys.DISMISSED_RECOMMENDED_JSON] = json }
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { it[stringKey(pid, Keys.DISMISSED_RECOMMENDED_JSON_NAME)] = json }
     }
 
     suspend fun setVodLaunchMode(modeKey: String) {
@@ -327,9 +507,10 @@ class UserPreferencesDataStore(private val context: Context) {
     }
 
     suspend fun setStarredLiveChannels(slugs: Set<String>) {
+        val pid = getActiveProfileId()
         val arr = org.json.JSONArray()
         slugs.forEach { arr.put(it) }
-        context.vseeDataStore.edit { it[Keys.STARRED_LIVE_CHANNELS_JSON] = arr.toString() }
+        context.vseeDataStore.edit { it[stringKey(pid, Keys.STARRED_LIVE_CHANNELS_JSON_NAME)] = arr.toString() }
     }
 
     suspend fun getOrCreateDeviceId(): String {
@@ -340,49 +521,24 @@ class UserPreferencesDataStore(private val context: Context) {
         return generated
     }
 
-    suspend fun saveTraktTokens(accessToken: String, refreshToken: String, expiresAtSec: Long) {
-        context.vseeDataStore.edit { prefs ->
-            prefs[Keys.TRAKT_ACCESS_TOKEN] = accessToken
-            prefs[Keys.TRAKT_REFRESH_TOKEN] = refreshToken
-            prefs[Keys.TRAKT_EXPIRES_AT] = expiresAtSec
-        }
+    suspend fun getLastKnownEpisodesJson(): String {
+        val pid = getActiveProfileId()
+        return context.vseeDataStore.data.first()[stringKey(pid, Keys.LAST_KNOWN_EPISODES_JSON_NAME)] ?: "{}"
     }
-
-    suspend fun clearTraktTokens() {
-        context.vseeDataStore.edit { prefs ->
-            prefs.remove(Keys.TRAKT_ACCESS_TOKEN)
-            prefs.remove(Keys.TRAKT_REFRESH_TOKEN)
-            prefs.remove(Keys.TRAKT_EXPIRES_AT)
-        }
-    }
-
-    suspend fun getTraktAccessToken(): String? =
-        context.vseeDataStore.data.first()[Keys.TRAKT_ACCESS_TOKEN]
-
-    suspend fun getTraktRefreshToken(): String? =
-        context.vseeDataStore.data.first()[Keys.TRAKT_REFRESH_TOKEN]
-
-    suspend fun getTraktExpiresAt(): Long =
-        context.vseeDataStore.data.first()[Keys.TRAKT_EXPIRES_AT] ?: 0L
-
-    suspend fun getLastKnownEpisodesJson(): String =
-        context.vseeDataStore.data.first()[Keys.LAST_KNOWN_EPISODES_JSON] ?: "{}"
 
     suspend fun saveLastKnownEpisodesJson(json: String) {
-        context.vseeDataStore.edit { it[Keys.LAST_KNOWN_EPISODES_JSON] = json }
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { it[stringKey(pid, Keys.LAST_KNOWN_EPISODES_JSON_NAME)] = json }
     }
-
-    val theatreRemindersFlow: Flow<List<com.example.data.repository.TheatreReleaseReminder>> =
-        context.vseeDataStore.data.map { prefs ->
-            decodeTheatreRemindersJson(prefs[Keys.THEATRE_REMINDERS_JSON])
-        }
 
     suspend fun toggleTheatreReminder(
         reminder: com.example.data.repository.TheatreReleaseReminder
     ): Boolean {
+        val pid = getActiveProfileId()
         var isNowSet = false
         context.vseeDataStore.edit { prefs ->
-            val current = decodeTheatreRemindersJson(prefs[Keys.THEATRE_REMINDERS_JSON]).toMutableList()
+            val key = stringKey(pid, Keys.THEATRE_REMINDERS_JSON_NAME)
+            val current = decodeTheatreRemindersJson(prefs[key]).toMutableList()
             val existingIdx = current.indexOfFirst { it.tmdbId == reminder.tmdbId }
             if (existingIdx >= 0) {
                 current.removeAt(existingIdx)
@@ -391,9 +547,40 @@ class UserPreferencesDataStore(private val context: Context) {
                 current.add(0, reminder)
                 isNowSet = true
             }
-            prefs[Keys.THEATRE_REMINDERS_JSON] = encodeTheatreRemindersJson(current)
+            prefs[key] = encodeTheatreRemindersJson(current)
         }
         return isNowSet
+    }
+
+    /**
+     * Captures an isolated snapshot of a single profile's settings for Firestore profile sync.
+     */
+    suspend fun snapshotProfileSettings(profileId: String): ProfilePreferencesSnapshot {
+        val prefs = context.vseeDataStore.data.first()
+        return ProfilePreferencesSnapshot(
+            profileId = profileId,
+            defaultFilterJson = prefs[stringKey(profileId, Keys.DEFAULT_FILTER_JSON_NAME)].orEmpty(),
+            smartListsJson = prefs[stringKey(profileId, Keys.SMART_LISTS_JSON_NAME)].orEmpty(),
+            homeWatchlistIdsJson = prefs[stringKey(profileId, Keys.HOME_WATCHLIST_IDS_JSON_NAME)] ?: "{}",
+            homeWatchlistOrderJson = prefs[stringKey(profileId, Keys.HOME_WATCHLIST_ORDER_JSON_NAME)] ?: "[]",
+            watchedThreshold = (prefs[floatKey(profileId, Keys.WATCHED_THRESHOLD_NAME)] ?: DEFAULT_WATCHED_THRESHOLD)
+                .coerceIn(MIN_WATCHED_THRESHOLD, MAX_WATCHED_THRESHOLD),
+            hideCam = prefs[booleanKey(profileId, Keys.HIDE_CAM_NAME)] ?: DEFAULT_HIDE_CAM_VIDEOS
+        )
+    }
+
+    /**
+     * Clears all isolated preferences belonging to [profileId] (never touches other profiles).
+     */
+    suspend fun clearProfilePreferences(profileId: String) {
+        val clean = profileId.trim()
+        if (clean.isEmpty() || clean == UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID) return
+        context.vseeDataStore.edit { prefs ->
+            Keys.ALL_SCOPED_STRING_NAMES.forEach { prefs.remove(stringKey(clean, it)) }
+            Keys.ALL_SCOPED_LONG_NAMES.forEach { prefs.remove(longKey(clean, it)) }
+            Keys.ALL_SCOPED_FLOAT_NAMES.forEach { prefs.remove(floatKey(clean, it)) }
+            Keys.ALL_SCOPED_BOOL_NAMES.forEach { prefs.remove(booleanKey(clean, it)) }
+        }
     }
 
     private fun decodeTheatreRemindersJson(raw: String?): List<com.example.data.repository.TheatreReleaseReminder> {
@@ -442,3 +629,13 @@ class UserPreferencesDataStore(private val context: Context) {
         context.vseeDataStore.edit { it.clear() }
     }
 }
+
+data class ProfilePreferencesSnapshot(
+    val profileId: String,
+    val defaultFilterJson: String = "",
+    val smartListsJson: String = "",
+    val homeWatchlistIdsJson: String = "{}",
+    val homeWatchlistOrderJson: String = "[]",
+    val watchedThreshold: Float = UserPreferencesDataStore.DEFAULT_WATCHED_THRESHOLD,
+    val hideCam: Boolean = UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS
+)

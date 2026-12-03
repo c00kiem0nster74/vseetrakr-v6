@@ -18,7 +18,8 @@ import kotlinx.coroutines.flow.Flow
     indices = [
         Index(value = ["tmdbId"]),
         Index(value = ["imdbId"]),
-        Index(value = ["updatedAtMs"])
+        Index(value = ["updatedAtMs"]),
+        Index(value = ["profileId"])
     ]
 )
 data class MovieWatchProgressEntity(
@@ -32,7 +33,8 @@ data class MovieWatchProgressEntity(
     val progress: Float = 0f,
     val isWatched: Boolean = false,
     val lastWatchedAtMs: Long? = null,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val profileId: String = UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID
 )
 
 /**
@@ -44,7 +46,8 @@ data class MovieWatchProgressEntity(
     indices = [
         Index(value = ["showMediaKey"]),
         Index(value = ["showMediaKey", "seasonNumber", "episodeNumber"], unique = true),
-        Index(value = ["showMediaKey", "isWatched", "isAvailable", "airDate"])
+        Index(value = ["showMediaKey", "isWatched", "isAvailable", "airDate"]),
+        Index(value = ["profileId"])
     ]
 )
 data class EpisodeWatchProgressEntity(
@@ -68,7 +71,8 @@ data class EpisodeWatchProgressEntity(
     val isSeasonPremiere: Boolean = false,
     val isSeriesPremiere: Boolean = false,
     val isSeasonFinale: Boolean = false,
-    val isSeriesFinale: Boolean = false
+    val isSeriesFinale: Boolean = false,
+    val profileId: String = UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID
 ) {
     companion object {
         fun buildKey(showMediaKey: String, seasonNumber: Int, episodeNumber: Int): String =
@@ -103,7 +107,8 @@ data class OmdbCacheEntity(
     tableName = "synced_watchlists",
     indices = [
         Index(value = ["showOnHome", "homeOrder"]),
-        Index(value = ["traktListId"])
+        Index(value = ["traktListId"]),
+        Index(value = ["profileId"])
     ]
 )
 data class SyncedWatchlistEntity(
@@ -118,7 +123,8 @@ data class SyncedWatchlistEntity(
     val homeOrder: Int = 0,
     val itemCount: Int = 0,
     val createdAtMs: Long = System.currentTimeMillis(),
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val profileId: String = UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID
 ) {
     companion object {
         const val SOURCE_LOCAL = "local"
@@ -209,8 +215,23 @@ interface WatchProgressDao {
     @Query("SELECT * FROM movie_watch_progress ORDER BY updatedAtMs DESC")
     fun observeAllMovieProgress(): Flow<List<MovieWatchProgressEntity>>
 
+    @Query("SELECT * FROM movie_watch_progress WHERE profileId = :profileId ORDER BY updatedAtMs DESC")
+    fun observeAllMovieProgressForProfile(profileId: String): Flow<List<MovieWatchProgressEntity>>
+
     @Query("SELECT * FROM movie_watch_progress ORDER BY updatedAtMs DESC")
     suspend fun getAllMovieProgress(): List<MovieWatchProgressEntity>
+
+    @Query("SELECT * FROM movie_watch_progress WHERE profileId = :profileId ORDER BY updatedAtMs DESC")
+    suspend fun getAllMovieProgressForProfile(profileId: String): List<MovieWatchProgressEntity>
+
+    @Query("DELETE FROM movie_watch_progress WHERE profileId = :profileId")
+    suspend fun deleteMovieProgressForProfile(profileId: String)
+
+    @Query("DELETE FROM episode_watch_progress WHERE profileId = :profileId")
+    suspend fun deleteEpisodeProgressForProfile(profileId: String)
+
+    @Query("SELECT * FROM episode_watch_progress WHERE profileId = :profileId ORDER BY updatedAtMs DESC")
+    suspend fun getAllEpisodeProgressForProfile(profileId: String): List<EpisodeWatchProgressEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMovieProgress(entity: MovieWatchProgressEntity)
@@ -420,6 +441,28 @@ interface SyncedWatchlistDao {
     @Query("SELECT * FROM synced_watchlists ORDER BY homeOrder ASC, updatedAtMs DESC")
     suspend fun getAllWatchlists(): List<SyncedWatchlistEntity>
 
+    @Query("SELECT * FROM synced_watchlists WHERE profileId = :profileId ORDER BY homeOrder ASC, updatedAtMs DESC")
+    fun observeWatchlistsForProfile(profileId: String): Flow<List<SyncedWatchlistEntity>>
+
+    @Query("SELECT * FROM synced_watchlists WHERE profileId = :profileId ORDER BY homeOrder ASC, updatedAtMs DESC")
+    suspend fun getWatchlistsForProfile(profileId: String): List<SyncedWatchlistEntity>
+
+    @Query(
+        """
+        SELECT i.* FROM synced_watchlist_items i
+        INNER JOIN synced_watchlists w ON i.watchlistId = w.watchlistId
+        WHERE w.profileId = :profileId
+        ORDER BY i.watchlistId ASC, i.position ASC, i.addedAtMs DESC
+        """
+    )
+    fun observeWatchlistItemsForProfile(profileId: String): Flow<List<SyncedWatchlistItemEntity>>
+
+    @Query("DELETE FROM synced_watchlist_items WHERE watchlistId IN (SELECT watchlistId FROM synced_watchlists WHERE profileId = :profileId)")
+    suspend fun deleteWatchlistItemsForProfile(profileId: String)
+
+    @Query("DELETE FROM synced_watchlists WHERE profileId = :profileId")
+    suspend fun deleteWatchlistsForProfile(profileId: String)
+
     @Query("SELECT * FROM synced_watchlists WHERE showOnHome = 1 ORDER BY homeOrder ASC, updatedAtMs DESC")
     fun observeHomeWatchlists(): Flow<List<SyncedWatchlistEntity>>
 
@@ -516,4 +559,150 @@ interface TmdbPosterCacheDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(entities: List<TmdbPosterCacheEntity>)
+}
+
+/**
+ * Household user profile persisted in Room DB ("Who's Watching?").
+ * Existing system data is automatically migrated to the default "Primary" profile (`prof_main`).
+ */
+@Entity(
+    tableName = "user_profiles",
+    indices = [
+        Index(value = ["createdAtMs"])
+    ]
+)
+data class UserProfileEntity(
+    @PrimaryKey val id: String = java.util.UUID.randomUUID().toString(),
+    val name: String,
+    val avatarColorHex: String = "#6366F1",
+    val avatarInitials: String = deriveInitials(name),
+    val pinCode: String? = null,
+    val isKidsProfile: Boolean = false,
+    val askOnStartup: Boolean = false,
+    val createdAtMs: Long = System.currentTimeMillis()
+) {
+    val isPrimary: Boolean get() = id == DEFAULT_PRIMARY_PROFILE_ID
+    val isPinProtected: Boolean get() = !pinCode.isNullOrBlank() && pinCode.length == 4
+
+    fun verifyPin(candidate: String): Boolean {
+        val required = pinCode?.trim().orEmpty()
+        return required.isEmpty() || required == candidate.trim()
+    }
+
+    companion object {
+        const val DEFAULT_PRIMARY_PROFILE_ID = "prof_main"
+        const val DEFAULT_PRIMARY_PROFILE_NAME = "Primary"
+        const val DEFAULT_PRIMARY_COLOR_HEX = "#6366F1"
+
+        val AVATAR_COLOR_PALETTE: List<String> = listOf(
+            "#6366F1", // Indigo
+            "#EC4899", // Pink
+            "#10B981", // Emerald
+            "#F59E0B", // Amber
+            "#0EA5E9", // Sky
+            "#EF4444", // Crimson
+            "#8B5CF6", // Violet
+            "#14B8A6"  // Teal
+        )
+
+        fun defaultPrimaryProfile(createdAtMs: Long = System.currentTimeMillis()): UserProfileEntity =
+            UserProfileEntity(
+                id = DEFAULT_PRIMARY_PROFILE_ID,
+                name = DEFAULT_PRIMARY_PROFILE_NAME,
+                avatarColorHex = DEFAULT_PRIMARY_COLOR_HEX,
+                avatarInitials = "P",
+                pinCode = null,
+                isKidsProfile = false,
+                askOnStartup = false,
+                createdAtMs = createdAtMs
+            )
+
+        fun deriveInitials(rawName: String): String {
+            val parts = rawName.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+            return when {
+                parts.isEmpty() -> "P"
+                parts.size == 1 -> parts[0].take(2).uppercase()
+                else -> "${parts.first().first().uppercaseChar()}${parts.last().first().uppercaseChar()}"
+            }
+        }
+
+        fun normalizePin(rawPin: String?): String? {
+            val digits = rawPin?.filter { it.isDigit() }?.take(4).orEmpty()
+            return if (digits.length == 4) digits else null
+        }
+
+        /**
+         * Scopes a Room key per profile while preserving legacy unscoped keys for the migrated
+         * Primary profile (`prof_main`) so existing history/watchlists stay 100% compatible.
+         */
+        fun scopeKey(profileId: String, rawKey: String): String {
+            val cleanProfile = profileId.trim().ifBlank { DEFAULT_PRIMARY_PROFILE_ID }
+            if (cleanProfile == DEFAULT_PRIMARY_PROFILE_ID) return rawKey
+            val prefix = "${cleanProfile}::"
+            return if (rawKey.startsWith(prefix)) rawKey else "$prefix$rawKey"
+        }
+
+        fun unscopeKey(profileId: String, scopedKey: String): String {
+            val cleanProfile = profileId.trim().ifBlank { DEFAULT_PRIMARY_PROFILE_ID }
+            val prefix = "${cleanProfile}::"
+            return scopedKey.removePrefix(prefix)
+        }
+    }
+}
+
+@Dao
+interface UserProfileDao {
+    @Query("SELECT * FROM user_profiles ORDER BY CASE WHEN id = 'prof_main' THEN 0 ELSE 1 END, createdAtMs ASC")
+    fun observeAllProfiles(): Flow<List<UserProfileEntity>>
+
+    @Query("SELECT * FROM user_profiles ORDER BY CASE WHEN id = 'prof_main' THEN 0 ELSE 1 END, createdAtMs ASC")
+    suspend fun getAllProfiles(): List<UserProfileEntity>
+
+    @Query("SELECT * FROM user_profiles WHERE id = :profileId LIMIT 1")
+    suspend fun getProfileById(profileId: String): UserProfileEntity?
+
+    @Query("SELECT COUNT(*) FROM user_profiles")
+    suspend fun countProfiles(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProfile(profile: UserProfileEntity)
+
+    @Query("DELETE FROM user_profiles WHERE id = :profileId AND id != 'prof_main'")
+    suspend fun deleteProfileById(profileId: String)
+}
+
+/**
+ * Enforces the Kids/Family PG / TV-PG content ceiling when an active profile has `isKidsProfile = true`.
+ */
+object KidsContentFilter {
+    private val ALLOWED_RATINGS = setOf(
+        "G", "PG", "TV-Y", "TV-Y7", "TV-Y7-FV", "TV-G", "TV-PG", "U", "ALL", "E"
+    )
+    private val BLOCKED_RATINGS = setOf(
+        "PG-13", "R", "NC-17", "X", "TV-14", "TV-MA", "MA", "M", "18", "18+"
+    )
+    private val RESTRICTED_GENRES = setOf(
+        "horror", "crime", "thriller", "erotica", "adult", "war"
+    )
+    private val FAMILY_FRIENDLY_GENRES = setOf(
+        "animation", "family", "kids", "children", "comedy", "adventure", "fantasy", "music", "documentary"
+    )
+
+    fun isAllowedForKids(
+        certification: String? = null,
+        genres: List<String> = emptyList()
+    ): Boolean {
+        val lowerGenres = genres.map { it.trim().lowercase() }
+        if (lowerGenres.any { it in RESTRICTED_GENRES }) return false
+        val cert = certification?.trim()?.uppercase().orEmpty()
+        if (cert.isNotBlank()) {
+            if (cert in BLOCKED_RATINGS) return false
+            if (cert in ALLOWED_RATINGS) return true
+            if (cert.contains("MA") || cert.contains("14") || cert.contains("13") || cert == "R") return false
+        }
+        if (cert.isBlank() && lowerGenres.isNotEmpty()) {
+            return lowerGenres.any { it in FAMILY_FRIENDLY_GENRES }
+        }
+        return true
+    }
 }

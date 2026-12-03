@@ -13,10 +13,12 @@ import com.example.autopilot.EpisodeLaunchPayload
 import com.example.autopilot.HeatVodLauncher
 import com.example.autopilot.LiveLauncher
 import com.example.data.local.EpisodeWatchProgressEntity
+import com.example.data.local.KidsContentFilter
 import com.example.data.local.SyncedWatchlistEntity
 import com.example.data.local.SyncedWatchlistItemEntity
 import com.example.data.local.TmdbPosterCacheEntity
 import com.example.data.local.UserPreferencesDataStore
+import com.example.data.local.UserProfileEntity
 import com.example.data.local.VSeeTrakrDatabase
 import com.example.data.remote.ExportedWatchlistPayload
 import com.example.data.remote.GoogleAuthManager
@@ -68,6 +70,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -80,6 +83,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -314,8 +318,24 @@ data class EmberUiState(
     val theatreGuideFilter: String = "all", // "all" | "in_theaters_only" | "streaming_now"
     val theatreReminders: List<com.example.data.repository.TheatreReleaseReminder> = emptyList(),
     val theatreReminderTmdbIds: Set<Int> = emptySet(),
-    val inlineTrailerItem: CuratedDiscoverItem? = null
+    val inlineTrailerItem: CuratedDiscoverItem? = null,
+
+    // Household Profiles ("Who's Watching?")
+    val profiles: List<UserProfileEntity> = listOf(UserProfileEntity.defaultPrimaryProfile()),
+    val activeProfileId: String = UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID,
+    val showProfilePickerOnLaunch: Boolean = false,
+    val showProfilePickerOverlay: Boolean = false,
+    val pendingPinProfile: UserProfileEntity? = null,
+    val pinErrorMessage: String? = null,
+    val profileTraktConnectedMap: Map<String, Boolean> = emptyMap()
 ) {
+    val activeProfile: UserProfileEntity
+        get() = profiles.firstOrNull { it.id == activeProfileId }
+            ?: profiles.firstOrNull()
+            ?: UserProfileEntity.defaultPrimaryProfile()
+
+    val isKidsModeActive: Boolean
+        get() = activeProfile.isKidsProfile
     fun watchedMediaKeys(): Set<String> =
         movieWatchedMap.filterValues { it }.keys
 
@@ -356,6 +376,7 @@ data class EmberUiState(
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private val appContext = application.applicationContext
     private val prefs = UserPreferencesDataStore(appContext)
@@ -580,8 +601,51 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        // Household Profiles: ensure default Primary profile exists & observe active profile / startup picker
         viewModelScope.launch {
-            db.syncedWatchlistDao().observeAllWatchlistItems().collectLatest { allItems ->
+            runCatching {
+                if (db.userProfileDao().countProfiles() == 0) {
+                    db.userProfileDao().upsertProfile(UserProfileEntity.defaultPrimaryProfile())
+                }
+            }
+            var startupPickerEvaluated = false
+            combine(
+                db.userProfileDao().observeAllProfiles(),
+                prefs.activeProfileIdFlow,
+                prefs.showProfilePickerOnLaunchFlow
+            ) { profileList, activeId, showOnLaunch ->
+                Triple(profileList, activeId, showOnLaunch)
+            }.collectLatest { (rawProfiles, activeId, showOnLaunch) ->
+                val ensuredProfiles = rawProfiles.ifEmpty { listOf(UserProfileEntity.defaultPrimaryProfile()) }
+                val resolvedActiveId = if (ensuredProfiles.any { it.id == activeId }) {
+                    activeId
+                } else {
+                    ensuredProfiles.first().id
+                }
+                val activeProf = ensuredProfiles.firstOrNull { it.id == resolvedActiveId }
+                    ?: ensuredProfiles.first()
+                val traktMap = buildMap {
+                    ensuredProfiles.forEach { p ->
+                        put(p.id, runCatching { prefs.isTraktConnectedForProfile(p.id) }.getOrDefault(false))
+                    }
+                }
+                val shouldOpenPickerNow = !startupPickerEvaluated && (showOnLaunch || activeProf.askOnStartup)
+                startupPickerEvaluated = true
+                _uiState.update { state ->
+                    state.copy(
+                        profiles = ensuredProfiles,
+                        activeProfileId = resolvedActiveId,
+                        showProfilePickerOnLaunch = showOnLaunch,
+                        showProfilePickerOverlay = if (shouldOpenPickerNow) true else state.showProfilePickerOverlay,
+                        profileTraktConnectedMap = traktMap
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            prefs.activeProfileIdFlow.flatMapLatest { pid ->
+                db.syncedWatchlistDao().observeWatchlistItemsForProfile(pid)
+            }.collectLatest { allItems ->
                 val keys = allItems.map { it.mediaKey }.toSet()
                 _uiState.update { it.copy(watchlistMediaKeys = keys) }
             }
@@ -969,7 +1033,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         poster = resolved ?: rawCard.poster,
                         isCam = detectedCam
                     )
-                }.filter { state.filters.matchesCamPolicy(it) }
+                }.filter { card ->
+                    state.filters.matchesCamPolicy(card) &&
+                        (!state.isKidsModeActive || KidsContentFilter.isAllowedForKids(
+                            certification = null,
+                            genres = card.genres
+                        ))
+                }
                 val merged = if (reset) normalizedResults else (state.cards + normalizedResults).distinctBy { it.key }
                 if (normalizedResults.isNotEmpty()) {
                     vseeCatalogCardsFlow.update { existing ->
@@ -2896,9 +2966,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            watchProgressRepo.observeAllMovieProgress().collectLatest { movies ->
-                val progressMap = movies.mapValues { (_, e) -> if (e.isWatched) 1f else e.progress.coerceIn(0f, 1f) }
-                val watchedMap = movies.mapValues { (_, e) -> e.isWatched }
+            prefs.activeProfileIdFlow.flatMapLatest { pid ->
+                db.watchProgressDao().observeAllMovieProgressForProfile(pid)
+            }.collectLatest { rows ->
+                val activePid = _uiState.value.activeProfileId
+                val progressMap = rows.associate { e ->
+                    UserProfileEntity.unscopeKey(activePid, e.mediaKey) to (if (e.isWatched) 1f else e.progress.coerceIn(0f, 1f))
+                }
+                val watchedMap = rows.associate { e ->
+                    UserProfileEntity.unscopeKey(activePid, e.mediaKey) to e.isWatched
+                }
                 _uiState.update {
                     it.copy(movieProgressMap = progressMap, movieWatchedMap = watchedMap)
                 }
@@ -2926,9 +3003,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             combine(
                 traktUpNextFlow,
-                db.watchProgressDao().observeAllMovieProgress(),
+                prefs.activeProfileIdFlow.flatMapLatest { pid ->
+                    db.watchProgressDao().observeAllMovieProgressForProfile(pid)
+                },
                 db.watchProgressDao().observeAllEpisodes(),
-                db.syncedWatchlistDao().observeAllWatchlistItems(),
+                prefs.activeProfileIdFlow.flatMapLatest { pid ->
+                    db.syncedWatchlistDao().observeWatchlistItemsForProfile(pid)
+                },
                 vseeListCardsByIdFlow
             ) { upNextCards, movieRows, episodeRows, watchlistItems, vseeCardsMap ->
                 val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
@@ -3093,8 +3174,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         // (Room + Trakt Watchlist/VIP + Watch on vSeeBox + Imported + Built-in Seasonal Picks & Hallmark)
         viewModelScope.launch {
             val userListsFlow = combine(
-                db.syncedWatchlistDao().observeAllWatchlists(),
-                db.syncedWatchlistDao().observeAllWatchlistItems(),
+                prefs.activeProfileIdFlow.flatMapLatest { pid ->
+                    db.syncedWatchlistDao().observeWatchlistsForProfile(pid)
+                },
+                prefs.activeProfileIdFlow.flatMapLatest { pid ->
+                    db.syncedWatchlistDao().observeWatchlistItemsForProfile(pid)
+                },
                 traktListsFlow,
                 vseeListsFlow,
                 vseeListCardsByIdFlow
@@ -3273,15 +3358,26 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
                 // 5. All 11 Nabo-style Built-in Curated Home Rails (plus optional Hallmark)
                 // Cross-referenced live against vSeeBox Heat VOD / VOD Ultra catalog state
+                val isKidsActive = _uiState.value.isKidsModeActive
                 HomeRailConfigItem.ALL_BUILTIN_SPECS.forEach { spec ->
                     val rawCards = snapshot.builtinRailCards[spec.railId].orEmpty()
-                    val enrichedCards = com.example.data.repository.VSeeBoxCatalogCrossReferencer
+                    val crossReferenced = com.example.data.repository.VSeeBoxCatalogCrossReferencer
                         .crossReferenceRail(
                             cards = rawCards.map { applyCachedPoster(it, posterMap) },
                             index = vseeCatalogIndex,
                             railId = spec.railId,
                             todayIso = todayIso
                         )
+                    val enrichedCards = if (isKidsActive) {
+                        crossReferenced.filter { card ->
+                            KidsContentFilter.isAllowedForKids(
+                                certification = null,
+                                genres = card.genres
+                            )
+                        }
+                    } else {
+                        crossReferenced
+                    }
                     candidates[spec.railId] = RailCandidate(
                         railId = spec.railId,
                         name = spec.title,
@@ -4504,11 +4600,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             if (_uiState.value.isTraktConnected) {
                 runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
             }
-            val allLists = runCatching { db.syncedWatchlistDao().getAllWatchlists() }.getOrDefault(emptyList())
+            val allLists = runCatching {
+                db.syncedWatchlistDao().getWatchlistsForProfile(_uiState.value.activeProfileId)
+            }.getOrDefault(emptyList())
             allLists.forEach { wl ->
                 val items = runCatching { db.syncedWatchlistDao().getWatchlistItems(wl.watchlistId) }.getOrDefault(emptyList())
                 runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items) }
             }
+            syncActiveProfileToCloudIfNonKidsInternal()
             CloudTraktSyncWorker.enqueueNow(appContext)
             _uiState.update { it.copy(isCloudSyncing = false) }
             showMessage("Synced watchlists & progress")
@@ -4645,8 +4744,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.isBlank()) return
         viewModelScope.launch {
             val now = System.currentTimeMillis()
-            val id = "wl_local_$now"
-            val currentCount = runCatching { db.syncedWatchlistDao().getAllWatchlists().size }.getOrDefault(0)
+            val activeProfId = _uiState.value.activeProfileId
+            val id = UserProfileEntity.scopeKey(activeProfId, "wl_local_$now")
+            val currentCount = runCatching { db.syncedWatchlistDao().getWatchlistsForProfile(activeProfId).size }.getOrDefault(0)
             var traktId = ""
             var traktSlug = ""
             var source = SyncedWatchlistEntity.SOURCE_LOCAL
@@ -4660,6 +4760,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
             val entity = SyncedWatchlistEntity(
                 watchlistId = id,
+                profileId = activeProfId,
                 name = trimmed,
                 description = "Custom vSeeTrakr watchlist",
                 source = source,
@@ -5502,7 +5603,18 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         catalogNewCards = catalogNew
                     )
                 }
-                val withRoomMilestones = mergeRoomMilestones(rawItems)
+                val kidsActive = _uiState.value.isKidsModeActive
+                val kidsFiltered = if (kidsActive) {
+                    rawItems.filter { item ->
+                        KidsContentFilter.isAllowedForKids(
+                            certification = item.mpaaRating,
+                            genres = item.card.genres
+                        )
+                    }
+                } else {
+                    rawItems
+                }
+                val withRoomMilestones = mergeRoomMilestones(kidsFiltered)
                 _uiState.update { cur ->
                     cur.copy(
                         discoverItems = withRoomMilestones,
@@ -5660,14 +5772,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun quickToggleWatchlist(card: EmberCard) {
         viewModelScope.launch {
             val mediaKey = card.toProgressMediaKey()
-            val allLists = runCatching { db.syncedWatchlistDao().getAllWatchlists() }.getOrDefault(emptyList())
+            val activeProfId = _uiState.value.activeProfileId
+            val allLists = runCatching { db.syncedWatchlistDao().getWatchlistsForProfile(activeProfId) }.getOrDefault(emptyList())
             val primaryList = allLists.firstOrNull { it.source == SyncedWatchlistEntity.SOURCE_TRAKT }
                 ?: allLists.firstOrNull { it.source == SyncedWatchlistEntity.SOURCE_LOCAL }
                 ?: allLists.firstOrNull()
                 ?: run {
                     val now = System.currentTimeMillis()
                     val created = SyncedWatchlistEntity(
-                        watchlistId = "wl_local_default",
+                        watchlistId = UserProfileEntity.scopeKey(activeProfId, "wl_local_default"),
+                        profileId = activeProfId,
                         name = "My Watchlist",
                         description = "Default vSeeTrakr watchlist",
                         source = SyncedWatchlistEntity.SOURCE_LOCAL,
@@ -5809,5 +5923,240 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             imdbId = imdbId.takeIf { it.isNotBlank() },
             isCam = CamVideoDetector.isCam(title = title, explicitCamFlag = isCam)
         )
+    }
+
+    // ── Household Profile Management ("Who's Watching?") ────────────────────
+
+    fun openProfilePicker() {
+        _uiState.update {
+            it.copy(
+                showProfilePickerOverlay = true,
+                pendingPinProfile = null,
+                pinErrorMessage = null
+            )
+        }
+    }
+
+    fun closeProfilePicker() {
+        _uiState.update {
+            it.copy(
+                showProfilePickerOverlay = false,
+                pendingPinProfile = null,
+                pinErrorMessage = null
+            )
+        }
+    }
+
+    fun requestSelectProfile(profile: UserProfileEntity) {
+        if (profile.isPinProtected && profile.id != _uiState.value.activeProfileId) {
+            _uiState.update {
+                it.copy(
+                    pendingPinProfile = profile,
+                    pinErrorMessage = null
+                )
+            }
+        } else {
+            activateProfile(profile)
+        }
+    }
+
+    fun submitProfilePin(pin: String) {
+        val target = _uiState.value.pendingPinProfile ?: return
+        if (target.verifyPin(pin)) {
+            activateProfile(target)
+        } else {
+            _uiState.update { it.copy(pinErrorMessage = "Incorrect 4-digit PIN. Please try again.") }
+        }
+    }
+
+    fun dismissProfilePinPrompt() {
+        _uiState.update { it.copy(pendingPinProfile = null, pinErrorMessage = null) }
+    }
+
+    private fun activateProfile(profile: UserProfileEntity) {
+        viewModelScope.launch {
+            val previousId = _uiState.value.activeProfileId
+            prefs.setActiveProfileId(profile.id)
+
+            // Reset profile-scoped in-memory Trakt & list state so switching profiles has strict isolation
+            if (previousId != profile.id) {
+                traktUpNextFlow.value = emptyList()
+                traktListsFlow.value = emptyList<TraktResolvedCard>() to emptyList()
+                _uiState.update { state ->
+                    val profileFilter = runCatching { prefs.getDefaultFilterForProfile(profile.id) }.getOrNull()
+                        ?: EmberFilters(type = state.filters.type, hideCam = state.filters.hideCam)
+                    state.copy(
+                        activeProfileId = profile.id,
+                        showProfilePickerOverlay = false,
+                        pendingPinProfile = null,
+                        pinErrorMessage = null,
+                        traktUsername = null,
+                        traktUpNext = emptyList(),
+                        traktCalendar = emptyList(),
+                        filters = profileFilter,
+                        discoverFilters = profileFilter.copy(type = state.discoverFilters.type ?: profileFilter.type)
+                    )
+                }
+                val isProfileTraktConnected = runCatching { prefs.isTraktConnectedForProfile(profile.id) }.getOrDefault(false)
+                if (isProfileTraktConnected) {
+                    refreshTraktAll()
+                }
+                syncActiveProfileToCloudIfNonKidsInternal()
+                val kidsNote = if (profile.isKidsProfile) " • Kids PG/TV-PG ceiling active" else ""
+                showMessage("Switched to ${profile.name}$kidsNote")
+            } else {
+                _uiState.update {
+                    it.copy(
+                        showProfilePickerOverlay = false,
+                        pendingPinProfile = null,
+                        pinErrorMessage = null
+                    )
+                }
+            }
+        }
+    }
+
+    fun createOrUpdateProfile(
+        existingId: String?,
+        name: String,
+        avatarColorHex: String,
+        avatarInitials: String,
+        pinCode: String?,
+        isKidsProfile: Boolean,
+        askOnStartup: Boolean
+    ) {
+        val cleanName = name.trim().take(40)
+        if (cleanName.isBlank()) {
+            showMessage("Please enter a profile name.")
+            return
+        }
+        viewModelScope.launch {
+            val existing = existingId?.let { runCatching { db.userProfileDao().getProfileById(it) }.getOrNull() }
+            val resolvedId = existing?.id ?: "prof_${java.util.UUID.randomUUID().toString().replace("-", "").take(12)}"
+            val cleanInitials = avatarInitials.trim().uppercase().take(2)
+                .ifBlank { UserProfileEntity.deriveInitials(cleanName) }
+            val normalizedPin = UserProfileEntity.normalizePin(pinCode)
+            val entity = UserProfileEntity(
+                id = resolvedId,
+                name = cleanName,
+                avatarColorHex = avatarColorHex.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_COLOR_HEX },
+                avatarInitials = cleanInitials,
+                pinCode = normalizedPin,
+                isKidsProfile = if (resolvedId == UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID) false else isKidsProfile,
+                askOnStartup = askOnStartup,
+                createdAtMs = existing?.createdAtMs ?: System.currentTimeMillis()
+            )
+            db.userProfileDao().upsertProfile(entity)
+            if (!entity.isKidsProfile) {
+                runCatching { syncProfileEntityToCloud(entity) }
+            }
+            showMessage(if (existing == null) "Created profile ${entity.name}" else "Updated profile ${entity.name}")
+        }
+    }
+
+    fun deleteProfile(profileId: String) {
+        if (profileId == UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID) {
+            showMessage("The Primary profile cannot be deleted.")
+            return
+        }
+        viewModelScope.launch {
+            val target = runCatching { db.userProfileDao().getProfileById(profileId) }.getOrNull()
+            db.syncedWatchlistDao().deleteWatchlistItemsForProfile(profileId)
+            db.syncedWatchlistDao().deleteWatchlistsForProfile(profileId)
+            db.watchProgressDao().deleteMovieProgressForProfile(profileId)
+            db.watchProgressDao().deleteEpisodeProgressForProfile(profileId)
+            prefs.clearProfilePreferences(profileId)
+            db.userProfileDao().deleteProfileById(profileId)
+
+            if (_uiState.value.activeProfileId == profileId) {
+                prefs.setActiveProfileId(UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID)
+                val primary = runCatching {
+                    db.userProfileDao().getProfileById(UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID)
+                }.getOrNull() ?: UserProfileEntity.defaultPrimaryProfile()
+                activateProfile(primary)
+            }
+            showMessage("Deleted profile ${target?.name ?: profileId}")
+        }
+    }
+
+    fun setShowProfilePickerOnLaunch(enabled: Boolean) {
+        viewModelScope.launch {
+            prefs.setShowProfilePickerOnLaunch(enabled)
+            val current = _uiState.value.activeProfile
+            db.userProfileDao().upsertProfile(current.copy(askOnStartup = enabled))
+            showMessage(if (enabled) "Will ask Who's Watching on launch" else "Disabled startup profile picker")
+        }
+    }
+
+    fun setProfileKidsMode(profileId: String, isKids: Boolean) {
+        if (profileId == UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID && isKids) {
+            showMessage("Keep Primary as an adult profile; create a Kids profile for PG/TV-PG filtering.")
+            return
+        }
+        viewModelScope.launch {
+            val target = runCatching { db.userProfileDao().getProfileById(profileId) }.getOrNull() ?: return@launch
+            val updated = target.copy(isKidsProfile = isKids)
+            db.userProfileDao().upsertProfile(updated)
+            if (!isKids) {
+                runCatching { syncProfileEntityToCloud(updated) }
+            }
+            showMessage(
+                if (isKids) "${updated.name}: Kids PG / TV-PG ceiling enabled (local-only)"
+                else "${updated.name}: Kids restriction removed"
+            )
+        }
+    }
+
+    private suspend fun syncActiveProfileToCloudIfNonKidsInternal() {
+        val active = _uiState.value.activeProfile
+        if (active.isKidsProfile) return
+        syncProfileEntityToCloud(active)
+    }
+
+    private suspend fun syncProfileEntityToCloud(profile: UserProfileEntity) {
+        if (profile.isKidsProfile) return
+        if (Firebase.auth.currentUser == null) return
+        val snapshot = runCatching { prefs.snapshotProfileSettings(profile.id) }.getOrNull() ?: return
+        val lists = runCatching { db.syncedWatchlistDao().getWatchlistsForProfile(profile.id) }.getOrDefault(emptyList())
+        val cloudLists = lists.map { wl ->
+            com.example.data.repository.CloudWatchlistDoc(
+                watchlistId = wl.watchlistId,
+                name = wl.name,
+                description = wl.description,
+                source = wl.source,
+                traktListId = wl.traktListId,
+                traktSlug = wl.traktSlug,
+                isVipList = wl.isVipList,
+                showOnHome = wl.showOnHome,
+                homeOrder = wl.homeOrder,
+                itemCount = wl.itemCount,
+                itemsJson = "[]",
+                updatedAtMs = wl.updatedAtMs
+            )
+        }
+        val movieProg = runCatching { db.watchProgressDao().getAllMovieProgressForProfile(profile.id) }.getOrDefault(emptyList())
+        val cloudProg = movieProg.map { m ->
+            com.example.data.repository.CloudProgressDoc(
+                mediaKey = UserProfileEntity.unscopeKey(profile.id, m.mediaKey),
+                mediaType = "MOVIE",
+                tmdbId = m.tmdbId,
+                traktId = m.traktId,
+                imdbId = m.imdbId,
+                title = m.title,
+                progress = m.progress,
+                percentComplete = (m.progress * 100f).toInt().coerceIn(0, 100),
+                isWatched = m.isWatched,
+                lastWatchedAtMs = m.lastWatchedAtMs ?: 0L,
+                updatedAtMs = m.updatedAtMs
+            )
+        }
+        runCatching {
+            firestoreRepo?.syncNonKidsProfileToCloud(
+                profile = profile,
+                settingsSnapshot = snapshot,
+                localWatchlists = cloudLists,
+                localProgress = cloudProg
+            )
+        }
     }
 }

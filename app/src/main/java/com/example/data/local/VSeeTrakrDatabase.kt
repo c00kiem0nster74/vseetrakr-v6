@@ -241,9 +241,10 @@ interface VSeeTrakrDao {
         OmdbCacheEntity::class,
         SyncedWatchlistEntity::class,
         SyncedWatchlistItemEntity::class,
-        TmdbPosterCacheEntity::class
+        TmdbPosterCacheEntity::class,
+        UserProfileEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class VSeeTrakrDatabase : RoomDatabase() {
@@ -252,6 +253,7 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
     abstract fun omdbCacheDao(): OmdbCacheDao
     abstract fun syncedWatchlistDao(): SyncedWatchlistDao
     abstract fun tmdbPosterCacheDao(): TmdbPosterCacheDao
+    abstract fun userProfileDao(): UserProfileDao
 
     companion object {
         @Volatile
@@ -418,6 +420,49 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 5 -> 6: Adds `user_profiles` table, seeds default "Primary" profile (`prof_main`),
+         * and migrates all existing watchlists, movie progress, and episode progress rows to `prof_main`.
+         */
+        val MIGRATION_5_6 = object : androidx.room.migration.Migration(5, 6) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `user_profiles` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `avatarColorHex` TEXT NOT NULL,
+                        `avatarInitials` TEXT NOT NULL,
+                        `pinCode` TEXT,
+                        `isKidsProfile` INTEGER NOT NULL,
+                        `askOnStartup` INTEGER NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_user_profiles_createdAtMs` ON `user_profiles` (`createdAtMs`)")
+
+                val nowMs = System.currentTimeMillis()
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `user_profiles`
+                    (`id`, `name`, `avatarColorHex`, `avatarInitials`, `pinCode`, `isKidsProfile`, `askOnStartup`, `createdAtMs`)
+                    VALUES ('${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID}', '${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_NAME}', '${UserProfileEntity.DEFAULT_PRIMARY_COLOR_HEX}', 'P', NULL, 0, 0, $nowMs)
+                    """.trimIndent()
+                )
+
+                db.execSQL("ALTER TABLE `movie_watch_progress` ADD COLUMN `profileId` TEXT NOT NULL DEFAULT '${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID}'")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_movie_watch_progress_profileId` ON `movie_watch_progress` (`profileId`)")
+
+                db.execSQL("ALTER TABLE `episode_watch_progress` ADD COLUMN `profileId` TEXT NOT NULL DEFAULT '${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID}'")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_episode_watch_progress_profileId` ON `episode_watch_progress` (`profileId`)")
+
+                db.execSQL("ALTER TABLE `synced_watchlists` ADD COLUMN `profileId` TEXT NOT NULL DEFAULT '${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID}'")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_synced_watchlists_profileId` ON `synced_watchlists` (`profileId`)")
+            }
+        }
+
         fun getInstance(context: Context): VSeeTrakrDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -425,7 +470,20 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
                     VSeeTrakrDatabase::class.java,
                     "vseetrakr_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addCallback(object : Callback() {
+                        override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                            super.onCreate(db)
+                            val nowMs = System.currentTimeMillis()
+                            db.execSQL(
+                                """
+                                INSERT OR IGNORE INTO `user_profiles`
+                                (`id`, `name`, `avatarColorHex`, `avatarInitials`, `pinCode`, `isKidsProfile`, `askOnStartup`, `createdAtMs`)
+                                VALUES ('${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID}', '${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_NAME}', '${UserProfileEntity.DEFAULT_PRIMARY_COLOR_HEX}', 'P', NULL, 0, 0, $nowMs)
+                                """.trimIndent()
+                            )
+                        }
+                    })
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

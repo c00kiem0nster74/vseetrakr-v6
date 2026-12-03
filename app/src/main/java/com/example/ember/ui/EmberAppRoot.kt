@@ -92,6 +92,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import com.example.data.local.UserProfileEntity
 import com.example.data.remote.GoogleDeviceCode
 import com.example.data.remote.GoogleUserSummary
 import com.example.data.remote.QrCodeGenerator
@@ -287,7 +288,9 @@ fun EmberAppRoot(
                             selectedSmartListId = state.selectedSmartListId,
                             onSelectListsSection = viewModel::selectListsSection,
                             onSelectSmartList = viewModel::openSmartList,
-                            onSelectDiscover = viewModel::openDiscover
+                            onSelectDiscover = viewModel::openDiscover,
+                            activeProfile = state.activeProfile,
+                            onOpenProfilePicker = viewModel::openProfilePicker
                         )
                         Column(
                             modifier = Modifier
@@ -456,6 +459,33 @@ fun EmberAppRoot(
             }
         )
     }
+
+    // Household Profiles: "Who's Watching?" Full-Screen Overlay & 4-Digit PIN Prompt
+    if (state.showProfilePickerOverlay) {
+        WhosWatchingOverlay(
+            profiles = state.profiles,
+            activeProfileId = state.activeProfileId,
+            profileTraktConnectedMap = state.profileTraktConnectedMap,
+            pendingPinProfile = state.pendingPinProfile,
+            pinErrorMessage = state.pinErrorMessage,
+            onSelectProfile = viewModel::requestSelectProfile,
+            onSubmitPin = viewModel::submitProfilePin,
+            onDismissPin = viewModel::dismissProfilePinPrompt,
+            onSaveProfile = viewModel::createOrUpdateProfile,
+            onDeleteProfile = viewModel::deleteProfile,
+            onOpenProfileSettings = { viewModel.navigateTo(EmberScreen.Settings) },
+            onDismiss = viewModel::closeProfilePicker
+        )
+    } else {
+        state.pendingPinProfile?.let { pendingProfile ->
+            ProfilePinPromptDialog(
+                profile = pendingProfile,
+                errorMessage = state.pinErrorMessage,
+                onSubmitPin = viewModel::submitProfilePin,
+                onDismiss = viewModel::dismissProfilePinPrompt
+            )
+        }
+    }
 }
 
 @Composable
@@ -605,7 +635,13 @@ private fun EmberScreenHost(
             onSignOutGoogle = viewModel::signOutGoogle,
             onSyncCloudNow = viewModel::syncAllCloudAndTraktNow,
             onOpenImportOverlay = viewModel::openImportOverlay,
-            onSetShowTraktHub = viewModel::setShowTraktHub
+            onSetShowTraktHub = viewModel::setShowTraktHub,
+            onOpenProfilePicker = viewModel::openProfilePicker,
+            onSelectProfile = viewModel::requestSelectProfile,
+            onSaveProfile = viewModel::createOrUpdateProfile,
+            onDeleteProfile = viewModel::deleteProfile,
+            onSetShowProfilePickerOnLaunch = viewModel::setShowProfilePickerOnLaunch,
+            onSetProfileKidsMode = viewModel::setProfileKidsMode
         )
     }
 }
@@ -630,7 +666,9 @@ internal fun EmberSidebar(
     selectedSmartListId: String? = null,
     onSelectListsSection: (String) -> Unit = {},
     onSelectSmartList: (String) -> Unit = {},
-    onSelectDiscover: (String, DiscoverCategory) -> Unit = { _, _ -> }
+    onSelectDiscover: (String, DiscoverCategory) -> Unit = { _, _ -> },
+    activeProfile: UserProfileEntity = UserProfileEntity.defaultPrimaryProfile(),
+    onOpenProfilePicker: () -> Unit = {}
 ) {
     val sidebarWidth by animateDpAsState(
         targetValue = if (isExpanded) 192.dp else 50.dp,
@@ -700,6 +738,62 @@ internal fun EmberSidebar(
                 .padding(horizontal = if (isExpanded) 6.dp else 0.dp)
                 .testTag("sidebar_brand_title")
         )
+
+        // Active Household Profile Pill (opens "Who's Watching?" overlay)
+        val profilePillInteraction = remember { MutableInteractionSource() }
+        val profilePillFocused by profilePillInteraction.collectIsFocusedAsState()
+        val profilePillShape = RoundedCornerShape(24.dp)
+        val profileAccent = parseProfileColor(activeProfile.avatarColorHex)
+        Surface(
+            onClick = onOpenProfilePicker,
+            interactionSource = profilePillInteraction,
+            shape = profilePillShape,
+            color = profileAccent.copy(alpha = if (profilePillFocused) 0.28f else 0.16f),
+            border = BorderStroke(
+                width = if (profilePillFocused) 2.dp else 1.dp,
+                color = if (profilePillFocused) MaterialTheme.colorScheme.primary else profileAccent.copy(alpha = 0.65f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .tvFocusBorderOverlay(focused = profilePillFocused, shape = profilePillShape)
+                .testTag("sidebar_active_profile_pill")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isExpanded) 8.dp else 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (isExpanded) Arrangement.spacedBy(8.dp) else Arrangement.Center
+            ) {
+                ProfileAvatarBadge(
+                    initials = activeProfile.avatarInitials,
+                    colorHex = activeProfile.avatarColorHex,
+                    size = if (isExpanded) 30.dp else 32.dp,
+                    isKidsProfile = activeProfile.isKidsProfile,
+                    isPinProtected = activeProfile.isPinProtected
+                )
+                if (isExpanded) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeProfile.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (activeProfile.isKidsProfile) "Kids • PG" else "Switch Profile",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
 
         // D-pad-focusable compact expand/collapse toggle button
         val toggleInteraction = remember { MutableInteractionSource() }

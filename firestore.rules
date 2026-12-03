@@ -60,6 +60,17 @@ service cloud.firestore {
              data.kidFriendly is bool &&
              data.preferredGenres is list && data.preferredGenres.size() <= 10 &&
              (data.preferredGenres.size() == 0 || (data.preferredGenres[0] is string && data.preferredGenres[0].size() <= 40)) &&
+             (!('avatarInitials' in data) || (data.avatarInitials is string && data.avatarInitials.size() >= 1 && data.avatarInitials.size() <= 4)) &&
+             (!('isKidsProfile' in data) || data.isKidsProfile is bool) &&
+             (!('askOnStartup' in data) || data.askOnStartup is bool) &&
+             (!('hasPin' in data) || data.hasPin is bool) &&
+             (!('defaultFilterJson' in data) || (data.defaultFilterJson is string && data.defaultFilterJson.size() <= 8000)) &&
+             (!('smartListsJson' in data) || (data.smartListsJson is string && data.smartListsJson.size() <= 32000)) &&
+             (!('homeWatchlistIdsJson' in data) || (data.homeWatchlistIdsJson is string && data.homeWatchlistIdsJson.size() <= 4000)) &&
+             (!('homeWatchlistOrderJson' in data) || (data.homeWatchlistOrderJson is string && data.homeWatchlistOrderJson.size() <= 4000)) &&
+             (!('watchedThreshold' in data) || ((data.watchedThreshold is float || data.watchedThreshold is int) && data.watchedThreshold >= 0.5 && data.watchedThreshold <= 1.0)) &&
+             (!('hideCam' in data) || data.hideCam is bool) &&
+             (!('updatedAtMs' in data) || (data.updatedAtMs is int && data.updatedAtMs >= 0)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -195,7 +206,7 @@ service cloud.firestore {
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
-      // Subcollection: Household Profiles
+      // Subcollection: Household Profiles (non-kids profile sync & isolated nested data)
       match /profiles/{profileId} {
         allow get: if isOwner(userId) && isValidId(profileId);
         allow list: if isOwner(userId);
@@ -203,7 +214,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(profileId) &&
                          incoming().keys().hasAll(['userId', 'name', 'avatarColorHex', 'kidFriendly', 'preferredGenres', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'name', 'avatarColorHex', 'kidFriendly', 'preferredGenres', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'avatarColorHex', 'avatarInitials', 'kidFriendly', 'isKidsProfile', 'askOnStartup', 'hasPin', 'preferredGenres', 'defaultFilterJson', 'smartListsJson', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'hideCam', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
                          isValidHouseholdProfile(incoming(), userId);
 
         allow update: if isOwner(userId) &&
@@ -211,9 +222,33 @@ service cloud.firestore {
                          isValidHouseholdProfile(incoming(), userId) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarColorHex', 'kidFriendly', 'preferredGenres', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarColorHex', 'avatarInitials', 'kidFriendly', 'isKidsProfile', 'askOnStartup', 'hasPin', 'preferredGenres', 'defaultFilterJson', 'smartListsJson', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'hideCam', 'updatedAtMs', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(profileId);
+
+        match /watchlists/{watchlistId} {
+          allow get: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId);
+          allow list: if isOwner(userId) && isValidId(profileId);
+          allow create: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId) &&
+                           isValidUserWatchlist(incoming(), userId);
+          allow update: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId) &&
+                           isValidUserWatchlist(incoming(), userId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().createdAt == existing().createdAt;
+          allow delete: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId);
+        }
+
+        match /progress/{mediaKey} {
+          allow get: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey);
+          allow list: if isOwner(userId) && isValidId(profileId);
+          allow create: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey) &&
+                           isValidCloudProgress(incoming(), userId);
+          allow update: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey) &&
+                           isValidCloudProgress(incoming(), userId) &&
+                           incoming().userId == existing().userId &&
+                           incoming().createdAt == existing().createdAt;
+          allow delete: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey);
+        }
       }
 
       // Subcollection: Personalized & Synced Watchlists
