@@ -71,6 +71,9 @@ class UserPreferencesDataStore(private val context: Context) {
         val WATCHED_THRESHOLD = floatPreferencesKey("watched_threshold")
         val HIDE_CAM = booleanPreferencesKey("hide_cam")
         val SHOW_TRAKT_HUB = booleanPreferencesKey("show_trakt_hub")
+        val DEFAULT_FILTER_JSON = stringPreferencesKey("default_filter_json")
+        val SMART_LISTS_JSON = stringPreferencesKey("smart_lists_json")
+        val TRAKT_FILTER_DRAWER_MODE = stringPreferencesKey("trakt_filter_drawer_mode")
     }
 
     private fun isAndroidTvHardware(): Boolean {
@@ -168,6 +171,18 @@ class UserPreferencesDataStore(private val context: Context) {
         prefs[Keys.SHOW_TRAKT_HUB] ?: false
     }
 
+    val defaultFilterFlow: Flow<com.example.ember.EmberFilters?> = context.vseeDataStore.data.map { prefs ->
+        com.example.ember.EmberFilters.fromJson(prefs[Keys.DEFAULT_FILTER_JSON])
+    }
+
+    val smartListsFlow: Flow<List<com.example.ember.SmartFilterList>> = context.vseeDataStore.data.map { prefs ->
+        com.example.ember.SmartFilterList.decodeListJson(prefs[Keys.SMART_LISTS_JSON])
+    }
+
+    val traktFilterDrawerModeFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        prefs[Keys.TRAKT_FILTER_DRAWER_MODE]?.takeIf { it == "simple" || it == "advanced" } ?: "simple"
+    }
+
     val homeWatchlistOrderFlow: Flow<List<String>> = context.vseeDataStore.data.map { prefs ->
         decodeIdListJson(prefs[Keys.HOME_WATCHLIST_ORDER_JSON])
     }
@@ -210,6 +225,40 @@ class UserPreferencesDataStore(private val context: Context) {
 
     suspend fun setShowTraktHub(show: Boolean) {
         context.vseeDataStore.edit { it[Keys.SHOW_TRAKT_HUB] = show }
+    }
+
+    suspend fun getDefaultFilter(): com.example.ember.EmberFilters? = defaultFilterFlow.first()
+
+    suspend fun saveDefaultFilter(filters: com.example.ember.EmberFilters) {
+        context.vseeDataStore.edit { it[Keys.DEFAULT_FILTER_JSON] = filters.toJson() }
+    }
+
+    suspend fun clearDefaultFilter() {
+        context.vseeDataStore.edit { it.remove(Keys.DEFAULT_FILTER_JSON) }
+    }
+
+    suspend fun getSmartLists(): List<com.example.ember.SmartFilterList> = smartListsFlow.first()
+
+    suspend fun saveSmartList(smartList: com.example.ember.SmartFilterList): List<com.example.ember.SmartFilterList> {
+        val existing = getSmartLists().filterNot { it.id == smartList.id }
+        val updated = listOf(smartList) + existing
+        context.vseeDataStore.edit {
+            it[Keys.SMART_LISTS_JSON] = com.example.ember.SmartFilterList.encodeListJson(updated)
+        }
+        return updated
+    }
+
+    suspend fun deleteSmartList(smartListId: String): List<com.example.ember.SmartFilterList> {
+        val updated = getSmartLists().filterNot { it.id == smartListId }
+        context.vseeDataStore.edit {
+            it[Keys.SMART_LISTS_JSON] = com.example.ember.SmartFilterList.encodeListJson(updated)
+        }
+        return updated
+    }
+
+    suspend fun setTraktFilterDrawerMode(mode: String) {
+        val clean = if (mode == "advanced") "advanced" else "simple"
+        context.vseeDataStore.edit { it[Keys.TRAKT_FILTER_DRAWER_MODE] = clean }
     }
 
     suspend fun getEnabledHomeRailIds(): Set<String> = enabledHomeRailIdsFlow.first()

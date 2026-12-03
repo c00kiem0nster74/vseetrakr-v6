@@ -19,8 +19,9 @@ android {
     targetSdk = 36
 
     val ghRunNumber = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
-    versionCode = ghRunNumber ?: 5
-    versionName = if (ghRunNumber != null) "5.$ghRunNumber" else "5.0"
+    val explicitVersionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() }
+    versionCode = maxOf(604, ghRunNumber ?: 604)
+    versionName = explicitVersionName ?: "6.04"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

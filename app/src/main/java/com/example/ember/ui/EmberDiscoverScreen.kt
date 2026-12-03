@@ -112,6 +112,7 @@ fun EmberDiscoverScreen(
     onQuickToggleWatchlist: (EmberCard) -> Unit,
     onPlayTrailer: (CuratedDiscoverItem) -> Unit,
     onShowMessage: (String) -> Unit,
+    onOpenTraktFilters: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isBuiltinCollection = state.discoverCategory.isBuiltinCollection
@@ -479,7 +480,10 @@ fun EmberDiscoverScreen(
             filters = state.discoverFilters,
             facets = state.facets,
             isAdvancedExpanded = isAdvancedFiltersExpanded,
-            onToggleAdvanced = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+            onToggleAdvanced = {
+                if (onOpenTraktFilters != null) onOpenTraktFilters()
+                else isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded
+            },
             onUpdateFilters = onUpdateFilters,
             onResetFilters = onResetFilters,
             trailingActions = {

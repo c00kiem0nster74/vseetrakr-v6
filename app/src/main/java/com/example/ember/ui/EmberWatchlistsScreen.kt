@@ -71,6 +71,7 @@ fun EmberWatchlistsScreen(
     onOpenManageLists: () -> Unit = onOpenImportOverlay,
     onSignInGoogle: (Context) -> Unit = {},
     onSyncCloudNow: () -> Unit = {},
+    onOpenTraktFilters: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val unifiedLists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
@@ -271,7 +272,10 @@ fun EmberWatchlistsScreen(
             filters = localFilters,
             facets = state.facets,
             isAdvancedExpanded = isAdvancedFiltersExpanded,
-            onToggleAdvanced = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+            onToggleAdvanced = {
+                if (onOpenTraktFilters != null) onOpenTraktFilters()
+                else isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded
+            },
             onUpdateFilters = { transform -> localFilters = transform(localFilters) },
             onResetFilters = { localFilters = EmberFilters() }
         )

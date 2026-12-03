@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DashboardCustomize
@@ -101,6 +102,7 @@ import com.example.ember.EmberPairing
 import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.EmberViewModel
+import com.example.ember.SmartFilterList
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.screens.LiveTvScreen
@@ -141,7 +143,8 @@ fun EmberAppRoot(
     }
 
     BackHandler(
-        enabled = !state.showManageListsOverlay &&
+        enabled = !state.showTraktFiltersDrawer &&
+            !state.showManageListsOverlay &&
             !state.showImportOverlay &&
             state.selectedPersonProfile == null &&
             state.selectedEpisodeDetail == null &&
@@ -280,7 +283,10 @@ fun EmberAppRoot(
                             discoverMediaType = state.discoverMediaType,
                             discoverCategory = state.discoverCategory,
                             showTraktHub = state.showTraktHub,
+                            smartLists = state.smartLists,
+                            selectedSmartListId = state.selectedSmartListId,
                             onSelectListsSection = viewModel::selectListsSection,
+                            onSelectSmartList = viewModel::openSmartList,
                             onSelectDiscover = viewModel::openDiscover
                         )
                         Column(
@@ -358,6 +364,20 @@ fun EmberAppRoot(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = 12.dp, end = 20.dp)
+        )
+
+        // Right-hand Trakt Filters slide-over drawer (accessible from Home, Search, Discover, and Lists)
+        TraktFiltersDrawerOverlay(
+            visible = state.showTraktFiltersDrawer,
+            filters = state.activeDrawerFilters(),
+            mode = state.traktFiltersDrawerMode,
+            hasDefaultFilterSaved = state.defaultFilters != null,
+            onModeChange = viewModel::setTraktFiltersDrawerMode,
+            onUpdateFilters = viewModel::updateActiveDrawerFilters,
+            onClearAll = viewModel::clearAllTraktFilters,
+            onSaveAsSmartList = viewModel::saveCurrentFiltersAsSmartList,
+            onSaveAsDefaultFilter = viewModel::saveCurrentFiltersAsDefault,
+            onClose = viewModel::closeTraktFiltersDrawer
         )
 
         // Snackbar overlay
@@ -460,7 +480,8 @@ private fun EmberScreenHost(
             onToggleWatchlistOnHome = viewModel::toggleWatchlistOnHome,
             onMoveHomeWatchlistRail = viewModel::moveHomeWatchlistRail,
             onOpenBuiltinRail = viewModel::openBuiltinRail,
-            onResetHomeRails = viewModel::resetHomeRailsToDefaults
+            onResetHomeRails = viewModel::resetHomeRailsToDefaults,
+            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") }
         )
         EmberScreen.Lists, EmberScreen.Trakt, EmberScreen.Watchlists -> EmberListsScreen(
             state = state,
@@ -492,6 +513,11 @@ private fun EmberScreenHost(
             onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
             onOpenBuiltinRail = viewModel::openBuiltinRail,
             onResetHomeRails = viewModel::resetHomeRailsToDefaults,
+            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("lists") },
+            onSelectSmartList = viewModel::selectSmartList,
+            onApplySmartListToHome = viewModel::applySmartListToHome,
+            onEditSmartList = viewModel::editSmartListInDrawer,
+            onDeleteSmartList = viewModel::deleteSmartList,
             onSignInGoogle = viewModel::signInWithGoogle,
             onSyncCloudNow = viewModel::syncAllCloudAndTraktNow,
             onOpenDiscover = {
@@ -509,7 +535,8 @@ private fun EmberScreenHost(
             onItemFocused = viewModel::onDiscoverItemFocused,
             onQuickToggleWatchlist = viewModel::quickToggleWatchlist,
             onPlayTrailer = viewModel::playDiscoverTrailer,
-            onShowMessage = viewModel::showMessage
+            onShowMessage = viewModel::showMessage,
+            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("discover") }
         )
         EmberScreen.Live -> if (state.isLiveTvEnabled) {
             LiveTvScreen(
@@ -543,7 +570,8 @@ private fun EmberScreenHost(
                 onToggleWatchlistOnHome = viewModel::toggleWatchlistOnHome,
                 onMoveHomeWatchlistRail = viewModel::moveHomeWatchlistRail,
                 onOpenBuiltinRail = viewModel::openBuiltinRail,
-                onResetHomeRails = viewModel::resetHomeRailsToDefaults
+                onResetHomeRails = viewModel::resetHomeRailsToDefaults,
+                onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") }
             )
         }
         EmberScreen.Settings -> EmberSettingsScreen(
@@ -586,7 +614,10 @@ internal fun EmberSidebar(
     discoverMediaType: String = "show",
     discoverCategory: DiscoverCategory = DiscoverCategory.RECOMMENDED_FOR_YOU,
     showTraktHub: Boolean = false,
+    smartLists: List<SmartFilterList> = emptyList(),
+    selectedSmartListId: String? = null,
     onSelectListsSection: (String) -> Unit = {},
+    onSelectSmartList: (String) -> Unit = {},
     onSelectDiscover: (String, DiscoverCategory) -> Unit = { _, _ -> }
 ) {
     val sidebarWidth by animateDpAsState(
@@ -838,6 +869,26 @@ internal fun EmberSidebar(
                             testTag = "nav_lists_home_rails",
                             onClick = { onSelectListsSection("home_rails") }
                         )
+
+                        // Smart Lists hub + automatically exposed saved Smart Lists directly under Lists
+                        SidebarTreeChildItem(
+                            label = if (smartLists.isNotEmpty()) "Smart Lists (${smartLists.size})" else "Smart Lists",
+                            icon = Icons.Default.AutoAwesome,
+                            selected = current == EmberScreen.Lists && selectedListsSection == "smart_lists",
+                            testTag = "nav_lists_smart_lists",
+                            onClick = { onSelectListsSection("smart_lists") }
+                        )
+                        smartLists.forEach { smartList ->
+                            SidebarTreeChildItem(
+                                label = smartList.name,
+                                icon = Icons.Default.AutoAwesome,
+                                selected = current == EmberScreen.Lists &&
+                                    selectedListsSection == "smart_lists" &&
+                                    selectedSmartListId == smartList.id,
+                                testTag = "nav_smart_list_${smartList.id}",
+                                onClick = { onSelectSmartList(smartList.id) }
+                            )
+                        }
 
                         // Optional full Trakt.tv Hub (off by default via showTraktHubFlow in Settings)
                         if (showTraktHub) {

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DashboardCustomize
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ember.EmberCard
 import com.example.ember.EmberUiState
 import com.example.ember.HomeRailConfigItem
+import com.example.ember.SmartFilterList
 import com.example.ember.TraktUpNextCard
 import com.example.model.CalendarEntry
 import com.example.ui.components.tvSelectionOutline
@@ -107,7 +109,12 @@ fun EmberListsScreen(
     onOpenDiscover: () -> Unit = {},
     onOpenManageLists: () -> Unit = onOpenImportOverlay,
     onOpenBuiltinRail: (String) -> Unit = {},
-    onResetHomeRails: () -> Unit = {}
+    onResetHomeRails: () -> Unit = {},
+    onOpenTraktFilters: (() -> Unit)? = null,
+    onSelectSmartList: (String) -> Unit = {},
+    onApplySmartListToHome: (SmartFilterList) -> Unit = {},
+    onEditSmartList: (SmartFilterList) -> Unit = {},
+    onDeleteSmartList: (String) -> Unit = {}
 ) {
     val enabledRailCount = remember(state.homeRailConfigs, state.homeWatchlistRails) {
         if (state.homeRailConfigs.isNotEmpty()) state.homeRailConfigs.count { it.isEnabled }
@@ -196,6 +203,28 @@ fun EmberListsScreen(
                     .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
                     .testTag("lists_section_home_rails")
             )
+            FilterChip(
+                selected = selectedSection == "smart_lists",
+                onClick = { onSelectSection("smart_lists") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        if (state.smartLists.isNotEmpty()) "Smart Lists (${state.smartLists.size})"
+                        else "Smart Lists",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
+                    .testTag("lists_section_smart_lists")
+            )
             if (state.showTraktHub) {
                 FilterChip(
                     selected = selectedSection == "trakt",
@@ -218,6 +247,30 @@ fun EmberListsScreen(
                         .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
                         .testTag("lists_section_trakt")
                 )
+            }
+            if (onOpenTraktFilters != null) {
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(
+                    onClick = onOpenTraktFilters,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                        .testTag("lists_open_filters_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Trakt Filters",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
             }
         }
 
@@ -262,6 +315,15 @@ fun EmberListsScreen(
                     onOpenBuiltinRail = onOpenBuiltinRail,
                     onResetHomeRails = onResetHomeRails
                 )
+                "smart_lists" -> EmberSmartListsSection(
+                    state = state,
+                    onSelectSmartList = onSelectSmartList,
+                    onApplySmartListToHome = onApplySmartListToHome,
+                    onEditSmartList = onEditSmartList,
+                    onDeleteSmartList = onDeleteSmartList,
+                    onOpenTraktFilters = { onOpenTraktFilters?.invoke() },
+                    onOpenTitle = onOpenTitle
+                )
                 else -> EmberWatchlistsScreen(
                     state = state,
                     onOpenVseeSignIn = onOpenVseeSignIn,
@@ -275,7 +337,8 @@ fun EmberListsScreen(
                     onOpenImportOverlay = onOpenImportOverlay,
                     onOpenManageLists = onOpenManageLists,
                     onSignInGoogle = onSignInGoogle,
-                    onSyncCloudNow = onSyncCloudNow
+                    onSyncCloudNow = onSyncCloudNow,
+                    onOpenTraktFilters = onOpenTraktFilters
                 )
             }
         }

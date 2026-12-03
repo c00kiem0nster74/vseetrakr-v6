@@ -547,6 +547,153 @@ data class EmberLiveNowResponse(
 @Serializable
 data class EmberFavoriteChannels(val channels: List<String> = emptyList())
 
+/**
+ * Dual-thumb 0..10 range for each Parental Guidance dimension in Advanced Filters.
+ */
+data class ParentalGuidanceRange(
+    val min: Int = 0,
+    val max: Int = 10
+) {
+    val isActive: Boolean
+        get() = min > 0 || max < 10
+
+    fun normalized(): ParentalGuidanceRange {
+        val lo = min.coerceIn(0, 10)
+        val hi = max.coerceIn(lo, 10)
+        return ParentalGuidanceRange(lo, hi)
+    }
+
+    fun contains(score: Int): Boolean = score in min..max
+
+    fun severityLabel(): String = when {
+        !isActive -> "0 – 10 (Any)"
+        else -> "$min – $max"
+    }
+
+    companion object {
+        val ANY = ParentalGuidanceRange(0, 10)
+    }
+}
+
+/**
+ * Exact 2-column by 10-row non-scrolling TV Genre Selection grid specification (20 slots total:
+ * 19 genre choices + 1 empty spacer in Row 10, Column 2).
+ */
+object TraktGenreGridSpec {
+    const val COLUMNS = 2
+    const val ROWS = 10
+    const val ALL_GENRE_LABEL = "All"
+
+    /**
+     * Exact 10 rows of `(leftLabel, rightLabelOrNull)` matching the required 2x10 non-scrolling grid:
+     * Row 1:  [ All ]         | [ Action ]
+     * Row 2:  [ Adventure ]   | [ Animation ]
+     * Row 3:  [ Comedy ]      | [ Crime ]
+     * Row 4:  [ Documentary ] | [ Drama ]
+     * Row 5:  [ Family ]      | [ Fantasy ]
+     * Row 6:  [ History ]     | [ Horror ]
+     * Row 7:  [ Music ]       | [ Mystery ]
+     * Row 8:  [ Romance ]     | [ Sci-Fi ]
+     * Row 9:  [ Thriller ]    | [ War ]
+     * Row 10: [ Western ]     | [ (Empty Spacer) ]
+     */
+    val GRID_ROWS: List<Pair<String, String?>> = listOf(
+        "All" to "Action",
+        "Adventure" to "Animation",
+        "Comedy" to "Crime",
+        "Documentary" to "Drama",
+        "Family" to "Fantasy",
+        "History" to "Horror",
+        "Music" to "Mystery",
+        "Romance" to "Sci-Fi",
+        "Thriller" to "War",
+        "Western" to null
+    )
+
+    val ALL_SELECTABLE_GENRES: List<String> = GRID_ROWS
+        .flatMap { listOfNotNull(it.first, it.second) }
+        .filter { it != ALL_GENRE_LABEL }
+}
+
+/**
+ * Canonical Trakt Filter options for Simple & Advanced filter rows.
+ */
+object TraktFilterOptions {
+    val AVAILABILITY: List<Pair<String?, String>> = listOf(
+        null to "All",
+        "streaming_now" to "Streaming Now",
+        "heatvod" to "Heat VOD",
+        "vod_ultra" to "VOD Ultra",
+        "4k" to "4K Ultra HD",
+        "coming_soon" to "Coming Soon"
+    )
+
+    val DECADES: List<Triple<String?, String, Pair<Int?, Int?>>> = listOf(
+        Triple(null, "Any", null to null),
+        Triple("2020s", "2020s", 2020 to 2029),
+        Triple("2010s", "2010s", 2010 to 2019),
+        Triple("2000s", "2000s", 2000 to 2009),
+        Triple("1990s", "1990s", 1990 to 1999),
+        Triple("1980s", "1980s", 1980 to 1989),
+        Triple("classic", "Classic (<1980)", null to 1979)
+    )
+
+    val RUNTIMES: List<Triple<String?, String, Pair<Int?, Int?>>> = listOf(
+        Triple(null, "Any", null to null),
+        Triple("short", "< 30m", 0 to 30),
+        Triple("episode", "30–60m", 30 to 60),
+        Triple("feature", "60–120m", 60 to 120),
+        Triple("epic", "120m+", 120 to null)
+    )
+
+    val CERTIFICATIONS: List<Pair<String?, String>> = listOf(
+        null to "Any",
+        "G" to "G",
+        "PG" to "PG",
+        "PG-13" to "PG-13",
+        "R" to "R",
+        "TV-PG" to "TV-PG",
+        "TV-14" to "TV-14",
+        "TV-MA" to "TV-MA"
+    )
+
+    val REGIONS: List<Pair<String?, String>> = listOf(
+        null to "Global",
+        "US" to "United States",
+        "GB" to "United Kingdom",
+        "CA" to "Canada",
+        "AU" to "Australia",
+        "JP" to "Japan",
+        "KR" to "South Korea",
+        "FR" to "France",
+        "DE" to "Germany"
+    )
+
+    val STATUSES: List<Pair<String?, String>> = listOf(
+        null to "Any",
+        "returning" to "Returning",
+        "ended" to "Ended",
+        "in_production" to "In Production",
+        "released" to "Released",
+        "upcoming" to "Upcoming"
+    )
+
+    fun decadeBounds(decadeKey: String?): Pair<Int?, Int?> =
+        DECADES.firstOrNull { it.first == decadeKey }?.third ?: (null to null)
+
+    fun availabilityLabel(key: String?): String =
+        AVAILABILITY.firstOrNull { it.first == key }?.second ?: "All"
+
+    fun decadeLabel(key: String?): String =
+        DECADES.firstOrNull { it.first == key }?.second ?: "Any"
+
+    fun regionLabel(key: String?): String =
+        REGIONS.firstOrNull { it.first == key }?.second ?: "Global"
+
+    fun statusLabel(key: String?): String =
+        STATUSES.firstOrNull { it.first == key }?.second ?: "Any"
+}
+
 data class EmberFilters(
     val type: String? = "show",
     val genres: List<String> = emptyList(),
@@ -558,25 +705,65 @@ data class EmberFilters(
     val yearMin: Int? = null,
     val yearMax: Int? = null,
     val imdbMin: Double? = null,
+    val imdbMax: Double? = null,
     val rtMin: Int? = null,
     val votesMin: Int? = null,
     val fourK: Boolean = false,
     val hideCam: Boolean = false,
-    val sort: String? = null
+    val sort: String? = null,
+    // Trakt Simple & Advanced Filter Extensions
+    val availability: String? = null,
+    val decade: String? = null,
+    val runtimeMin: Int? = null,
+    val runtimeMax: Int? = null,
+    val certification: String? = null,
+    val region: String? = null,
+    val status: String? = null,
+    val traktRatingMin: Double? = null,
+    val traktRatingMax: Double? = null,
+    // DISPLAY section toggles (Watched, Watchlisted, CAM Releases via !hideCam)
+    val showWatched: Boolean = true,
+    val showWatchlisted: Boolean = true,
+    // PARENTAL GUIDANCE section: 5 dual-thumb sliders rated 0..10
+    val pgSexNudity: ParentalGuidanceRange = ParentalGuidanceRange.ANY,
+    val pgViolenceGore: ParentalGuidanceRange = ParentalGuidanceRange.ANY,
+    val pgProfanity: ParentalGuidanceRange = ParentalGuidanceRange.ANY,
+    val pgAlcoholDrugsSmoking: ParentalGuidanceRange = ParentalGuidanceRange.ANY,
+    val pgFrighteningIntense: ParentalGuidanceRange = ParentalGuidanceRange.ANY
 ) {
+    val hasParentalGuidanceFilters: Boolean
+        get() = pgSexNudity.isActive ||
+            pgViolenceGore.isActive ||
+            pgProfanity.isActive ||
+            pgAlcoholDrugsSmoking.isActive ||
+            pgFrighteningIntense.isActive
+
     val advancedFilterCount: Int
         get() = listOf(
             genres.isNotEmpty(),
             langs.isNotEmpty(),
             services.isNotEmpty(),
             networks.isNotEmpty() || networkGroups.isNotEmpty(),
-            yearMin != null || yearMax != null,
-            imdbMin != null,
+            yearMin != null || yearMax != null || decade != null,
+            imdbMin != null || imdbMax != null,
             rtMin != null,
             votesMin != null,
             fourK,
             hideCam,
-            sort != null
+            sort != null,
+            availability != null,
+            runtimeMin != null || runtimeMax != null,
+            certification != null,
+            region != null,
+            status != null,
+            traktRatingMin != null || traktRatingMax != null,
+            !showWatched,
+            !showWatchlisted,
+            pgSexNudity.isActive,
+            pgViolenceGore.isActive,
+            pgProfanity.isActive,
+            pgAlcoholDrugsSmoking.isActive,
+            pgFrighteningIntense.isActive
         ).count { it }
 
     val activeFilterCount: Int
@@ -584,6 +771,82 @@ data class EmberFilters(
 
     fun matchesCamPolicy(card: EmberCard): Boolean =
         !hideCam || !card.isCamRelease
+
+    fun effectiveYearBounds(): Pair<Int?, Int?> {
+        if (yearMin != null || yearMax != null) return yearMin to yearMax
+        return TraktFilterOptions.decadeBounds(decade)
+    }
+
+    fun summaryTags(): List<String> = buildList {
+        when (type) {
+            "show" -> add("Shows")
+            "movie" -> add("Movies")
+            else -> add("All Media")
+        }
+        availability?.let { add(TraktFilterOptions.availabilityLabel(it)) }
+        if (genres.isNotEmpty()) add(genres.joinToString(", "))
+        decade?.let { add(TraktFilterOptions.decadeLabel(it)) }
+        if (yearMin != null || yearMax != null) {
+            add("${yearMin ?: 1950}–${yearMax ?: 2026}")
+        }
+        if (runtimeMin != null || runtimeMax != null) {
+            add("${runtimeMin ?: 0}–${runtimeMax ?: 240}m")
+        }
+        certification?.let { add(it) }
+        region?.let { add(it) }
+        status?.let { add(TraktFilterOptions.statusLabel(it)) }
+        traktRatingMin?.let { min ->
+            val max = traktRatingMax
+            add(if (max != null && max < 10.0) "Trakt ${String.format(Locale.US, "%.1f–%.1f", min, max)}" else "Trakt ${String.format(Locale.US, "%.1f+", min)}")
+        }
+        imdbMin?.let { add("IMDb ${String.format(Locale.US, "%.1f+", it)}") }
+        if (fourK) add("4K")
+        if (hideCam) add("No CAM")
+        if (!showWatched) add("Hide Watched")
+        if (!showWatchlisted) add("Hide Watchlisted")
+        if (hasParentalGuidanceFilters) add("Parental Guidance")
+    }
+
+    fun toJson(): String {
+        val obj = org.json.JSONObject()
+        type?.let { obj.put("type", it) } ?: obj.put("type", org.json.JSONObject.NULL)
+        obj.put("genres", org.json.JSONArray(genres))
+        obj.put("allGenres", allGenres)
+        obj.put("langs", org.json.JSONArray(langs))
+        obj.put("services", org.json.JSONArray(services))
+        obj.put("networks", org.json.JSONArray(networks))
+        obj.put("networkGroups", org.json.JSONArray(networkGroups))
+        yearMin?.let { obj.put("yearMin", it) }
+        yearMax?.let { obj.put("yearMax", it) }
+        imdbMin?.let { obj.put("imdbMin", it) }
+        imdbMax?.let { obj.put("imdbMax", it) }
+        rtMin?.let { obj.put("rtMin", it) }
+        votesMin?.let { obj.put("votesMin", it) }
+        obj.put("fourK", fourK)
+        obj.put("hideCam", hideCam)
+        sort?.let { obj.put("sort", it) }
+        availability?.let { obj.put("availability", it) }
+        decade?.let { obj.put("decade", it) }
+        runtimeMin?.let { obj.put("runtimeMin", it) }
+        runtimeMax?.let { obj.put("runtimeMax", it) }
+        certification?.let { obj.put("certification", it) }
+        region?.let { obj.put("region", it) }
+        status?.let { obj.put("status", it) }
+        traktRatingMin?.let { obj.put("traktRatingMin", it) }
+        traktRatingMax?.let { obj.put("traktRatingMax", it) }
+        obj.put("showWatched", showWatched)
+        obj.put("showWatchlisted", showWatchlisted)
+        fun putPg(key: String, r: ParentalGuidanceRange) {
+            obj.put("${key}_min", r.min)
+            obj.put("${key}_max", r.max)
+        }
+        putPg("pgSexNudity", pgSexNudity)
+        putPg("pgViolenceGore", pgViolenceGore)
+        putPg("pgProfanity", pgProfanity)
+        putPg("pgAlcoholDrugsSmoking", pgAlcoholDrugsSmoking)
+        putPg("pgFrighteningIntense", pgFrighteningIntense)
+        return obj.toString()
+    }
 
     fun params(query: String, page: Int): List<Pair<String, String>> = buildList {
         if (query.isNotBlank()) add("q" to query.trim())
@@ -594,18 +857,83 @@ data class EmberFilters(
         if (services.isNotEmpty()) add("service" to services.joinToString(","))
         if (networks.isNotEmpty()) add("network" to networks.joinToString(","))
         if (networkGroups.isNotEmpty()) add("network_group" to networkGroups.joinToString(","))
-        yearMin?.let { add("year_min" to it.toString()) }
-        yearMax?.let { add("year_max" to it.toString()) }
-        imdbMin?.let { add("imdb_min" to (if (it % 1.0 == 0.0) it.toInt().toString() else it.toString())) }
+        val (effYearMin, effYearMax) = effectiveYearBounds()
+        effYearMin?.let { add("year_min" to it.toString()) }
+        effYearMax?.let { add("year_max" to it.toString()) }
+        val effImdbMin = imdbMin ?: traktRatingMin
+        effImdbMin?.let { add("imdb_min" to (if (it % 1.0 == 0.0) it.toInt().toString() else it.toString())) }
         rtMin?.let { add("rt_min" to it.toString()) }
         votesMin?.let { add("votes_min" to it.toString()) }
-        if (fourK) add("quality" to "4k")
+        if (fourK || availability == "4k") add("quality" to "4k")
         if (hideCam) add("hide_cam" to "1")
         add("sort" to (sort ?: if (query.isBlank()) "popular" else "relevance"))
         if (page > 1) add("page" to page.toString())
     }
 
     companion object {
+        fun fromJson(raw: String?): EmberFilters? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isBlank() || !trimmed.startsWith("{")) return null
+            return runCatching {
+                val obj = org.json.JSONObject(trimmed)
+                fun listOfStrings(key: String): List<String> {
+                    val arr = obj.optJSONArray(key) ?: return emptyList()
+                    return buildList {
+                        for (i in 0 until arr.length()) {
+                            val v = arr.optString(i).trim()
+                            if (v.isNotEmpty()) add(v)
+                        }
+                    }
+                }
+                fun optIntOrNull(key: String): Int? = if (obj.has(key) && !obj.isNull(key)) obj.optInt(key) else null
+                fun optDoubleOrNull(key: String): Double? = if (obj.has(key) && !obj.isNull(key)) obj.optDouble(key).takeIf { !it.isNaN() } else null
+                fun optStrOrNull(key: String): String? = if (obj.has(key) && !obj.isNull(key)) obj.optString(key).trim().takeIf { it.isNotEmpty() } else null
+                fun readPg(key: String): ParentalGuidanceRange {
+                    val lo = optIntOrNull("${key}_min") ?: 0
+                    val hi = optIntOrNull("${key}_max") ?: 10
+                    return ParentalGuidanceRange(lo, hi).normalized()
+                }
+                val parsedType = if (obj.has("type")) {
+                    if (obj.isNull("type")) null else obj.optString("type").takeIf { it == "show" || it == "movie" }
+                } else "show"
+
+                EmberFilters(
+                    type = parsedType,
+                    genres = listOfStrings("genres"),
+                    allGenres = obj.optBoolean("allGenres", false),
+                    langs = listOfStrings("langs"),
+                    services = listOfStrings("services"),
+                    networks = listOfStrings("networks"),
+                    networkGroups = listOfStrings("networkGroups"),
+                    yearMin = optIntOrNull("yearMin"),
+                    yearMax = optIntOrNull("yearMax"),
+                    imdbMin = optDoubleOrNull("imdbMin"),
+                    imdbMax = optDoubleOrNull("imdbMax"),
+                    rtMin = optIntOrNull("rtMin"),
+                    votesMin = optIntOrNull("votesMin"),
+                    fourK = obj.optBoolean("fourK", false),
+                    hideCam = obj.optBoolean("hideCam", false),
+                    sort = optStrOrNull("sort"),
+                    availability = optStrOrNull("availability"),
+                    decade = optStrOrNull("decade"),
+                    runtimeMin = optIntOrNull("runtimeMin"),
+                    runtimeMax = optIntOrNull("runtimeMax"),
+                    certification = optStrOrNull("certification"),
+                    region = optStrOrNull("region"),
+                    status = optStrOrNull("status"),
+                    traktRatingMin = optDoubleOrNull("traktRatingMin"),
+                    traktRatingMax = optDoubleOrNull("traktRatingMax"),
+                    showWatched = obj.optBoolean("showWatched", true),
+                    showWatchlisted = obj.optBoolean("showWatchlisted", true),
+                    pgSexNudity = readPg("pgSexNudity"),
+                    pgViolenceGore = readPg("pgViolenceGore"),
+                    pgProfanity = readPg("pgProfanity"),
+                    pgAlcoholDrugsSmoking = readPg("pgAlcoholDrugsSmoking"),
+                    pgFrighteningIntense = readPg("pgFrighteningIntense")
+                )
+            }.getOrNull()
+        }
+
         fun fromQuery(qs: String): EmberFilters {
             if (qs.isBlank()) return EmberFilters()
             val p = qs.split("&").mapNotNull { kv ->
@@ -638,20 +966,106 @@ data class EmberFilters(
 }
 
 /**
+ * Saved dynamic filter preset exposed automatically under the main "Lists" menu item.
+ */
+data class SmartFilterList(
+    val id: String,
+    val name: String,
+    val filters: EmberFilters,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis()
+) {
+    fun toJsonObject(): org.json.JSONObject = org.json.JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("filters", org.json.JSONObject(filters.toJson()))
+        put("createdAtMs", createdAtMs)
+        put("updatedAtMs", updatedAtMs)
+    }
+
+    companion object {
+        fun encodeListJson(lists: List<SmartFilterList>): String {
+            val arr = org.json.JSONArray()
+            lists.forEach { arr.put(it.toJsonObject()) }
+            return arr.toString()
+        }
+
+        fun decodeListJson(raw: String?): List<SmartFilterList> {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isBlank() || !trimmed.startsWith("[")) return emptyList()
+            return runCatching {
+                val arr = org.json.JSONArray(trimmed)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        val name = obj.optString("name").trim()
+                        if (id.isEmpty() || name.isEmpty()) continue
+                        val fObj = obj.optJSONObject("filters")?.toString()
+                        val filters = EmberFilters.fromJson(fObj) ?: EmberFilters(type = null)
+                        add(
+                            SmartFilterList(
+                                id = id,
+                                name = name,
+                                filters = filters,
+                                createdAtMs = obj.optLong("createdAtMs", 0L),
+                                updatedAtMs = obj.optLong("updatedAtMs", 0L)
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+}
+
+/**
  * Pure filtering and sorting engine applying Search queries and all Simple/Advanced [EmberFilters]
- * consistently across the 11 curated home rails, watchlists, and catalog results.
+ * consistently across the 11 curated home rails, Smart Lists, watchlists, and catalog results.
  */
 object EmberCardFilterEngine {
     fun matches(
         card: EmberCard,
         query: String = "",
-        filters: EmberFilters = EmberFilters()
+        filters: EmberFilters = EmberFilters(),
+        watchedKeys: Set<String> = emptySet(),
+        watchlistedKeys: Set<String> = emptySet()
     ): Boolean {
         if (!filters.matchesCamPolicy(card)) return false
 
         when (filters.type) {
             "show" -> if (!card.isShow) return false
             "movie" -> if (card.isShow) return false
+        }
+
+        // DISPLAY section toggles (Watched / Watchlisted)
+        val mediaKey = card.toProgressMediaKey()
+        if (!filters.showWatched && (mediaKey in watchedKeys || card.key in watchedKeys)) {
+            return false
+        }
+        if (!filters.showWatchlisted && (mediaKey in watchlistedKeys || card.key in watchlistedKeys)) {
+            return false
+        }
+
+        // Availability filter
+        when (filters.availability) {
+            "streaming_now" -> {
+                val isStreaming = card.availableOnVseeBox ||
+                    card.catalogStatus.equals("Streaming Now", ignoreCase = true)
+                if (!isStreaming) return false
+            }
+            "coming_soon" -> {
+                if (!card.catalogStatus.equals("Coming Soon", ignoreCase = true)) return false
+            }
+            "4k" -> {
+                val q = card.quality.orEmpty().uppercase(Locale.US)
+                if (!q.contains("4K") && !q.contains("2160") && !q.contains("UHD")) return false
+            }
+            "heatvod", "vod_ultra" -> {
+                if (!card.availableOnVseeBox && !card.catalogStatus.equals("Streaming Now", ignoreCase = true)) {
+                    return false
+                }
+            }
         }
 
         val cleanQuery = query.trim().lowercase(Locale.US)
@@ -685,18 +1099,53 @@ object EmberCardFilterEngine {
             }
         }
 
-        filters.yearMin?.let { minY ->
+        // Decade / Released year range
+        val (effYearMin, effYearMax) = filters.effectiveYearBounds()
+        effYearMin?.let { minY ->
             val y = card.year ?: return false
             if (y < minY) return false
         }
-        filters.yearMax?.let { maxY ->
+        effYearMax?.let { maxY ->
             val y = card.year ?: return false
             if (y > maxY) return false
         }
-        filters.imdbMin?.let { minImdb ->
-            val rating = card.imdb ?: return false
-            if (rating < minImdb) return false
+
+        // Runtime range (minutes)
+        filters.runtimeMin?.let { minRt ->
+            val rt = card.runtime
+            if (rt != null && rt > 0 && rt < minRt) return false
         }
+        filters.runtimeMax?.let { maxRt ->
+            val rt = card.runtime
+            if (rt != null && rt > 0 && rt > maxRt) return false
+        }
+
+        // Status filter (Released / Upcoming heuristics when catalogStatus is present)
+        when (filters.status) {
+            "upcoming" -> {
+                if (card.catalogStatus != null && !card.catalogStatus.equals("Coming Soon", ignoreCase = true)) {
+                    return false
+                }
+            }
+            "released" -> {
+                if (card.catalogStatus.equals("Coming Soon", ignoreCase = true)) return false
+            }
+        }
+
+        // Ratings (IMDb + Trakt rating slider / dual-thumb range)
+        val effectiveMinRating = listOfNotNull(filters.imdbMin, filters.traktRatingMin).maxOrNull()
+        val effectiveMaxRating = listOfNotNull(filters.imdbMax, filters.traktRatingMax).minOrNull()
+        effectiveMinRating?.let { minRating ->
+            val rating = card.imdb ?: return false
+            if (rating < minRating) return false
+        }
+        effectiveMaxRating?.let { maxRating ->
+            if (maxRating < 10.0) {
+                val rating = card.imdb ?: return false
+                if (rating > maxRating) return false
+            }
+        }
+
         filters.rtMin?.let { minRt ->
             val rt = card.rt ?: return false
             if (rt < minRt.toDouble()) return false
@@ -718,9 +1167,19 @@ object EmberCardFilterEngine {
     fun filterAndSort(
         cards: List<EmberCard>,
         query: String = "",
-        filters: EmberFilters = EmberFilters()
+        filters: EmberFilters = EmberFilters(),
+        watchedKeys: Set<String> = emptySet(),
+        watchlistedKeys: Set<String> = emptySet()
     ): List<EmberCard> {
-        val filtered = cards.filter { matches(it, query, filters) }
+        val filtered = cards.filter {
+            matches(
+                card = it,
+                query = query,
+                filters = filters,
+                watchedKeys = watchedKeys,
+                watchlistedKeys = watchlistedKeys
+            )
+        }
         return when (filters.sort) {
             "imdb" -> filtered.sortedWith(compareByDescending<EmberCard> { it.imdb ?: -1.0 }.thenBy { it.title.lowercase(Locale.US) })
             "rt" -> filtered.sortedWith(compareByDescending<EmberCard> { it.rt ?: -1.0 }.thenByDescending { it.imdb ?: -1.0 })

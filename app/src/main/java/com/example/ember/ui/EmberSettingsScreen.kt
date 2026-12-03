@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.ember.EmberUiState
 import com.example.ui.components.tvSelectionOutline
 import kotlin.math.abs
@@ -112,7 +113,7 @@ fun EmberSettingsScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Google Cloud Sync, Trakt.tv, Watch Threshold, Importer, and vSeeBox Autopilot",
+                        text = "vSeeTrakr v${BuildConfig.VERSION_NAME} • Google Cloud Sync, Trakt.tv, Watch Threshold, Importer, and vSeeBox Autopilot",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

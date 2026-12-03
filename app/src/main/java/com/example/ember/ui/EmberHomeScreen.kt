@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -141,7 +142,8 @@ fun EmberHomeScreen(
     onToggleWatchlistOnHome: (String, Boolean) -> Unit = { _, _ -> },
     onMoveHomeWatchlistRail: (String, Boolean) -> Unit = { _, _ -> },
     onOpenBuiltinRail: (String) -> Unit = {},
-    onResetHomeRails: () -> Unit = {}
+    onResetHomeRails: () -> Unit = {},
+    onOpenTraktFilters: (() -> Unit)? = null
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val hostView = LocalView.current
@@ -487,6 +489,29 @@ fun EmberHomeScreen(
                     )
                 }
             }
+            if (onOpenTraktFilters != null) {
+                OutlinedButton(
+                    onClick = onOpenTraktFilters,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
+                    modifier = Modifier
+                        .heightIn(min = 32.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                        .testTag("open_trakt_filters_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Open Trakt Filters",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (state.filters.activeFilterCount > 0) "Filters (${state.filters.activeFilterCount})" else "Filters",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = Color.White
+                    )
+                }
+            }
         }
 
         // Compact 25%-scaled Basic Filter Segmented Pills (Shows default, Movies, Media) + Filter Slider + Expandable Advanced Filters Bar
@@ -494,7 +519,10 @@ fun EmberHomeScreen(
             filters = state.filters,
             facets = state.facets,
             isAdvancedExpanded = isAdvancedFiltersExpanded,
-            onToggleAdvanced = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+            onToggleAdvanced = {
+                if (onOpenTraktFilters != null) onOpenTraktFilters()
+                else isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded
+            },
             onUpdateFilters = onUpdateFilters,
             onResetFilters = onResetFilters,
             showResetAction = state.query.isNotBlank() || state.filters.advancedFilterCount > 0,
@@ -554,12 +582,21 @@ fun EmberHomeScreen(
                 "movie" -> "Movies"
                 else -> "All Media"
             }
-            val visibleCustomRails = remember(state.homeWatchlistRails, state.query, state.filters) {
+            val watchedKeys = remember(state.movieWatchedMap) { state.watchedMediaKeys() }
+            val visibleCustomRails = remember(
+                state.homeWatchlistRails,
+                state.query,
+                state.filters,
+                watchedKeys,
+                state.watchlistMediaKeys
+            ) {
                 state.homeWatchlistRails.mapNotNull { rail ->
                     val filteredItems = EmberCardFilterEngine.filterAndSort(
                         cards = rail.items,
                         query = state.query,
-                        filters = state.filters
+                        filters = state.filters,
+                        watchedKeys = watchedKeys,
+                        watchlistedKeys = state.watchlistMediaKeys
                     )
                     if (isDefaultBrowseMode) {
                         if (filteredItems.isEmpty() && !rail.isBuiltinCurated) null
@@ -570,11 +607,13 @@ fun EmberHomeScreen(
                     }
                 }
             }
-            val visibleCatalogCards = remember(state.cards, state.filters) {
+            val visibleCatalogCards = remember(state.cards, state.filters, watchedKeys, state.watchlistMediaKeys) {
                 EmberCardFilterEngine.filterAndSort(
                     cards = state.cards,
                     query = "", // API already filtered catalog cards by state.query
-                    filters = state.filters
+                    filters = state.filters,
+                    watchedKeys = watchedKeys,
+                    watchlistedKeys = state.watchlistMediaKeys
                 )
             }
 

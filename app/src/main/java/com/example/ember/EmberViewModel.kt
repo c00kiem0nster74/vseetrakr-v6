@@ -291,8 +291,33 @@ data class EmberUiState(
     val activeEpisodeProgressMap: Map<Pair<Int, Int>, EpisodeWatchProgressEntity> = emptyMap(),
     val watchlistMembershipByKey: Map<String, Set<String>> = emptyMap(),
     val selectedPersonProfile: CastCrewProfileUiModel? = null,
-    val isPersonProfileLoading: Boolean = false
+    val isPersonProfileLoading: Boolean = false,
+
+    // Trakt Filters Right-Hand Drawer, Default Filter & Smart Lists
+    val showTraktFiltersDrawer: Boolean = false,
+    val traktFiltersDrawerContext: String = "home",
+    val traktFiltersDrawerMode: String = "simple",
+    val defaultFilters: EmberFilters? = null,
+    val smartLists: List<SmartFilterList> = emptyList(),
+    val selectedSmartListId: String? = null
 ) {
+    fun watchedMediaKeys(): Set<String> =
+        movieWatchedMap.filterValues { it }.keys
+
+    fun activeDrawerFilters(): EmberFilters =
+        if (traktFiltersDrawerContext == "discover") discoverFilters else filters
+
+    fun allKnownCardsForSmartLists(): List<EmberCard> {
+        val seen = LinkedHashMap<String, EmberCard>()
+        cards.forEach { seen.putIfAbsent(it.key, it) }
+        homeWatchlistRails.forEach { rail ->
+            rail.items.forEach { seen.putIfAbsent(it.key, it) }
+        }
+        discoverItems.forEach { seen.putIfAbsent(it.card.key, it.card) }
+        selectedUnifiedWatchlistCards.forEach { seen.putIfAbsent(it.key, it) }
+        selectedSyncedWatchlistCards.forEach { seen.putIfAbsent(it.key, it) }
+        return seen.values.toList()
+    }
     /**
      * Returns all unified watchlist IDs that currently contain [card], combining the reactive
      * membership index with live vSeeBox lists and Trakt watchlist state.
@@ -491,6 +516,41 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         selectedListsSection = if (leavingHiddenTrakt) "calendar" else state.selectedListsSection
                     )
                 }
+            }
+        }
+        viewModelScope.launch {
+            var appliedInitialDefault = false
+            prefs.defaultFilterFlow.collectLatest { savedDefault ->
+                _uiState.update { state ->
+                    if (!appliedInitialDefault && savedDefault != null) {
+                        appliedInitialDefault = true
+                        state.copy(
+                            defaultFilters = savedDefault,
+                            filters = savedDefault,
+                            discoverFilters = savedDefault.copy(type = state.discoverFilters.type ?: savedDefault.type)
+                        )
+                    } else {
+                        state.copy(defaultFilters = savedDefault)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            prefs.smartListsFlow.collectLatest { savedSmartLists ->
+                _uiState.update { state ->
+                    val selected = state.selectedSmartListId?.takeIf { id ->
+                        savedSmartLists.any { it.id == id }
+                    } ?: savedSmartLists.firstOrNull()?.id
+                    state.copy(
+                        smartLists = savedSmartLists,
+                        selectedSmartListId = selected
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            prefs.traktFilterDrawerModeFlow.collectLatest { mode ->
+                _uiState.update { it.copy(traktFiltersDrawerMode = mode) }
             }
         }
         viewModelScope.launch {
@@ -693,9 +753,138 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetFilters() {
-        _uiState.update { it.copy(query = "", filters = EmberFilters()) }
-        viewModelScope.launch { prefs.setHideCam(false) }
+        val fallback = _uiState.value.defaultFilters ?: EmberFilters()
+        _uiState.update { it.copy(query = "", filters = fallback) }
+        viewModelScope.launch { prefs.setHideCam(fallback.hideCam) }
         loadCatalog(reset = true)
+    }
+
+    // ---- Trakt Filters Right-Hand Drawer, Default Filter & Smart Lists ----
+
+    fun openTraktFiltersDrawer(context: String = "home") {
+        _uiState.update {
+            it.copy(
+                showTraktFiltersDrawer = true,
+                traktFiltersDrawerContext = context
+            )
+        }
+    }
+
+    fun closeTraktFiltersDrawer() {
+        _uiState.update { it.copy(showTraktFiltersDrawer = false) }
+    }
+
+    fun setTraktFiltersDrawerMode(mode: String) {
+        val clean = if (mode == "advanced") "advanced" else "simple"
+        _uiState.update { it.copy(traktFiltersDrawerMode = clean) }
+        viewModelScope.launch { prefs.setTraktFilterDrawerMode(clean) }
+    }
+
+    fun updateActiveDrawerFilters(transform: (EmberFilters) -> EmberFilters) {
+        if (_uiState.value.traktFiltersDrawerContext == "discover") {
+            updateDiscoverFilters(transform)
+        } else {
+            updateFilters(transform)
+        }
+    }
+
+    fun clearAllTraktFilters() {
+        val cleared = EmberFilters(type = null, hideCam = false)
+        if (_uiState.value.traktFiltersDrawerContext == "discover") {
+            _uiState.update { it.copy(discoverQuery = "", discoverFilters = cleared) }
+        } else {
+            _uiState.update { it.copy(query = "", filters = cleared) }
+            loadCatalog(reset = true)
+        }
+        viewModelScope.launch { prefs.setHideCam(false) }
+        showMessage("All filters cleared.")
+    }
+
+    fun saveCurrentFiltersAsDefault() {
+        val active = _uiState.value.activeDrawerFilters()
+        viewModelScope.launch {
+            prefs.saveDefaultFilter(active)
+            prefs.setHideCam(active.hideCam)
+            _uiState.update { it.copy(defaultFilters = active) }
+            showMessage("Saved as Default Filter.")
+        }
+    }
+
+    fun saveCurrentFiltersAsSmartList(name: String) {
+        val cleanName = name.trim().ifBlank { "My Smart List" }
+        val active = _uiState.value.activeDrawerFilters()
+        val now = System.currentTimeMillis()
+        val newList = SmartFilterList(
+            id = "smart_${now}_${cleanName.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").take(20)}",
+            name = cleanName,
+            filters = active,
+            createdAtMs = now,
+            updatedAtMs = now
+        )
+        viewModelScope.launch {
+            val updated = prefs.saveSmartList(newList)
+            _uiState.update {
+                it.copy(
+                    smartLists = updated,
+                    selectedSmartListId = newList.id
+                )
+            }
+            showMessage("Saved Smart List \"$cleanName\" under Lists.")
+        }
+    }
+
+    fun selectSmartList(smartListId: String) {
+        _uiState.update { it.copy(selectedSmartListId = smartListId) }
+    }
+
+    fun openSmartList(smartListId: String) {
+        _uiState.update {
+            it.copy(
+                currentScreen = EmberScreen.Lists,
+                selectedListsSection = "smart_lists",
+                selectedSmartListId = smartListId
+            )
+        }
+    }
+
+    fun applySmartListToHome(smartList: SmartFilterList) {
+        _uiState.update {
+            it.copy(
+                currentScreen = EmberScreen.Home,
+                filters = smartList.filters
+            )
+        }
+        viewModelScope.launch { prefs.setHideCam(smartList.filters.hideCam) }
+        loadCatalog(reset = true)
+        showMessage("Applied Smart List \"${smartList.name}\" to Home.")
+    }
+
+    fun editSmartListInDrawer(smartList: SmartFilterList) {
+        _uiState.update {
+            it.copy(
+                filters = smartList.filters,
+                showTraktFiltersDrawer = true,
+                traktFiltersDrawerContext = "lists"
+            )
+        }
+    }
+
+    fun deleteSmartList(smartListId: String) {
+        val targetName = _uiState.value.smartLists.firstOrNull { it.id == smartListId }?.name
+        viewModelScope.launch {
+            val updated = prefs.deleteSmartList(smartListId)
+            _uiState.update { state ->
+                state.copy(
+                    smartLists = updated,
+                    selectedSmartListId = if (state.selectedSmartListId == smartListId) {
+                        updated.firstOrNull()?.id
+                    } else state.selectedSmartListId
+                )
+            }
+            if (!targetName.isNullOrBlank()) {
+                showMessage("Deleted Smart List \"$targetName\".")
+            }
+        }
     }
 
     fun loadCatalog(reset: Boolean = true) {

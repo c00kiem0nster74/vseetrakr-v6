@@ -111,8 +111,8 @@ jobs:
 
           VERSION_NAME=$(grep -oP 'VERSION_NAME = "\K[^"]+' "$BC" || true)
           VERSION_CODE=$(grep -oP 'VERSION_CODE = \K[0-9]+' "$BC" || true)
-          [ -n "$VERSION_NAME" ] || VERSION_NAME="5.${RUN_NUMBER}"
-          [ -n "$VERSION_CODE" ] || VERSION_CODE="${RUN_NUMBER}"
+          [ -n "$VERSION_NAME" ] || VERSION_NAME="6.04"
+          [ -n "$VERSION_CODE" ] || VERSION_CODE="604"
 
           PREV_SHA=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-apk.yml --status success --limit 1 --json headSha --jq '.[0].headSha' 2>/dev/null || true)
 
@@ -183,7 +183,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: Latest Build (5.${{ github.run_number }})
+          name: Latest Build (v${{ steps.ver.outputs.version }})
           make_latest: true
           body_path: app/build/outputs/apk/release/version_info.txt
           files: |
