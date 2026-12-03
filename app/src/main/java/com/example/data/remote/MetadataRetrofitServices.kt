@@ -113,7 +113,8 @@ data class TmdbMovieDetailDto(
     @param:Json(name = "external_ids") val externalIds: TmdbExternalIdsDto? = null,
     @param:Json(name = "release_dates") val releaseDates: TmdbReleaseDatesWrapperDto? = null,
     @param:Json(name = "reviews") val reviews: TmdbReviewsResponseDto? = null,
-    @param:Json(name = "videos") val videos: TmdbVideosResponseDto? = null
+    @param:Json(name = "videos") val videos: TmdbVideosResponseDto? = null,
+    @param:Json(name = "credits") val credits: TmdbEpisodeCreditsDto? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -279,6 +280,7 @@ data class OmdbResponseDto(
     @param:Json(name = "Plot") val plot: String? = null,
     @param:Json(name = "Director") val director: String? = null,
     @param:Json(name = "Writer") val writer: String? = null,
+    @param:Json(name = "Actors") val actors: String? = null,
     @param:Json(name = "Awards") val awards: String? = null,
     @param:Json(name = "tomatoConsensus") val tomatoConsensus: String? = null,
     @param:Json(name = "imdbRating") val imdbRating: String? = null,

@@ -544,7 +544,11 @@ private fun EmberScreenHost(
             onQuickToggleWatchlist = viewModel::quickToggleWatchlist,
             onPlayTrailer = viewModel::playDiscoverTrailer,
             onShowMessage = viewModel::showMessage,
-            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("discover") }
+            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("discover") },
+            onSelectTheatreFilter = viewModel::setTheatreGuideFilter,
+            onToggleReleaseReminder = viewModel::toggleTheatreReleaseReminder,
+            onOpenInlineTrailer = viewModel::openInlineTrailer,
+            onCloseInlineTrailer = viewModel::closeInlineTrailer
         )
         EmberScreen.Live -> if (state.isLiveTvEnabled) {
             LiveTvScreen(
@@ -981,7 +985,7 @@ internal fun EmberSidebar(
                                     Triple(DiscoverCategory.NEWLY_AVAILABLE, "Newly Available", "nav_discover_movie_newly_available"),
                                     Triple(DiscoverCategory.POPULAR, "Popular Movies", "nav_discover_movie_popular"),
                                     Triple(DiscoverCategory.COMING_SOON, "Coming Soon", "nav_discover_movie_coming_soon"),
-                                    Triple(DiscoverCategory.IN_THEATRES_NOW, "In Theatres Now", "nav_discover_movie_in_theatres")
+                                    Triple(DiscoverCategory.IN_THEATRES_NOW, "In Theatres Now (Theatre Guide)", "nav_discover_movie_in_theatres")
                                 )
                                 movieItems.forEach { (cat, label, tag) ->
                                     SidebarTreeLeafItem(

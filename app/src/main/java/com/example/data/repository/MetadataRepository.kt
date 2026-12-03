@@ -1850,6 +1850,181 @@ class MetadataRepository(
     }
 
     /**
+     * Theatre Guide: fetches active US theatrical releases from TMDB `/movie/now_playing?region=US`
+     * across Pages 1 & 2, filtering strictly for `vote_count >= minVoteCount` (default 30), and
+     * enriches each title with full Nabo theatrical metadata (specific US theatrical release date,
+     * MPAA certification, runtime, IMDb rating & votes, Rotten Tomatoes %, Metascore, Director,
+     * Top Cast, Synopsis, backdrop fanart, and YouTube trailer key).
+     *
+     * Note: CAM vs Streaming Now vs In Theaters Only classification is resolved afterward by
+     * [TheatreCatalogCrossReferencer] against the vSeeBox local/cloud VOD catalog so that
+     * "In Theaters Only" releases are preserved with full metadata and never dropped.
+     */
+    suspend fun fetchTheatreGuideMovies(
+        region: String = "US",
+        pages: IntRange = 1..2,
+        minVoteCount: Int = 30,
+        limit: Int = 40
+    ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured()) return@withContext emptyList()
+        val seenIds = LinkedHashSet<Int>()
+        val candidates = mutableListOf<TmdbSearchItemDto>()
+        for (page in pages) {
+            val pageResults = runCatching {
+                tmdbService.getNowPlayingMovies(page = page, region = region)
+            }.getOrNull()?.results.orEmpty()
+            for (dto in pageResults) {
+                if (dto.id <= 0) continue
+                if ((dto.voteCount ?: 0) < minVoteCount) continue
+                if (seenIds.add(dto.id)) {
+                    candidates += dto
+                }
+            }
+        }
+
+        val capped = candidates.take(limit.coerceAtLeast(1))
+        val results = mutableListOf<CuratedDiscoverItem>()
+        for (dto in capped) {
+            val base = mapTmdbSearchItemToCurated(
+                dto = dto,
+                isShow = false,
+                categoryTag = "Theatre Guide",
+                sourceReason = "In Theaters Only"
+            ).copy(
+                backdropUrl = dto.backdropPath?.takeIf { it.isNotBlank() }?.let {
+                    if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w780$it"
+                }.orEmpty(),
+                isCam = false,
+                theatreAvailability = TheatreAvailabilityStatus.IN_THEATERS_ONLY
+            )
+            results += enrichTheatreGuideMovie(base)
+        }
+        results
+    }
+
+    /**
+     * Enriches a single Theatre Guide movie with TMDB details (US theatrical release date,
+     * MPAA rating, runtime, director, top cast, backdrop, YouTube trailer) + OMDb ratings
+     * (IMDb rating, IMDb vote count, Rotten Tomatoes %, Metascore).
+     */
+    suspend fun enrichTheatreGuideMovie(base: CuratedDiscoverItem): CuratedDiscoverItem = withContext(Dispatchers.IO) {
+        val tmdbId = base.card.tmdbId
+        if (!isTmdbConfigured() || tmdbId <= 0) return@withContext base
+
+        val movie = runCatching {
+            tmdbService.getMovieDetails(
+                movieId = tmdbId,
+                appendToResponse = "external_ids,release_dates,videos,credits"
+            )
+        }.getOrNull()
+
+        val imdbId = movie?.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }
+            ?: movie?.imdbId?.takeIf { it.startsWith("tt", true) }
+            ?: base.imdbId
+
+        val omdbCached = if (imdbId.startsWith("tt", true)) {
+            getOrFetchOmdb(imdbId).first
+        } else null
+
+        val usReleaseBlock = movie?.releaseDates?.results.orEmpty()
+            .firstOrNull { it.iso31661.equals("US", ignoreCase = true) }
+        val usEntries = usReleaseBlock?.releaseDates.orEmpty()
+
+        // Prefer US theatrical (type 3) -> limited theatrical (type 2) -> premiere (type 1) -> TMDB release_date
+        val specificTheatricalIso = (
+            usEntries.firstOrNull { it.type == 3 && !it.releaseDate.isNullOrBlank() }?.releaseDate
+                ?: usEntries.firstOrNull { it.type == 2 && !it.releaseDate.isNullOrBlank() }?.releaseDate
+                ?: usEntries.firstOrNull { !it.releaseDate.isNullOrBlank() }?.releaseDate
+                ?: movie?.releaseDate
+                ?: base.releaseDate
+            ).take(10)
+
+        val mpaaRating = usEntries.firstOrNull { !it.certification.isNullOrBlank() }?.certification?.trim()
+            ?: omdbCached?.rated?.takeIf { it.isNotBlank() && !it.equals("N/A", true) }
+            ?: base.mpaaRating
+
+        val runtimeMinutes = movie?.runtime?.takeIf { it > 0 }
+            ?: omdbCached?.runtime?.filter { it.isDigit() }?.toIntOrNull()
+            ?: base.runtimeMinutes
+
+        val resolvedRating = omdbCached?.imdbRating?.takeIf { it.isNotBlank() && !it.equals("N/A", true) }
+            ?: formatRatingOneDecimal(movie?.voteAverage).ifBlank { base.imdbRating }
+
+        val formattedVotes = omdbCached?.imdbVotes?.takeIf { it.isNotBlank() && !it.equals("N/A", true) }
+            ?: (movie?.voteCount ?: base.voteCount).takeIf { it > 0 }?.let { formatVoteCountDisplay(it) }
+            ?: base.imdbVotes
+
+        val rottenTomatoes = omdbCached?.rottenTomatoes?.takeIf { it.isNotBlank() && !it.equals("N/A", true) }
+            ?: base.rottenTomatoes
+
+        val metascore = omdbCached?.metascore?.takeIf { it.isNotBlank() && !it.equals("N/A", true) }
+            ?: base.metascore
+
+        val crew = movie?.credits?.crew.orEmpty()
+        val directors = crew
+            .filter { it.job.equals("Director", ignoreCase = true) && it.name.isNotBlank() }
+            .map { it.name.trim() }
+            .distinct()
+        val director = directors.joinToString(", ").ifBlank { base.director }
+
+        val topCast = movie?.credits?.cast.orEmpty()
+            .map { it.name.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(6)
+            .ifEmpty { base.topCast }
+
+        val trailerKey = extractYoutubeTrailerKey(movie?.videos)
+            ?: runCatching { extractYoutubeTrailerKey(tmdbService.getMovieVideos(tmdbId)) }.getOrNull()
+            ?: base.youtubeTrailerKey
+
+        val backdropUrl = movie?.backdropPath?.takeIf { it.isNotBlank() }?.let {
+            if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w780$it"
+        } ?: base.backdropUrl
+
+        val overview = movie?.overview?.takeIf { it.isNotBlank() }
+            ?: omdbCached?.plot?.takeIf { it.isNotBlank() && !it.equals("N/A", true) }
+            ?: base.overview
+
+        val rtNumber = rottenTomatoes.filter { it.isDigit() }.toDoubleOrNull()
+        val mcNumber = metascore.filter { it.isDigit() }.toDoubleOrNull()
+
+        base.copy(
+            card = base.card.copy(
+                imdbId = imdbId.takeIf { it.isNotBlank() } ?: base.card.imdbId,
+                imdb = resolvedRating.toDoubleOrNull() ?: base.card.imdb,
+                votes = movie?.voteCount ?: base.card.votes,
+                rt = rtNumber ?: base.card.rt,
+                mc = mcNumber ?: base.card.mc,
+                runtime = runtimeMinutes.takeIf { it > 0 } ?: base.card.runtime,
+                releaseDate = specificTheatricalIso.takeIf { it.isNotBlank() } ?: base.card.releaseDate,
+                trailerKey = trailerKey ?: base.card.trailerKey
+            ),
+            overview = overview,
+            releaseDate = specificTheatricalIso,
+            expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(specificTheatricalIso),
+            imdbId = imdbId,
+            imdbRating = resolvedRating,
+            voteCount = movie?.voteCount ?: base.voteCount,
+            youtubeTrailerKey = trailerKey,
+            mpaaRating = mpaaRating,
+            runtimeMinutes = runtimeMinutes,
+            imdbVotes = formattedVotes,
+            rottenTomatoes = rottenTomatoes,
+            metascore = metascore,
+            director = director,
+            topCast = topCast,
+            backdropUrl = backdropUrl
+        )
+    }
+
+    private fun formatVoteCountDisplay(count: Int): String = when {
+        count >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", count / 1_000_000.0)
+        count >= 1_000 -> String.format(java.util.Locale.US, "%,d", count)
+        else -> count.toString()
+    }
+
+    /**
      * Upcoming Trailers: upcoming & theatrical movies and shows enriched with fresh YouTube trailers.
      */
     suspend fun fetchUpcomingTrailers(

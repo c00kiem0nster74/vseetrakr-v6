@@ -113,10 +113,35 @@ fun EmberDiscoverScreen(
     onPlayTrailer: (CuratedDiscoverItem) -> Unit,
     onShowMessage: (String) -> Unit,
     onOpenTraktFilters: (() -> Unit)? = null,
+    onSelectTheatreFilter: (String) -> Unit = {},
+    onToggleReleaseReminder: (CuratedDiscoverItem) -> Unit = {},
+    onOpenInlineTrailer: (CuratedDiscoverItem) -> Unit = onPlayTrailer,
+    onCloseInlineTrailer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isBuiltinCollection = state.discoverCategory.isBuiltinCollection
     val isShowMode = !state.discoverMediaType.equals("movie", ignoreCase = true)
+
+    // Render dedicated Nabo-style Theatre Guide for Discover -> Movies -> In Theatres Now
+    if (state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW && !isShowMode) {
+        EmberTheatreGuideScreen(
+            state = state,
+            onSelectFilter = onSelectTheatreFilter,
+            onQueryChange = onQueryChange,
+            onRefresh = onRefresh,
+            onOpenTitle = onOpenTitle,
+            onItemFocused = onItemFocused,
+            onQuickToggleWatchlist = onQuickToggleWatchlist,
+            onToggleReleaseReminder = onToggleReleaseReminder,
+            onOpenInlineTrailer = onOpenInlineTrailer,
+            onCloseInlineTrailer = onCloseInlineTrailer,
+            onPlayExternalTrailer = onPlayTrailer,
+            onOpenTraktFilters = onOpenTraktFilters,
+            modifier = modifier
+        )
+        return
+    }
+
     val isComingSoonOrInTheatres = state.discoverCategory == DiscoverCategory.COMING_SOON ||
         state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW
     val availableCategories = remember(isShowMode, isBuiltinCollection) {

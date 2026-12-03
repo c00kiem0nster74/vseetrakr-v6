@@ -74,6 +74,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val DEFAULT_FILTER_JSON = stringPreferencesKey("default_filter_json")
         val SMART_LISTS_JSON = stringPreferencesKey("smart_lists_json")
         val TRAKT_FILTER_DRAWER_MODE = stringPreferencesKey("trakt_filter_drawer_mode")
+        val THEATRE_REMINDERS_JSON = stringPreferencesKey("theatre_reminders_json")
     }
 
     private fun isAndroidTvHardware(): Boolean {
@@ -369,6 +370,72 @@ class UserPreferencesDataStore(private val context: Context) {
 
     suspend fun saveLastKnownEpisodesJson(json: String) {
         context.vseeDataStore.edit { it[Keys.LAST_KNOWN_EPISODES_JSON] = json }
+    }
+
+    val theatreRemindersFlow: Flow<List<com.example.data.repository.TheatreReleaseReminder>> =
+        context.vseeDataStore.data.map { prefs ->
+            decodeTheatreRemindersJson(prefs[Keys.THEATRE_REMINDERS_JSON])
+        }
+
+    suspend fun toggleTheatreReminder(
+        reminder: com.example.data.repository.TheatreReleaseReminder
+    ): Boolean {
+        var isNowSet = false
+        context.vseeDataStore.edit { prefs ->
+            val current = decodeTheatreRemindersJson(prefs[Keys.THEATRE_REMINDERS_JSON]).toMutableList()
+            val existingIdx = current.indexOfFirst { it.tmdbId == reminder.tmdbId }
+            if (existingIdx >= 0) {
+                current.removeAt(existingIdx)
+                isNowSet = false
+            } else {
+                current.add(0, reminder)
+                isNowSet = true
+            }
+            prefs[Keys.THEATRE_REMINDERS_JSON] = encodeTheatreRemindersJson(current)
+        }
+        return isNowSet
+    }
+
+    private fun decodeTheatreRemindersJson(raw: String?): List<com.example.data.repository.TheatreReleaseReminder> {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank() || !trimmed.startsWith("[")) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(trimmed)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val tmdbId = obj.optInt("tmdbId", 0)
+                    if (tmdbId <= 0) continue
+                    add(
+                        com.example.data.repository.TheatreReleaseReminder(
+                            tmdbId = tmdbId,
+                            title = obj.optString("title", ""),
+                            releaseDate = obj.optString("releaseDate", ""),
+                            posterUrl = obj.optString("posterUrl", ""),
+                            createdAtMs = obj.optLong("createdAtMs", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeTheatreRemindersJson(
+        list: List<com.example.data.repository.TheatreReleaseReminder>
+    ): String {
+        val arr = org.json.JSONArray()
+        list.forEach { r ->
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("tmdbId", r.tmdbId)
+                    put("title", r.title)
+                    put("releaseDate", r.releaseDate)
+                    put("posterUrl", r.posterUrl)
+                    put("createdAtMs", r.createdAtMs)
+                }
+            )
+        }
+        return arr.toString()
     }
 
     internal suspend fun clearAll() {

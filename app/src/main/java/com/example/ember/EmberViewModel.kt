@@ -308,7 +308,13 @@ data class EmberUiState(
     val traktFiltersDrawerMode: String = "simple",
     val defaultFilters: EmberFilters? = null,
     val smartLists: List<SmartFilterList> = emptyList(),
-    val selectedSmartListId: String? = null
+    val selectedSmartListId: String? = null,
+
+    // Theatre Guide (Discover -> Movies -> In Theatres Now)
+    val theatreGuideFilter: String = "all", // "all" | "in_theaters_only" | "streaming_now"
+    val theatreReminders: List<com.example.data.repository.TheatreReleaseReminder> = emptyList(),
+    val theatreReminderTmdbIds: Set<Int> = emptySet(),
+    val inlineTrailerItem: CuratedDiscoverItem? = null
 ) {
     fun watchedMediaKeys(): Set<String> =
         movieWatchedMap.filterValues { it }.keys
@@ -562,6 +568,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefs.traktFilterDrawerModeFlow.collectLatest { mode ->
                 _uiState.update { it.copy(traktFiltersDrawerMode = mode) }
+            }
+        }
+        viewModelScope.launch {
+            prefs.theatreRemindersFlow.collectLatest { reminders ->
+                _uiState.update {
+                    it.copy(
+                        theatreReminders = reminders,
+                        theatreReminderTmdbIds = reminders.map { r -> r.tmdbId }.toSet()
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -5440,13 +5456,52 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     emptyList()
                 }
-                val rawItems = metadataRepo.fetchDiscoverCategory(
-                    category = category,
-                    mediaType = queryMediaType,
-                    hideCam = hideCam,
-                    watchHistory = watchHistory,
-                    catalogNewCards = catalogNew
-                )
+                val isTheatreGuide = category == DiscoverCategory.IN_THEATRES_NOW && mediaType == "movie"
+                val rawItems = if (isTheatreGuide) {
+                    val theatrical = metadataRepo.fetchTheatreGuideMovies(
+                        region = "US",
+                        pages = 1..2,
+                        minVoteCount = 30
+                    )
+                    val localCatalog = buildList {
+                        addAll(vseeCatalogCardsFlow.value)
+                        addAll(_uiState.value.cards)
+                    }.distinctBy { it.key }
+                    val crossReferenced = com.example.data.repository.TheatreCatalogCrossReferencer
+                        .crossReferenceAll(theatrical, localCatalog)
+                    // Also check cloud vSeeBox catalog via api.resolveTraktTitle for unmatched top releases
+                    crossReferenced.mapIndexed { idx, item ->
+                        if (item.isStreamingNow || idx >= 12) {
+                            item
+                        } else {
+                            val cloudDetail = runCatching {
+                                api.resolveTraktTitle(
+                                    title = item.card.title,
+                                    isShow = false,
+                                    tmdbId = item.card.tmdbId,
+                                    year = item.card.year
+                                )
+                            }.getOrNull()
+                            if (cloudDetail != null) {
+                                com.example.data.repository.TheatreCatalogCrossReferencer.applyCatalogMatch(
+                                    item = item,
+                                    matchedCard = null,
+                                    resolvedDetail = cloudDetail
+                                )
+                            } else {
+                                item
+                            }
+                        }
+                    }
+                } else {
+                    metadataRepo.fetchDiscoverCategory(
+                        category = category,
+                        mediaType = queryMediaType,
+                        hideCam = hideCam,
+                        watchHistory = watchHistory,
+                        catalogNewCards = catalogNew
+                    )
+                }
                 val withRoomMilestones = mergeRoomMilestones(rawItems)
                 _uiState.update { cur ->
                     cur.copy(
@@ -5674,6 +5729,51 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 showMessage("Added ${card.title} to ${primaryList.name}")
             }
         }
+    }
+
+    fun setTheatreGuideFilter(filter: String) {
+        val normalized = when (filter) {
+            "in_theaters_only", "streaming_now" -> filter
+            else -> "all"
+        }
+        _uiState.update { it.copy(theatreGuideFilter = normalized) }
+    }
+
+    fun toggleTheatreReleaseReminder(item: CuratedDiscoverItem) {
+        val tmdbId = item.card.tmdbId
+        if (tmdbId <= 0) {
+            showMessage("Unable to set reminder for ${item.card.title}.")
+            return
+        }
+        viewModelScope.launch {
+            val isSet = prefs.toggleTheatreReminder(
+                com.example.data.repository.TheatreReleaseReminder(
+                    tmdbId = tmdbId,
+                    title = item.card.title,
+                    releaseDate = item.expectedReleaseLabel.ifBlank { item.releaseDate },
+                    posterUrl = item.card.posterAt(342).orEmpty()
+                )
+            )
+            if (isSet) {
+                val datePart = item.expectedReleaseLabel.ifBlank { item.releaseDate }
+                    .takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                showMessage("Release reminder set for ${item.card.title}$datePart")
+            } else {
+                showMessage("Release reminder removed for ${item.card.title}")
+            }
+        }
+    }
+
+    fun openInlineTrailer(item: CuratedDiscoverItem) {
+        if (!item.youtubeTrailerKey.isNullOrBlank()) {
+            _uiState.update { it.copy(inlineTrailerItem = item) }
+        } else {
+            playDiscoverTrailer(item)
+        }
+    }
+
+    fun closeInlineTrailer() {
+        _uiState.update { it.copy(inlineTrailerItem = null) }
     }
 
     fun playDiscoverTrailer(item: CuratedDiscoverItem) {

@@ -281,7 +281,167 @@ object WatchlistNameSanitizer {
 }
 
 /**
- * Enriched item returned by curated Seasonal, Hallmark, and Discover repository queries.
+ * Availability classification for movies in the Theatre Guide screen after cross-referencing
+ * TMDB theatrical releases with the vSeeBox local/cloud Heat VOD & VOD Ultra catalog.
+ */
+enum class TheatreAvailabilityStatus(val badgeLabel: String, val isStreamable: Boolean) {
+    IN_THEATERS_ONLY("In Theaters Only", false),
+    STREAMING_CAM("Streaming Now", true),
+    STREAMING_HD("Streaming Now", true)
+}
+
+/**
+ * Persisted user reminder for a theatrical release (even when not yet streamable on VOD).
+ */
+data class TheatreReleaseReminder(
+    val tmdbId: Int,
+    val title: String,
+    val releaseDate: String = "",
+    val posterUrl: String = "",
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+/**
+ * Pure helper that cross-references a TMDB theatrical release against the vSeeBox local/cloud
+ * catalog (Heat VOD / VOD Ultra) and assigns:
+ *  - [TheatreAvailabilityStatus.IN_THEATERS_ONLY] when NOT present on VOD
+ *  - [TheatreAvailabilityStatus.STREAMING_CAM] when present on VOD with a CAM source (Streaming Now + red CAM badge)
+ *  - [TheatreAvailabilityStatus.STREAMING_HD] when present on VOD with a high-definition source (Streaming Now)
+ */
+object TheatreCatalogCrossReferencer {
+    private val NON_ALNUM = Regex("[^a-z0-9]+")
+
+    private fun normalizeTitle(raw: String): String =
+        raw.lowercase().replace(NON_ALNUM, " ").trim()
+
+    fun findCatalogMatch(
+        item: CuratedDiscoverItem,
+        catalogCards: List<EmberCard>
+    ): EmberCard? {
+        if (catalogCards.isEmpty()) return null
+        val tmdbId = item.card.tmdbId
+        val imdbId = item.imdbId.ifBlank { item.card.imdbId.orEmpty() }.trim()
+        val normTitle = normalizeTitle(item.card.title)
+        val targetYear = item.card.year
+
+        if (tmdbId > 0) {
+            catalogCards.firstOrNull { !it.isShow && it.tmdbId == tmdbId }?.let { return it }
+        }
+        if (imdbId.startsWith("tt", ignoreCase = true)) {
+            catalogCards.firstOrNull {
+                !it.isShow && it.imdbId.equals(imdbId, ignoreCase = true)
+            }?.let { return it }
+        }
+        if (normTitle.isNotBlank()) {
+            val titleMatches = catalogCards.filter { !it.isShow && normalizeTitle(it.title) == normTitle }
+            if (titleMatches.isNotEmpty()) {
+                if (targetYear != null) {
+                    titleMatches.firstOrNull { it.year == null || kotlin.math.abs(it.year - targetYear) <= 1 }
+                        ?.let { return it }
+                }
+                return titleMatches.first()
+            }
+        }
+        return null
+    }
+
+    fun applyCatalogMatch(
+        item: CuratedDiscoverItem,
+        matchedCard: EmberCard?,
+        resolvedDetail: com.example.ember.EmberTitleDetail? = null
+    ): CuratedDiscoverItem {
+        val hasVodSources = matchedCard != null || (
+            resolvedDetail != null && (
+                resolvedDetail.apps.isNotEmpty() ||
+                    resolvedDetail.services.isNotEmpty() ||
+                    !resolvedDetail.card.quality.isNullOrBlank() ||
+                    resolvedDetail.card.availableOnVseeBox
+                )
+            )
+
+        if (!hasVodSources) {
+            return item.copy(
+                card = item.card.copy(
+                    isCam = false,
+                    quality = null,
+                    availableOnVseeBox = false,
+                    catalogStatus = "In Theaters Only"
+                ),
+                isCam = false,
+                theatreAvailability = TheatreAvailabilityStatus.IN_THEATERS_ONLY,
+                hasHeatVod = false,
+                hasVodUltra = false,
+                vodQuality = "",
+                sourceReason = "In Theaters Only"
+            )
+        }
+
+        val appNames = buildList {
+            resolvedDetail?.apps?.forEach { if (it.name.isNotBlank()) add(it.name) }
+            resolvedDetail?.services?.forEach { if (it.isNotBlank()) add(it) }
+        }.distinct()
+        val qualityBadges = buildList {
+            matchedCard?.quality?.takeIf { it.isNotBlank() }?.let { add(it) }
+            resolvedDetail?.card?.quality?.takeIf { it.isNotBlank() }?.let { add(it) }
+            resolvedDetail?.apps?.mapNotNull { it.quality?.takeIf { q -> q.isNotBlank() } }?.forEach { add(it) }
+        }.distinct()
+        val combinedQuality = qualityBadges.firstOrNull().orEmpty()
+        val matchedTitle = matchedCard?.title?.takeIf { it.isNotBlank() }
+            ?: resolvedDetail?.card?.title?.takeIf { it.isNotBlank() }
+            ?: item.card.title
+
+        val isCamSource = (matchedCard?.isCamRelease == true) ||
+            (resolvedDetail?.isCamRelease == true) ||
+            CamVideoDetector.isCam(
+                quality = combinedQuality,
+                qualityBadges = qualityBadges,
+                title = matchedTitle,
+                explicitCamFlag = matchedCard?.isCam == true || resolvedDetail?.card?.isCam == true
+            )
+
+        val lowerApps = appNames.map { it.lowercase() }
+        val hasUltra = lowerApps.any { it.contains("ultra") }
+        val hasHeat = lowerApps.any { it.contains("heat") && !it.contains("ultra") } ||
+            (!hasUltra && hasVodSources)
+
+        val availability = if (isCamSource) {
+            TheatreAvailabilityStatus.STREAMING_CAM
+        } else {
+            TheatreAvailabilityStatus.STREAMING_HD
+        }
+
+        val resolvedKey = matchedCard?.key?.takeIf { it.isNotBlank() }
+            ?: resolvedDetail?.card?.key?.takeIf { it.isNotBlank() }
+            ?: item.card.key
+        val resolvedQuality = combinedQuality.ifBlank { if (isCamSource) "CAM" else "HD" }
+        return item.copy(
+            card = item.card.copy(
+                key = resolvedKey,
+                quality = resolvedQuality,
+                isCam = isCamSource,
+                availableOnVseeBox = true,
+                catalogStatus = "Streaming Now"
+            ),
+            isCam = isCamSource,
+            theatreAvailability = availability,
+            hasHeatVod = hasHeat,
+            hasVodUltra = hasUltra,
+            vodQuality = resolvedQuality,
+            sourceReason = if (isCamSource) "Streaming Now • CAM" else "Streaming Now"
+        )
+    }
+
+    fun crossReferenceAll(
+        items: List<CuratedDiscoverItem>,
+        catalogCards: List<EmberCard>
+    ): List<CuratedDiscoverItem> = items.map { item ->
+        val matched = findCatalogMatch(item, catalogCards)
+        applyCatalogMatch(item, matchedCard = matched, resolvedDetail = null)
+    }
+}
+
+/**
+ * Enriched item returned by curated Seasonal, Hallmark, Discover, and Theatre Guide repository queries.
  */
 data class CuratedDiscoverItem(
     val card: EmberCard,
@@ -300,7 +460,20 @@ data class CuratedDiscoverItem(
     val isSeasonPremiere: Boolean = false,
     val isSeriesPremiere: Boolean = false,
     val isSeasonFinale: Boolean = false,
-    val isSeriesFinale: Boolean = false
+    val isSeriesFinale: Boolean = false,
+    // Nabo Theatre Guide enriched metadata fields (all defaulted for full backward compatibility)
+    val mpaaRating: String = "",
+    val runtimeMinutes: Int = 0,
+    val imdbVotes: String = "",
+    val rottenTomatoes: String = "",
+    val metascore: String = "",
+    val director: String = "",
+    val topCast: List<String> = emptyList(),
+    val backdropUrl: String = "",
+    val theatreAvailability: TheatreAvailabilityStatus = TheatreAvailabilityStatus.IN_THEATERS_ONLY,
+    val hasHeatVod: Boolean = false,
+    val hasVodUltra: Boolean = false,
+    val vodQuality: String = ""
 ) {
     val milestoneFlags: EpisodeMilestoneFlags
         get() = EpisodeMilestoneFlags(
@@ -312,6 +485,9 @@ data class CuratedDiscoverItem(
 
     val milestoneBadgeLabel: String?
         get() = milestoneFlags.primaryLabel
+
+    val isStreamingNow: Boolean
+        get() = theatreAvailability.isStreamable
 }
 
 /**
