@@ -63,6 +63,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,12 +79,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -155,6 +158,19 @@ fun EmberAppRoot(
         viewModel.navigateTo(EmberScreen.Home)
     }
 
+    val baseDensity = LocalDensity.current
+    val scaledDensity = remember(baseDensity, state.fontScale) {
+        Density(
+            density = baseDensity.density,
+            fontScale = baseDensity.fontScale * state.fontScale
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalPosterScale provides state.posterScale,
+        LocalAppFontScale provides state.fontScale,
+        LocalDensity provides scaledDensity
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -486,6 +502,25 @@ fun EmberAppRoot(
             )
         }
     }
+
+    // GitHub Releases Startup Auto-Updater Splash Dialog
+    if (state.showAppUpdateDialog) {
+        state.availableAppUpdate?.let { release ->
+            AppUpdateSplashDialog(
+                release = release,
+                isDownloading = state.isDownloadingAppUpdate,
+                downloadProgress = state.appUpdateDownloadProgress,
+                downloadedBytes = state.appUpdateDownloadedBytes,
+                totalBytes = state.appUpdateTotalBytes,
+                downloadedApkPath = state.downloadedApkPath,
+                errorMessage = state.appUpdateError,
+                onConfirmUpdate = viewModel::confirmAppUpdateDownload,
+                onRetryInstall = viewModel::retryInstallDownloadedApk,
+                onDismiss = viewModel::dismissAppUpdateDialog
+            )
+        }
+    }
+    }
 }
 
 @Composable
@@ -641,7 +676,11 @@ private fun EmberScreenHost(
             onSaveProfile = viewModel::createOrUpdateProfile,
             onDeleteProfile = viewModel::deleteProfile,
             onSetShowProfilePickerOnLaunch = viewModel::setShowProfilePickerOnLaunch,
-            onSetProfileKidsMode = viewModel::setProfileKidsMode
+            onSetProfileKidsMode = viewModel::setProfileKidsMode,
+            onSetPosterScale = viewModel::setPosterScale,
+            onSetFontScale = viewModel::setFontScale,
+            onResetDisplayScaling = viewModel::resetDisplayScaling,
+            onCheckForUpdates = { viewModel.checkForAppUpdate(silent = false) }
         )
     }
 }
@@ -671,11 +710,15 @@ internal fun EmberSidebar(
     onOpenProfilePicker: () -> Unit = {}
 ) {
     val sidebarWidth by animateDpAsState(
-        targetValue = if (isExpanded) 192.dp else 50.dp,
+        targetValue = if (isExpanded) {
+            UiScalingConfig.SIDEBAR_EXPANDED_WIDTH_DP
+        } else {
+            UiScalingConfig.SIDEBAR_COLLAPSED_WIDTH_DP
+        },
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "sidebar_width"
     )
-    val horizontalPad = if (isExpanded) 8.dp else 4.dp
+    val horizontalPad = if (isExpanded) 5.dp else 4.dp
 
     var isListsTreeExpanded by rememberSaveable { mutableStateOf(true) }
     var isDiscoverTreeExpanded by rememberSaveable { mutableStateOf(false) }
@@ -714,12 +757,13 @@ internal fun EmberSidebar(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = if (isExpanded) Alignment.Start else Alignment.CenterHorizontally
     ) {
-        // Top Header: ONLY the compact vSeeTrakr app name text in both collapsed and expanded states
+        // Top Header: compact vSeeTrakr app name text (+60% expanded text size, zero truncation)
         Text(
             text = "vSeeTrakr",
             style = if (isExpanded) {
                 MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 13.sp,
+                    fontSize = UiScalingConfig.SIDEBAR_BRAND_EXPANDED_SP,
+                    lineHeight = 24.sp,
                     fontWeight = FontWeight.Bold
                 )
             } else {
@@ -732,10 +776,11 @@ internal fun EmberSidebar(
             color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Visible,
             textAlign = if (isExpanded) TextAlign.Start else TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (isExpanded) 6.dp else 0.dp)
+                .padding(horizontal = if (isExpanded) 4.dp else 0.dp)
                 .testTag("sidebar_brand_title")
         )
 
@@ -829,9 +874,14 @@ internal fun EmberSidebar(
                 if (isExpanded) {
                     Text(
                         text = "Collapse",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = UiScalingConfig.SIDEBAR_TOP_NAV_SP,
+                            lineHeight = 20.sp
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
+                        maxLines = 2,
+                        softWrap = true,
+                        overflow = TextOverflow.Visible
                     )
                 }
             }
@@ -898,32 +948,36 @@ internal fun EmberSidebar(
                     contentColor = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 34.dp)
+                        .heightIn(min = 40.dp)
                         .tvFocusBorderOverlay(focused = focused, shape = shape)
                         .testTag("nav_${screen.name.lowercase()}")
                 ) {
                     Row(
                         modifier = Modifier.padding(
-                            horizontal = if (isExpanded) 8.dp else 0.dp,
+                            horizontal = if (isExpanded) 6.dp else 0.dp,
                             vertical = 6.dp
                         ),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = if (isExpanded) Arrangement.spacedBy(7.dp) else Arrangement.Center
+                        horizontalArrangement = if (isExpanded) Arrangement.spacedBy(6.dp) else Arrangement.Center
                     ) {
                         Icon(
                             imageVector = screenIcon(screen),
                             contentDescription = screen.label,
                             tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                         if (isExpanded) {
                             Text(
                                 text = screen.label,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = UiScalingConfig.SIDEBAR_TOP_NAV_SP,
+                                    lineHeight = 20.sp
+                                ),
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                 color = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                maxLines = 2,
+                                softWrap = true,
+                                overflow = TextOverflow.Visible,
                                 modifier = Modifier.weight(1f)
                             )
                             if (isListsParent) {
@@ -931,14 +985,14 @@ internal fun EmberSidebar(
                                     imageVector = if (isListsTreeExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                     contentDescription = if (isListsTreeExpanded) "Collapse Lists" else "Expand Lists",
                                     tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             } else if (isDiscoverParent) {
                                 Icon(
                                     imageVector = if (isDiscoverTreeExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                     contentDescription = if (isDiscoverTreeExpanded) "Collapse Discover" else "Expand Discover",
                                     tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -951,7 +1005,7 @@ internal fun EmberSidebar(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp)
+                            .padding(start = 6.dp)
                             .testTag("sidebar_lists_children")
                     ) {
                         SidebarTreeChildItem(
@@ -1016,7 +1070,7 @@ internal fun EmberSidebar(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp)
+                            .padding(start = 6.dp)
                             .testTag("sidebar_discover_children")
                     ) {
                         // TV Shows
@@ -1034,7 +1088,7 @@ internal fun EmberSidebar(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 10.dp)
+                                    .padding(start = 6.dp)
                                     .testTag("sidebar_discover_tv_items")
                             ) {
                                 val tvItems = listOf(
@@ -1071,7 +1125,7 @@ internal fun EmberSidebar(
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 10.dp)
+                                    .padding(start = 6.dp)
                                     .testTag("sidebar_discover_movie_items")
                             ) {
                                 val movieItems = listOf(
@@ -1202,28 +1256,32 @@ private fun SidebarTreeChildItem(
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 30.dp)
+            .heightIn(min = 36.dp)
             .tvFocusBorderOverlay(focused = focused, shape = shape)
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(13.dp)
+                modifier = Modifier.size(16.dp)
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = UiScalingConfig.SIDEBAR_CHILD_NAV_SP,
+                    lineHeight = 19.sp
+                ),
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                maxLines = 2,
+                softWrap = true,
+                overflow = TextOverflow.Visible,
                 modifier = Modifier.weight(1f)
             )
             if (expandable) {
@@ -1231,7 +1289,7 @@ private fun SidebarTreeChildItem(
                     imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = if (isExpanded) "Collapse $label" else "Expand $label",
                     tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(13.dp)
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -1255,20 +1313,24 @@ private fun SidebarTreeLeafItem(
         color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 26.dp)
+            .heightIn(min = 32.dp)
             .tvFocusBorderOverlay(focused = focused, shape = shape)
             .testTag(testTag)
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = UiScalingConfig.SIDEBAR_LEAF_NAV_SP,
+                lineHeight = 17.5.sp
+            ),
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = if (selected) MaterialTheme.colorScheme.onPrimary
             else if (focused) Color.White
             else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+            maxLines = 2,
+            softWrap = true,
+            overflow = TextOverflow.Visible,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp)
         )
     }
 }

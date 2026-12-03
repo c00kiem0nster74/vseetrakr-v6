@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -39,6 +43,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -95,7 +100,11 @@ fun EmberSettingsScreen(
     ) -> Unit = { _, _, _, _, _, _, _ -> },
     onDeleteProfile: (String) -> Unit = {},
     onSetShowProfilePickerOnLaunch: (Boolean) -> Unit = {},
-    onSetProfileKidsMode: (String, Boolean) -> Unit = { _, _ -> }
+    onSetProfileKidsMode: (String, Boolean) -> Unit = { _, _ -> },
+    onSetPosterScale: (Float) -> Unit = {},
+    onSetFontScale: (Float) -> Unit = {},
+    onResetDisplayScaling: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showCreateProfileDialog by remember { mutableStateOf(false) }
@@ -613,6 +622,234 @@ fun EmberSettingsScreen(
                                 .testTag("settings_open_whos_watching_button")
                         ) {
                             Text("Open \"Who's Watching?\"")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1C. Display Scaling (Global Poster & Font Scale) + GitHub Auto-Updater
+        item {
+            SettingsCard(title = "Display Scaling & App Updates") {
+                val posterPct = kotlin.math.round(state.posterScale * 100f).toInt()
+                val fontPct = kotlin.math.round(state.fontScale * 100f).toInt()
+                val previewPosterWidth = UiScalingConfig.scaledPosterWidth(
+                    legacyBaseDp = UiScalingConfig.LEGACY_POSTER_BASE_DP,
+                    posterScale = state.posterScale
+                )
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.testTag("settings_display_scaling_section")
+                ) {
+                    // Poster Size Scale Slider (0.75x - 1.40x, step 0.05x)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Global Poster Size: $posterPct%",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("settings_poster_scale_label")
+                                )
+                                Text(
+                                    text = "Base poster width: ${previewPosterWidth.value.toInt()}dp (+40% boosted default • max ${UiScalingConfig.MAX_GRID_COLUMNS} columns)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { onSetPosterScale(state.posterScale - UiScalingConfig.POSTER_SCALE_STEP) },
+                                    enabled = state.posterScale > UiScalingConfig.POSTER_SCALE_MIN + 0.001f,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                        .testTag("settings_poster_scale_dec")
+                                ) {
+                                    Text("-5%")
+                                }
+                                OutlinedButton(
+                                    onClick = { onSetPosterScale(state.posterScale + UiScalingConfig.POSTER_SCALE_STEP) },
+                                    enabled = state.posterScale < UiScalingConfig.POSTER_SCALE_MAX - 0.001f,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                        .testTag("settings_poster_scale_inc")
+                                ) {
+                                    Text("+5%")
+                                }
+                            }
+                        }
+                        Slider(
+                            value = state.posterScale,
+                            onValueChange = { onSetPosterScale(UiScalingConfig.snapPosterScale(it)) },
+                            valueRange = UiScalingConfig.POSTER_SCALE_MIN..UiScalingConfig.POSTER_SCALE_MAX,
+                            steps = UiScalingConfig.POSTER_SLIDER_STEPS,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_poster_scale_slider")
+                        )
+                    }
+
+                    // Global Font Scale Slider (0.80x - 1.50x, step 0.05x)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Global Font Size: $fontPct%",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.testTag("settings_font_scale_label")
+                                )
+                                Text(
+                                    text = "Scales typography across Home, Discover, Calendar, Overlays, and Sidebar (0.80x – 1.50x)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { onSetFontScale(state.fontScale - UiScalingConfig.FONT_SCALE_STEP) },
+                                    enabled = state.fontScale > UiScalingConfig.FONT_SCALE_MIN + 0.001f,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                        .testTag("settings_font_scale_dec")
+                                ) {
+                                    Text("-5%")
+                                }
+                                OutlinedButton(
+                                    onClick = { onSetFontScale(state.fontScale + UiScalingConfig.FONT_SCALE_STEP) },
+                                    enabled = state.fontScale < UiScalingConfig.FONT_SCALE_MAX - 0.001f,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                        .testTag("settings_font_scale_inc")
+                                ) {
+                                    Text("+5%")
+                                }
+                            }
+                        }
+                        Slider(
+                            value = state.fontScale,
+                            onValueChange = { onSetFontScale(UiScalingConfig.snapFontScale(it)) },
+                            valueRange = UiScalingConfig.FONT_SCALE_MIN..UiScalingConfig.FONT_SCALE_MAX,
+                            steps = UiScalingConfig.FONT_SLIDER_STEPS,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_font_scale_slider")
+                        )
+                    }
+
+                    // Visual Live-Preview Surface
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_scaling_live_preview")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .width(previewPosterWidth)
+                                    .aspectRatio(2f / 3f)
+                                    .testTag("settings_scaling_preview_poster")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(8.dp)
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "POSTER",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                        Text(
+                                            text = "${previewPosterWidth.value.toInt()}dp",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Live Display Preview",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Dune: Part Two (2024)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Sci-Fi • 2h 46m • ★ 8.5 IMDb • Streaming Now on Heat VOD",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Poster $posterPct% • Font $fontPct% • Sidebar ${UiScalingConfig.SIDEBAR_EXPANDED_WIDTH_DP.value.toInt()}dp (+60% nav text)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                        }
+                    }
+
+                    // Actions: Reset Scaling + Check for GitHub Releases Update
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.focusGroup()
+                    ) {
+                        OutlinedButton(
+                            onClick = onResetDisplayScaling,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .testTag("settings_scaling_reset_button")
+                        ) {
+                            Text("Reset Scaling (100%)")
+                        }
+                        Button(
+                            onClick = onCheckForUpdates,
+                            enabled = !state.isCheckingAppUpdate,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .testTag("settings_check_updates_button")
+                        ) {
+                            Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (state.isCheckingAppUpdate) "Checking GitHub Releases…"
+                                else "Check for Updates (v${BuildConfig.VERSION_NAME})"
+                            )
                         }
                     }
                 }

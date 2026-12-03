@@ -26,6 +26,16 @@ class UserPreferencesDataStore(private val context: Context) {
         const val MAX_WATCHED_THRESHOLD: Float = 1.00f
         const val DEFAULT_HIDE_CAM_VIDEOS: Boolean = true
 
+        const val DEFAULT_POSTER_SCALE: Float = 1.00f
+        const val MIN_POSTER_SCALE: Float = 0.75f
+        const val MAX_POSTER_SCALE: Float = 1.40f
+        const val POSTER_SCALE_STEP: Float = 0.05f
+
+        const val DEFAULT_FONT_SCALE: Float = 1.00f
+        const val MIN_FONT_SCALE: Float = 0.80f
+        const val MAX_FONT_SCALE: Float = 1.50f
+        const val FONT_SCALE_STEP: Float = 0.05f
+
         private val PROFILE_KEY_SANITIZER = Regex("[^a-zA-Z0-9_]")
 
         fun encodeIdListJson(ids: Collection<String>): String {
@@ -82,6 +92,8 @@ class UserPreferencesDataStore(private val context: Context) {
         const val DISMISSED_RECOMMENDED_JSON_NAME = "dismissed_recommended_json"
         const val STARRED_LIVE_CHANNELS_JSON_NAME = "starred_live_channels_json"
         const val WATCHED_THRESHOLD_NAME = "watched_threshold"
+        const val POSTER_SCALE_NAME = "poster_scale"
+        const val FONT_SCALE_NAME = "font_scale"
         const val HIDE_CAM_NAME = "hide_cam"
         const val SHOW_TRAKT_HUB_NAME = "show_trakt_hub"
         const val DEFAULT_FILTER_JSON_NAME = "default_filter_json"
@@ -105,7 +117,7 @@ class UserPreferencesDataStore(private val context: Context) {
             THEATRE_REMINDERS_JSON_NAME
         )
         val ALL_SCOPED_LONG_NAMES = listOf(TRAKT_EXPIRES_AT_NAME)
-        val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME)
+        val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME, POSTER_SCALE_NAME, FONT_SCALE_NAME)
         val ALL_SCOPED_BOOL_NAMES = listOf(HIDE_CAM_NAME, SHOW_TRAKT_HUB_NAME)
     }
 
@@ -153,6 +165,44 @@ class UserPreferencesDataStore(private val context: Context) {
 
     suspend fun setShowProfilePickerOnLaunch(show: Boolean) {
         context.vseeDataStore.edit { it[Keys.SHOW_PROFILE_PICKER_ON_LAUNCH] = show }
+    }
+
+    // ── Global Poster & Font Scaling Preferences (Profile-Scoped) ───────────
+
+    val posterScaleFlow: Flow<Float> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        val raw = prefs[floatKey(pid, Keys.POSTER_SCALE_NAME)] ?: DEFAULT_POSTER_SCALE
+        com.example.ember.ui.UiScalingConfig.snapPosterScale(raw)
+    }
+
+    suspend fun getPosterScale(): Float = posterScaleFlow.first()
+
+    suspend fun setPosterScale(scale: Float) {
+        val pid = getActiveProfileId()
+        val snapped = com.example.ember.ui.UiScalingConfig.snapPosterScale(scale)
+        context.vseeDataStore.edit { it[floatKey(pid, Keys.POSTER_SCALE_NAME)] = snapped }
+    }
+
+    val fontScaleFlow: Flow<Float> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        val raw = prefs[floatKey(pid, Keys.FONT_SCALE_NAME)] ?: DEFAULT_FONT_SCALE
+        com.example.ember.ui.UiScalingConfig.snapFontScale(raw)
+    }
+
+    suspend fun getFontScale(): Float = fontScaleFlow.first()
+
+    suspend fun setFontScale(scale: Float) {
+        val pid = getActiveProfileId()
+        val snapped = com.example.ember.ui.UiScalingConfig.snapFontScale(scale)
+        context.vseeDataStore.edit { it[floatKey(pid, Keys.FONT_SCALE_NAME)] = snapped }
+    }
+
+    suspend fun resetDisplayScaling() {
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit {
+            it[floatKey(pid, Keys.POSTER_SCALE_NAME)] = DEFAULT_POSTER_SCALE
+            it[floatKey(pid, Keys.FONT_SCALE_NAME)] = DEFAULT_FONT_SCALE
+        }
     }
 
     // ── Per-Profile Isolated Trakt Credentials ──────────────────────────────

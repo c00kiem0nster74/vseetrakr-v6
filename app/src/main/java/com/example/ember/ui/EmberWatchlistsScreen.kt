@@ -345,8 +345,13 @@ fun EmberWatchlistsScreen(
             }
 
             else -> {
+                val posterScale = LocalPosterScale.current
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 72.dp),
+                    columns = UiScalingConfig.cappedPosterGridCells(
+                        legacyBaseDp = 72.dp,
+                        posterScale = posterScale,
+                        maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
+                    ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),

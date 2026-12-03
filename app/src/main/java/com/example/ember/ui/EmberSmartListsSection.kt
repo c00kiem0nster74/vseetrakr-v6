@@ -336,8 +336,13 @@ fun EmberSmartListsSection(
                         )
                     }
                 } else {
+                    val posterScale = LocalPosterScale.current
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 112.dp),
+                        columns = UiScalingConfig.cappedPosterGridCells(
+                            legacyBaseDp = 112.dp,
+                            posterScale = posterScale,
+                            maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(bottom = 24.dp),

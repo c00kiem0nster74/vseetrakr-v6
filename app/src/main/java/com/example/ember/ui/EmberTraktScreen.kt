@@ -320,8 +320,13 @@ fun EmberTraktScreen(
                         )
                     }
                 } else {
+                    val posterScale = LocalPosterScale.current
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 152.dp),
+                        columns = UiScalingConfig.cappedPosterGridCells(
+                            legacyBaseDp = 152.dp,
+                            posterScale = posterScale,
+                            maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         contentPadding = PaddingValues(bottom = 24.dp),
@@ -359,8 +364,13 @@ fun EmberTraktScreen(
                         )
                     }
                 } else {
+                    val posterScale = LocalPosterScale.current
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 152.dp),
+                        columns = UiScalingConfig.cappedPosterGridCells(
+                            legacyBaseDp = 152.dp,
+                            posterScale = posterScale,
+                            maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         contentPadding = PaddingValues(bottom = 24.dp),

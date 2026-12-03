@@ -796,9 +796,18 @@ fun EmberHomeScreen(
                     }
                 }
                 else -> {
+                    val posterScale = LocalPosterScale.current
+                    val railPosterWidth = UiScalingConfig.scaledPosterWidth(
+                        legacyBaseDp = 72.dp,
+                        posterScale = posterScale
+                    )
                     LazyVerticalGrid(
                         state = gridState,
-                        columns = GridCells.Adaptive(minSize = 72.dp),
+                        columns = UiScalingConfig.cappedPosterGridCells(
+                            legacyBaseDp = 72.dp,
+                            posterScale = posterScale,
+                            maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 20.dp),
@@ -892,7 +901,7 @@ fun EmberHomeScreen(
                                                         onFocused = { onContinueWatchingFocused(item) },
                                                         onClick = { onOpenTitle(item.card) },
                                                         modifier = Modifier
-                                                            .width(72.dp)
+                                                            .width(railPosterWidth)
                                                             .then(
                                                                 railCardFocusModifier(
                                                                     railKey = "continue_watching",
@@ -1019,7 +1028,7 @@ fun EmberHomeScreen(
                                                     onFocused = { onCardFocused(railCard) },
                                                     onClick = { onOpenTitle(railCard) },
                                                     modifier = Modifier
-                                                        .width(72.dp)
+                                                        .width(railPosterWidth)
                                                         .then(
                                                             railCardFocusModifier(
                                                                 railKey = rail.watchlistId,

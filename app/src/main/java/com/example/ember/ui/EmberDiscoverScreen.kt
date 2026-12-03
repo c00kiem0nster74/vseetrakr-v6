@@ -794,8 +794,13 @@ fun EmberDiscoverScreen(
                     }
                 }
                 else -> {
+                    val posterScale = LocalPosterScale.current
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 72.dp),
+                        columns = UiScalingConfig.cappedPosterGridCells(
+                            legacyBaseDp = 72.dp,
+                            posterScale = posterScale,
+                            maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
+                        ),
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 20.dp),
