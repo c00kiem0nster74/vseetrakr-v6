@@ -18,10 +18,14 @@ android {
     minSdk = 24
     targetSdk = 36
 
-    val ghRunNumber = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
+    // Versioning policy: future builds increment by +0.01 (+1 versionCode) unless directed otherwise
+    // (604 -> "6.04", 605 -> "6.05", ..., 699 -> "6.99", 700 -> "7.00").
+    val baseVersionCode = 604
+    val requestedVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
     val explicitVersionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() }
-    versionCode = maxOf(604, ghRunNumber ?: 604)
-    versionName = explicitVersionName ?: "6.04"
+    val resolvedVersionCode = maxOf(baseVersionCode, requestedVersionCode ?: baseVersionCode)
+    versionCode = resolvedVersionCode
+    versionName = explicitVersionName ?: "${resolvedVersionCode / 100}.${(resolvedVersionCode % 100).toString().padStart(2, '0')}"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

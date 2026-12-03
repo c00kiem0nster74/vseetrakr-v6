@@ -5,6 +5,11 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      version_override:
+        description: 'Optional version override (e.g. 6.10 or 7.00). Leave blank to auto-increment by +0.01.'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -79,6 +84,57 @@ jobs:
           echo "$GOOGLE_SERVICES_JSON" | base64 --decode > app/google-services.json
           python3 -c "import json; json.load(open('app/google-services.json')); print('valid JSON')"
 
+      - name: Resolve Build Version
+        id: resolve_ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_OVERRIDE: ${{ inputs.version_override || '' }}
+        run: |
+          BASE_CODE=$(grep -oP 'val baseVersionCode = \K[0-9]+' app/build.gradle.kts | head -1 || echo 604)
+          [ -n "$BASE_CODE" ] || BASE_CODE=604
+
+          parse_ver_to_code() {
+            local raw="${1#v}"
+            if [[ "$raw" =~ ^([0-9]+)\.([0-9]{1,2})$ ]]; then
+              local maj="${BASH_REMATCH[1]}"
+              local min=$((10#${BASH_REMATCH[2]}))
+              echo $((maj * 100 + min))
+            fi
+          }
+
+          RESOLVED_CODE=""
+
+          if [ -n "$VERSION_OVERRIDE" ]; then
+            RESOLVED_CODE=$(parse_ver_to_code "$VERSION_OVERRIDE")
+            if [ -z "$RESOLVED_CODE" ]; then
+              echo "::error::Invalid version_override '$VERSION_OVERRIDE'. Expected format like 6.05 or v6.05."
+              exit 1
+            fi
+          fi
+
+          if [ -z "$RESOLVED_CODE" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RESOLVED_CODE=$(parse_ver_to_code "${GITHUB_REF_NAME}")
+          fi
+
+          if [ -z "$RESOLVED_CODE" ]; then
+            PREV_BODY=$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" --jq '.body // ""' 2>/dev/null || true)
+            if [ -z "$PREV_BODY" ]; then
+              PREV_BODY=$(gh release view latest --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""' 2>/dev/null || true)
+            fi
+            PREV_CODE=$(printf '%s\n' "$PREV_BODY" | grep -oP 'Version code:\s*\K[0-9]+' | head -1 || true)
+
+            if [ -n "$PREV_CODE" ] && [ "$PREV_CODE" -ge "$BASE_CODE" ]; then
+              RESOLVED_CODE=$((PREV_CODE + 1))
+            else
+              RESOLVED_CODE="$BASE_CODE"
+            fi
+          fi
+
+          RESOLVED_NAME=$(printf '%d.%02d' $((RESOLVED_CODE / 100)) $((RESOLVED_CODE % 100)))
+          echo "Resolved build version: v${RESOLVED_NAME} (versionCode=${RESOLVED_CODE})"
+          echo "version_code=${RESOLVED_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${RESOLVED_NAME}" >> "$GITHUB_OUTPUT"
+
       - name: Build Signed Release APK
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/vseetrakr.jks
@@ -86,7 +142,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEY_ALIAS: key0
         run: |
-          gradle assembleRelease --no-configuration-cache -PversionCode=${{ github.run_number }}
+          gradle assembleRelease --no-configuration-cache -PversionCode=${{ steps.resolve_ver.outputs.version_code }} -PversionName=${{ steps.resolve_ver.outputs.version_name }}
           BC=app/build/generated/source/buildConfig/release/com/example/BuildConfig.java
           if grep -q 'MY_TRAKT_CLIENT_ID' "$BC"; then
             echo "::error::Release BuildConfig still contains the placeholder Trakt client ID."
@@ -111,8 +167,8 @@ jobs:
 
           VERSION_NAME=$(grep -oP 'VERSION_NAME = "\K[^"]+' "$BC" || true)
           VERSION_CODE=$(grep -oP 'VERSION_CODE = \K[0-9]+' "$BC" || true)
-          [ -n "$VERSION_NAME" ] || VERSION_NAME="6.04"
-          [ -n "$VERSION_CODE" ] || VERSION_CODE="604"
+          [ -n "$VERSION_NAME" ] || VERSION_NAME="${{ steps.resolve_ver.outputs.version_name }}"
+          [ -n "$VERSION_CODE" ] || VERSION_CODE="${{ steps.resolve_ver.outputs.version_code }}"
 
           PREV_SHA=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build-apk.yml --status success --limit 1 --json headSha --jq '.[0].headSha' 2>/dev/null || true)
 
