@@ -5,6 +5,10 @@ on:
     - cron: '0 6 * * *' # Runs daily at 06:00 UTC
   workflow_dispatch: # Allows manual trigger
 
+permissions:
+  contents: write
+  pull-requests: write
+
 jobs:
   check-upstream:
     runs-on: ubuntu-latest
@@ -18,95 +22,100 @@ jobs:
       - name: Fetch Upstream State
         id: upstream_check
         run: |
-
           git remote add upstream https://github.com/zebfross/watch-on-vseebox-tv.git || true
-|---|
+          git fetch upstream main
 
-          LAST_SYNCED=$(cat .github/ember_last_synced_sha.txt 2>/dev/null || echo "")
+          LAST_SYNCED=$(cat .github/ember_last_synced_sha.txt 2>/dev/null | tr -d '[:space:]' || echo "")
           UPSTREAM_HEAD=$(git rev-parse upstream/main)
 
-          echo "LAST_SYNCED=$LAST_SYNCED" >> $GITHUB_ENV
-          echo "UPSTREAM_HEAD=$UPSTREAM_HEAD" >> $GITHUB_ENV
+          echo "LAST_SYNCED=$LAST_SYNCED" >> "$GITHUB_ENV"
+          echo "UPSTREAM_HEAD=$UPSTREAM_HEAD" >> "$GITHUB_ENV"
 
           if [ "$LAST_SYNCED" != "$UPSTREAM_HEAD" ]; then
-            echo "NEW_CHANGES=true" >> $GITHUB_ENV
+            echo "NEW_CHANGES=true" >> "$GITHUB_ENV"
           else
-            echo "NEW_CHANGES=false" >> $GITHUB_ENV
+            echo "NEW_CHANGES=false" >> "$GITHUB_ENV"
           fi
 
       - name: Analyze & Filter File Changes
         if: env.NEW_CHANGES == 'true'
         id: filter_changes
         run: |
-          RANGE="${{ env.LAST_SYNCED }}..${{ env.UPSTREAM_HEAD }}"
-          if [ -z "${{ env.LAST_SYNCED }}" ]; then
-            RANGE="${{ env.UPSTREAM_HEAD }}~5..${{ env.UPSTREAM_HEAD }}"
+          if [ -z "$LAST_SYNCED" ]; then
+            RANGE="${UPSTREAM_HEAD}~5..${UPSTREAM_HEAD}"
+          else
+            RANGE="${LAST_SYNCED}..${UPSTREAM_HEAD}"
           fi
 
-          # Capture functional changes while ignoring UI components
-          CHANGED_FILES=$(git diff --name-only $RANGE | grep -vE '(Screen\.kt|Overlay\.kt|Theme\.kt|Type\.kt|EmberAppRoot\.kt)' || true)
-          echo "CHANGED_FILES<<EOF" >> $GITHUB_ENV
-          echo "$CHANGED_FILES" >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
+          CHANGED_FILES=$(git diff --name-only "$RANGE" | grep -vE '(Screen\.kt|Overlay\.kt|Theme\.kt|Type\.kt|EmberAppRoot\.kt)' || true)
+          {
+            echo "CHANGED_FILES<<EOF"
+            echo "$CHANGED_FILES"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
 
-          COMMITS=$(git log --oneline $RANGE)
-          echo "COMMIT_LOG<<EOF" >> $GITHUB_ENV
-          echo "$COMMITS" >> $GITHUB_ENV
-          echo "EOF" >> $GITHUB_ENV
+          COMMITS=$(git log --oneline "$RANGE" || true)
+          {
+            echo "COMMIT_LOG<<EOF"
+            echo "$COMMITS"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
 
       - name: Create Sync Branch and Commit Pointer
         if: env.NEW_CHANGES == 'true' && env.CHANGED_FILES != ''
         run: |
-          BRANCH_NAME="ember-sync-${{ env.UPSTREAM_HEAD }}"
+          SHORT_SHA="${UPSTREAM_HEAD:0:7}"
+          BRANCH_NAME="ember-sync-${SHORT_SHA}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          
-          git checkout -b $BRANCH_NAME
-          echo "${{ env.UPSTREAM_HEAD }}" > .github/ember_last_synced_sha.txt
+
+          git checkout -b "$BRANCH_NAME"
+          mkdir -p .github
+          echo "$UPSTREAM_HEAD" > .github/ember_last_synced_sha.txt
           git add .github/ember_last_synced_sha.txt
-          git commit -m "chore: sync upstream pointer to ${{ env.UPSTREAM_HEAD }}"
-          git push origin $BRANCH_NAME --force
-          
-          echo "PR_BRANCH=$BRANCH_NAME" >> $GITHUB_ENV
+          git commit -m "chore: sync upstream pointer to ${SHORT_SHA}"
+          git push origin "$BRANCH_NAME" --force
+
+          echo "PR_BRANCH=$BRANCH_NAME" >> "$GITHUB_ENV"
 
       - name: Generate Pull Request with AI Studio Prompt
         if: env.NEW_CHANGES == 'true' && env.CHANGED_FILES != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          PR_BODY=$(cat <<'EOF'
+          SHORT_SHA="${UPSTREAM_HEAD:0:7}"
+          cat <<EOF > pr_body.md
           ### 🚨 Upstream Ember Updates Detected
 
-          New functional logic is available from `zebfross/watch-on-vseebox-tv`.
+          New functional logic is available from \`zebfross/watch-on-vseebox-tv\`.
 
           #### Upstream Commits:
-          ```text
-          ${{ env.COMMIT_LOG }}
-          ```
+          \`\`\`text
+          ${COMMIT_LOG}
+          \`\`\`
 
           #### Functional Files Needing Review:
-          ```text
-          ${{ env.CHANGED_FILES }}
-          ```
+          \`\`\`text
+          ${CHANGED_FILES}
+          \`\`\`
 
           ---
 
           ### 🤖 Google AI Studio UI-Locked Prompt
-          Copy and paste the prompt below into Google AI Studio (Build Mode) connected to `c00kiem0nster74/vseetrakr-v6` on this branch:
+          Copy and paste the prompt below into Google AI Studio (Build Mode) connected to \`c00kiem0nster74/vseetrakr-v6\` on this branch:
 
-          ```text
-          Act as a senior Android TV Kotlin developer. Refactor the backend logic in vSeeTrakr to incorporate the following functional changes from upstream target (${{ env.UPSTREAM_HEAD }}).
+          \`\`\`text
+          Act as a senior Android TV Kotlin developer. Refactor the backend logic in vSeeTrakr to incorporate the following functional changes from upstream target (${UPSTREAM_HEAD}).
 
           STRICT UI GUARDRAIL: Do NOT modify any files ending in Screen.kt, Overlay.kt, Theme.kt, Type.kt, or EmberAppRoot.kt. Preserve all custom layout structures, poster sizing, D-pad focus states, and color definitions.
 
           Files to process:
-          ${{ env.CHANGED_FILES }}
-          ```
+          ${CHANGED_FILES}
+          \`\`\`
           EOF
-          )
 
           gh pr create \
-            --title "Ember Upstream Sync (${{ env.UPSTREAM_HEAD }})" \
-            --body "$PR_BODY" \
-            --head "${{ env.PR_BRANCH }}" \
+            --title "Ember Upstream Sync (${SHORT_SHA})" \
+            --body-file pr_body.md \
+            --head "$PR_BRANCH" \
             --base "main"
