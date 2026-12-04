@@ -239,6 +239,9 @@ data class EmberUiState(
     val unwatchedEpisodeCounts: Map<String, Int> = emptyMap(),
     val movieProgressMap: Map<String, Float> = emptyMap(),
     val movieWatchedMap: Map<String, Boolean> = emptyMap(),
+    val showWatchedMap: Map<String, Boolean> = emptyMap(),
+    val traktWatchedMovieKeys: Set<String> = emptySet(),
+    val traktWatchedShowKeys: Set<String> = emptySet(),
     val activeImdbHeaderBar: ImdbHeaderBarUiModel? = null,
     val activeWatchSummary: WatchProgressSummary? = null,
     val focusedHomeCard: EmberCard? = null,
@@ -351,8 +354,26 @@ data class EmberUiState(
 
     val isKidsModeActive: Boolean
         get() = activeProfile.isKidsProfile
-    fun watchedMediaKeys(): Set<String> =
-        movieWatchedMap.filterValues { it }.keys
+    fun watchedMediaKeys(): Set<String> = buildSet {
+        movieWatchedMap.forEach { (key, watched) ->
+            if (watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+        }
+        showWatchedMap.forEach { (key, watched) ->
+            if (watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+        }
+        traktWatchedMovieKeys.forEach { key ->
+            addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+        }
+        traktWatchedShowKeys.forEach { key ->
+            addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+        }
+    }
+
+    fun isCardWatched(card: EmberCard): Boolean {
+        val mediaKey = card.toProgressMediaKey()
+        val watched = watchedMediaKeys()
+        return mediaKey in watched || card.key in watched
+    }
 
     fun activeDrawerFilters(): EmberFilters =
         if (traktFiltersDrawerContext == "discover") discoverFilters else filters
@@ -534,7 +555,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             traktUpNext = emptyList(),
                             traktCalendar = emptyList(),
                             traktWatchlist = emptyList(),
-                            traktCustomLists = emptyList()
+                            traktCustomLists = emptyList(),
+                            traktWatchedMovieKeys = emptySet(),
+                            traktWatchedShowKeys = emptySet()
                         )
                     }
                 }
@@ -715,10 +738,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     .toSet()
+                val evaluatedShowWatchedMap = WatchProgressRepository.evaluateWatchedShowMap(allEps)
                 _uiState.update { state ->
                     state.copy(
                         episodeMilestonesByShowKey = milestones,
                         watchedEpisodeKeys = watchedEpKeys,
+                        showWatchedMap = evaluatedShowWatchedMap,
                         traktCalendar = state.traktCalendar.map { entry ->
                             if (entry.mediaType == MediaType.SHOW && entry.seasonNumber != null && entry.episodeNumber != null) {
                                 val epKey = "${entry.mediaKey}_s${entry.seasonNumber}_e${entry.episodeNumber}"
@@ -1848,6 +1873,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             val watchlistDef = async { traktHub.fetchWatchlistMedia() }
             val listsDef = async { traktHub.fetchCustomListsWithItems() }
             val watchedMoviesDef = async { traktHub.fetchWatchedMovieTmdbIds() }
+            val watchedShowsDef = async { traktHub.fetchFullyWatchedShowTmdbIds() }
 
             val profile = profileDef.await()
             val upNextRaw = upNextDef.await()
@@ -1855,6 +1881,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             val watchlistRaw = watchlistDef.await()
             val customListsRaw = listsDef.await()
             watchedMovieTmdbIds = watchedMoviesDef.await()
+            val watchedShowTmdbIds = watchedShowsDef.await()
+            val traktMovieKeys = watchedMovieTmdbIds.flatMap { id ->
+                listOf("movie_$id", "movie/$id")
+            }.toSet()
+            val traktShowKeys = watchedShowTmdbIds.flatMap { id ->
+                listOf("tv_$id", "show/$id")
+            }.toSet()
             watchlistTmdbKeys = watchlistRaw.mapNotNull { item ->
                 if (item.tmdbId > 0) "${if (item.isShow) "show" else "movie"}_${item.tmdbId}" else null
             }.toSet()
@@ -1925,6 +1958,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     traktCalendar = hydratedCalendar,
                     traktWatchlist = resolvedWatchlist,
                     traktCustomLists = resolvedLists,
+                    traktWatchedMovieKeys = traktMovieKeys,
+                    traktWatchedShowKeys = traktShowKeys,
                     isMovieWatchedOnTrakt = active != null && !active.isShow && (active.tmdbId in watchedMovieTmdbIds || state.movieWatchedMap[active.toProgressMediaKey()] == true),
                     isOnTraktWatchlist = active != null && "${active.kind}_${active.tmdbId}" in watchlistTmdbKeys
                 )
@@ -2406,8 +2441,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { current ->
                 val nextWatched = if (watched) current.watchedEpisodes + affectedPairs
                 else current.watchedEpisodes - affectedPairs
+                val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(mediaKey).toSet()
+                val nextTraktShows = when {
+                    updatedSummary?.isWatched == true -> current.traktWatchedShowKeys + aliases
+                    !watched -> current.traktWatchedShowKeys - aliases
+                    else -> current.traktWatchedShowKeys
+                }
                 current.copy(
                     watchedEpisodes = nextWatched,
+                    traktWatchedShowKeys = nextTraktShows,
                     activeWatchSummary = if (current.activeCard?.toProgressMediaKey() == mediaKey && updatedSummary != null) {
                         updatedSummary
                     } else current.activeWatchSummary,
@@ -2548,8 +2590,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { current ->
                 val nextWatched = if (watched) current.watchedEpisodes + affectedPairs
                 else current.watchedEpisodes - affectedPairs
+                val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(mediaKey).toSet()
+                val nextTraktShows = if (watched) current.traktWatchedShowKeys + aliases
+                else current.traktWatchedShowKeys - aliases
                 current.copy(
                     watchedEpisodes = nextWatched,
+                    traktWatchedShowKeys = nextTraktShows,
                     activeWatchSummary = if (current.activeCard?.toProgressMediaKey() == mediaKey && updatedSummary != null) {
                         updatedSummary
                     } else current.activeWatchSummary,
@@ -2607,7 +2653,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 if (ok && card.tmdbId > 0) {
                     watchedMovieTmdbIds = if (currentlyWatched) watchedMovieTmdbIds - card.tmdbId else watchedMovieTmdbIds + card.tmdbId
                 }
-                _uiState.update { it.copy(isMovieWatchedOnTrakt = nextWatched) }
+                val movieAliases = WatchProgressRepository.expandWatchedMediaKeyAliases(mediaKey).toSet()
+                _uiState.update { state ->
+                    state.copy(
+                        isMovieWatchedOnTrakt = nextWatched,
+                        traktWatchedMovieKeys = if (nextWatched) state.traktWatchedMovieKeys + movieAliases
+                        else state.traktWatchedMovieKeys - movieAliases
+                    )
+                }
                 showMessage(
                     if (ok) {
                         if (currentlyWatched) "Removed ${card.title} from Trakt history" else "Marked ${card.title} watched on Trakt"

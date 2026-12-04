@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -17,7 +18,11 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.EpisodeWatchProgressEntity
 import com.example.data.local.UserPreferencesDataStore
+import com.example.data.repository.EpisodeMetadataSeed
+import com.example.data.repository.MetadataRepository
+import com.example.data.repository.WatchProgressRepository
 import com.example.ember.EmberCard
 import com.example.ember.EmberCardFilterEngine
 import com.example.ember.EmberFilters
@@ -26,10 +31,12 @@ import com.example.ember.EmberUiState
 import com.example.ember.ParentalGuidanceRange
 import com.example.ember.SmartFilterList
 import com.example.ember.TraktGenreGridSpec
+import com.example.ember.WatchedFilterMode
 import com.example.ember.ui.EmberListsScreen
 import com.example.ember.ui.EmberSidebar
 import com.example.ember.ui.GenreSelection2x10Dialog
 import com.example.ember.ui.TraktFiltersDrawerOverlay
+import java.time.LocalDate
 import com.example.ui.theme.VSeeTrakrTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -292,8 +299,35 @@ class TraktFiltersAndSmartListsRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Top Action Bar & Media Type Toggle
+        // 1. Header reads "Filters" (never "Trakt Filters") & D-pad focus starts cleanly on top Watched dropdown
         composeRule.onNodeWithTag("trakt_filters_drawer").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Filters", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("Trakt Filters", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("trakt_filter_row_watched").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_filter_watched_dropdown_button")
+            .assertIsDisplayed()
+            .assertIsFocused()
+
+        // 1b. Open top Watched 3-option dropdown and verify all 3 exact options
+        composeRule.onNodeWithTag("trakt_filter_watched_dropdown_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("trakt_filter_watched_dropdown_menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_filter_watched_option_hide_watched").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_filter_watched_option_show_watched").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_filter_watched_option_show_only_watched").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_filter_watched_option_hide_watched").performClick()
+        composeRule.waitForIdle()
+        assertEquals(WatchedFilterMode.HIDE_WATCHED, filters.effectiveWatchedFilter)
+        assertFalse(filters.showWatched)
+
+        // Select "Show Only Watched" and then back to "Hide Watched"
+        composeRule.onNodeWithTag("trakt_filter_watched_dropdown_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("trakt_filter_watched_option_show_only_watched").performClick()
+        composeRule.waitForIdle()
+        assertEquals(WatchedFilterMode.SHOW_ONLY_WATCHED, filters.effectiveWatchedFilter)
+
+        // Top Action Bar & Media Type Toggle
         composeRule.onNodeWithTag("trakt_filter_clear_all").assertIsDisplayed()
         composeRule.onNodeWithTag("trakt_filter_save_button").assertIsDisplayed()
         composeRule.onNodeWithTag("trakt_filter_type_all").assertIsDisplayed().performClick()
@@ -331,14 +365,14 @@ class TraktFiltersAndSmartListsRobolectricTest {
         composeRule.waitForIdle()
         assertEquals(listOf("Sci-Fi"), filters.genres)
 
-        // 5. Scroll to DISPLAY section and verify Watched, Watchlisted, CAM Releases toggles
+        // 5. Scroll to DISPLAY section: old Watched toggle is removed; Watchlisted & CAM Releases remain
         composeRule.onNodeWithTag("trakt_filters_rows_list")
             .performScrollToNode(hasTestTag("trakt_filter_display_section"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("trakt_filter_toggle_watched").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("trakt_filter_toggle_watched").assertDoesNotExist()
+        composeRule.onNodeWithTag("trakt_filter_toggle_watchlisted").assertIsDisplayed()
         composeRule.onNodeWithTag("trakt_filter_toggle_cam").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
-        assertFalse(filters.showWatched)
         assertFalse(filters.hideCam)
 
         // 6. Switch to Advanced Filters and verify all 5 Parental Guidance sliders (0..10)
@@ -467,5 +501,154 @@ class TraktFiltersAndSmartListsRobolectricTest {
         composeRule.onNodeWithTag("smart_list_results_grid").assertIsDisplayed()
         composeRule.onAllNodesWithText("Interstellar", useUnmergedTree = true).onFirst().assertIsDisplayed()
         composeRule.onAllNodesWithText("Sitcom Show", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Trakt Filters", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun `TV show watched evaluation and 3-option Watched filter hide completed series and show only watched accurately`() {
+        val today = LocalDate.of(2026, 6, 15)
+
+        // 1. Completed series from prior years: all aired episodes watched (plus an unwatched Season 0 special & future episode)
+        val completedShowEps = listOf(
+            EpisodeWatchProgressEntity(
+                episodeKey = "tv_1396_s1_e1",
+                showMediaKey = "tv_1396",
+                seasonNumber = 1,
+                episodeNumber = 1,
+                airDate = "2008-01-20",
+                isAvailable = true,
+                isWatched = true
+            ),
+            EpisodeWatchProgressEntity(
+                episodeKey = "tv_1396_s2_e1",
+                showMediaKey = "tv_1396",
+                seasonNumber = 2,
+                episodeNumber = 1,
+                airDate = "2009-03-08",
+                isAvailable = true,
+                isWatched = true
+            ),
+            EpisodeWatchProgressEntity(
+                episodeKey = "tv_1396_s0_e1",
+                showMediaKey = "tv_1396",
+                seasonNumber = 0,
+                episodeNumber = 1,
+                airDate = "2009-02-17",
+                isAvailable = true,
+                isWatched = false
+            )
+        )
+        // 2. Ongoing show: 1 watched aired episode, 1 unwatched aired episode -> NOT fully watched
+        val ongoingShowEps = listOf(
+            EpisodeWatchProgressEntity(
+                episodeKey = "tv_95396_s1_e1",
+                showMediaKey = "tv_95396",
+                seasonNumber = 1,
+                episodeNumber = 1,
+                airDate = "2022-02-18",
+                isAvailable = true,
+                isWatched = true
+            ),
+            EpisodeWatchProgressEntity(
+                episodeKey = "tv_95396_s1_e2",
+                showMediaKey = "tv_95396",
+                seasonNumber = 1,
+                episodeNumber = 2,
+                airDate = "2022-02-18",
+                isAvailable = true,
+                isWatched = false
+            )
+        )
+        // 3. Caught-up returning show: all aired episodes watched, next season in 2027 unaired -> fully watched!
+        val caughtUpShowEps = listOf(
+            EpisodeWatchProgressEntity(
+                episodeKey = "tv_7000_s1_e1",
+                showMediaKey = "tv_7000",
+                seasonNumber = 1,
+                episodeNumber = 1,
+                airDate = "2025-11-01",
+                isAvailable = true,
+                isWatched = true
+            ),
+            EpisodeWatchProgressEntity(
+                episodeKey = "tv_7000_s2_e1",
+                showMediaKey = "tv_7000",
+                seasonNumber = 2,
+                episodeNumber = 1,
+                airDate = "2027-01-15",
+                isAvailable = true,
+                isWatched = false
+            )
+        )
+
+        val evaluatedMap = WatchProgressRepository.evaluateWatchedShowMap(
+            allEpisodes = completedShowEps + ongoingShowEps + caughtUpShowEps,
+            today = today
+        )
+        assertEquals(true, evaluatedMap["tv_1396"])
+        assertEquals(false, evaluatedMap["tv_95396"])
+        assertEquals(true, evaluatedMap["tv_7000"])
+
+        // Season-level evaluation: all available seasons marked watched -> isFullyWatched = true
+        assertTrue(
+            WatchProgressRepository.isShowFullyWatched(
+                episodes = ongoingShowEps,
+                watchedSeasonNumbers = setOf(1),
+                today = today
+            )
+        )
+        assertTrue(
+            MetadataRepository.isShowFullyWatchedFromMetadata(
+                episodeSeeds = listOf(
+                    EpisodeMetadataSeed(1, 1, "Pilot", airDate = "2020-01-01", isAvailable = true),
+                    EpisodeMetadataSeed(1, 2, "Finale", airDate = "2020-01-08", isAvailable = true),
+                    EpisodeMetadataSeed(2, 1, "Future", airDate = "2028-01-01", isAvailable = true)
+                ),
+                watchedEpisodePairs = setOf(1 to 1, 1 to 2),
+                today = today
+            )
+        )
+
+        // Wire into EmberUiState and verify Hide Watched / Show Watched / Show Only Watched across movies & shows
+        val uiState = EmberUiState(
+            movieWatchedMap = mapOf("movie_550" to true, "movie_600" to false),
+            showWatchedMap = evaluatedMap
+        )
+        val watchedKeys = uiState.watchedMediaKeys()
+        val cards = listOf(
+            EmberCard(key = "movie/550", type = "movie", title = "Fight Club"),
+            EmberCard(key = "movie/600", type = "movie", title = "Unwatched Film"),
+            EmberCard(key = "show/1396", type = "show", title = "Breaking Bad"),
+            EmberCard(key = "show/95396", type = "show", title = "Severance"),
+            EmberCard(key = "show/7000", type = "show", title = "Caught Up Show")
+        )
+
+        val hideWatched = EmberCardFilterEngine.filterAndSort(
+            cards = cards,
+            filters = EmberFilters(type = null).withWatchedFilter(WatchedFilterMode.HIDE_WATCHED),
+            watchedKeys = watchedKeys
+        )
+        assertEquals(listOf("movie/600", "show/95396"), hideWatched.map { it.key })
+
+        val showWatched = EmberCardFilterEngine.filterAndSort(
+            cards = cards,
+            filters = EmberFilters(type = null).withWatchedFilter(WatchedFilterMode.SHOW_WATCHED),
+            watchedKeys = watchedKeys
+        )
+        assertEquals(5, showWatched.size)
+
+        val showOnlyWatched = EmberCardFilterEngine.filterAndSort(
+            cards = cards,
+            filters = EmberFilters(type = null).withWatchedFilter(WatchedFilterMode.SHOW_ONLY_WATCHED),
+            watchedKeys = watchedKeys
+        )
+        assertEquals(listOf("movie/550", "show/1396", "show/7000"), showOnlyWatched.map { it.key })
+
+        // JSON round-trip preserves SHOW_ONLY_WATCHED
+        val roundTripped = EmberFilters.fromJson(
+            EmberFilters(type = null).withWatchedFilter(WatchedFilterMode.SHOW_ONLY_WATCHED).toJson()
+        )
+        assertNotNull(roundTripped)
+        assertEquals(WatchedFilterMode.SHOW_ONLY_WATCHED, roundTripped!!.effectiveWatchedFilter)
     }
 }

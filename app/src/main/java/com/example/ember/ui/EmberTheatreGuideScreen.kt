@@ -137,7 +137,14 @@ fun EmberTheatreGuideScreen(
         allItems.count { it.isStreamingNow }
     }
 
-    val filteredItems = remember(allItems, state.theatreGuideFilter, state.discoverQuery, state.discoverFilters) {
+    val watchedKeys = remember(
+        state.movieWatchedMap,
+        state.showWatchedMap,
+        state.traktWatchedMovieKeys,
+        state.traktWatchedShowKeys
+    ) { state.watchedMediaKeys() }
+
+    val filteredItems = remember(allItems, state.theatreGuideFilter, state.discoverQuery, state.discoverFilters, watchedKeys) {
         val q = state.discoverQuery.trim().lowercase()
         val f = state.discoverFilters
         allItems.filter { item ->
@@ -155,7 +162,13 @@ fun EmberTheatreGuideScreen(
                 f.genres.any { g -> item.card.genres.any { it.equals(g, ignoreCase = true) } }
             val matchesRating = f.imdbMin == null || (item.card.imdb ?: 0.0) >= f.imdbMin
             val matchesCamRule = !f.hideCam || item.theatreAvailability != TheatreAvailabilityStatus.STREAMING_CAM
-            matchesSegment && matchesQuery && matchesGenre && matchesRating && matchesCamRule
+            val isWatched = item.card.toProgressMediaKey() in watchedKeys || item.card.key in watchedKeys
+            val matchesWatched = when (f.effectiveWatchedFilter) {
+                com.example.ember.WatchedFilterMode.HIDE_WATCHED -> !isWatched
+                com.example.ember.WatchedFilterMode.SHOW_ONLY_WATCHED -> isWatched
+                com.example.ember.WatchedFilterMode.SHOW_WATCHED -> true
+            }
+            matchesSegment && matchesQuery && matchesGenre && matchesRating && matchesCamRule && matchesWatched
         }
     }
 
@@ -463,7 +476,7 @@ private fun TheatreGuideTopControlBar(
             )
             if (onOpenTraktFilters != null) {
                 TheatreQuickActionButton(
-                    label = if (activeFilterCount > 0) "Trakt Filters ($activeFilterCount)" else "Trakt Filters",
+                    label = if (activeFilterCount > 0) "Filters ($activeFilterCount)" else "Filters",
                     icon = Icons.Default.Tune,
                     active = activeFilterCount > 0,
                     testTag = "theatre_trakt_filters_button",

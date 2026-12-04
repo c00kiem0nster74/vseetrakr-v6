@@ -651,6 +651,43 @@ class TraktHubManager(
         }
     }
 
+    /**
+     * Fetches TMDB IDs of all TV shows on Trakt where ALL currently aired main-season episodes
+     * have been watched (`aired_episodes > 0 && watchedMainEpisodes >= aired_episodes`).
+     */
+    suspend fun fetchFullyWatchedShowTmdbIds(): Set<Int> = withContext(Dispatchers.IO) {
+        try {
+            val resp = executeAuthenticated { token ->
+                buildGet("$baseUrl/sync/watched/shows?extended=full", token)
+            } ?: return@withContext emptySet()
+            if (!resp.isSuccessful) return@withContext emptySet()
+            val arr = JSONArray(resp.body.ifBlank { "[]" })
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val entry = arr.optJSONObject(i) ?: continue
+                    val showObj = entry.optJSONObject("show") ?: continue
+                    val tmdbId = showObj.optJSONObject("ids")?.optInt("tmdb", 0) ?: 0
+                    if (tmdbId <= 0) continue
+                    val airedEpisodes = showObj.optInt("aired_episodes", 0)
+                    val seasonsArr = entry.optJSONArray("seasons") ?: continue
+                    var watchedMainEpisodes = 0
+                    for (s in 0 until seasonsArr.length()) {
+                        val seasonObj = seasonsArr.optJSONObject(s) ?: continue
+                        val seasonNum = seasonObj.optInt("number", 0)
+                        if (seasonNum <= 0) continue
+                        val epsArr = seasonObj.optJSONArray("episodes") ?: continue
+                        watchedMainEpisodes += epsArr.length()
+                    }
+                    if (airedEpisodes > 0 && watchedMainEpisodes >= airedEpisodes) {
+                        add(tmdbId)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
     suspend fun fetchWatchlistMedia(): List<TraktMediaItem> = withContext(Dispatchers.IO) {
         try {
             val resp = executeAuthenticated { token ->

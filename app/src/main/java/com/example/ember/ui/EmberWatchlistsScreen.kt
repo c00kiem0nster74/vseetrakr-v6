@@ -366,7 +366,7 @@ fun EmberWatchlistsScreen(
                             card = card,
                             unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                             progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
-                            isWatched = state.movieWatchedMap[mediaKey] == true,
+                            isWatched = state.isCardWatched(card),
                             compact = true,
                             onClick = { onOpenTitle(card) }
                         )

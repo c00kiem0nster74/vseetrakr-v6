@@ -2,6 +2,7 @@ package com.example.data.repository
 
 import android.util.Log
 import com.example.BuildConfig
+import com.example.data.local.EpisodeWatchProgressEntity
 import com.example.data.local.OmdbCacheDao
 import com.example.data.local.OmdbCacheEntity
 import com.example.data.local.TmdbPosterCacheDao
@@ -271,6 +272,61 @@ class MetadataRepository(
                 ?: results.firstOrNull { it.type.equals("Teaser", true) && it.official }?.key
                 ?: results.firstOrNull { it.type.equals("Teaser", true) }?.key
                 ?: results.first().key
+        }
+
+        /**
+         * Evaluates whether a TV show is fully watched (`isFullyWatched = true`) from persisted
+         * episode rows and/or season watched markers. Delegates to the canonical available/aired
+         * episode rule (`airDate != null && !airDate.isAfter(today)`).
+         */
+        fun isShowFullyWatched(
+            episodes: List<EpisodeWatchProgressEntity>,
+            watchedSeasonNumbers: Set<Int> = emptySet(),
+            availableSeasonNumbers: Set<Int> = emptySet(),
+            today: java.time.LocalDate = java.time.LocalDate.now()
+        ): Boolean = WatchProgressRepository.isShowFullyWatched(
+            episodes = episodes,
+            watchedSeasonNumbers = watchedSeasonNumbers,
+            availableSeasonNumbers = availableSeasonNumbers,
+            today = today
+        )
+
+        /**
+         * Evaluates whether a TV show is fully watched from TMDB metadata seeds + watched episode
+         * `(season, episode)` pairs or watched season numbers, counting only currently aired and
+         * available episodes (`airDate != null && !airDate.isAfter(today)`).
+         */
+        fun isShowFullyWatchedFromMetadata(
+            episodeSeeds: List<EpisodeMetadataSeed>,
+            watchedEpisodePairs: Set<Pair<Int, Int>>,
+            watchedSeasonNumbers: Set<Int> = emptySet(),
+            availableSeasonNumbers: Set<Int> = emptySet(),
+            today: java.time.LocalDate = java.time.LocalDate.now()
+        ): Boolean {
+            val todayIso = today.toString()
+            val airedSeeds = episodeSeeds.filter {
+                WatchProgressRepository.isAiredAndAvailable(it.airDate, it.isAvailable, todayIso)
+            }
+            val mainSeeds = airedSeeds.filter { it.seasonNumber >= 1 }
+            val effectiveSeeds = mainSeeds.ifEmpty { airedSeeds }
+
+            if (effectiveSeeds.isNotEmpty()) {
+                if (effectiveSeeds.all { (it.seasonNumber to it.episodeNumber) in watchedEpisodePairs }) {
+                    return true
+                }
+                val bySeason = effectiveSeeds.groupBy { it.seasonNumber }
+                if (bySeason.isNotEmpty() && bySeason.all { (seasonNum, eps) ->
+                        seasonNum in watchedSeasonNumbers ||
+                            eps.all { (it.seasonNumber to it.episodeNumber) in watchedEpisodePairs }
+                    }
+                ) {
+                    return true
+                }
+            }
+
+            val mainTargetSeasons = availableSeasonNumbers.filter { it >= 1 }.toSet()
+            val targetSeasons = mainTargetSeasons.ifEmpty { availableSeasonNumbers }
+            return targetSeasons.isNotEmpty() && targetSeasons.all { it in watchedSeasonNumbers }
         }
 
         fun cleanOmdbField(raw: String?): String {

@@ -274,7 +274,7 @@ fun EmberListsScreen(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = "Trakt Filters",
+                        text = "Filters",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White
                     )

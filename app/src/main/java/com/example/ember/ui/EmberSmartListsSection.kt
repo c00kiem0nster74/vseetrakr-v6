@@ -79,7 +79,12 @@ fun EmberSmartListsSection(
     ) {
         state.allKnownCardsForSmartLists()
     }
-    val watchedKeys = remember(state.movieWatchedMap) { state.watchedMediaKeys() }
+    val watchedKeys = remember(
+        state.movieWatchedMap,
+        state.showWatchedMap,
+        state.traktWatchedMovieKeys,
+        state.traktWatchedShowKeys
+    ) { state.watchedMediaKeys() }
     val matchingCards = remember(activeSmartList, allCandidateCards, watchedKeys, state.watchlistMediaKeys) {
         if (activeSmartList == null) emptyList()
         else EmberCardFilterEngine.filterAndSort(
@@ -114,7 +119,7 @@ fun EmberSmartListsSection(
                     color = Color.White
                 )
                 Text(
-                    text = "Dynamic filter lists saved from Trakt Filters — automatically updated as your catalog refreshes.",
+                    text = "Dynamic filter lists saved from Filters — automatically updated as your catalog refreshes.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -166,7 +171,7 @@ fun EmberSmartListsSection(
                             color = Color.White
                         )
                         Text(
-                            text = "Open Trakt Filters, pick your genres, decades, ratings, or parental guidance rules, then select Save → Save as Smart List.",
+                            text = "Open Filters, pick your genres, decades, ratings, or parental guidance rules, then select Save → Save as Smart List.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -178,7 +183,7 @@ fun EmberSmartListsSection(
                         ) {
                             Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Open Trakt Filters")
+                            Text("Open Filters")
                         }
                     }
                 }

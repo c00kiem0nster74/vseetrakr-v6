@@ -192,7 +192,12 @@ fun EmberDiscoverScreen(
     }
 
     // Unified Search & Filter pipeline across Recommended for You and all Discover views
-    val watchedKeys = remember(state.movieWatchedMap) { state.watchedMediaKeys() }
+    val watchedKeys = remember(
+        state.movieWatchedMap,
+        state.showWatchedMap,
+        state.traktWatchedMovieKeys,
+        state.traktWatchedShowKeys
+    ) { state.watchedMediaKeys() }
     val filteredItems = remember(
         state.discoverItems,
         state.discoverQuery,
@@ -811,7 +816,7 @@ fun EmberDiscoverScreen(
                                     card = item.card,
                                     unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                     progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
-                                    isWatched = state.movieWatchedMap[mediaKey] == true,
+                                    isWatched = mediaKey in watchedKeys || item.card.key in watchedKeys,
                                     compact = true,
                                     milestoneBadgeText = milestoneLabel,
                                     subtitleOverride = subtitleOverride,

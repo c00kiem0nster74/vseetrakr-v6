@@ -346,7 +346,7 @@ fun EmberTraktScreen(
                                 badgeText = badge,
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
-                                isWatched = state.movieWatchedMap[mediaKey] == true,
+                                isWatched = state.isCardWatched(item.emberCard),
                                 onClick = { onOpenCard(item.emberCard, item.media.traktId) }
                             )
                         }
@@ -390,7 +390,7 @@ fun EmberTraktScreen(
                                 badgeText = badge,
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
-                                isWatched = state.movieWatchedMap[mediaKey] == true,
+                                isWatched = state.isCardWatched(item.emberCard),
                                 onClick = { onOpenCard(item.emberCard, item.media.traktId) }
                             )
                         }

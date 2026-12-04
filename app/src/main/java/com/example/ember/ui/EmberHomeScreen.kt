@@ -501,7 +501,7 @@ fun EmberHomeScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Tune,
-                        contentDescription = "Open Trakt Filters",
+                        contentDescription = "Open Filters",
                         tint = Color.White,
                         modifier = Modifier.size(14.dp)
                     )
@@ -583,7 +583,12 @@ fun EmberHomeScreen(
                 "movie" -> "Movies"
                 else -> "All Media"
             }
-            val watchedKeys = remember(state.movieWatchedMap) { state.watchedMediaKeys() }
+            val watchedKeys = remember(
+                state.movieWatchedMap,
+                state.showWatchedMap,
+                state.traktWatchedMovieKeys,
+                state.traktWatchedShowKeys
+            ) { state.watchedMediaKeys() }
             val visibleCustomRails = remember(
                 state.homeWatchlistRails,
                 state.query,
@@ -1024,7 +1029,7 @@ fun EmberHomeScreen(
                                                     card = railCard,
                                                     unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                                     progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
-                                                    isWatched = state.movieWatchedMap[mediaKey] == true,
+                                                    isWatched = mediaKey in watchedKeys || railCard.key in watchedKeys,
                                                     compact = true,
                                                     onFocused = { onCardFocused(railCard) },
                                                     onClick = { onOpenTitle(railCard) },
@@ -1108,7 +1113,7 @@ fun EmberHomeScreen(
                                     card = card,
                                     unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                     progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
-                                    isWatched = state.movieWatchedMap[mediaKey] == true,
+                                    isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
                                     compact = true,
                                     onFocused = { onCardFocused(card) },
                                     onClick = { onOpenTitle(card) },

@@ -219,6 +219,102 @@ class WatchProgressRepository(
             val cleanToday = normalizeValidIsoDate(todayIso) ?: currentIsoDate()
             return cleanAir <= cleanToday
         }
+
+        /**
+         * Canonical show-level watched evaluation:
+         * A TV show is treated as fully watched (`isFullyWatched = true`) whenever:
+         * 1. ALL currently available/aired episodes (`airDate != null && !airDate.isAfter(today)`
+         *    and `isAvailable == true`) are marked as watched (evaluating main seasons `>= 1`
+         *    when present so unwatched bonus Season 0 specials do not block series completion,
+         *    or falling back to all available/aired episodes if only specials exist), OR
+         * 2. ALL available seasons have been marked as watched (every available/aired episode in
+         *    each season is watched or that season number is in [watchedSeasonNumbers]).
+         */
+        fun isShowFullyWatched(
+            episodes: List<EpisodeWatchProgressEntity>,
+            watchedSeasonNumbers: Set<Int> = emptySet(),
+            availableSeasonNumbers: Set<Int> = emptySet(),
+            today: LocalDate = LocalDate.now()
+        ): Boolean {
+            val todayIso = today.toString()
+            val airedAvailable = episodes.filter { isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
+            val mainAired = airedAvailable.filter { it.seasonNumber >= 1 }
+            val effectiveAired = mainAired.ifEmpty { airedAvailable }
+
+            if (effectiveAired.isNotEmpty()) {
+                if (effectiveAired.all { it.isWatched }) return true
+                val episodesBySeason = effectiveAired.groupBy { it.seasonNumber }
+                val allSeasonsWatched = episodesBySeason.isNotEmpty() &&
+                    episodesBySeason.all { (seasonNum, seasonEps) ->
+                        seasonNum in watchedSeasonNumbers || seasonEps.all { it.isWatched }
+                    }
+                if (allSeasonsWatched) return true
+            }
+
+            val mainTargetSeasons = availableSeasonNumbers.filter { it >= 1 }.toSet()
+            val targetSeasons = mainTargetSeasons.ifEmpty { availableSeasonNumbers }
+            if (targetSeasons.isNotEmpty() && targetSeasons.all { it in watchedSeasonNumbers }) {
+                return true
+            }
+            return false
+        }
+
+        /**
+         * Groups persisted Room episodes by `showMediaKey` and evaluates `isFullyWatched` for each show.
+         */
+        fun evaluateWatchedShowMap(
+            allEpisodes: List<EpisodeWatchProgressEntity>,
+            today: LocalDate = LocalDate.now()
+        ): Map<String, Boolean> {
+            if (allEpisodes.isEmpty()) return emptyMap()
+            return allEpisodes
+                .groupBy { it.showMediaKey }
+                .mapValues { (_, eps) -> isShowFullyWatched(episodes = eps, today = today) }
+        }
+
+        /**
+         * Expands any movie or TV show key into all canonical key aliases (`tv_123`, `show/123`,
+         * `show_123`, `movie_123`, `movie/123`) so watched checks match across Home, Discover,
+         * Lists, Search, Smart Lists, and catalog cards.
+         */
+        fun expandWatchedMediaKeyAliases(rawKey: String): List<String> {
+            val clean = rawKey.trim()
+            if (clean.isEmpty()) return emptyList()
+            val out = LinkedHashSet<String>()
+            out.add(clean)
+            when {
+                clean.startsWith("tv_") -> {
+                    val id = clean.removePrefix("tv_")
+                    if (id.isNotBlank()) {
+                        out.add("show/$id")
+                        out.add("show_$id")
+                    }
+                }
+                clean.startsWith("show/") -> {
+                    val id = clean.removePrefix("show/")
+                    if (id.isNotBlank()) {
+                        out.add("tv_$id")
+                        out.add("show_$id")
+                    }
+                }
+                clean.startsWith("show_") -> {
+                    val id = clean.removePrefix("show_")
+                    if (id.isNotBlank()) {
+                        out.add("tv_$id")
+                        out.add("show/$id")
+                    }
+                }
+                clean.startsWith("movie_") -> {
+                    val id = clean.removePrefix("movie_")
+                    if (id.isNotBlank()) out.add("movie/$id")
+                }
+                clean.startsWith("movie/") -> {
+                    val id = clean.removePrefix("movie/")
+                    if (id.isNotBlank()) out.add("movie_$id")
+                }
+            }
+            return out.toList()
+        }
     }
 
     private fun triggerBackgroundSync(

@@ -700,9 +700,35 @@ object TraktGenreGridSpec {
 }
 
 /**
- * Canonical Trakt Filter options for Simple & Advanced filter rows.
+ * 3-option Watched filter mode rendered as the top dropdown in the Filters drawer.
+ */
+enum class WatchedFilterMode(val key: String, val label: String) {
+    HIDE_WATCHED("hide_watched", "Hide Watched"),
+    SHOW_WATCHED("show_watched", "Show Watched"),
+    SHOW_ONLY_WATCHED("show_only_watched", "Show Only Watched");
+
+    companion object {
+        val ORDERED_OPTIONS: List<WatchedFilterMode> = listOf(
+            HIDE_WATCHED,
+            SHOW_WATCHED,
+            SHOW_ONLY_WATCHED
+        )
+
+        fun fromKey(raw: String?): WatchedFilterMode? = when (raw?.trim()?.lowercase(Locale.US)) {
+            "hide_watched", "hide" -> HIDE_WATCHED
+            "show_watched", "show", "all" -> SHOW_WATCHED
+            "show_only_watched", "only_watched", "only" -> SHOW_ONLY_WATCHED
+            else -> null
+        }
+    }
+}
+
+/**
+ * Canonical Filter options for Simple & Advanced filter rows.
  */
 object TraktFilterOptions {
+    val WATCHED_OPTIONS: List<WatchedFilterMode> = WatchedFilterMode.ORDERED_OPTIONS
+
     val AVAILABILITY: List<Pair<String?, String>> = listOf(
         null to "All",
         "streaming_now" to "Streaming Now",
@@ -805,7 +831,10 @@ data class EmberFilters(
     val status: String? = null,
     val traktRatingMin: Double? = null,
     val traktRatingMax: Double? = null,
-    // DISPLAY section toggles (Watched, Watchlisted, CAM Releases via !hideCam)
+    // Top Watched 3-option dropdown (Hide Watched, Show Watched, Show Only Watched)
+    // and DISPLAY section toggles (Watchlisted, CAM Releases via !hideCam).
+    // `showWatched` is retained for backwards compatibility with legacy callers/JSON.
+    val watchedFilter: WatchedFilterMode? = null,
     val showWatched: Boolean = true,
     val showWatchlisted: Boolean = true,
     // PARENTAL GUIDANCE section: 5 dual-thumb sliders rated 0..10
@@ -815,6 +844,13 @@ data class EmberFilters(
     val pgAlcoholDrugsSmoking: ParentalGuidanceRange = ParentalGuidanceRange.ANY,
     val pgFrighteningIntense: ParentalGuidanceRange = ParentalGuidanceRange.ANY
 ) {
+    val effectiveWatchedFilter: WatchedFilterMode
+        get() = watchedFilter ?: if (showWatched) WatchedFilterMode.SHOW_WATCHED else WatchedFilterMode.HIDE_WATCHED
+
+    fun withWatchedFilter(mode: WatchedFilterMode): EmberFilters = copy(
+        watchedFilter = mode,
+        showWatched = mode != WatchedFilterMode.HIDE_WATCHED
+    )
     val hasParentalGuidanceFilters: Boolean
         get() = pgSexNudity.isActive ||
             pgViolenceGore.isActive ||
@@ -841,7 +877,7 @@ data class EmberFilters(
             region != null,
             status != null,
             traktRatingMin != null || traktRatingMax != null,
-            !showWatched,
+            effectiveWatchedFilter != WatchedFilterMode.SHOW_WATCHED,
             !showWatchlisted,
             pgSexNudity.isActive,
             pgViolenceGore.isActive,
@@ -886,7 +922,11 @@ data class EmberFilters(
         imdbMin?.let { add("IMDb ${String.format(Locale.US, "%.1f+", it)}") }
         if (fourK) add("4K")
         if (hideCam) add("No CAM")
-        if (!showWatched) add("Hide Watched")
+        when (effectiveWatchedFilter) {
+            WatchedFilterMode.HIDE_WATCHED -> add(WatchedFilterMode.HIDE_WATCHED.label)
+            WatchedFilterMode.SHOW_ONLY_WATCHED -> add(WatchedFilterMode.SHOW_ONLY_WATCHED.label)
+            WatchedFilterMode.SHOW_WATCHED -> Unit
+        }
         if (!showWatchlisted) add("Hide Watchlisted")
         if (hasParentalGuidanceFilters) add("Parental Guidance")
     }
@@ -918,7 +958,8 @@ data class EmberFilters(
         status?.let { obj.put("status", it) }
         traktRatingMin?.let { obj.put("traktRatingMin", it) }
         traktRatingMax?.let { obj.put("traktRatingMax", it) }
-        obj.put("showWatched", showWatched)
+        watchedFilter?.let { obj.put("watchedFilter", it.key) }
+        obj.put("showWatched", effectiveWatchedFilter != WatchedFilterMode.HIDE_WATCHED)
         obj.put("showWatchlisted", showWatchlisted)
         fun putPg(key: String, r: ParentalGuidanceRange) {
             obj.put("${key}_min", r.min)
@@ -981,6 +1022,13 @@ data class EmberFilters(
                     if (obj.isNull("type")) null else obj.optString("type").takeIf { it == "show" || it == "movie" }
                 } else "show"
 
+                val parsedWatchedFilter = WatchedFilterMode.fromKey(optStrOrNull("watchedFilter"))
+                val parsedShowWatched = if (parsedWatchedFilter != null) {
+                    parsedWatchedFilter != WatchedFilterMode.HIDE_WATCHED
+                } else {
+                    obj.optBoolean("showWatched", true)
+                }
+
                 EmberFilters(
                     type = parsedType,
                     genres = listOfStrings("genres"),
@@ -1007,7 +1055,8 @@ data class EmberFilters(
                     status = optStrOrNull("status"),
                     traktRatingMin = optDoubleOrNull("traktRatingMin"),
                     traktRatingMax = optDoubleOrNull("traktRatingMax"),
-                    showWatched = obj.optBoolean("showWatched", true),
+                    watchedFilter = parsedWatchedFilter,
+                    showWatched = parsedShowWatched,
                     showWatchlisted = obj.optBoolean("showWatchlisted", true),
                     pgSexNudity = readPg("pgSexNudity"),
                     pgViolenceGore = readPg("pgViolenceGore"),
@@ -1122,10 +1171,13 @@ object EmberCardFilterEngine {
             "movie" -> if (card.isShow) return false
         }
 
-        // DISPLAY section toggles (Watched / Watchlisted)
+        // Top Watched 3-option filter (Hide Watched / Show Watched / Show Only Watched) & Watchlisted toggle
         val mediaKey = card.toProgressMediaKey()
-        if (!filters.showWatched && (mediaKey in watchedKeys || card.key in watchedKeys)) {
-            return false
+        val isCardWatched = mediaKey in watchedKeys || card.key in watchedKeys
+        when (filters.effectiveWatchedFilter) {
+            WatchedFilterMode.HIDE_WATCHED -> if (isCardWatched) return false
+            WatchedFilterMode.SHOW_ONLY_WATCHED -> if (!isCardWatched) return false
+            WatchedFilterMode.SHOW_WATCHED -> Unit
         }
         if (!filters.showWatchlisted && (mediaKey in watchlistedKeys || card.key in watchlistedKeys)) {
             return false

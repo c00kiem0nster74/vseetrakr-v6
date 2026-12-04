@@ -35,8 +35,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Shield
@@ -75,6 +77,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ember.EmberFilters
 import com.example.ember.ParentalGuidanceRange
 import com.example.ember.TraktFilterOptions
+import com.example.ember.WatchedFilterMode
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import java.util.Locale
@@ -107,15 +110,17 @@ fun TraktFiltersDrawerOverlay(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showWatchedMenu by remember { mutableStateOf(false) }
     var showGenreDialog by remember { mutableStateOf(false) }
     var showSaveMenu by remember { mutableStateOf(false) }
     var showSaveSmartListDialog by remember { mutableStateOf(false) }
-    val closeFocusRequester = remember { FocusRequester() }
+    var hasRequestedInitialFocus by remember { mutableStateOf(false) }
+    val watchedDropdownFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(visible) {
-        if (visible) {
-            runCatching { closeFocusRequester.requestFocus() }
-        } else {
+        if (!visible) {
+            hasRequestedInitialFocus = false
+            showWatchedMenu = false
             showGenreDialog = false
             showSaveMenu = false
             showSaveSmartListDialog = false
@@ -125,6 +130,7 @@ fun TraktFiltersDrawerOverlay(
     if (visible) {
         BackHandler {
             when {
+                showWatchedMenu -> showWatchedMenu = false
                 showGenreDialog -> showGenreDialog = false
                 showSaveSmartListDialog -> showSaveSmartListDialog = false
                 showSaveMenu -> showSaveMenu = false
@@ -194,7 +200,7 @@ fun TraktFiltersDrawerOverlay(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Trakt Filters",
+                                text = "Filters",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
@@ -338,13 +344,12 @@ fun TraktFiltersDrawerOverlay(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .heightIn(min = 36.dp)
-                                    .focusRequester(closeFocusRequester)
                                     .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
                                     .testTag("trakt_filter_close_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
-                                    contentDescription = "Close Trakt Filters",
+                                    contentDescription = "Close Filters",
                                     tint = Color.White,
                                     modifier = Modifier.size(15.dp)
                                 )
@@ -438,7 +443,124 @@ fun TraktFiltersDrawerOverlay(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Simple Row 1: Availability
+                        // Top Filter Row (Very First Row in Both Simple & Advanced): Watched 3-Option Dropdown
+                        item(key = "row_watched") {
+                            LaunchedEffect(visible, hasRequestedInitialFocus) {
+                                if (visible && !hasRequestedInitialFocus) {
+                                    hasRequestedInitialFocus = true
+                                    val focused = runCatching {
+                                        watchedDropdownFocusRequester.requestFocus()
+                                        true
+                                    }.getOrDefault(false)
+                                    if (!focused) {
+                                        kotlinx.coroutines.yield()
+                                        runCatching { watchedDropdownFocusRequester.requestFocus() }
+                                    }
+                                }
+                            }
+                            val selectedWatchedMode = filters.effectiveWatchedFilter
+                            val isWatchedFiltered = selectedWatchedMode != WatchedFilterMode.SHOW_WATCHED
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("trakt_filter_row_watched")
+                            ) {
+                                Text(
+                                    text = "Watched",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    val watchedInteraction = remember { MutableInteractionSource() }
+                                    val watchedFocused by watchedInteraction.collectIsFocusedAsState()
+                                    val watchedShape = RoundedCornerShape(10.dp)
+                                    Surface(
+                                        onClick = { showWatchedMenu = !showWatchedMenu },
+                                        interactionSource = watchedInteraction,
+                                        shape = watchedShape,
+                                        color = Color(0xFF172136),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isWatchedFiltered) MaterialTheme.colorScheme.primary
+                                            else Color.White.copy(alpha = 0.18f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 42.dp)
+                                            .focusRequester(watchedDropdownFocusRequester)
+                                            .tvFocusBorderOverlay(focused = watchedFocused, shape = watchedShape)
+                                            .testTag("trakt_filter_watched_dropdown_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = selectedWatchedMode.label,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = if (isWatchedFiltered) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    Color.White
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Default.KeyboardArrowDown,
+                                                contentDescription = "Select Watched filter",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = showWatchedMenu,
+                                        onDismissRequest = { showWatchedMenu = false },
+                                        containerColor = Color(0xFF162036),
+                                        modifier = Modifier.testTag("trakt_filter_watched_dropdown_menu")
+                                    ) {
+                                        TraktFilterOptions.WATCHED_OPTIONS.forEach { option ->
+                                            val isSelected = selectedWatchedMode == option
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = option.label,
+                                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.White,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                    )
+                                                },
+                                                trailingIcon = if (isSelected) {
+                                                    {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Check,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                } else null,
+                                                onClick = {
+                                                    showWatchedMenu = false
+                                                    onUpdateFilters { it.withWatchedFilter(option) }
+                                                },
+                                                modifier = Modifier.testTag("trakt_filter_watched_option_${option.key}")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Simple Row 2: Availability
                         item(key = "row_availability") {
                             DrawerFilterRowChips(
                                 title = "Availability",
@@ -732,15 +854,6 @@ fun TraktFiltersDrawerOverlay(
                                         )
                                     }
 
-                                    DrawerDisplayToggleRow(
-                                        label = "Watched",
-                                        subtitle = if (filters.showWatched) "Showing watched titles" else "Hiding watched titles",
-                                        checked = filters.showWatched,
-                                        testTag = "trakt_filter_toggle_watched",
-                                        onCheckedChange = { checked ->
-                                            onUpdateFilters { it.copy(showWatched = checked) }
-                                        }
-                                    )
                                     DrawerDisplayToggleRow(
                                         label = "Watchlisted",
                                         subtitle = if (filters.showWatchlisted) "Showing watchlisted titles" else "Hiding watchlisted titles",
