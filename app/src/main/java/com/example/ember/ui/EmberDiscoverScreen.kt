@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -485,9 +486,37 @@ fun EmberDiscoverScreen(
                     )
                 }
             }
+
+            if (onOpenTraktFilters != null) {
+                OutlinedButton(
+                    onClick = onOpenTraktFilters,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
+                    modifier = Modifier
+                        .heightIn(min = 32.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                        .testTag("open_trakt_filters_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Open Filters",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (state.discoverFilters.activeFilterCount > 0) {
+                            "Filters (${state.discoverFilters.activeFilterCount})"
+                        } else {
+                            "Filters"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = Color.White
+                    )
+                }
+            }
         }
 
-        // 2. Simple/Advanced Filters (including Hide CAM) + Discover Category Chips
+        // 2. Discover Category Chips + inline Filters fallback (no redundant media pills or duplicate Filters button)
         EmberBasicAndAdvancedFilterBar(
             filters = state.discoverFilters,
             facets = state.facets,
@@ -498,6 +527,9 @@ fun EmberDiscoverScreen(
             },
             onUpdateFilters = onUpdateFilters,
             onResetFilters = onResetFilters,
+            showResetAction = state.discoverQuery.isNotBlank() || state.discoverFilters.advancedFilterCount > 0,
+            showMediaPills = isBuiltinCollection,
+            showSliderButton = onOpenTraktFilters == null,
             trailingActions = {
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),

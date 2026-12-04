@@ -72,6 +72,7 @@ fun EmberWatchlistsScreen(
     onSignInGoogle: (Context) -> Unit = {},
     onSyncCloudNow: () -> Unit = {},
     onOpenTraktFilters: (() -> Unit)? = null,
+    hasParentFiltersButton: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val unifiedLists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
@@ -267,7 +268,7 @@ fun EmberWatchlistsScreen(
             }
         }
 
-        // 3. Home-aligned 25%-smaller Basic & Advanced Filter Bar (Shows / Movies / Media + Hide CAM + IMDb/Year/4K/Sort)
+        // 3. Compact Media Filter Bar (no duplicate Filters button when parent Lists header already exposes Filters)
         EmberBasicAndAdvancedFilterBar(
             filters = localFilters,
             facets = state.facets,
@@ -277,7 +278,8 @@ fun EmberWatchlistsScreen(
                 else isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded
             },
             onUpdateFilters = { transform -> localFilters = transform(localFilters) },
-            onResetFilters = { localFilters = EmberFilters() }
+            onResetFilters = { localFilters = EmberFilters() },
+            showSliderButton = !hasParentFiltersButton
         )
 
         // 4. Unified 20%-smaller 2:3 Poster Grid (matching Home screen density)
@@ -298,18 +300,10 @@ fun EmberWatchlistsScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Use Manage Lists to create a new list or import watchlists from Trakt, IMDb, Letterboxd, Watch on vSeeBox, or CSV/JSON.",
+                            text = "Use Manage Lists above to create a new list or import watchlists from Trakt, IMDb, Letterboxd, Watch on vSeeBox, or CSV/JSON.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(
-                            onClick = onOpenManageLists,
-                            modifier = Modifier
-                                .heightIn(min = 38.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
-                        ) {
-                            Text("Open Manage Lists")
-                        }
                     }
                 }
             }

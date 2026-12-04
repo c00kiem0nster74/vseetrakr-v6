@@ -523,7 +523,7 @@ fun EpisodeDetailOverlay(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "IMDb",
+                                        text = "Audience Score",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = EpisodeImdbGold
@@ -649,15 +649,11 @@ fun EpisodeDetailOverlay(
                         if (detail.runtimeMinutes > 0) {
                             EpisodeInfoPill("Runtime: ${detail.runtimeMinutes} min")
                         }
-                        EpisodeInfoPill(
-                            if (detail.lastWatchedDate.isNotBlank()) {
-                                "Last Watched: ${detail.lastWatchedDate}"
-                            } else if (detail.isWatched) {
-                                "Status: Watched"
-                            } else {
-                                "Last Watched: Never"
-                            }
-                        )
+                        if (detail.lastWatchedDate.isNotBlank()) {
+                            EpisodeInfoPill("Last Watched: ${detail.lastWatchedDate}")
+                        } else if (!detail.isWatched) {
+                            EpisodeInfoPill("Last Watched: Never")
+                        }
                         if (detail.director.isNotBlank()) {
                             EpisodeInfoPill("Directed by: ${detail.director}")
                         }
@@ -666,23 +662,12 @@ fun EpisodeDetailOverlay(
                         }
                     }
                     Spacer(Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Completion: ${detail.percentComplete}%",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = if (detail.isWatched) "Watched" else "Unwatched",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (detail.isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "Completion: ${detail.percentComplete}%",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                     LinearProgressIndicator(
                         progress = { detail.progressFraction.coerceIn(0f, 1f) },
                         modifier = Modifier

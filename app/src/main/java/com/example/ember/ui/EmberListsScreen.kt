@@ -256,7 +256,9 @@ fun EmberListsScreen(
                         .testTag("lists_section_trakt")
                 )
             }
-            if (onOpenTraktFilters != null) {
+            val showListsHeaderFilters = onOpenTraktFilters != null &&
+                (selectedSection == "watchlists" || selectedSection == "smart_lists")
+            if (showListsHeaderFilters) {
                 Spacer(Modifier.weight(1f))
                 OutlinedButton(
                     onClick = onOpenTraktFilters,
@@ -297,7 +299,8 @@ fun EmberListsScreen(
                     onViewModeChange = onCalendarViewModeChange,
                     onMediaTypeChange = onCalendarMediaTypeChange,
                     onShowWatchedChange = onCalendarShowWatchedChange,
-                    onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange
+                    onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange,
+                    onOpenTraktFilters = onOpenTraktFilters
                 )
                 "trakt" -> if (state.showTraktHub) {
                     EmberTraktScreen(
@@ -333,7 +336,8 @@ fun EmberListsScreen(
                         onViewModeChange = onCalendarViewModeChange,
                         onMediaTypeChange = onCalendarMediaTypeChange,
                         onShowWatchedChange = onCalendarShowWatchedChange,
-                        onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange
+                        onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange,
+                        onOpenTraktFilters = onOpenTraktFilters
                     )
                 }
                 "home_rails" -> EmberHomeRailsManagerSection(
@@ -367,7 +371,8 @@ fun EmberListsScreen(
                     onOpenManageLists = onOpenManageLists,
                     onSignInGoogle = onSignInGoogle,
                     onSyncCloudNow = onSyncCloudNow,
-                    onOpenTraktFilters = onOpenTraktFilters
+                    onOpenTraktFilters = onOpenTraktFilters,
+                    hasParentFiltersButton = onOpenTraktFilters != null
                 )
             }
         }

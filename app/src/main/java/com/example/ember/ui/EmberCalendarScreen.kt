@@ -9,6 +9,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.Visibility
@@ -244,6 +247,7 @@ internal fun EmberCalendarSection(
     onMediaTypeChange: ((String) -> Unit)? = null,
     onShowWatchedChange: ((Boolean) -> Unit)? = null,
     onPremieresFinalesOnlyChange: ((Boolean) -> Unit)? = null,
+    onOpenTraktFilters: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     todayOverride: LocalDate? = null
 ) {
@@ -383,6 +387,7 @@ internal fun EmberCalendarSection(
                 if (onPremieresFinalesOnlyChange != null) onPremieresFinalesOnlyChange(next)
                 else localPremieresOnly = next
             },
+            onOpenTraktFilters = onOpenTraktFilters,
             onRefresh = onRefreshTrakt
         )
 
@@ -447,6 +452,7 @@ internal fun EmberCalendarSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CalendarControlTopBar(
     activeRangeLabel: String,
@@ -463,279 +469,284 @@ private fun CalendarControlTopBar(
     onSelectMediaType: (String) -> Unit,
     onToggleShowWatched: () -> Unit,
     onTogglePremieresFinales: () -> Unit,
+    onOpenTraktFilters: (() -> Unit)? = null,
     onRefresh: () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("calendar_control_top_bar")
     ) {
-        Column(
+        // Single Compact Bar: Week Nav + View Toggle + Media/Premiere pills + Unified Filters + Refresh
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Row 1: Week Navigation + Active Range Display + View Mode Toggle + Refresh
-            Row(
+            // 1. Compact Week Navigation (<, Today, >) + Active Range badge
+            OutlinedButton(
+                onClick = onPreviousWeek,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .focusGroup(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .heightIn(min = 32.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(16.dp))
+                    .testTag("calendar_prev_week")
             ) {
-                OutlinedButton(
-                    onClick = onPreviousWeek,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .heightIn(min = 36.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                        .testTag("calendar_prev_week")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = "Previous Week",
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text("Previous Week", style = MaterialTheme.typography.labelSmall)
-                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "Previous Week",
+                    modifier = Modifier.size(16.dp)
+                )
+            }
 
-                OutlinedButton(
-                    onClick = onToday,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .heightIn(min = 36.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                        .testTag("calendar_today")
+            OutlinedButton(
+                onClick = onToday,
+                contentPadding = PaddingValues(horizontal = 9.dp, vertical = 2.dp),
+                modifier = Modifier
+                    .heightIn(min = 32.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(16.dp))
+                    .testTag("calendar_today")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Today,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("Today", style = MaterialTheme.typography.labelSmall)
+            }
+
+            OutlinedButton(
+                onClick = onNextWeek,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier
+                    .heightIn(min = 32.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(16.dp))
+                    .testTag("calendar_next_week")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Next Week",
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                modifier = Modifier.testTag("calendar_active_range")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Today,
+                        imageVector = Icons.Default.CalendarMonth,
                         contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(14.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
-                    Text("Today", style = MaterialTheme.typography.labelSmall)
-                }
-
-                OutlinedButton(
-                    onClick = onNextWeek,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .heightIn(min = 36.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                        .testTag("calendar_next_week")
-                ) {
-                    Text("Next Week", style = MaterialTheme.typography.labelSmall)
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Next Week",
-                        modifier = Modifier.size(16.dp)
+                    Text(
+                        text = activeRangeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1
                     )
-                }
-
-                Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                    modifier = Modifier.testTag("calendar_active_range")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CalendarMonth,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = activeRangeLabel,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "($visibleCount)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-
-                Spacer(Modifier.weight(1f))
-
-                // View Mode Toggle: 7-Column Grid vs Day-Grouped Agenda
-                FilterChip(
-                    selected = viewMode != "agenda",
-                    onClick = { onSelectViewMode("grid") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.GridView,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    },
-                    label = { Text("7-Column Grid", style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier
-                        .heightIn(min = 34.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                        .testTag("calendar_view_grid")
-                )
-
-                FilterChip(
-                    selected = viewMode == "agenda",
-                    onClick = { onSelectViewMode("agenda") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.ViewAgenda,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    },
-                    label = { Text("Day-Grouped Agenda", style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier
-                        .heightIn(min = 34.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                        .testTag("calendar_view_agenda")
-                )
-
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
-                        .testTag("calendar_refresh_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh calendar",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                    Text(
+                        text = "($visibleCount)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
 
-            // Row 2: Media Type Segmented Control + Show/Hide Watched + Premieres/Finales Only + CAM indicator
-            Row(
+            // 2. Compact View Mode Toggle (Grid / Agenda)
+            FilterChip(
+                selected = viewMode != "agenda",
+                onClick = { onSelectViewMode("grid") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.GridView,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp)
+                    )
+                },
+                label = { Text("Grid", style = MaterialTheme.typography.labelSmall) },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .focusGroup(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .heightIn(min = 30.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
+                    .testTag("calendar_view_grid")
+            )
+
+            FilterChip(
+                selected = viewMode == "agenda",
+                onClick = { onSelectViewMode("agenda") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.ViewAgenda,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp)
+                    )
+                },
+                label = { Text("Agenda", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier
+                    .heightIn(min = 30.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
+                    .testTag("calendar_view_agenda")
+            )
+
+            // 3. Media Type Segmented Pills: All | Shows | Movies
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(9.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
             ) {
-                // Media Type Segmented Control: All | Shows | Movies
-                Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                Row(
+                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CalendarSegmentChip(
-                            label = "All",
-                            selected = mediaType == "all",
-                            onClick = { onSelectMediaType("all") },
-                            tag = "calendar_media_all"
-                        )
-                        CalendarSegmentChip(
-                            label = "Shows",
-                            selected = mediaType == "shows",
-                            onClick = { onSelectMediaType("shows") },
-                            icon = Icons.Default.Tv,
-                            tag = "calendar_media_shows"
-                        )
-                        CalendarSegmentChip(
-                            label = "Movies",
-                            selected = mediaType == "movies",
-                            onClick = { onSelectMediaType("movies") },
-                            icon = Icons.Default.Movie,
-                            tag = "calendar_media_movies"
-                        )
-                    }
+                    CalendarSegmentChip(
+                        label = "All",
+                        selected = mediaType == "all",
+                        onClick = { onSelectMediaType("all") },
+                        tag = "calendar_media_all"
+                    )
+                    CalendarSegmentChip(
+                        label = "Shows",
+                        selected = mediaType == "shows",
+                        onClick = { onSelectMediaType("shows") },
+                        icon = Icons.Default.Tv,
+                        tag = "calendar_media_shows"
+                    )
+                    CalendarSegmentChip(
+                        label = "Movies",
+                        selected = mediaType == "movies",
+                        onClick = { onSelectMediaType("movies") },
+                        icon = Icons.Default.Movie,
+                        tag = "calendar_media_movies"
+                    )
                 }
+            }
 
-                // Filter Option: Show Watched vs Hide Watched
-                FilterChip(
-                    selected = showWatched,
-                    onClick = onToggleShowWatched,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (showWatched) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                            contentDescription = null,
-                            tint = if (showWatched) WatchedGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = if (showWatched) "Show Watched" else "Hide Watched",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = WatchedGreen.copy(alpha = 0.18f),
-                        selectedLabelColor = Color.White
-                    ),
+            // 4. Compact Watched & Premieres Pills
+            FilterChip(
+                selected = showWatched,
+                onClick = onToggleShowWatched,
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (showWatched) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                        contentDescription = null,
+                        tint = if (showWatched) WatchedGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = if (showWatched) "Watched" else "Hide Watched",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = WatchedGreen.copy(alpha = 0.18f),
+                    selectedLabelColor = Color.White
+                ),
+                modifier = Modifier
+                    .heightIn(min = 30.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
+                    .testTag("calendar_toggle_watched")
+            )
+
+            FilterChip(
+                selected = premieresFinalesOnly,
+                onClick = onTogglePremieresFinales,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = if (premieresFinalesOnly) PremiereGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
+                },
+                label = {
+                    Text(
+                        text = "Premieres",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = PremiereGold.copy(alpha = 0.22f),
+                    selectedLabelColor = Color.White
+                ),
+                modifier = Modifier
+                    .heightIn(min = 30.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
+                    .testTag("calendar_toggle_premieres_finales")
+            )
+
+            // 5. Unified Filters Button + Refresh + CAM Status
+            if (onOpenTraktFilters != null) {
+                OutlinedButton(
+                    onClick = onOpenTraktFilters,
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 2.dp),
                     modifier = Modifier
                         .heightIn(min = 32.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                        .testTag("calendar_toggle_watched")
+                        .tvSelectionOutline(shape = RoundedCornerShape(16.dp))
+                        .testTag("calendar_open_filters_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "Open Filters",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Filters",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onRefresh,
+                modifier = Modifier
+                    .size(34.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(17.dp))
+                    .testTag("calendar_refresh_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Refresh,
+                    contentDescription = "Refresh calendar",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
                 )
+            }
 
-                // Premieres/Finales Only toggle
-                FilterChip(
-                    selected = premieresFinalesOnly,
-                    onClick = onTogglePremieresFinales,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = if (premieresFinalesOnly) PremiereGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = "Premieres/Finales Only",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = PremiereGold.copy(alpha = 0.22f),
-                        selectedLabelColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 32.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                        .testTag("calendar_toggle_premieres_finales")
-                )
-
-                Spacer(Modifier.weight(1f))
-
-                if (hideCamActive) {
-                    Surface(
-                        color = Color(0xFFEF4444).copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
-                        modifier = Modifier.testTag("calendar_cam_filtered_badge")
-                    ) {
-                        Text(
-                            text = "CAM Filtered",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFFCA5A5),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+            if (hideCamActive) {
+                Surface(
+                    color = Color(0xFFEF4444).copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("calendar_cam_filtered_badge")
+                ) {
+                    Text(
+                        text = "CAM Filtered",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFFCA5A5),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
                 }
             }
         }

@@ -515,7 +515,7 @@ fun EmberHomeScreen(
             }
         }
 
-        // Compact 25%-scaled Basic Filter Segmented Pills (Shows default, Movies, Media) + Filter Slider + Expandable Advanced Filters Bar
+        // Basic Filter Segmented Pills (Shows default, Movies, Media) + Home Rails (single unified Filters entry point in top bar)
         EmberBasicAndAdvancedFilterBar(
             filters = state.filters,
             facets = state.facets,
@@ -527,6 +527,7 @@ fun EmberHomeScreen(
             onUpdateFilters = onUpdateFilters,
             onResetFilters = onResetFilters,
             showResetAction = state.query.isNotBlank() || state.filters.advancedFilterCount > 0,
+            showSliderButton = onOpenTraktFilters == null,
             trailingActions = {
                 if (state.homeRailConfigs.isNotEmpty() || state.syncedWatchlists.isNotEmpty()) {
                     OutlinedButton(
@@ -623,12 +624,75 @@ fun EmberHomeScreen(
                 )
             }
 
-            // Strict TV D-Pad Vertical & Horizontal Rail Focus Lock
+            // Strict TV D-Pad Vertical & Horizontal Rail Focus Lock + Pinned Active Rail Header Tracking
             val railFocusScope = rememberCoroutineScope()
             val railCardRequesters = remember { mutableMapOf<String, FocusRequester>() }
             val railRowStates = remember { mutableMapOf<String, LazyListState>() }
             val railLastFocusedIndex = remember { mutableMapOf<String, Int>() }
             val firstCatalogCardRequester = remember { FocusRequester() }
+            var activeRailKey by remember { mutableStateOf<String?>(null) }
+
+            val railHeaderDescriptors = remember(
+                isDefaultBrowseMode,
+                activeFilterLabel,
+                filteredContinueWatching.size,
+                visibleCustomRails,
+                visibleCatalogCards.size,
+                state.query
+            ) {
+                buildList {
+                    var gridIdx = 0
+                    if (isDefaultBrowseMode) {
+                        add(
+                            HomeRailHeaderMeta(
+                                railKey = "continue_watching",
+                                title = "Continue Watching",
+                                itemCount = filteredContinueWatching.size,
+                                badgeLabel = activeFilterLabel,
+                                isContinueWatching = true,
+                                isVipList = false,
+                                isBuiltinCurated = false,
+                                gridIndex = gridIdx
+                            )
+                        )
+                        gridIdx += 1
+                    }
+                    visibleCustomRails.forEach { rail ->
+                        add(
+                            HomeRailHeaderMeta(
+                                railKey = rail.watchlistId,
+                                title = rail.name,
+                                itemCount = rail.items.size,
+                                badgeLabel = if (rail.isVipList) "VIP" else null,
+                                isContinueWatching = false,
+                                isVipList = rail.isVipList,
+                                isBuiltinCurated = rail.isBuiltinCurated,
+                                gridIndex = gridIdx
+                            )
+                        )
+                        gridIdx += 1
+                    }
+                    if (visibleCatalogCards.isNotEmpty() || state.catalogError != null) {
+                        val catalogTitle = when {
+                            state.query.isNotBlank() -> "Search Results"
+                            !isDefaultBrowseMode -> "Catalog Results"
+                            else -> "Watch on vSeeBox Catalog"
+                        }
+                        add(
+                            HomeRailHeaderMeta(
+                                railKey = "catalog_grid",
+                                title = catalogTitle,
+                                itemCount = visibleCatalogCards.size,
+                                badgeLabel = activeFilterLabel,
+                                isContinueWatching = false,
+                                isVipList = false,
+                                isBuiltinCurated = false,
+                                gridIndex = gridIdx
+                            )
+                        )
+                    }
+                }
+            }
 
             // Build ordered list of focusable rails (key -> itemCount -> gridItemIndex)
             val orderedRails = remember(
@@ -658,11 +722,13 @@ fun EmberHomeScreen(
 
             fun moveFocusToRail(targetRailKey: String, preferredCol: Int, targetGridIndex: Int, targetCount: Int) {
                 if (targetCount <= 0) return
+                activeRailKey = targetRailKey
                 val clampedCol = preferredCol.coerceIn(0, targetCount - 1)
                 val targetCardKey = "${targetRailKey}_$clampedCol"
                 railFocusScope.launch {
-                    val gridVisible = gridState.layoutInfo.visibleItemsInfo.any { it.index == targetGridIndex }
-                    if (!gridVisible) {
+                    val needsScroll = gridState.firstVisibleItemIndex != targetGridIndex ||
+                        gridState.firstVisibleItemScrollOffset != 0
+                    if (needsScroll) {
                         runCatching { gridState.scrollToItem(targetGridIndex) }
                         withFrameNanos { }
                     }
@@ -689,6 +755,7 @@ fun EmberHomeScreen(
                     .focusRequester(requester)
                     .onFocusChanged { focusState ->
                         if (focusState.isFocused) {
+                            activeRailKey = railKey
                             railLastFocusedIndex[railKey] = cardIdx
                         }
                     }
@@ -704,6 +771,7 @@ fun EmberHomeScreen(
                                     moveFocusToRail(nextRail.first, targetCol, nextRail.third, nextRail.second)
                                     true
                                 } else if (visibleCatalogCards.isNotEmpty()) {
+                                    activeRailKey = "catalog_grid"
                                     railFocusScope.launch {
                                         runCatching { gridState.scrollToItem(catalogGridStartIndex) }
                                         withFrameNanos { }
@@ -807,20 +875,38 @@ fun EmberHomeScreen(
                         legacyBaseDp = 72.dp,
                         posterScale = posterScale
                     )
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = UiScalingConfig.cappedPosterGridCells(
-                            legacyBaseDp = 72.dp,
-                            posterScale = posterScale,
-                            maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 20.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("home_poster_grid")
+                    val firstVisibleIdx = gridState.firstVisibleItemIndex
+                    val resolvedActiveRail = railHeaderDescriptors.firstOrNull { it.railKey == activeRailKey }
+                        ?: railHeaderDescriptors.lastOrNull { it.gridIndex <= firstVisibleIdx }
+                        ?: railHeaderDescriptors.firstOrNull()
+
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        // Permanently Pinned Active Rail Title Header — always visible directly above posters
+                        resolvedActiveRail?.let { currentRail ->
+                            PinnedHomeActiveRailHeader(
+                                rail = currentRail,
+                                onOpenBuiltinRail = onOpenBuiltinRail
+                            )
+                        }
+
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = UiScalingConfig.cappedPosterGridCells(
+                                legacyBaseDp = 72.dp,
+                                posterScale = posterScale,
+                                maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 20.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .testTag("home_poster_grid")
+                        ) {
                         // 1. MANDATORY FIRST RAIL: Continue Watching (immediately below Top Focused Info Banner)
                         if (isDefaultBrowseMode) {
                             item(
@@ -836,39 +922,41 @@ fun EmberHomeScreen(
                                         .testTag("home_continue_watching_rail"),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.PlayCircle,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = "Continue Watching",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onBackground
-                                        )
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                            shape = RoundedCornerShape(6.dp)
+                                    if (resolvedActiveRail?.railKey != "continue_watching") {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(
-                                                text = activeFilterLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            Icon(
+                                                imageVector = Icons.Default.PlayCircle,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                        }
-                                        if (filteredContinueWatching.isNotEmpty()) {
                                             Text(
-                                                text = "${filteredContinueWatching.size} ${if (filteredContinueWatching.size == 1) "title" else "titles"}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                text = "Continue Watching",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onBackground
                                             )
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = activeFilterLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            if (filteredContinueWatching.isNotEmpty()) {
+                                                Text(
+                                                    text = "${filteredContinueWatching.size} ${if (filteredContinueWatching.size == 1) "title" else "titles"}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                     }
 
@@ -958,56 +1046,58 @@ fun EmberHomeScreen(
                                         .testTag("home_rail_${rail.watchlistId}"),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = rail.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onBackground
-                                        )
-                                        if (rail.isVipList) {
-                                            Surface(
-                                                color = Color(0xFFF59E0B).copy(alpha = 0.22f),
-                                                shape = RoundedCornerShape(6.dp)
-                                            ) {
-                                                Text(
-                                                    text = "VIP",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFF59E0B),
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
+                                    if (resolvedActiveRail?.railKey != rail.watchlistId) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = rail.name,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onBackground
+                                            )
+                                            if (rail.isVipList) {
+                                                Surface(
+                                                    color = Color(0xFFF59E0B).copy(alpha = 0.22f),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "VIP",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFFF59E0B),
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
-                                        }
-                                        Text(
-                                            text = "${rail.items.size} ${if (rail.items.size == 1) "title" else "titles"}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        if (rail.isBuiltinCurated) {
-                                            val openInteraction = remember { MutableInteractionSource() }
-                                            val openFocused by openInteraction.collectIsFocusedAsState()
-                                            val openShape = RoundedCornerShape(7.dp)
-                                            Surface(
-                                                onClick = { onOpenBuiltinRail(rail.watchlistId) },
-                                                interactionSource = openInteraction,
-                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                                                shape = openShape,
-                                                modifier = Modifier
-                                                    .heightIn(min = 26.dp)
-                                                    .tvFocusBorderOverlay(focused = openFocused, shape = openShape)
-                                                    .testTag("home_rail_open_${rail.watchlistId}")
-                                            ) {
-                                                Text(
-                                                    text = "Search & Filter",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
+                                            Text(
+                                                text = "${rail.items.size} ${if (rail.items.size == 1) "title" else "titles"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (rail.isBuiltinCurated) {
+                                                val openInteraction = remember { MutableInteractionSource() }
+                                                val openFocused by openInteraction.collectIsFocusedAsState()
+                                                val openShape = RoundedCornerShape(7.dp)
+                                                Surface(
+                                                    onClick = { onOpenBuiltinRail(rail.watchlistId) },
+                                                    interactionSource = openInteraction,
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                                    shape = openShape,
+                                                    modifier = Modifier
+                                                        .heightIn(min = 26.dp)
+                                                        .tvFocusBorderOverlay(focused = openFocused, shape = openShape)
+                                                        .testTag("home_rail_open_${rail.watchlistId}")
+                                                ) {
+                                                    Text(
+                                                        text = "Search & Filter",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1063,7 +1153,7 @@ fun EmberHomeScreen(
                             }
                         }
 
-                        if (isDefaultBrowseMode || visibleCustomRails.isNotEmpty()) {
+                        if ((isDefaultBrowseMode || visibleCustomRails.isNotEmpty()) && resolvedActiveRail?.railKey != "catalog_grid") {
                             item(
                                 key = "catalog_divider_header",
                                 span = { GridItemSpan(maxLineSpan) }
@@ -1115,7 +1205,10 @@ fun EmberHomeScreen(
                                     progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                     isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
                                     compact = true,
-                                    onFocused = { onCardFocused(card) },
+                                    onFocused = {
+                                        activeRailKey = "catalog_grid"
+                                        onCardFocused(card)
+                                    },
                                     onClick = { onOpenTitle(card) },
                                     modifier = if (idx == 0) {
                                         Modifier
@@ -1159,6 +1252,7 @@ fun EmberHomeScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -1872,3 +1966,118 @@ internal fun NaboFocusedHeroBanner(
         }
     }
 }
+
+private data class HomeRailHeaderMeta(
+    val railKey: String,
+    val title: String,
+    val itemCount: Int,
+    val badgeLabel: String? = null,
+    val isContinueWatching: Boolean = false,
+    val isVipList: Boolean = false,
+    val isBuiltinCurated: Boolean = false,
+    val gridIndex: Int = 0
+)
+
+/**
+ * Permanently pinned Active Rail Title Header directly above the Home poster rails.
+ * Stays visible at all times while navigating vertically across Continue Watching,
+ * curated rails, watchlists, and catalog results so the current rail name never scrolls
+ * out of view or hides behind the top hero info box.
+ */
+@Composable
+private fun PinnedHomeActiveRailHeader(
+    rail: HomeRailHeaderMeta,
+    onOpenBuiltinRail: (String) -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_pinned_active_rail_header")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+            if (rail.isContinueWatching) {
+                Icon(
+                    imageVector = Icons.Default.PlayCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = rail.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("home_pinned_active_rail_title")
+            )
+            if (!rail.badgeLabel.isNullOrBlank()) {
+                Surface(
+                    color = if (rail.isVipList) {
+                        Color(0xFFF59E0B).copy(alpha = 0.22f)
+                    } else {
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                    },
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = rail.badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (rail.isVipList) FontWeight.Bold else FontWeight.Medium,
+                        color = if (rail.isVipList) Color(0xFFF59E0B) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            if (rail.itemCount > 0) {
+                Text(
+                    text = "${rail.itemCount} ${if (rail.itemCount == 1) "title" else "titles"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            if (rail.isBuiltinCurated) {
+                val openInteraction = remember { MutableInteractionSource() }
+                val openFocused by openInteraction.collectIsFocusedAsState()
+                val openShape = RoundedCornerShape(7.dp)
+                Surface(
+                    onClick = { onOpenBuiltinRail(rail.railKey) },
+                    interactionSource = openInteraction,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    shape = openShape,
+                    modifier = Modifier
+                        .heightIn(min = 26.dp)
+                        .tvFocusBorderOverlay(focused = openFocused, shape = openShape)
+                        .testTag("home_rail_open_${rail.railKey}")
+                ) {
+                    Text(
+                        text = "Search & Filter",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+

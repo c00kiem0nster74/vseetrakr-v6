@@ -843,7 +843,11 @@ private fun TitleFrozenHeaderSection(
 
                     // Watch Progress Info Panel (available-only unwatched count & progress bar)
                     state.activeWatchSummary?.let { summary ->
-                        NaboWatchInfoPanel(summary = summary, compact = isCompactForShow)
+                        NaboWatchInfoPanel(
+                            summary = summary,
+                            compact = isCompactForShow,
+                            hideCaughtUpBadge = isShowAllCaughtUp
+                        )
                     }
                 }
 
@@ -1159,7 +1163,7 @@ private fun ConsolidatedTitleImdbInfoRow(
             .testTag("title_imdb_info_row")
     ) {
         // ROW 1: [ Release Year ] | [ MPAA Rating (+ TV Descriptors) ] | [ Runtime ] | [ Video Resolution (4K / 1080p) ]
-        if (!yearText.isNullOrBlank() || !ratedText.isNullOrBlank() || !runtimeText.isNullOrBlank() || !resolutionText.isNullOrBlank()) {
+        if (!yearText.isNullOrBlank() || !ratedText.isNullOrBlank() || !runtimeText.isNullOrBlank() || !resolutionText.isNullOrBlank() || (showVodChips && (hasHeatVod || hasVodUltra))) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1200,6 +1204,30 @@ private fun ConsolidatedTitleImdbInfoRow(
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    addedRow1Item = true
+                }
+                if (showVodChips && (hasHeatVod || hasVodUltra)) {
+                    if (addedRow1Item) HeaderPipeDivider()
+                    if (hasHeatVod) {
+                        val heatQualitySuffix = heatQuality?.trim()
+                            ?.takeIf { it.isNotBlank() && !it.equals(resolutionText, ignoreCase = true) }
+                            ?.uppercase()
+                        VodAvailabilityChip(
+                            label = if (heatQualitySuffix != null) "Heat VOD • $heatQualitySuffix" else "Heat VOD",
+                            isPrimary = true,
+                            modifier = Modifier.testTag("vod_chip_heatvod")
+                        )
+                    }
+                    if (hasVodUltra) {
+                        val ultraQualitySuffix = ultraQuality?.trim()
+                            ?.takeIf { it.isNotBlank() && !it.equals(resolutionText, ignoreCase = true) }
+                            ?.uppercase()
+                        VodAvailabilityChip(
+                            label = if (ultraQualitySuffix != null) "VOD Ultra • $ultraQualitySuffix" else "VOD Ultra",
+                            isPrimary = false,
+                            modifier = Modifier.testTag("vod_chip_vodultra")
                         )
                     }
                 }
@@ -1299,35 +1327,6 @@ private fun ConsolidatedTitleImdbInfoRow(
                     .fillMaxWidth()
                     .testTag("header_row_3_mpaa_reason")
             )
-        }
-
-        // Optional VOD catalog availability badges (Heat VOD / VOD Ultra)
-        if (showVodChips && (hasHeatVod || hasVodUltra)) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (hasHeatVod) {
-                    VodAvailabilityChip(
-                        label = buildString {
-                            append("Heat VOD")
-                            if (!heatQuality.isNullOrBlank()) append(" • ${heatQuality.uppercase()}")
-                        },
-                        isPrimary = true,
-                        modifier = Modifier.testTag("vod_chip_heatvod")
-                    )
-                }
-                if (hasVodUltra) {
-                    VodAvailabilityChip(
-                        label = buildString {
-                            append("VOD Ultra")
-                            if (!ultraQuality.isNullOrBlank()) append(" • ${ultraQuality.uppercase()}")
-                        },
-                        isPrimary = false,
-                        modifier = Modifier.testTag("vod_chip_vodultra")
-                    )
-                }
-            }
         }
     }
 }
@@ -1499,7 +1498,8 @@ private fun FocusedEpisodeHeaderPanel(
 @Composable
 private fun NaboWatchInfoPanel(
     summary: WatchProgressSummary,
-    compact: Boolean = false
+    compact: Boolean = false,
+    hideCaughtUpBadge: Boolean = false
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f),
@@ -1541,7 +1541,7 @@ private fun NaboWatchInfoPanel(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
-                } else if (summary.isCaughtUp) {
+                } else if (summary.isCaughtUp && !hideCaughtUpBadge) {
                     Text(
                         text = if (summary.isShow) "Caught Up" else "Watched",
                         style = MaterialTheme.typography.labelMedium,
@@ -1643,11 +1643,10 @@ private fun EmberEpisodeRow(
     val epCode = "S%02dE%02d".format(seasonNumber, episode.episode)
     val runtimeMin = episodeEntity?.runtimeMinutes?.takeIf { it > 0 }
     val rawAirDate = episode.airDate.ifBlank { episodeEntity?.airDate.orEmpty() }
-    val metaLine = remember(rawAirDate, runtimeMin, isWatched) {
+    val metaLine = remember(rawAirDate, runtimeMin) {
         buildList {
             if (rawAirDate.isNotBlank()) add(formatIsoDateForHeader(rawAirDate))
             if (runtimeMin != null) add("${runtimeMin}m")
-            if (isWatched) add("Watched")
         }.joinToString(" • ")
     }
 

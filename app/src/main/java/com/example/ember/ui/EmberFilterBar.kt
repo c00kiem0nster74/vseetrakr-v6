@@ -68,6 +68,8 @@ fun EmberBasicAndAdvancedFilterBar(
     onUpdateFilters: ((EmberFilters) -> EmberFilters) -> Unit,
     onResetFilters: () -> Unit,
     showResetAction: Boolean = filters.advancedFilterCount > 0,
+    showMediaPills: Boolean = true,
+    showSliderButton: Boolean = true,
     modifier: Modifier = Modifier,
     trailingActions: @Composable RowScope.() -> Unit = {}
 ) {
@@ -106,7 +108,7 @@ fun EmberBasicAndAdvancedFilterBar(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Compact 25%-scaled Basic Filter Segmented Pills + Filter Slider Button row
+        // Compact 25%-scaled Basic Filter Segmented Pills + optional Filter Slider Button row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -114,89 +116,93 @@ fun EmberBasicAndAdvancedFilterBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            // Segmented Pill Group in exact order: Shows (default), Movies, Media
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                modifier = Modifier.testTag("basic_filter_pills")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+            if (showMediaPills) {
+                // Segmented Pill Group in exact order: Shows (default), Movies, Media
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("basic_filter_pills")
                 ) {
-                    BasicFilterSegmentPill(
-                        label = "Shows",
-                        selected = filters.type == "show",
-                        onClick = { onUpdateFilters { it.copy(type = "show") } },
-                        testTag = "filter_pill_shows"
-                    )
-                    BasicFilterSegmentPill(
-                        label = "Movies",
-                        selected = filters.type == "movie",
-                        onClick = { onUpdateFilters { it.copy(type = "movie") } },
-                        testTag = "filter_pill_movies"
-                    )
-                    BasicFilterSegmentPill(
-                        label = "Media",
-                        selected = filters.type == null,
-                        onClick = { onUpdateFilters { it.copy(type = null) } },
-                        testTag = "filter_pill_media"
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        BasicFilterSegmentPill(
+                            label = "Shows",
+                            selected = filters.type == "show",
+                            onClick = { onUpdateFilters { it.copy(type = "show") } },
+                            testTag = "filter_pill_shows"
+                        )
+                        BasicFilterSegmentPill(
+                            label = "Movies",
+                            selected = filters.type == "movie",
+                            onClick = { onUpdateFilters { it.copy(type = "movie") } },
+                            testTag = "filter_pill_movies"
+                        )
+                        BasicFilterSegmentPill(
+                            label = "Media",
+                            selected = filters.type == null,
+                            onClick = { onUpdateFilters { it.copy(type = null) } },
+                            testTag = "filter_pill_media"
+                        )
+                    }
                 }
             }
 
-            // Consistent compact Filter Slider Icon Button right beside basic filter pills
-            val sliderInteraction = remember { MutableInteractionSource() }
-            val sliderFocused by sliderInteraction.collectIsFocusedAsState()
-            val activeAdvCount = filters.advancedFilterCount
-            val sliderActive = isAdvancedExpanded || activeAdvCount > 0
-            Surface(
-                onClick = onToggleAdvanced,
-                interactionSource = sliderInteraction,
-                shape = RoundedCornerShape(50),
-                color = if (sliderActive) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
-                },
-                border = BorderStroke(
-                    width = 1.dp,
+            if (showSliderButton) {
+                // Consistent compact Filter Slider Icon Button right beside basic filter pills
+                val sliderInteraction = remember { MutableInteractionSource() }
+                val sliderFocused by sliderInteraction.collectIsFocusedAsState()
+                val activeAdvCount = filters.advancedFilterCount
+                val sliderActive = isAdvancedExpanded || activeAdvCount > 0
+                Surface(
+                    onClick = onToggleAdvanced,
+                    interactionSource = sliderInteraction,
+                    shape = RoundedCornerShape(50),
                     color = if (sliderActive) {
-                        MaterialTheme.colorScheme.primary
+                        MaterialTheme.colorScheme.primaryContainer
                     } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                    }
-                ),
-                modifier = Modifier
-                    .heightIn(min = 30.dp)
-                    .tvFocusBorderOverlay(focused = sliderFocused, shape = RoundedCornerShape(50))
-                    .testTag("filter_slider_toggle_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (sliderActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 30.dp)
+                        .tvFocusBorderOverlay(focused = sliderFocused, shape = RoundedCornerShape(50))
+                        .testTag("filter_slider_toggle_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = if (isAdvancedExpanded) "Hide advanced filters" else "Show advanced filters",
-                        tint = Color.White,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    if (activeAdvCount > 0) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = CircleShape
-                        ) {
-                            Text(
-                                text = activeAdvCount.toString(),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.dp)
-                            )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = if (isAdvancedExpanded) "Hide advanced filters" else "Show advanced filters",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        if (activeAdvCount > 0) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = activeAdvCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.dp)
+                                )
+                            }
                         }
                     }
                 }
