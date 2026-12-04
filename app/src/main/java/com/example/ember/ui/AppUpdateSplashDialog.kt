@@ -23,8 +23,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,6 +61,7 @@ fun AppUpdateSplashDialog(
     onDismiss: () -> Unit
 ) {
     val promptTitle = "Update Available: ${release.displayVersion}. Download now?"
+    val primaryActionFocusRequester = remember { FocusRequester() }
 
     AlertDialog(
         onDismissRequest = {
@@ -84,6 +90,12 @@ fun AppUpdateSplashDialog(
                     .fillMaxWidth()
                     .testTag("app_update_dialog")
             ) {
+                Text(
+                    text = "A new version of vSeeTrakr is available. Would you like to update now?",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("app_update_prompt_message")
+                )
                 Text(
                     text = "Installed: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})  →  New: ${release.displayVersion} (build ${release.remoteVersionCode})",
                     style = MaterialTheme.typography.bodyMedium,
@@ -170,11 +182,18 @@ fun AppUpdateSplashDialog(
             }
         },
         confirmButton = {
+            LaunchedEffect(isDownloading, downloadedApkPath) {
+                if (!isDownloading) {
+                    withFrameNanos { }
+                    runCatching { primaryActionFocusRequester.requestFocus() }
+                }
+            }
             if (!downloadedApkPath.isNullOrBlank() && !isDownloading) {
                 Button(
                     onClick = onRetryInstall,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .focusRequester(primaryActionFocusRequester)
                         .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                         .testTag("app_update_install_button")
                 ) {
@@ -186,6 +205,7 @@ fun AppUpdateSplashDialog(
                     enabled = !isDownloading,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .focusRequester(primaryActionFocusRequester)
                         .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                         .testTag("app_update_confirm_button")
                 ) {

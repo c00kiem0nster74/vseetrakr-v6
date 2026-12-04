@@ -9,6 +9,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.ember.WovbAuthTokenExtractor
+import com.example.updater.AppUpdateManager
 import com.example.worker.EpisodeReleaseWorker
 import com.example.worker.NotificationHelper
 import com.example.worker.OfflineSyncWorker
@@ -236,6 +237,10 @@ object StartupCrashStore {
 }
 
 class VSeeTrakrApp : Application(), ImageLoaderFactory {
+
+    val appUpdateManager: AppUpdateManager by lazy {
+        AppUpdateManager(applicationContext)
+    }
 
     override fun onCreate() {
         super.onCreate()

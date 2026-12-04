@@ -428,8 +428,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         traktHub = traktHub,
         traktSyncRepo = traktListSyncRepo
     )
-    private val releaseUpdater = com.example.data.remote.GitHubReleaseUpdater()
-    private var appUpdateDownloadJob: Job? = null
+    private val appUpdateManager: com.example.updater.AppUpdateManager
+        get() = com.example.updater.AppUpdateManager.from(getApplication())
 
     private val _uiState = MutableStateFlow(EmberUiState())
     val uiState: StateFlow<EmberUiState> = _uiState.asStateFlow()
@@ -568,8 +568,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(fontScale = scale) }
             }
         }
-        // Non-blocking background startup check against GitHub Releases
-        checkForAppUpdate(silent = true)
+        // Startup GitHub Releases check is coordinated by MainActivity via AppUpdateManager.
         viewModelScope.launch {
             prefs.showTraktHubFlow.collectLatest { show ->
                 _uiState.update { state ->
@@ -6334,126 +6333,31 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // ── GitHub Releases Startup Auto-Updater ────────────────────────────────
+    // ── GitHub Releases Startup Auto-Updater (delegated to AppUpdateManager) ─
 
     fun checkForAppUpdate(silent: Boolean = false) {
-        if (_uiState.value.isCheckingAppUpdate) return
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isCheckingAppUpdate = true,
-                    appUpdateError = if (silent) it.appUpdateError else null
-                )
-            }
-            val result = releaseUpdater.checkLatestRelease(BuildConfig.VERSION_CODE)
-            result.onSuccess { release ->
-                if (release != null) {
-                    _uiState.update {
-                        it.copy(
-                            isCheckingAppUpdate = false,
-                            availableAppUpdate = release,
-                            showAppUpdateDialog = true,
-                            appUpdateError = null
-                        )
-                    }
-                } else {
-                    _uiState.update { it.copy(isCheckingAppUpdate = false) }
-                    if (!silent) {
-                        showMessage("vSeeTrakr v${BuildConfig.VERSION_NAME} is up to date.")
-                    }
-                }
-            }.onFailure { err ->
-                _uiState.update { it.copy(isCheckingAppUpdate = false) }
-                if (!silent) {
-                    showMessage("Update check failed: ${err.message ?: "Unable to reach GitHub"}")
-                }
-            }
-        }
+        appUpdateManager.checkForUpdate(
+            silent = silent,
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            onResultMessage = { message -> showMessage(message) }
+        )
     }
 
     fun confirmAppUpdateDownload() {
-        val release = _uiState.value.availableAppUpdate ?: return
-        if (_uiState.value.isDownloadingAppUpdate) return
-        appUpdateDownloadJob?.cancel()
-        appUpdateDownloadJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isDownloadingAppUpdate = true,
-                    appUpdateDownloadProgress = 0f,
-                    appUpdateDownloadedBytes = 0L,
-                    appUpdateTotalBytes = release.apkSizeBytes,
-                    appUpdateError = null,
-                    downloadedApkPath = null
-                )
-            }
-            val ctx = getApplication<Application>()
-            val downloadResult = releaseUpdater.downloadApk(
-                context = ctx,
-                release = release,
-                onProgress = { progress ->
-                    _uiState.update {
-                        it.copy(
-                            appUpdateDownloadProgress = progress.fraction,
-                            appUpdateDownloadedBytes = progress.bytesDownloaded,
-                            appUpdateTotalBytes = progress.totalBytes
-                        )
-                    }
-                }
-            )
-            downloadResult.onSuccess { apkFile ->
-                _uiState.update {
-                    it.copy(
-                        isDownloadingAppUpdate = false,
-                        appUpdateDownloadProgress = 1f,
-                        downloadedApkPath = apkFile.absolutePath,
-                        appUpdateError = null
-                    )
-                }
-                triggerApkInstaller(apkFile)
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        isDownloadingAppUpdate = false,
-                        appUpdateError = err.message ?: "Failed to download update APK."
-                    )
-                }
-            }
-        }
+        appUpdateManager.startDownloadAndInstall(
+            context = getApplication(),
+            onStatusMessage = { message -> showMessage(message) }
+        )
     }
 
     fun retryInstallDownloadedApk() {
-        val path = _uiState.value.downloadedApkPath ?: return
-        triggerApkInstaller(java.io.File(path))
-    }
-
-    private fun triggerApkInstaller(apkFile: java.io.File) {
-        val ctx = getApplication<Application>()
-        when (val outcome = releaseUpdater.launchPackageInstall(ctx, apkFile)) {
-            com.example.data.remote.ApkInstallLaunchResult.LaunchedInstaller -> {
-                showMessage("Launching installer — vSeeTrakr will relaunch automatically once updated.")
-            }
-            com.example.data.remote.ApkInstallLaunchResult.RequiresUnknownSourcesPermission -> {
-                _uiState.update {
-                    it.copy(
-                        appUpdateError = "Enable \"Install unknown apps\" for vSeeTrakr, then tap Install Update."
-                    )
-                }
-            }
-            is com.example.data.remote.ApkInstallLaunchResult.Failed -> {
-                _uiState.update { it.copy(appUpdateError = outcome.message) }
-            }
-        }
+        appUpdateManager.retryInstall(
+            context = getApplication(),
+            onStatusMessage = { message -> showMessage(message) }
+        )
     }
 
     fun dismissAppUpdateDialog() {
-        appUpdateDownloadJob?.cancel()
-        appUpdateDownloadJob = null
-        _uiState.update {
-            it.copy(
-                showAppUpdateDialog = false,
-                isDownloadingAppUpdate = false,
-                appUpdateError = null
-            )
-        }
+        appUpdateManager.dismissDialog()
     }
 }

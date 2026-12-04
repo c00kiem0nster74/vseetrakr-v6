@@ -35,9 +35,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.UserPreferencesDataStore
+import com.example.ember.ui.AppUpdateSplashDialog
 import com.example.ember.ui.EmberAppRoot
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.VSeeTrakrTheme
+import com.example.updater.AppUpdateManager
 
 class MainActivity : ComponentActivity() {
     private fun isTelevisionHardware(): Boolean {
@@ -55,10 +57,16 @@ class MainActivity : ComponentActivity() {
             runCatching { requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         }
         val prefs = UserPreferencesDataStore(applicationContext)
+        val appUpdateManager = AppUpdateManager.from(applicationContext)
         val priorCrash = StartupCrashStore.readLastCrash(applicationContext)
         setContent {
             var crashBanner by remember { mutableStateOf(priorCrash) }
             val tvPreviewLandscape by prefs.tvPreviewLandscapeFlow.collectAsStateWithLifecycle(initialValue = true)
+            val appUpdateState by appUpdateManager.state.collectAsStateWithLifecycle()
+
+            LaunchedEffect(Unit) {
+                appUpdateManager.checkForUpdateOnStartup()
+            }
 
             LaunchedEffect(tvPreviewLandscape, isTv) {
                 if (!isTv) {
@@ -118,6 +126,29 @@ class MainActivity : ComponentActivity() {
                                     Text("Dismiss")
                                 }
                             }
+                        }
+                    }
+
+                    if (appUpdateState.showDialog) {
+                        appUpdateState.availableRelease?.let { release ->
+                            AppUpdateSplashDialog(
+                                release = release,
+                                isDownloading = appUpdateState.isDownloading,
+                                downloadProgress = appUpdateState.downloadProgress,
+                                downloadedBytes = appUpdateState.downloadedBytes,
+                                totalBytes = appUpdateState.totalBytes,
+                                downloadedApkPath = appUpdateState.downloadedApkPath,
+                                errorMessage = appUpdateState.errorMessage,
+                                onConfirmUpdate = {
+                                    appUpdateManager.startDownloadAndInstall(this@MainActivity)
+                                },
+                                onRetryInstall = {
+                                    appUpdateManager.retryInstall(this@MainActivity)
+                                },
+                                onDismiss = {
+                                    appUpdateManager.dismissDialog()
+                                }
+                            )
                         }
                     }
                 }

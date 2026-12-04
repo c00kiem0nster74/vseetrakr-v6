@@ -20,7 +20,7 @@ android {
 
     // Versioning policy: future builds increment by +0.01 (+1 versionCode) unless directed otherwise
     // (604 -> "6.04", 605 -> "6.05", 606 -> "6.06", ..., 699 -> "6.99", 700 -> "7.00").
-    val baseVersionCode = 609
+    val baseVersionCode = 610
     val requestedVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
     val explicitVersionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() }
     val resolvedVersionCode = maxOf(baseVersionCode, requestedVersionCode ?: baseVersionCode)

@@ -116,9 +116,9 @@ object ReleaseVersionComparator {
 }
 
 /**
- * Non-blocking GitHub Releases startup auto-updater for `c00kiem0nster74/vseetrakr`.
+ * Non-blocking GitHub Releases startup auto-updater for `c00kiem0nster74/vseetrakr-v6`.
  *
- * - Queries `https://api.github.com/repos/c00kiem0nster74/vseetrakr/releases/latest`
+ * - Queries `https://api.github.com/repos/c00kiem0nster74/vseetrakr-v6/releases/latest`
  * - Compares release `tag_name` / version code against `BuildConfig.VERSION_CODE`
  * - Downloads APK to `cacheDir/updates/app-vseetrakr.apk` with live progress reporting
  * - Launches Android system `PackageInstaller` via `FileProvider` (`ACTION_VIEW`, `application/vnd.android.package-archive`)
@@ -129,7 +129,7 @@ class GitHubReleaseUpdater(
 ) {
     companion object {
         const val DEFAULT_RELEASES_LATEST_URL =
-            "https://api.github.com/repos/c00kiem0nster74/vseetrakr/releases/latest"
+            "https://api.github.com/repos/c00kiem0nster74/vseetrakr-v6/releases/latest"
         const val UPDATE_CACHE_SUBDIR = "updates"
         const val UPDATE_APK_FILENAME = "app-vseetrakr.apk"
         const val APK_MIME_TYPE = "application/vnd.android.package-archive"
@@ -235,7 +235,10 @@ class GitHubReleaseUpdater(
                 }
             }
         }
-        val htmlUrl = json.optString("html_url", "https://github.com/c00kiem0nster74/vseetrakr/releases/latest")
+        val htmlUrl = json.optString(
+            "html_url",
+            "https://github.com/c00kiem0nster74/vseetrakr-v6/releases/latest"
+        )
         if (bestUrl.isBlank()) return null
 
         return GitHubReleaseInfo(
