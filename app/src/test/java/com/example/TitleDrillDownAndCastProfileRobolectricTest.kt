@@ -162,9 +162,9 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         assertTrue("CAM badge should appear below overview", camBounds.top >= overviewBounds.bottom)
         assertTrue("CAM badge should appear above Watch Next chips", camBounds.bottom <= watchNextBounds.top)
 
-        // Renamed Watch Next chips present; Search Heat VOD removed
-        composeRule.onNodeWithText("Watch Next on Heat VOD").assertIsDisplayed()
-        composeRule.onNodeWithText("Watch Next on VOD Ultra").assertIsDisplayed()
+        // Movie Watch chips follow naming convention ("Watch on..."); Search Heat VOD removed
+        composeRule.onNodeWithText("Watch on Heat VOD").assertIsDisplayed()
+        composeRule.onNodeWithText("Watch on VOD Ultra").assertIsDisplayed()
         composeRule.onNodeWithTag("search_heat_vod_button").assertDoesNotExist()
     }
 

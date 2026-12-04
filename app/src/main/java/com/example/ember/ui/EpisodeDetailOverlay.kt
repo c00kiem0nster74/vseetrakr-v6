@@ -27,11 +27,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
@@ -49,7 +53,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +66,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +75,7 @@ import com.example.data.repository.EpisodeCastMember
 import com.example.data.repository.EpisodeDetailUiModel
 import com.example.data.repository.UserReviewItem
 import com.example.ui.components.tvSelectionOutline
+import kotlinx.coroutines.launch
 
 private val EpisodeImdbGold = Color(0xFFF59E0B)
 private val EpisodeRtRed = Color(0xFFFB7185)
@@ -82,22 +92,48 @@ fun EpisodeDetailOverlay(
     onLaunchVodUltra: () -> Unit,
     onToggleWatched: () -> Unit,
     onOpenPersonProfile: (EpisodeCastMember) -> Unit = {},
+    onPreviousEpisode: () -> Unit = {},
+    onNextEpisode: () -> Unit = {},
+    onPlayTrailer: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    BackHandler(onBack = onClose)
+    var showInlineTrailer by remember(detail.episodeCode) { mutableStateOf(false) }
+    var showInfoHighlight by remember(detail.episodeCode) { mutableStateOf(false) }
+
+    BackHandler(enabled = !showInlineTrailer, onBack = onClose)
 
     val listState = rememberLazyListState()
-    val backFocusRequester = remember(detail.episodeCode) { FocusRequester() }
-    LaunchedEffect(detail.episodeCode) {
+    val scope = rememberCoroutineScope()
+    val infoChipFocusRequester = remember(detail.episodeCode) { FocusRequester() }
+
+    // D-pad Focus Anchor: default TV D-pad focus ALWAYS lands on the [ Info ] chip
+    // when opening or changing episodes (Previous/Next/Selection).
+    LaunchedEffect(detail.episodeCode, detail.seasonNumber, detail.episodeNumber) {
+        showInlineTrailer = false
         listState.scrollToItem(0)
-        runCatching { backFocusRequester.requestFocus() }
+        runCatching { infoChipFocusRequester.requestFocus() }
     }
 
-    val combinedCast = remember(detail.guestStars, detail.cast) {
-        (detail.guestStars + detail.cast).distinctBy { "${it.id}_${it.name}" }
+    // Main-First Cast sorted strictly by billing order ascending (0..N); crew completely excluded
+    val mainCastList = remember(detail.cast) {
+        detail.cast
+            .filter { !it.isCrew && !it.isGuestStar && it.name.isNotBlank() }
+            .sortedWith(compareBy<EpisodeCastMember> { it.order }.thenBy { it.id })
+            .distinctBy { "${it.id}_${it.name}" }
     }
-    val crewList = remember(detail.crew) {
-        detail.crew.distinctBy { "${it.id}_${it.name}_${it.job}" }
+    // Separate Guest Stars row (excluding crew)
+    val guestStarsList = remember(detail.guestStars) {
+        detail.guestStars
+            .filter { !it.isCrew && it.name.isNotBlank() }
+            .sortedWith(compareBy<EpisodeCastMember> { it.order }.thenBy { it.id })
+            .distinctBy { "${it.id}_${it.name}" }
+    }
+
+    val tvDescriptors = remember(detail.tvContentDescriptors, detail.contentRating) {
+        TvContentDescriptor.parseDescriptors(
+            rawCodes = detail.tvContentDescriptors,
+            ratingString = detail.contentRating
+        )
     }
 
     Surface(
@@ -116,53 +152,89 @@ fun EpisodeDetailOverlay(
         ) {
             // Top bar (padded end = 160.dp so top-right Clock/Date overlay never overlaps)
             item(key = "top_bar") {
-                Row(
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(end = 160.dp)
-                        .focusGroup(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    IconButton(
-                        onClick = onClose,
+                    Row(
                         modifier = Modifier
-                            .size(48.dp)
-                            .focusRequester(backFocusRequester)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                            .testTag("episode_detail_back_button")
+                            .fillMaxWidth()
+                            .focusGroup(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to show")
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = detail.episodeCode,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = detail.title.ifBlank { "Episode ${detail.episodeNumber}" },
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (detail.showTitle.isNotBlank()) {
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                .testTag("episode_detail_back_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to show")
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
                             Text(
-                                text = detail.showTitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = detail.episodeCode,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = detail.title.ifBlank { "Episode ${detail.episodeNumber}" },
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (detail.showTitle.isNotBlank()) {
+                                Text(
+                                    text = detail.showTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Age Rating Badge + TV Parental Content Descriptors (AL, AS, BN, GL, GV, MV, N, RP, SC)
+                    if (detail.contentRating.isNotBlank() || tvDescriptors.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(start = 60.dp)
+                        ) {
+                            if (detail.contentRating.isNotBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .semantics(mergeDescendants = true) {}
+                                        .testTag("episode_content_rating_badge")
+                                ) {
+                                    Text(
+                                        text = detail.contentRating,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            if (tvDescriptors.isNotEmpty()) {
+                                TvParentalDescriptorsStrip(descriptors = tvDescriptors)
+                            }
                         }
                     }
                 }
@@ -255,12 +327,39 @@ fun EpisodeDetailOverlay(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
 
-                            // Playback & Watch Status Actions
+                            // Detail Action Row: [ Info ] FIRST (default D-pad focus anchor),
+                            // followed by Watch on Heat VOD / VOD Ultra, Previous/Next Episode, Watched, Trailer
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.focusGroup()
+                                modifier = Modifier
+                                    .focusGroup()
+                                    .testTag("episode_detail_action_row")
                             ) {
+                                // 1. [ Info ] chip FIRST (default TV D-pad focus anchor)
+                                OutlinedButton(
+                                    onClick = {
+                                        showInfoHighlight = !showInfoHighlight
+                                        scope.launch { listState.animateScrollToItem(1) }
+                                    },
+                                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .focusRequester(infoChipFocusRequester)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                        .testTag("episode_detail_info_chip")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Info,
+                                        contentDescription = "Episode info",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Info", fontWeight = FontWeight.Bold)
+                                }
+
+                                // 2. Watch on Heat VOD (Episodes use "Watch on...")
                                 if (canLaunchHeatVod) {
                                     Button(
                                         onClick = onLaunchHeatVod,
@@ -271,9 +370,11 @@ fun EpisodeDetailOverlay(
                                     ) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Play on Heat VOD")
+                                        Text("Watch on Heat VOD")
                                     }
                                 }
+
+                                // 3. Watch on VOD Ultra (Episodes use "Watch on...")
                                 if (canLaunchVodUltra) {
                                     Button(
                                         onClick = onLaunchVodUltra,
@@ -288,9 +389,59 @@ fun EpisodeDetailOverlay(
                                     ) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Play on VOD Ultra")
+                                        Text("Watch on VOD Ultra")
                                     }
                                 }
+
+                                // 4. [ Previous Episode ] navigation button
+                                OutlinedButton(
+                                    onClick = onPreviousEpisode,
+                                    enabled = detail.hasPreviousEpisode,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                        .testTag("episode_prev_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                        contentDescription = "Previous Episode",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (detail.previousEpisodeCode.isNotBlank()) {
+                                            "Previous Episode (${detail.previousEpisodeCode})"
+                                        } else {
+                                            "Previous Episode"
+                                        }
+                                    )
+                                }
+
+                                // 5. [ Next Episode ] navigation button
+                                OutlinedButton(
+                                    onClick = onNextEpisode,
+                                    enabled = detail.hasNextEpisode,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                        .testTag("episode_next_button")
+                                ) {
+                                    Text(
+                                        text = if (detail.nextEpisodeCode.isNotBlank()) {
+                                            "Next Episode (${detail.nextEpisodeCode})"
+                                        } else {
+                                            "Next Episode"
+                                        }
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Next Episode",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                // 6. Mark Watched toggle
                                 OutlinedButton(
                                     onClick = onToggleWatched,
                                     modifier = Modifier
@@ -307,6 +458,31 @@ fun EpisodeDetailOverlay(
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (detail.isWatched) "Mark Unwatched" else "Mark Watched")
                                 }
+
+                                // 7. Inline Trailer button (when trailer key available)
+                                if (detail.trailerKey.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = { showInlineTrailer = !showInlineTrailer },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                            .testTag("episode_detail_trailer_button")
+                                    ) {
+                                        Icon(Icons.Default.PlayCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (showInlineTrailer) "Hide Trailer" else "Trailer")
+                                    }
+                                }
+                            }
+
+                            if (showInlineTrailer && detail.trailerKey.isNotBlank()) {
+                                EmbeddedInlineTrailerPlayer(
+                                    title = "${detail.showTitle} ${detail.episodeCode}",
+                                    youtubeKey = detail.trailerKey,
+                                    backdropUrl = detail.stillUrl,
+                                    onClose = { showInlineTrailer = false },
+                                    onOpenExternalYouTube = onPlayTrailer
+                                )
                             }
                         }
                     }
@@ -517,18 +693,18 @@ fun EpisodeDetailOverlay(
                 }
             }
 
-            // Section 4: Clickable Cast & Crew Chips
-            if (combinedCast.isNotEmpty() || crewList.isNotEmpty()) {
+            // Section 4: Main-First Cast (billing order ascending, zero crew) + separate Guest Stars row
+            if (mainCastList.isNotEmpty() || guestStarsList.isNotEmpty()) {
                 item(key = "section_cast_crew") {
                     EpisodeSectionCard(
-                        title = "Cast & Crew",
-                        subtitle = "Select any person to open their IMDb profile & filmography",
+                        title = "Cast",
+                        subtitle = "Billed in order • Select any cast member for profile & filmography",
                         icon = Icons.Default.Groups,
                         modifier = Modifier.testTag("episode_section_cast_crew")
                     ) {
-                        if (combinedCast.isNotEmpty()) {
+                        if (mainCastList.isNotEmpty()) {
                             Text(
-                                text = "Cast & Guest Stars",
+                                text = "Main Cast",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary
@@ -539,8 +715,9 @@ fun EpisodeDetailOverlay(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusGroup()
+                                    .testTag("episode_main_cast_row")
                             ) {
-                                combinedCast.forEach { person ->
+                                mainCastList.forEach { person ->
                                     ClickablePersonChip(
                                         person = person,
                                         onClick = { onOpenPersonProfile(person) }
@@ -549,10 +726,10 @@ fun EpisodeDetailOverlay(
                             }
                         }
 
-                        if (crewList.isNotEmpty()) {
-                            if (combinedCast.isNotEmpty()) Spacer(Modifier.height(6.dp))
+                        if (guestStarsList.isNotEmpty()) {
+                            if (mainCastList.isNotEmpty()) Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Crew",
+                                text = "Guest Stars",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.secondary
@@ -563,8 +740,9 @@ fun EpisodeDetailOverlay(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .focusGroup()
+                                    .testTag("episode_guest_stars_row")
                             ) {
-                                crewList.forEach { person ->
+                                guestStarsList.forEach { person ->
                                     ClickablePersonChip(
                                         person = person,
                                         onClick = { onOpenPersonProfile(person) }

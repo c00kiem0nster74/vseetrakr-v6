@@ -244,7 +244,10 @@ fun EmberAppRoot(
                 },
                 onOpenPersonProfile = { person ->
                     viewModel.openPersonProfile(person.id, person.name, person.profileUrl)
-                }
+                },
+                onPreviousEpisode = viewModel::navigateToPreviousEpisode,
+                onNextEpisode = viewModel::navigateToNextEpisode,
+                onPlayTrailer = viewModel::playTrailer
             )
         } else if (state.activeCard != null) {
             // Render full-screen Title Page exclusively so background Home/Sidebar cards

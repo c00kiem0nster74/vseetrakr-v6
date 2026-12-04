@@ -62,7 +62,8 @@ data class TmdbReleaseDatesWrapperDto(
 @JsonClass(generateAdapter = true)
 data class TmdbContentRatingCountryDto(
     @param:Json(name = "iso_3166_1") val iso31661: String = "",
-    @param:Json(name = "rating") val rating: String? = null
+    @param:Json(name = "rating") val rating: String? = null,
+    @param:Json(name = "descriptors") val descriptors: List<String> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
@@ -138,7 +139,8 @@ data class TmdbTvDetailDto(
     @param:Json(name = "external_ids") val externalIds: TmdbExternalIdsDto? = null,
     @param:Json(name = "content_ratings") val contentRatings: TmdbContentRatingsWrapperDto? = null,
     @param:Json(name = "reviews") val reviews: TmdbReviewsResponseDto? = null,
-    @param:Json(name = "videos") val videos: TmdbVideosResponseDto? = null
+    @param:Json(name = "videos") val videos: TmdbVideosResponseDto? = null,
+    @param:Json(name = "credits") val credits: TmdbEpisodeCreditsDto? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -148,7 +150,8 @@ data class TmdbPersonCreditDto(
     @param:Json(name = "character") val character: String? = null,
     @param:Json(name = "job") val job: String? = null,
     @param:Json(name = "department") val department: String? = null,
-    @param:Json(name = "profile_path") val profilePath: String? = null
+    @param:Json(name = "profile_path") val profilePath: String? = null,
+    @param:Json(name = "order") val order: Int? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -295,13 +298,13 @@ interface TmdbV3Service {
     @GET("movie/{movie_id}")
     suspend fun getMovieDetails(
         @Path("movie_id") movieId: Int,
-        @Query("append_to_response") appendToResponse: String = "external_ids,release_dates,reviews"
+        @Query("append_to_response") appendToResponse: String = "external_ids,release_dates,reviews,credits,videos"
     ): TmdbMovieDetailDto
 
     @GET("tv/{tv_id}")
     suspend fun getTvDetails(
         @Path("tv_id") tvId: Int,
-        @Query("append_to_response") appendToResponse: String = "external_ids,content_ratings,reviews"
+        @Query("append_to_response") appendToResponse: String = "external_ids,content_ratings,reviews,credits,videos"
     ): TmdbTvDetailDto
 
     @GET("tv/{tv_id}/season/{season_number}")

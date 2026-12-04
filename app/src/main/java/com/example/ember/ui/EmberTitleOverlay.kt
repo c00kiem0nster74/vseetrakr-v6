@@ -60,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,12 +70,15 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.local.EpisodeWatchProgressEntity
+import com.example.data.repository.EpisodeCastMember
 import com.example.data.repository.ImdbHeaderBarUiModel
+import com.example.data.repository.WatchProgressRepository
 import com.example.data.repository.WatchProgressSummary
 import com.example.ember.EmberAvailability
 import com.example.ember.EmberCard
@@ -119,9 +123,11 @@ fun EmberTitleOverlay(
     val card = state.activeCard ?: return
     val detail = state.activeDetail
     var showWatchlistModal by remember(card.key) { mutableStateOf(false) }
+    var showExtendedInfoModal by remember(card.key) { mutableStateOf(false) }
+    var showInlineTrailer by remember(card.key) { mutableStateOf(false) }
     var focusedEpisodePair by remember(card.key) { mutableStateOf<Pair<Int, Int>?>(null) }
 
-    BackHandler(onBack = onClose)
+    BackHandler(enabled = !showInlineTrailer && !showExtendedInfoModal && !showWatchlistModal, onBack = onClose)
 
     val episodeListState = rememberLazyListState()
     val movieScrollState = rememberScrollState()
@@ -170,6 +176,37 @@ fun EmberTitleOverlay(
     val heatWatchNextEnabled = !card.isShow || state.activeSeasons.isEmpty() || nextHeatEpisode != null
     val ultraWatchNextEnabled = !card.isShow || state.activeSeasons.isEmpty() || nextUltraEpisode != null
 
+    val hasAnyAvailableEpisodeInSeasons = remember(detail, state.activeSeasons) {
+        if (!card.isShow || state.activeSeasons.isEmpty()) {
+            false
+        } else {
+            state.activeSeasons.any { s ->
+                val seasonUltra = EmberAvailability.episodeAvailableOnVodUltra(detail, s)
+                s.episodes.any { ep ->
+                    val availableOnPlatform = ep.heatId.isNotBlank() || seasonUltra
+                    WatchProgressRepository.isAiredAndAvailable(
+                        airDate = ep.airDate.takeIf { it.isNotBlank() },
+                        isAvailable = availableOnPlatform
+                    )
+                }
+            }
+        }
+    }
+
+    val isShowAllCaughtUp = card.isShow && (
+        (state.activeWatchSummary != null &&
+            state.activeWatchSummary.isShow &&
+            state.activeWatchSummary.totalAiredCount > 0 &&
+            state.activeWatchSummary.unwatchedAiredCount == 0) ||
+            (hasAnyAvailableEpisodeInSeasons && nextHeatEpisode == null && nextUltraEpisode == null)
+    )
+
+    val resolvedTrailerKey = remember(detail?.trailer, state.activeImdbHeaderBar?.trailerKey, card.trailerKey) {
+        detail?.trailer?.takeIf { it.isNotBlank() }
+            ?: state.activeImdbHeaderBar?.trailerKey?.takeIf { it.isNotBlank() }
+            ?: card.trailerKey?.takeIf { it.isNotBlank() }
+    }
+
     val modalWatchlists = remember(
         state.unifiedWatchlists,
         state.syncedWatchlists,
@@ -191,28 +228,59 @@ fun EmberTitleOverlay(
     }
 
     val backFocusRequester = remember(card.key) { FocusRequester() }
-    val primaryActionFocusRequester = remember(card.key) { FocusRequester() }
+    val infoActionFocusRequester = remember(card.key) { FocusRequester() }
+
+    val isShowWithEpisodes = card.isShow && state.activeSeasons.isNotEmpty()
 
     // Always reset scroll position to the very top whenever EmberTitleOverlay opens for a title
     LaunchedEffect(card.key) {
         focusedEpisodePair = null
-        episodeListState.scrollToItem(0)
-        movieScrollState.scrollTo(0)
-        runCatching { backFocusRequester.requestFocus() }
+        showInlineTrailer = false
+        showExtendedInfoModal = false
+        if (isShowWithEpisodes) {
+            episodeListState.scrollToItem(0)
+        } else {
+            movieScrollState.scrollTo(0)
+        }
+        withFrameNanos { }
+        val focusedInfo = runCatching { infoActionFocusRequester.requestFocus() }.isSuccess
+        if (!focusedInfo) {
+            runCatching { backFocusRequester.requestFocus() }
+        }
     }
     LaunchedEffect(card.key, state.selectedSeasonNumber) {
-        episodeListState.scrollToItem(0)
-    }
-    LaunchedEffect(card.key, state.isDetailLoading, canShowHeatButton, canShowUltraButton, heatWatchNextEnabled, ultraWatchNextEnabled) {
+        if (isShowWithEpisodes) {
+            episodeListState.scrollToItem(0)
+        }
         if (!state.isDetailLoading) {
-            val focusedPrimary = runCatching { primaryActionFocusRequester.requestFocus() }.isSuccess
-            if (!focusedPrimary) {
+            withFrameNanos { }
+            runCatching { infoActionFocusRequester.requestFocus() }
+        }
+    }
+    LaunchedEffect(card.key, state.isDetailLoading) {
+        if (!state.isDetailLoading) {
+            withFrameNanos { }
+            val focusedInfo = runCatching { infoActionFocusRequester.requestFocus() }.isSuccess
+            if (!focusedInfo) {
                 runCatching { backFocusRequester.requestFocus() }
             }
         }
     }
+    LaunchedEffect(showInlineTrailer) {
+        if (showInlineTrailer && !isShowWithEpisodes) {
+            withFrameNanos { }
+            movieScrollState.animateScrollTo(movieScrollState.maxValue)
+        }
+    }
 
-    val isShowWithEpisodes = card.isShow && state.activeSeasons.isNotEmpty()
+    val onInfoChipClick: () -> Unit = {
+        val epPair = focusedEpisode
+        if (epPair != null) {
+            onOpenEpisodeDetail(card, epPair.first, epPair.second)
+        } else {
+            showExtendedInfoModal = !showExtendedInfoModal
+        }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -235,6 +303,7 @@ fun EmberTitleOverlay(
                     state = state,
                     isCompactForShow = true,
                     isCamRelease = isCamRelease,
+                    isShowAllCaughtUp = isShowAllCaughtUp,
                     hasHeatVod = hasHeatVod,
                     hasVodUltra = hasVodUltra,
                     heatQuality = heatQuality,
@@ -247,18 +316,23 @@ fun EmberTitleOverlay(
                     containingWatchlistCount = containingWatchlistIds.size,
                     focusedEpisode = focusedEpisode,
                     focusedEpisodeEntity = focusedEpisodeEntity,
+                    resolvedTrailerKey = resolvedTrailerKey,
+                    showInlineTrailer = showInlineTrailer,
+                    showExtendedInfoBanner = showExtendedInfoModal,
                     backFocusRequester = backFocusRequester,
-                    primaryActionFocusRequester = primaryActionFocusRequester,
+                    infoActionFocusRequester = infoActionFocusRequester,
                     onHeaderFocused = { focusedEpisodePair = null },
                     onClose = onClose,
                     onRetry = onRetry,
+                    onInfoClick = onInfoChipClick,
                     onWatchNextHeat = {
                         onLaunchHeatVod(card, nextHeatEpisode?.first, nextHeatEpisode?.second)
                     },
                     onWatchNextUltra = {
                         onLaunchVodUltra(card, nextUltraEpisode?.first, nextUltraEpisode?.second)
                     },
-                    onPlayTrailer = onPlayTrailer,
+                    onToggleInlineTrailer = { showInlineTrailer = !showInlineTrailer },
+                    onOpenExternalTrailer = onPlayTrailer,
                     onToggleMovieWatched = { onToggleMovieWatched(card) },
                     onOpenWatchlistModal = { showWatchlistModal = true },
                     onOpenPersonProfile = onOpenPersonProfile
@@ -411,6 +485,7 @@ fun EmberTitleOverlay(
                     state = state,
                     isCompactForShow = false,
                     isCamRelease = isCamRelease,
+                    isShowAllCaughtUp = isShowAllCaughtUp,
                     hasHeatVod = hasHeatVod,
                     hasVodUltra = hasVodUltra,
                     heatQuality = heatQuality,
@@ -423,14 +498,19 @@ fun EmberTitleOverlay(
                     containingWatchlistCount = containingWatchlistIds.size,
                     focusedEpisode = null,
                     focusedEpisodeEntity = null,
+                    resolvedTrailerKey = resolvedTrailerKey,
+                    showInlineTrailer = showInlineTrailer,
+                    showExtendedInfoBanner = showExtendedInfoModal,
                     backFocusRequester = backFocusRequester,
-                    primaryActionFocusRequester = primaryActionFocusRequester,
+                    infoActionFocusRequester = infoActionFocusRequester,
                     onHeaderFocused = {},
                     onClose = onClose,
                     onRetry = onRetry,
+                    onInfoClick = onInfoChipClick,
                     onWatchNextHeat = { onLaunchHeatVod(card, null, null) },
                     onWatchNextUltra = { onLaunchVodUltra(card, null, null) },
-                    onPlayTrailer = onPlayTrailer,
+                    onToggleInlineTrailer = { showInlineTrailer = !showInlineTrailer },
+                    onOpenExternalTrailer = onPlayTrailer,
                     onToggleMovieWatched = { onToggleMovieWatched(card) },
                     onOpenWatchlistModal = { showWatchlistModal = true },
                     onOpenPersonProfile = onOpenPersonProfile
@@ -459,6 +539,7 @@ private fun TitleFrozenHeaderSection(
     state: EmberUiState,
     isCompactForShow: Boolean,
     isCamRelease: Boolean,
+    isShowAllCaughtUp: Boolean,
     hasHeatVod: Boolean,
     hasVodUltra: Boolean,
     heatQuality: String?,
@@ -471,19 +552,60 @@ private fun TitleFrozenHeaderSection(
     containingWatchlistCount: Int,
     focusedEpisode: Pair<EmberSeason, EmberEpisode>?,
     focusedEpisodeEntity: EpisodeWatchProgressEntity?,
+    resolvedTrailerKey: String?,
+    showInlineTrailer: Boolean,
+    showExtendedInfoBanner: Boolean,
     backFocusRequester: FocusRequester,
-    primaryActionFocusRequester: FocusRequester,
+    infoActionFocusRequester: FocusRequester,
     onHeaderFocused: () -> Unit,
     onClose: () -> Unit,
     onRetry: () -> Unit,
+    onInfoClick: () -> Unit,
     onWatchNextHeat: () -> Unit,
     onWatchNextUltra: () -> Unit,
-    onPlayTrailer: (String) -> Unit,
+    onToggleInlineTrailer: () -> Unit,
+    onOpenExternalTrailer: (String) -> Unit,
     onToggleMovieWatched: () -> Unit,
     onOpenWatchlistModal: () -> Unit,
     onOpenPersonProfile: (Int, String, String?) -> Unit
 ) {
     val posterWidth = if (isCompactForShow) 108.dp else 168.dp
+
+    // Main-First Cast sorted strictly by billing order ascending (0..N), excluding all crew
+    val orderedMainCast: List<EpisodeCastMember> = remember(state.activeImdbHeaderBar?.mainCast, detail?.cast) {
+        val tmdbMain = state.activeImdbHeaderBar?.mainCast.orEmpty()
+            .filter { !it.isCrew && !it.isGuestStar && it.name.isNotBlank() }
+            .sortedWith(compareBy<EpisodeCastMember> { it.order }.thenBy { it.id })
+        if (tmdbMain.isNotEmpty()) {
+            tmdbMain
+        } else {
+            detail?.cast.orEmpty()
+                .filter { it.isNotBlank() }
+                .mapIndexed { idx, actorName ->
+                    EpisodeCastMember(
+                        id = 0,
+                        name = actorName,
+                        character = "",
+                        profileUrl = null,
+                        isGuestStar = false,
+                        isCrew = false,
+                        order = idx
+                    )
+                }
+        }
+    }
+
+    val orderedGuestStars: List<EpisodeCastMember> = remember(state.activeImdbHeaderBar?.guestStars) {
+        state.activeImdbHeaderBar?.guestStars.orEmpty()
+            .filter { !it.isCrew && it.name.isNotBlank() }
+            .sortedWith(compareBy<EpisodeCastMember> { it.order }.thenBy { it.id })
+    }
+
+    // Watch action naming convention:
+    // TV Shows -> "Watch Next on Heat VOD" / "Watch Next on VOD Ultra"
+    // Movies & Episodes -> "Watch on Heat VOD" / "Watch on VOD Ultra"
+    val heatVodActionLabel = if (card.isShow) "Watch Next on Heat VOD" else "Watch on Heat VOD"
+    val vodUltraActionLabel = if (card.isShow) "Watch Next on VOD Ultra" else "Watch on VOD Ultra"
 
     Column(
         modifier = Modifier
@@ -530,7 +652,38 @@ private fun TitleFrozenHeaderSection(
             )
         }
 
-        // Hero Row: Poster + Consolidated Info / Reactive Episode Info + CAM Badge + Actions
+        // All-Watched Splash Banner for TV Shows when 0 unwatched available episodes remain
+        if (isShowAllCaughtUp) {
+            Surface(
+                color = TitleWatchlistGreen.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.5.dp, TitleWatchlistGreen.copy(alpha = 0.78f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("show_all_caught_up_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = "All caught up",
+                        tint = TitleWatchlistGreen,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "You are all caught up!",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = TitleWatchlistGreen
+                    )
+                }
+            }
+        }
+
+        // Hero Row: Poster + 3-Row Header / Reactive Episode Info + CAM Badge + Action Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -566,7 +719,10 @@ private fun TitleFrozenHeaderSection(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(if (isCompactForShow) 6.dp else 10.dp)
             ) {
-                // Single Consolidated IMDb / RT / Metascore / Year / Rating / Runtime / VOD Info Section
+                // Strict 3-Row Header Information Section:
+                // Row 1: [ Release Year ] | [ MPAA Rating (+ TV Descriptors) ] | [ Runtime ] | [ Video Resolution ]
+                // Row 2: [ IMDb Score + Votes ] | [ Rotten Tomatoes % ] | [ Metascore ]
+                // Row 3: Full MPAA Content Advisory Reason string
                 ConsolidatedTitleImdbInfoRow(
                     card = card,
                     detail = detail,
@@ -607,51 +763,79 @@ private fun TitleFrozenHeaderSection(
                             text = synopsis,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = if (isCompactForShow) 2 else 5,
+                            maxLines = if (showExtendedInfoBanner) 12 else if (isCompactForShow) 2 else 5,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("title_overview_text")
                         )
                     }
 
-                    // Clickable Cast Chips (clicking opens Cast/Crew IMDb Profile Screen)
-                    if (detail != null && detail.cast.isNotEmpty()) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    // Main-First Cast Section (ONLY Main Cast upfront sorted by billing order 0..N; crew excluded)
+                    if (orderedMainCast.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .focusGroup()
-                                .testTag("title_cast_chips_row")
+                                .testTag("title_main_cast_section")
                         ) {
-                            items(detail.cast.take(8), key = { it }) { actorName ->
-                                val tag = "title_cast_chip_${actorName.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"
-                                Surface(
-                                    onClick = { onOpenPersonProfile(0, actorName, null) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-                                    modifier = Modifier
-                                        .heightIn(min = 34.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                        .testTag(tag)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Person,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = actorName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1
-                                        )
-                                    }
+                            Text(
+                                text = "Main Cast",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusGroup()
+                                    .testTag("title_cast_chips_row")
+                            ) {
+                                items(
+                                    items = orderedMainCast.take(12),
+                                    key = { "main_${it.id}_${it.name}_${it.order}" }
+                                ) { member ->
+                                    val tag = "title_cast_chip_${member.name.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"
+                                    TitleCastChip(
+                                        member = member,
+                                        testTag = tag,
+                                        onClick = { onOpenPersonProfile(member.id, member.name, member.profileUrl) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Separate Guest Stars row (when guest stars are present)
+                    if (orderedGuestStars.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("title_guest_stars_section")
+                        ) {
+                            Text(
+                                text = "Guest Stars",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusGroup()
+                                    .testTag("title_guest_stars_row")
+                            ) {
+                                items(
+                                    items = orderedGuestStars.take(12),
+                                    key = { "guest_${it.id}_${it.name}_${it.order}" }
+                                ) { member ->
+                                    val tag = "title_guest_chip_${member.name.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"
+                                    TitleCastChip(
+                                        member = member,
+                                        testTag = tag,
+                                        onClick = { onOpenPersonProfile(member.id, member.name, member.profileUrl) }
+                                    )
                                 }
                             }
                         }
@@ -663,17 +847,46 @@ private fun TitleFrozenHeaderSection(
                     }
                 }
 
-                // Inert Red-Outline CAM Badge Chip directly below description and above "Watch Next on..." chips
+                // Inert Red-Outline CAM Badge Chip directly below description and above Watch chips
                 if (isCamRelease) {
                     InertCamBadgeChip()
                 }
 
-                // Consolidated Action Row: Watch Next on Heat VOD, Watch Next on VOD Ultra, Trailer, Watched (movie), In Watchlist (N)
+                // Consolidated Action Row:
+                // [ Info ] chip MUST appear BEFORE all [ Watch on... ] launcher chips and serves as default D-pad focus anchor.
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.focusGroup()
+                    modifier = Modifier
+                        .focusGroup()
+                        .testTag("title_detail_action_row")
                 ) {
+                    // 1. [ Info ] chip FIRST (default D-pad focus anchor)
+                    OutlinedButton(
+                        onClick = onInfoClick,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)),
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .focusRequester(infoActionFocusRequester)
+                            .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                            .testTag("detail_info_action_chip")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "Info",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Info",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    // 2. Heat VOD launcher chip
                     if (canShowHeatButton) {
                         Button(
                             onClick = onWatchNextHeat,
@@ -681,19 +894,19 @@ private fun TitleFrozenHeaderSection(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
-                                .then(if (heatWatchNextEnabled) Modifier.focusRequester(primaryActionFocusRequester) else Modifier)
                                 .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
                                 .testTag("watch_heat_vod_button")
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = "Watch Next on Heat VOD",
+                                text = heatVodActionLabel,
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }
 
+                    // 3. VOD Ultra launcher chip
                     if (canShowUltraButton) {
                         Button(
                             onClick = onWatchNextUltra,
@@ -705,20 +918,13 @@ private fun TitleFrozenHeaderSection(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
-                                .then(
-                                    if ((!canShowHeatButton || !heatWatchNextEnabled) && ultraWatchNextEnabled) {
-                                        Modifier.focusRequester(primaryActionFocusRequester)
-                                    } else {
-                                        Modifier
-                                    }
-                                )
                                 .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
                                 .testTag("watch_vod_ultra_button")
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = "Watch Next on VOD Ultra",
+                                text = vodUltraActionLabel,
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -746,7 +952,6 @@ private fun TitleFrozenHeaderSection(
                                 onClick = onRetry,
                                 modifier = Modifier
                                     .heightIn(min = 44.dp)
-                                    .focusRequester(primaryActionFocusRequester)
                                     .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
                                     .testTag("title_retry_button")
                             ) {
@@ -813,10 +1018,14 @@ private fun TitleFrozenHeaderSection(
                         }
                     }
 
-                    detail?.trailer?.takeIf { it.isNotBlank() }?.let { trailerId ->
+                    if (!resolvedTrailerKey.isNullOrBlank()) {
                         OutlinedButton(
-                            onClick = { onPlayTrailer(trailerId) },
+                            onClick = onToggleInlineTrailer,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (showInlineTrailer) CamRedAccent else MaterialTheme.colorScheme.outline
+                            ),
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
                                 .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
@@ -824,15 +1033,73 @@ private fun TitleFrozenHeaderSection(
                         ) {
                             Icon(Icons.Default.PlayCircleOutline, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("Trailer", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = if (showInlineTrailer) "Hide Trailer" else "Trailer",
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
                     }
+                }
+
+                // Embedded Inline YouTube Trailer Player directly within the detail screen
+                if (showInlineTrailer && !resolvedTrailerKey.isNullOrBlank()) {
+                    EmbeddedInlineTrailerPlayer(
+                        title = card.title,
+                        youtubeKey = resolvedTrailerKey,
+                        backdropUrl = card.posterAt(500),
+                        onClose = onToggleInlineTrailer,
+                        onOpenExternalYouTube = onOpenExternalTrailer
+                    )
                 }
             }
         }
     }
 }
 
+@Composable
+private fun TitleCastChip(
+    member: EpisodeCastMember,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+        modifier = Modifier
+            .heightIn(min = 34.dp)
+            .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Person,
+                contentDescription = null,
+                tint = if (member.isGuestStar) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = if (member.character.isNotBlank()) "${member.name} (${member.character})" else member.name,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Restructured Detail Header Information laid out strictly into 3 consecutive rows:
+ * - Row 1: [ Release Year ] | [ MPAA Rating (+ TV Descriptors) ] | [ Runtime ] | [ Video Resolution (4K / 1080p) ]
+ * - Row 2: [ IMDb Score + Votes ] | [ Rotten Tomatoes % ] | [ Metascore ]
+ * - Row 3: Full MPAA Content Advisory Reason string
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConsolidatedTitleImdbInfoRow(
@@ -845,108 +1112,234 @@ private fun ConsolidatedTitleImdbInfoRow(
     heatQuality: String?,
     ultraQuality: String?
 ) {
+    val yearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
+    val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
+        ?: detail?.rated?.takeIf { it.isNotBlank() }
+    val runtimeText = header?.runtime?.takeIf { it.isNotBlank() }
+        ?: card.runtime?.takeIf { it > 0 }?.let { "${it} min" }
+    val resolutionText = remember(card.quality, heatQuality, ultraQuality) {
+        listOfNotNull(card.quality, ultraQuality, heatQuality)
+            .map { it.trim() }
+            .firstOrNull { it.isNotBlank() && !it.equals("cam", ignoreCase = true) }
+            ?.let { q ->
+                when {
+                    q.contains("2160", true) || q.contains("4k", true) || q.contains("uhd", true) -> "4K"
+                    q.contains("1080", true) -> "1080p"
+                    q.contains("720", true) -> "720p"
+                    else -> q.uppercase()
+                }
+            }
+    }
+
     val imdbScoreText = header?.imdbRating?.takeIf { it.isNotBlank() }
         ?: card.imdb?.takeIf { it > 0.0 }?.let { "%.1f".format(it) }
     val imdbVotesText = header?.imdbVotes?.takeIf { it.isNotBlank() }
     val rtText = header?.rottenTomatoes?.takeIf { it.isNotBlank() }
         ?: card.rt?.takeIf { it > 0.0 }?.let { "${it.toInt()}%" }
     val metascoreText = header?.metascore?.takeIf { it.isNotBlank() }
-    val yearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
-    val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
-        ?: detail?.rated?.takeIf { it.isNotBlank() }
-    val runtimeText = header?.runtime?.takeIf { it.isNotBlank() }
-        ?: card.runtime?.takeIf { it > 0 }?.let { "${it}m" }
-    val qualityText = card.quality?.takeIf { it.isNotBlank() && !it.equals("cam", true) }
+        ?: card.mc?.takeIf { it > 0.0 }?.toInt()?.toString()
 
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val mpaaReasonText = header?.mpaaReason?.trim().orEmpty()
+    val tvDescriptors = remember(card.isShow, header?.tvContentDescriptors, ratedText, mpaaReasonText) {
+        if (card.isShow) {
+            TvContentDescriptor.parseDescriptors(
+                rawCodes = header?.tvContentDescriptors.orEmpty(),
+                advisoryText = mpaaReasonText,
+                ratingString = ratedText.orEmpty()
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    Column(
         verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("title_imdb_info_row")
     ) {
-        if (!imdbScoreText.isNullOrBlank()) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f),
-                shape = RoundedCornerShape(8.dp)
+        // ROW 1: [ Release Year ] | [ MPAA Rating (+ TV Descriptors) ] | [ Runtime ] | [ Video Resolution (4K / 1080p) ]
+        if (!yearText.isNullOrBlank() || !ratedText.isNullOrBlank() || !runtimeText.isNullOrBlank() || !resolutionText.isNullOrBlank()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("header_row_1_meta")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Star,
-                        contentDescription = "IMDb rating",
-                        tint = TitleImdbGold,
-                        modifier = Modifier.size(14.dp)
+                var addedRow1Item = false
+                yearText?.let {
+                    MetaBadge(text = it, testTag = "header_meta_year")
+                    addedRow1Item = true
+                }
+                ratedText?.let {
+                    if (addedRow1Item) HeaderPipeDivider()
+                    MetaBadge(text = it, testTag = "header_meta_mpaa")
+                    if (tvDescriptors.isNotEmpty()) {
+                        TvParentalDescriptorsStrip(descriptors = tvDescriptors)
+                    }
+                    addedRow1Item = true
+                }
+                runtimeText?.let {
+                    if (addedRow1Item) HeaderPipeDivider()
+                    MetaBadge(text = it, testTag = "header_meta_runtime")
+                    addedRow1Item = true
+                }
+                resolutionText?.let {
+                    if (addedRow1Item) HeaderPipeDivider()
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("header_meta_resolution")
+                    ) {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // ROW 2: [ IMDb Score + Votes ] | [ Rotten Tomatoes % ] | [ Metascore ]
+        if (!imdbScoreText.isNullOrBlank() || !rtText.isNullOrBlank() || !metascoreText.isNullOrBlank()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("header_row_2_ratings")
+            ) {
+                var addedRow2Item = false
+                if (!imdbScoreText.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.9f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("header_rating_imdb")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "IMDb rating",
+                                tint = TitleImdbGold,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
+                            Text(
+                                text = "IMDb $imdbScoreText$votesSuffix",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                    addedRow2Item = true
+                }
+                if (!rtText.isNullOrBlank()) {
+                    if (addedRow2Item) HeaderPipeDivider()
+                    Surface(
+                        color = TitleRtCoral.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("header_rating_rt")
+                    ) {
+                        Text(
+                            text = "RT $rtText",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TitleRtCoral,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    addedRow2Item = true
+                }
+                if (!metascoreText.isNullOrBlank()) {
+                    if (addedRow2Item) HeaderPipeDivider()
+                    Surface(
+                        color = TitleMetaGreen.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("header_rating_metascore")
+                    ) {
+                        Text(
+                            text = "Metascore $metascoreText",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TitleMetaGreen,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // ROW 3: Full MPAA Content Advisory Reason string
+        if (mpaaReasonText.isNotBlank()) {
+            Text(
+                text = mpaaReasonText,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("header_row_3_mpaa_reason")
+            )
+        }
+
+        // Optional VOD catalog availability badges (Heat VOD / VOD Ultra)
+        if (showVodChips && (hasHeatVod || hasVodUltra)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (hasHeatVod) {
+                    VodAvailabilityChip(
+                        label = buildString {
+                            append("Heat VOD")
+                            if (!heatQuality.isNullOrBlank()) append(" • ${heatQuality.uppercase()}")
+                        },
+                        isPrimary = true,
+                        modifier = Modifier.testTag("vod_chip_heatvod")
                     )
-                    val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
-                    Text(
-                        text = "IMDb $imdbScoreText$votesSuffix",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                }
+                if (hasVodUltra) {
+                    VodAvailabilityChip(
+                        label = buildString {
+                            append("VOD Ultra")
+                            if (!ultraQuality.isNullOrBlank()) append(" • ${ultraQuality.uppercase()}")
+                        },
+                        isPrimary = false,
+                        modifier = Modifier.testTag("vod_chip_vodultra")
                     )
                 }
             }
         }
-        if (!rtText.isNullOrBlank()) {
-            Surface(
-                color = TitleRtCoral.copy(alpha = 0.16f),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Text(
-                    text = "RT $rtText",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TitleRtCoral,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-        }
-        if (!metascoreText.isNullOrBlank()) {
-            Surface(
-                color = TitleMetaGreen.copy(alpha = 0.16f),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Text(
-                    text = "Metascore $metascoreText",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TitleMetaGreen,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-        }
-        yearText?.let { MetaBadge(it) }
-        ratedText?.let { MetaBadge(it) }
-        runtimeText?.let { MetaBadge(it) }
-        qualityText?.let { MetaBadge(it.uppercase()) }
-
-        if (showVodChips) {
-            if (hasHeatVod) {
-                VodAvailabilityChip(
-                    label = buildString {
-                        append("Heat VOD")
-                        if (!heatQuality.isNullOrBlank()) append(" • ${heatQuality.uppercase()}")
-                    },
-                    isPrimary = true,
-                    modifier = Modifier.testTag("vod_chip_heatvod")
-                )
-            }
-            if (hasVodUltra) {
-                VodAvailabilityChip(
-                    label = buildString {
-                        append("VOD Ultra")
-                        if (!ultraQuality.isNullOrBlank()) append(" • ${ultraQuality.uppercase()}")
-                    },
-                    isPrimary = false,
-                    modifier = Modifier.testTag("vod_chip_vodultra")
-                )
-            }
-        }
     }
+}
+
+@Composable
+private fun HeaderPipeDivider() {
+    Text(
+        text = "|",
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+        modifier = Modifier.padding(vertical = 3.dp)
+    )
 }
 
 /**
@@ -1420,10 +1813,13 @@ private fun VodAvailabilityChip(
 }
 
 @Composable
-private fun MetaBadge(text: String) {
+private fun MetaBadge(text: String, testTag: String? = null) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(8.dp)
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier
+            .semantics(mergeDescendants = true) {}
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
     ) {
         Text(
             text = text,

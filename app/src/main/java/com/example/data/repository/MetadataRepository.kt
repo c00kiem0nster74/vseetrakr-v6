@@ -39,7 +39,12 @@ data class ImdbHeaderBarUiModel(
     val year: String = "",
     val contentRating: String = "", // e.g., "TV-MA", "PG-13"
     val runtime: String = "", // e.g., "52 min"
-    val fromCache: Boolean = false
+    val fromCache: Boolean = false,
+    val mpaaReason: String = "", // e.g., "Rated R for intense sequences of violence, pervasive language..."
+    val tvContentDescriptors: List<String> = emptyList(), // e.g., ["AL", "GV", "SC"]
+    val mainCast: List<EpisodeCastMember> = emptyList(),
+    val guestStars: List<EpisodeCastMember> = emptyList(),
+    val trailerKey: String = ""
 ) {
     val hasAnyScore: Boolean
         get() = imdbRating.isNotBlank() || rottenTomatoes.isNotBlank() || metascore.isNotBlank() || tmdbRating.isNotBlank()
@@ -53,7 +58,8 @@ data class EpisodeCastMember(
     val isGuestStar: Boolean = false,
     val job: String = "",
     val department: String = "",
-    val isCrew: Boolean = false
+    val isCrew: Boolean = false,
+    val order: Int = Int.MAX_VALUE
 ) {
     val roleLabel: String
         get() = when {
@@ -160,7 +166,14 @@ data class EpisodeDetailUiModel(
     val rottenTomatoesConsensus: String = "",
     val awards: String = "",
     val director: String = "",
-    val writer: String = ""
+    val writer: String = "",
+    val contentRating: String = "",
+    val tvContentDescriptors: List<String> = emptyList(),
+    val trailerKey: String = "",
+    val hasPreviousEpisode: Boolean = false,
+    val hasNextEpisode: Boolean = false,
+    val previousEpisodeCode: String = "",
+    val nextEpisodeCode: String = ""
 )
 
 data class ResolvedTmdbMatch(
@@ -446,19 +459,31 @@ class MetadataRepository(
         var resolvedContentRating = fallbackContentRating.trim()
         var resolvedRuntime = if (fallbackRuntimeMinutes > 0) "${fallbackRuntimeMinutes} min" else ""
         var resolvedTmdbRating = formatRatingOneDecimal(fallbackTmdbRating)
+        var resolvedMpaaReason = ""
+        var resolvedTvDescriptors = emptyList<String>()
+        var resolvedMainCast = emptyList<EpisodeCastMember>()
+        var resolvedGuestStars = emptyList<EpisodeCastMember>()
+        var resolvedTrailerKey = ""
 
         if (isTmdbConfigured() && tmdbId > 0) {
             if (isShow) {
                 runCatching { tmdbService.getTvDetails(tmdbId) }.getOrNull()?.let { tv ->
                     resolvedImdbId = tv.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) } ?: resolvedImdbId
                     if (resolvedYear.isBlank()) resolvedYear = tv.firstAirDate?.take(4).orEmpty()
-                    val usRating = tv.contentRatings?.results
+                    val usEntry = tv.contentRatings?.results
                         ?.firstOrNull { it.iso31661.equals("US", true) }
-                        ?.rating?.trim().orEmpty()
+                    val usRating = usEntry?.rating?.trim().orEmpty()
                     if (usRating.isNotBlank()) resolvedContentRating = usRating
+                    resolvedTvDescriptors = com.example.ember.ui.TvContentDescriptor.parseDescriptors(
+                        rawCodes = usEntry?.descriptors.orEmpty(),
+                        ratingString = usRating
+                    ).map { it.code }
                     val rtMin = tv.episodeRunTime.firstOrNull { it > 0 } ?: 0
                     if (rtMin > 0 && resolvedRuntime.isBlank()) resolvedRuntime = "$rtMin min"
                     if ((tv.voteAverage ?: 0.0) > 0.0) resolvedTmdbRating = formatRatingOneDecimal(tv.voteAverage)
+                    resolvedMainCast = extractOrderedMainCast(tv.credits?.cast.orEmpty())
+                    resolvedGuestStars = extractOrderedGuestStars(tv.credits?.guestStars.orEmpty())
+                    resolvedTrailerKey = extractYoutubeTrailerKey(tv.videos).orEmpty()
                 }
             } else {
                 runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull()?.let { movie ->
@@ -466,15 +491,24 @@ class MetadataRepository(
                         ?: movie.imdbId?.takeIf { it.startsWith("tt", true) }
                         ?: resolvedImdbId
                     if (resolvedYear.isBlank()) resolvedYear = movie.releaseDate?.take(4).orEmpty()
-                    val usCert = movie.releaseDates?.results
+                    val usEntries = movie.releaseDates?.results
                         ?.firstOrNull { it.iso31661.equals("US", true) }
-                        ?.releaseDates
-                        ?.firstOrNull { !it.certification.isNullOrBlank() }
-                        ?.certification?.trim().orEmpty()
+                        ?.releaseDates.orEmpty()
+                    val usCertEntry = usEntries.firstOrNull { !it.certification.isNullOrBlank() }
+                    val usCert = usCertEntry?.certification?.trim().orEmpty()
                     if (usCert.isNotBlank()) resolvedContentRating = usCert
+                    val advisoryNote = usEntries
+                        .mapNotNull { it.note?.takeIf { n -> n.isNotBlank() } }
+                        .firstNotNullOfOrNull { note ->
+                            com.example.ember.ui.MpaaAdvisoryFormatter.formatReason(usCert, note).takeIf { it.isNotBlank() }
+                        }.orEmpty()
+                    if (advisoryNote.isNotBlank()) resolvedMpaaReason = advisoryNote
                     val rtMin = movie.runtime ?: 0
                     if (rtMin > 0) resolvedRuntime = "$rtMin min"
                     if ((movie.voteAverage ?: 0.0) > 0.0) resolvedTmdbRating = formatRatingOneDecimal(movie.voteAverage)
+                    resolvedMainCast = extractOrderedMainCast(movie.credits?.cast.orEmpty())
+                    resolvedGuestStars = extractOrderedGuestStars(movie.credits?.guestStars.orEmpty())
+                    resolvedTrailerKey = extractYoutubeTrailerKey(movie.videos).orEmpty()
                 }
             }
         }
@@ -485,6 +519,17 @@ class MetadataRepository(
             null to false
         }
 
+        val finalContentRating = omdb?.rated?.ifBlank { resolvedContentRating } ?: resolvedContentRating
+        val finalDescriptors = if (isShow) {
+            if (resolvedTvDescriptors.isNotEmpty()) resolvedTvDescriptors
+            else com.example.ember.ui.TvContentDescriptor.parseDescriptors(
+                advisoryText = resolvedMpaaReason,
+                ratingString = finalContentRating
+            ).map { it.code }
+        } else {
+            emptyList()
+        }
+
         ImdbHeaderBarUiModel(
             imdbId = resolvedImdbId,
             imdbRating = omdb?.imdbRating.orEmpty(),
@@ -493,9 +538,14 @@ class MetadataRepository(
             rottenTomatoes = omdb?.rottenTomatoes.orEmpty(),
             tmdbRating = resolvedTmdbRating,
             year = omdb?.year?.ifBlank { resolvedYear } ?: resolvedYear,
-            contentRating = omdb?.rated?.ifBlank { resolvedContentRating } ?: resolvedContentRating,
+            contentRating = finalContentRating,
             runtime = omdb?.runtime?.ifBlank { resolvedRuntime } ?: resolvedRuntime,
-            fromCache = fromCache
+            fromCache = fromCache,
+            mpaaReason = resolvedMpaaReason,
+            tvContentDescriptors = finalDescriptors,
+            mainCast = resolvedMainCast,
+            guestStars = resolvedGuestStars,
+            trailerKey = resolvedTrailerKey
         )
     }
 
@@ -652,10 +702,11 @@ class MetadataRepository(
             null to false
         }
 
-        val castList = epDto?.credits?.cast.orEmpty().take(16).map { mapCredit(it, isGuest = false) }
-        val guestList = (epDto?.credits?.guestStars?.takeIf { it.isNotEmpty() } ?: epDto?.guestStars.orEmpty())
-            .take(16)
-            .map { mapCredit(it, isGuest = true) }
+        val castList = extractOrderedMainCast(epDto?.credits?.cast.orEmpty(), limit = 16)
+        val guestList = extractOrderedGuestStars(
+            epDto?.credits?.guestStars?.takeIf { it.isNotEmpty() } ?: epDto?.guestStars.orEmpty(),
+            limit = 16
+        )
         val crewPriority = listOf("Director", "Writer", "Teleplay", "Story", "Creator", "Executive Producer", "Showrunner", "Producer")
         val crewList = epDto?.credits?.crew.orEmpty()
             .filter { it.name.isNotBlank() }
@@ -2809,6 +2860,30 @@ class MetadataRepository(
         )
     }
 
+    /**
+     * Sorts TMDB cast credits strictly by billing `order` ascending (0..N) and completely
+     * excludes crew entries.
+     */
+    private fun extractOrderedMainCast(
+        rawCast: List<TmdbPersonCreditDto>,
+        limit: Int = 16
+    ): List<EpisodeCastMember> = rawCast
+        .filter { it.name.isNotBlank() && it.job.isNullOrBlank() }
+        .sortedWith(compareBy<TmdbPersonCreditDto> { it.order ?: Int.MAX_VALUE }.thenBy { it.id })
+        .distinctBy { "${it.id}_${it.name.lowercase(Locale.US)}" }
+        .take(limit)
+        .map { mapCredit(it, isGuest = false, isCrew = false) }
+
+    private fun extractOrderedGuestStars(
+        rawGuests: List<TmdbPersonCreditDto>,
+        limit: Int = 16
+    ): List<EpisodeCastMember> = rawGuests
+        .filter { it.name.isNotBlank() && it.job.isNullOrBlank() }
+        .sortedWith(compareBy<TmdbPersonCreditDto> { it.order ?: Int.MAX_VALUE }.thenBy { it.id })
+        .distinctBy { "${it.id}_${it.name.lowercase(Locale.US)}" }
+        .take(limit)
+        .map { mapCredit(it, isGuest = true, isCrew = false) }
+
     private fun mapCredit(dto: TmdbPersonCreditDto, isGuest: Boolean, isCrew: Boolean = false): EpisodeCastMember =
         EpisodeCastMember(
             id = dto.id,
@@ -2819,7 +2894,8 @@ class MetadataRepository(
             isGuestStar = isGuest,
             job = dto.job.orEmpty(),
             department = dto.department.orEmpty(),
-            isCrew = isCrew
+            isCrew = isCrew,
+            order = dto.order ?: Int.MAX_VALUE
         )
 
     private fun mapReview(dto: TmdbReviewItemDto): UserReviewItem =

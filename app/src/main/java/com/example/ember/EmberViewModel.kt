@@ -4291,9 +4291,54 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Resolves the ordered list of (season, episode) pairs across loaded seasons so
+     * Previous Episode / Next Episode drill-down controls can cross season boundaries seamlessly.
+     */
+    private fun resolveAdjacentEpisodes(
+        seasons: List<EmberSeason>,
+        currentSeason: Int,
+        currentEpisode: Int
+    ): Pair<Pair<EmberSeason, EmberEpisode>?, Pair<EmberSeason, EmberEpisode>?> {
+        val orderedSeasons = seasons
+            .filter { if (currentSeason == 0) true else it.number > 0 }
+            .sortedBy { it.number }
+        val flattened = orderedSeasons.flatMap { s ->
+            s.episodes.sortedBy { it.episode }.map { ep -> s to ep }
+        }
+        val idx = flattened.indexOfFirst { (s, ep) ->
+            s.number == currentSeason && ep.episode == currentEpisode
+        }
+        if (idx < 0) return null to null
+        val prev = flattened.getOrNull(idx - 1)
+        val next = flattened.getOrNull(idx + 1)
+        return prev to next
+    }
+
     fun openEpisodeDetail(card: EmberCard, season: EmberSeason, episode: EmberEpisode) {
         val mediaKey = card.toProgressMediaKey()
-        val isWatched = (season.number to episode.episode) in _uiState.value.watchedEpisodes
+        val currentState = _uiState.value
+        val isWatched = (season.number to episode.episode) in currentState.watchedEpisodes
+        val (prevPair, nextPair) = resolveAdjacentEpisodes(
+            seasons = currentState.activeSeasons,
+            currentSeason = season.number,
+            currentEpisode = episode.episode
+        )
+        val showHeader = currentState.activeImdbHeaderBar
+        val contentRating = showHeader?.contentRating?.takeIf { it.isNotBlank() }
+            ?: currentState.activeDetail?.rated.orEmpty()
+        val descriptors = showHeader?.tvContentDescriptors.orEmpty().ifEmpty {
+            com.example.ember.ui.TvContentDescriptor.parseDescriptors(
+                advisoryText = showHeader?.mpaaReason.orEmpty(),
+                ratingString = contentRating
+            ).map { it.code }
+        }
+        val showTrailerKey = currentState.activeDetail?.trailer?.takeIf { it.isNotBlank() }
+            ?: showHeader?.trailerKey?.takeIf { it.isNotBlank() }
+            ?: card.trailerKey.orEmpty()
+        val prevCode = prevPair?.let { WatchProgressRepository.formatEpisodeCode(it.first.number, it.second.episode) }.orEmpty()
+        val nextCode = nextPair?.let { WatchProgressRepository.formatEpisodeCode(it.first.number, it.second.episode) }.orEmpty()
+
         val initialModel = EpisodeDetailUiModel(
             showMediaKey = mediaKey,
             showTmdbId = card.tmdbId,
@@ -4302,7 +4347,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             episodeNumber = episode.episode,
             episodeCode = WatchProgressRepository.formatEpisodeCode(season.number, episode.episode),
             title = episode.title.ifBlank { "Episode ${episode.episode}" },
-            overview = "",
+            overview = currentState.activeEpisodeProgressMap[season.number to episode.episode]?.overview.orEmpty(),
             stillUrl = episode.image.takeIf { it.isNotBlank() },
             originalAirDate = WatchProgressRepository.formatIsoAirDate(episode.airDate),
             rawAirDate = episode.airDate.takeIf { it.isNotBlank() },
@@ -4313,16 +4358,29 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             metascore = "",
             rottenTomatoes = "",
             episodeImdbId = "",
-            cast = emptyList(),
+            cast = showHeader?.mainCast.orEmpty(),
             guestStars = emptyList(),
             reviews = emptyList(),
             lastWatchedDate = "",
             percentComplete = if (isWatched) 100 else 0,
             progressFraction = if (isWatched) 1f else 0f,
             isWatched = isWatched,
-            isLoading = true
+            isLoading = true,
+            contentRating = contentRating,
+            tvContentDescriptors = descriptors,
+            trailerKey = showTrailerKey,
+            hasPreviousEpisode = prevPair != null,
+            hasNextEpisode = nextPair != null,
+            previousEpisodeCode = prevCode,
+            nextEpisodeCode = nextCode
         )
-        _uiState.update { it.copy(selectedEpisodeDetail = initialModel, isEpisodeDetailLoading = true) }
+        _uiState.update {
+            it.copy(
+                selectedSeasonNumber = season.number,
+                selectedEpisodeDetail = initialModel,
+                isEpisodeDetailLoading = true
+            )
+        }
 
         viewModelScope.launch {
             val showImdb = _uiState.value.activeImdbHeaderBar?.imdbId?.takeIf { it.startsWith("tt", true) }
@@ -4348,9 +4406,52 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 if (cur == null || cur.seasonNumber != season.number || cur.episodeNumber != episode.episode) {
                     state
                 } else {
-                    state.copy(selectedEpisodeDetail = fullDetail.copy(isLoading = false), isEpisodeDetailLoading = false)
+                    val (updatedPrev, updatedNext) = resolveAdjacentEpisodes(
+                        seasons = state.activeSeasons,
+                        currentSeason = season.number,
+                        currentEpisode = episode.episode
+                    )
+                    val resolvedCast = fullDetail.cast.ifEmpty { state.activeImdbHeaderBar?.mainCast.orEmpty() }
+                    state.copy(
+                        selectedEpisodeDetail = fullDetail.copy(
+                            isLoading = false,
+                            cast = resolvedCast,
+                            contentRating = fullDetail.contentRating.ifBlank { contentRating },
+                            tvContentDescriptors = fullDetail.tvContentDescriptors.ifEmpty { descriptors },
+                            trailerKey = fullDetail.trailerKey.ifBlank { showTrailerKey },
+                            hasPreviousEpisode = updatedPrev != null,
+                            hasNextEpisode = updatedNext != null,
+                            previousEpisodeCode = updatedPrev?.let {
+                                WatchProgressRepository.formatEpisodeCode(it.first.number, it.second.episode)
+                            }.orEmpty(),
+                            nextEpisodeCode = updatedNext?.let {
+                                WatchProgressRepository.formatEpisodeCode(it.first.number, it.second.episode)
+                            }.orEmpty()
+                        ),
+                        isEpisodeDetailLoading = false
+                    )
                 }
             }
+        }
+    }
+
+    fun navigateToPreviousEpisode() {
+        val state = _uiState.value
+        val card = state.activeCard ?: return
+        val ep = state.selectedEpisodeDetail ?: return
+        val (prevPair, _) = resolveAdjacentEpisodes(state.activeSeasons, ep.seasonNumber, ep.episodeNumber)
+        if (prevPair != null) {
+            openEpisodeDetail(card, prevPair.first, prevPair.second)
+        }
+    }
+
+    fun navigateToNextEpisode() {
+        val state = _uiState.value
+        val card = state.activeCard ?: return
+        val ep = state.selectedEpisodeDetail ?: return
+        val (_, nextPair) = resolveAdjacentEpisodes(state.activeSeasons, ep.seasonNumber, ep.episodeNumber)
+        if (nextPair != null) {
+            openEpisodeDetail(card, nextPair.first, nextPair.second)
         }
     }
 
@@ -5385,6 +5486,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         detail: EmberTitleDetail?
     ): ImdbHeaderBarUiModel {
         val fb = buildFallbackImdbHeader(card, detail)
+        val resolvedContentRating = fetched.contentRating.ifBlank { fb.contentRating }
+        val resolvedDescriptors = if (card.isShow) {
+            fetched.tvContentDescriptors.ifEmpty {
+                com.example.ember.ui.TvContentDescriptor.parseDescriptors(
+                    advisoryText = fetched.mpaaReason,
+                    ratingString = resolvedContentRating
+                ).map { it.code }
+            }
+        } else {
+            emptyList()
+        }
         return fetched.copy(
             imdbId = fetched.imdbId.ifBlank { fb.imdbId },
             imdbRating = fetched.imdbRating.ifBlank { fb.imdbRating },
@@ -5392,8 +5504,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             metascore = fetched.metascore.ifBlank { fb.metascore },
             rottenTomatoes = fetched.rottenTomatoes.ifBlank { fb.rottenTomatoes },
             year = fetched.year.ifBlank { fb.year },
-            contentRating = fetched.contentRating.ifBlank { fb.contentRating },
-            runtime = fetched.runtime.ifBlank { fb.runtime }
+            contentRating = resolvedContentRating,
+            runtime = fetched.runtime.ifBlank { fb.runtime },
+            tvContentDescriptors = resolvedDescriptors,
+            trailerKey = fetched.trailerKey.ifBlank { detail?.trailer.orEmpty().ifBlank { card.trailerKey.orEmpty() } }
         )
     }
 
