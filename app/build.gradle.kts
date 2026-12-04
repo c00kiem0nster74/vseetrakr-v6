@@ -229,3 +229,16 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }
+
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+// Inside android { defaultConfig { ... } }:
+val ghRunNumber = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
+val ghVersionName = providers.gradleProperty("versionName").orNull
+
+val currentYm = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"))
+val buildSeq = String.format("%02d", ghRunNumber ?: 1)
+
+versionCode = ghRunNumber ?: 1
+versionName = ghVersionName ?: "v06.$currentYm.$buildSeq"
