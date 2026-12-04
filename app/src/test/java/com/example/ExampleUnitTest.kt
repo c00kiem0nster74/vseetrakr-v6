@@ -67,11 +67,11 @@ class ExampleUnitTest {
   }
 
   @Test
-  fun watchCompletionWorker_uses90PercentThreshold() {
-    assertEquals(0.90, WatchCompletionWorker.WATCHED_THRESHOLD_FRACTION, 0.0001)
-    assertEquals(90.0, WatchCompletionWorker.WATCHED_THRESHOLD_PERCENT, 0.0001)
-    // 100 minutes * 0.90 = 90 minutes = 5,400,000 ms
-    assertEquals(90L * 60_000L, WatchCompletionWorker.calculateAutoWatchDelayMs(100))
+  fun watchCompletionWorker_uses85PercentThreshold() {
+    assertEquals(0.85, WatchCompletionWorker.WATCHED_THRESHOLD_FRACTION, 0.0001)
+    assertEquals(85.0, WatchCompletionWorker.WATCHED_THRESHOLD_PERCENT, 0.0001)
+    // 100 minutes * 0.85 = 85 minutes = 5,100,000 ms
+    assertEquals(85L * 60_000L, WatchCompletionWorker.calculateAutoWatchDelayMs(100))
   }
 
   @Test

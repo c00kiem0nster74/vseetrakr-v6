@@ -70,7 +70,7 @@ data class UserAccount(
     val preferredVodApp: String = "HEAT_VOD",
     val homeWatchlistIdsJson: String = "",
     val homeWatchlistOrderJson: String = "",
-    val watchedThreshold: Double = 0.90,
+    val watchedThreshold: Double = 0.85,
     val upNextViewMode: String = "",
     val updateFeedUrl: String = "",
     val traktAccessToken: String = "",

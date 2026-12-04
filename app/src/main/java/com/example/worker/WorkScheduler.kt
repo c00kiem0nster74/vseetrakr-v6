@@ -148,7 +148,7 @@ class WatchCompletionWorker(
                 tmdbId = tmdbId,
                 season = if (isTvShow) season else null,
                 episode = if (isTvShow) episode else null,
-                progress = (threshold * 100.0).coerceIn(90.0, 100.0)
+                progress = (threshold * 100.0).coerceIn(80.0, 100.0)
             )
         } else {
             true
@@ -232,8 +232,8 @@ class WatchCompletionWorker(
     }
 
     companion object {
-        const val WATCHED_THRESHOLD_FRACTION = 0.90
-        const val WATCHED_THRESHOLD_PERCENT = 90.0
+        const val WATCHED_THRESHOLD_FRACTION = 0.85
+        const val WATCHED_THRESHOLD_PERCENT = 85.0
         private const val UNIQUE_WORK_NAME = "vseetrakr_90_pct_scrobble"
 
         fun calculateAutoWatchDelayMs(

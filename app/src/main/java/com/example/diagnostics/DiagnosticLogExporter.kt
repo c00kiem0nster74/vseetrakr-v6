@@ -118,7 +118,8 @@ class DiagnosticLogExporter(
         val firebaseUser = runCatching { Firebase.auth.currentUser }.getOrNull()
         val emberSession = runCatching { EmberSession(appContext) }.getOrNull()
         val prefs = runCatching { prefsProvider() }.getOrNull()
-        val threshold = runCatching { prefs?.watchedThresholdFlow?.first() }.getOrNull() ?: 0.90f
+        val threshold = runCatching { prefs?.watchedThresholdFlow?.first() }.getOrNull()
+            ?: UserPreferencesDataStore.DEFAULT_WATCHED_THRESHOLD
         val hideCam = runCatching { prefs?.hideCamFlow?.first() }.getOrNull() ?: true
         val resolvedTraktConnected = traktConnected ?: runCatching {
             prefs?.isTraktConnected?.first()

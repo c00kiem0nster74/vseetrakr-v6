@@ -191,40 +191,22 @@ fun EmberDiscoverScreen(
         }
     }
 
-    // Apply Search, CAM policy, IMDb rating, year range, quality, and sorting to Discover items
+    // Unified Search & Filter pipeline across Recommended for You and all Discover views
+    val watchedKeys = remember(state.movieWatchedMap) { state.watchedMediaKeys() }
     val filteredItems = remember(
         state.discoverItems,
         state.discoverQuery,
-        state.discoverFilters
+        state.discoverFilters,
+        watchedKeys,
+        state.watchlistMediaKeys
     ) {
-        val q = state.discoverQuery.trim().lowercase(Locale.US)
-        val f = state.discoverFilters
-        val base = state.discoverItems.filter { item ->
-            val card = item.card
-            val matchesType = when (f.type) {
-                "show" -> card.isShow
-                "movie" -> !card.isShow
-                else -> true
-            }
-            val matchesQuery = q.isBlank() ||
-                card.title.lowercase(Locale.US).contains(q) ||
-                item.overview.lowercase(Locale.US).contains(q) ||
-                item.networks.any { it.lowercase(Locale.US).contains(q) } ||
-                item.sourceReason.lowercase(Locale.US).contains(q)
-            val matchesCam = f.matchesCamPolicy(card) && !(f.hideCam && item.isCam)
-            val matchesImdb = f.imdbMin == null || (card.imdb ?: 0.0) >= f.imdbMin
-            val matchesYearFrom = f.yearMin == null || (card.year ?: Int.MAX_VALUE) >= f.yearMin
-            val matchesYearTo = f.yearMax == null || (card.year ?: 0) <= f.yearMax
-            val matchesQuality = !f.fourK ||
-                card.quality?.equals("4k", ignoreCase = true) == true
-            matchesType && matchesQuery && matchesCam && matchesImdb && matchesYearFrom && matchesYearTo && matchesQuality
-        }
-        when (f.sort) {
-            "imdb_desc" -> base.sortedByDescending { it.card.imdb ?: 0.0 }
-            "year_desc" -> base.sortedByDescending { it.card.year ?: 0 }
-            "title_asc" -> base.sortedBy { it.card.title.lowercase(Locale.US) }
-            else -> base
-        }
+        com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
+            items = state.discoverItems,
+            query = state.discoverQuery,
+            filters = state.discoverFilters,
+            watchedKeys = watchedKeys,
+            watchlistedKeys = state.watchlistMediaKeys
+        )
     }
 
     val focusedItem = remember(state.focusedDiscoverItem, filteredItems) {

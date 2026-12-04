@@ -290,7 +290,7 @@ class HeatVodLaunchActivity : ComponentActivity() {
             else -> detail
         }
 
-        val inFront = AutopilotController.heatVodInFront()
+        val inFront = AutopilotController.heatVodInFront(this)
         if (inFront == true) {
             Log.i(TAG, "Heat VOD already in front: opening title directly")
             open(first, detail, title)
@@ -305,13 +305,30 @@ class HeatVodLaunchActivity : ComponentActivity() {
             return
         }
 
-        if (inFront == null) {
-            handler.postDelayed({ open(first, detail, title) }, HeatVodLauncher.SPLASH_WAIT_MS)
-        } else {
+        if (AutopilotController.serviceInstance != null) {
             AutopilotController.onHeatVodHome = {
                 handler.postDelayed({ open(first, detail, title) }, READY_DELAY_MS)
             }
             handler.postDelayed({ open(first, detail, title) }, WATCHED_MAX_WAIT_MS)
+        } else if (AutopilotController.hasUsageStatsPermission(this)) {
+            // Accessibility restricted: poll UsageStatsManager for Heat VOD Splash -> MainActivity transition
+            val pollRunnable = object : Runnable {
+                override fun run() {
+                    if (opened) return
+                    if (AutopilotController.isHeatVodHomeVisibleViaUsageStats(this@HeatVodLaunchActivity)) {
+                        Log.i(TAG, "Heat VOD MainActivity detected via UsageStatsManager fallback")
+                        handler.postDelayed({ open(first, detail, title) }, READY_DELAY_MS)
+                    } else {
+                        handler.postDelayed(this, USAGE_STATS_POLL_MS)
+                    }
+                }
+            }
+            handler.postDelayed(pollRunnable, USAGE_STATS_POLL_MS)
+            // Always guarantee delayed fallback even if firmware suppresses UsageEvents
+            handler.postDelayed({ open(first, detail, title) }, HeatVodLauncher.SPLASH_WAIT_MS)
+        } else {
+            // Delayed fallback when both Accessibility and UsageStats are restricted
+            handler.postDelayed({ open(first, detail, title) }, HeatVodLauncher.SPLASH_WAIT_MS)
         }
     }
 
@@ -393,6 +410,7 @@ class HeatVodLaunchActivity : ComponentActivity() {
         const val EXTRA_CHANNEL_NAME = "channel_name"
 
         private const val READY_DELAY_MS = 400L
+        private const val USAGE_STATS_POLL_MS = 300L
         private const val WATCHED_MAX_WAIT_MS = 12_000L
         private const val TAG = "HeatVodLaunchActivity"
     }

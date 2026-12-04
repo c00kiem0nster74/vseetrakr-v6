@@ -319,10 +319,10 @@ class TvLaunchRobolectricTest {
     }
 
     @Test
-    fun `90 percent watched threshold delays completion and does not mark items watched at launch`() {
+    fun `85 percent watched threshold delays completion and does not mark items watched at launch`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals(54L * 60_000L, WatchCompletionWorker.calculateAutoWatchDelayMs(60))
-        assertEquals(90L * 60_000L, WatchCompletionWorker.calculateAutoWatchDelayMs(100))
+        assertEquals(51L * 60_000L, WatchCompletionWorker.calculateAutoWatchDelayMs(60))
+        assertEquals(85L * 60_000L, WatchCompletionWorker.calculateAutoWatchDelayMs(100))
 
         assertTrue(EmberWatchedStore.loadLocal(context, "movie/999999").isEmpty())
         assertTrue(EmberWatchedStore.loadLocal(context, "show/999999").isEmpty())

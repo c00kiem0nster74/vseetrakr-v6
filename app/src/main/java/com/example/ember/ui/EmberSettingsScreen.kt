@@ -337,7 +337,7 @@ fun EmberSettingsScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Mark as Watched Threshold (Default 90%)",
+                        text = "Mark as Watched Threshold (Default 85%)",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -346,7 +346,7 @@ fun EmberSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.focusGroup()
                     ) {
-                        listOf(0.80f to "80%", 0.85f to "85%", 0.90f to "90% (Default)", 0.95f to "95%").forEach { (value, label) ->
+                        com.example.data.local.UserPreferencesDataStore.WATCHED_THRESHOLD_PRESETS.forEach { (value, label) ->
                             val selected = abs(state.watchedThreshold - value) < 0.01f
                             FilterChip(
                                 selected = selected,

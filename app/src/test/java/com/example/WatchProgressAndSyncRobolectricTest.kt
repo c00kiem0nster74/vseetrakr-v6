@@ -235,10 +235,10 @@ class WatchProgressAndSyncRobolectricTest {
             }
         )
 
-        // 1. Below 90% stays unwatched
+        // 1. Below 85% stays unwatched
         val partialMovie = repo.recordMovieProgress(
             mediaKey = "movie_603",
-            progress = 0.89f,
+            progress = 0.84f,
             tmdbId = 603,
             title = "The Matrix",
             releaseDate = "1999-03-31"
@@ -246,11 +246,11 @@ class WatchProgressAndSyncRobolectricTest {
         assertFalse(partialMovie.isWatched)
         assertNull(partialMovie.lastWatchedAtMs)
 
-        // 2. Reaching 90% auto-marks watched and records lastWatchedAtMs
+        // 2. Reaching 85% auto-marks watched and records lastWatchedAtMs
         currentTime += 5_000L
         val completedMovie = repo.recordMovieProgress(
             mediaKey = "movie_603",
-            progress = 0.90f,
+            progress = 0.85f,
             tmdbId = 603,
             title = "The Matrix",
             releaseDate = "1999-03-31"

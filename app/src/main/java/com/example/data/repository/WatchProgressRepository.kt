@@ -114,7 +114,8 @@ class WatchProgressRepository(
                 UserPreferencesDataStore.MIN_WATCHED_THRESHOLD,
                 UserPreferencesDataStore.MAX_WATCHED_THRESHOLD
             )
-            return (playbackPositionMs.toDouble() / durationMs.toDouble()) >= clampedThreshold.toDouble()
+            val ratio = (playbackPositionMs.toDouble() / durationMs.toDouble()).toFloat()
+            return ratio >= clampedThreshold
         }
 
         fun hasReachedWatchedThreshold(

@@ -33,7 +33,9 @@ data class EmberCard(
     @SerialName("catalog_status") val catalogStatus: String? = null,
     @SerialName("available_on_vseebox") val availableOnVseeBox: Boolean = false,
     @SerialName("release_date") val releaseDate: String? = null,
-    @SerialName("trailer_key") val trailerKey: String? = null
+    @SerialName("trailer_key") val trailerKey: String? = null,
+    @SerialName("added_at") val addedAt: String? = null,
+    @SerialName("last_air_date") val lastAirDate: String? = null
 ) {
     /** "movie" or "show". */
     val kind: String get() = key.substringBefore('/')
@@ -165,6 +167,88 @@ data class ContinueWatchingRailItem(
     val episodeAirDate: String = "",
     val episodeRuntimeMinutes: Int = 0
 )
+
+/**
+ * Deterministic eligibility & priority-sorting engine for the Home Screen's #1 "Continue Watching" rail.
+ *
+ * Eligibility rules:
+ * - Movies: partially watched (`progress > 0f`) AND `< 96%` complete (`progress < 0.96f`) and not watched.
+ * - TV Shows: an episode is currently in progress (`0f < progress < watchedThreshold`) OR the show has
+ *   available unwatched episodes remaining (`unwatchedCount > 0`).
+ *
+ * Strict sorting order:
+ * 1. First: Shows and Movies currently partially watched (`0% < progress < watchedThreshold` for shows;
+ *    `0% < progress < 96%` for movies).
+ * 2. Second: TV Shows with available unwatched episodes ready to watch.
+ * 3. Tie-breaking within each group: most recently watched (`lastActivityMs` descending), followed by
+ *    TV shows with the highest count of available unwatched episodes (`unwatchedCount` descending).
+ */
+object ContinueWatchingSorter {
+    const val MOVIE_MAX_IN_PROGRESS_FRACTION: Float = 0.96f
+    const val MIN_PARTIAL_PROGRESS_FRACTION: Float = 0.001f
+    const val EMPTY_STATE_MESSAGE: String = "Nothing Available to Continue Right Now."
+
+    fun isMovieEligible(progress: Float, isWatched: Boolean): Boolean =
+        !isWatched &&
+            progress.isFinite() &&
+            progress > MIN_PARTIAL_PROGRESS_FRACTION &&
+            progress < MOVIE_MAX_IN_PROGRESS_FRACTION
+
+    fun isShowPartiallyWatched(
+        progress: Float,
+        watchedThreshold: Float = com.example.data.local.UserPreferencesDataStore.DEFAULT_WATCHED_THRESHOLD
+    ): Boolean {
+        val threshold = watchedThreshold.coerceIn(0.50f, 1.00f)
+        return progress.isFinite() &&
+            progress > MIN_PARTIAL_PROGRESS_FRACTION &&
+            progress < threshold
+    }
+
+    fun isShowEligible(
+        progress: Float,
+        unwatchedCount: Int,
+        watchedThreshold: Float = com.example.data.local.UserPreferencesDataStore.DEFAULT_WATCHED_THRESHOLD
+    ): Boolean = isShowPartiallyWatched(progress, watchedThreshold) || unwatchedCount > 0
+
+    fun isPartiallyWatched(
+        item: ContinueWatchingRailItem,
+        watchedThreshold: Float = com.example.data.local.UserPreferencesDataStore.DEFAULT_WATCHED_THRESHOLD
+    ): Boolean = if (item.card.isShow) {
+        isShowPartiallyWatched(item.progressFraction, watchedThreshold)
+    } else {
+        item.progressFraction.isFinite() &&
+            item.progressFraction > MIN_PARTIAL_PROGRESS_FRACTION &&
+            item.progressFraction < MOVIE_MAX_IN_PROGRESS_FRACTION
+    }
+
+    fun isEligible(
+        item: ContinueWatchingRailItem,
+        watchedThreshold: Float = com.example.data.local.UserPreferencesDataStore.DEFAULT_WATCHED_THRESHOLD
+    ): Boolean = if (item.card.isShow) {
+        isShowEligible(item.progressFraction, item.unwatchedCount, watchedThreshold)
+    } else {
+        item.progressFraction.isFinite() &&
+            item.progressFraction > MIN_PARTIAL_PROGRESS_FRACTION &&
+            item.progressFraction < MOVIE_MAX_IN_PROGRESS_FRACTION
+    }
+
+    fun filterAndSort(
+        items: List<ContinueWatchingRailItem>,
+        watchedThreshold: Float = com.example.data.local.UserPreferencesDataStore.DEFAULT_WATCHED_THRESHOLD
+    ): List<ContinueWatchingRailItem> {
+        val threshold = watchedThreshold.coerceIn(0.50f, 1.00f)
+        return items
+            .filter { isEligible(it, threshold) }
+            .sortedWith(
+                compareBy<ContinueWatchingRailItem> { item ->
+                    if (isPartiallyWatched(item, threshold)) 0 else 1
+                }
+                    .thenByDescending { it.lastActivityMs }
+                    .thenByDescending { if (it.card.isShow) it.unwatchedCount else 0 }
+                    .thenBy { it.card.title.lowercase(Locale.US) }
+            )
+    }
+}
 
 /**
  * Metadata spec for each of the 11 Nabo-style built-in curated home screen rails
@@ -1181,10 +1265,80 @@ object EmberCardFilterEngine {
             )
         }
         return when (filters.sort) {
-            "imdb" -> filtered.sortedWith(compareByDescending<EmberCard> { it.imdb ?: -1.0 }.thenBy { it.title.lowercase(Locale.US) })
+            "imdb", "imdb_desc" -> filtered.sortedWith(compareByDescending<EmberCard> { it.imdb ?: -1.0 }.thenBy { it.title.lowercase(Locale.US) })
             "rt" -> filtered.sortedWith(compareByDescending<EmberCard> { it.rt ?: -1.0 }.thenByDescending { it.imdb ?: -1.0 })
-            "year" -> filtered.sortedWith(compareByDescending<EmberCard> { it.year ?: 0 }.thenByDescending { it.releaseDate.orEmpty() })
-            "title" -> filtered.sortedBy { it.title.lowercase(Locale.US) }
+            "year", "year_desc" -> filtered.sortedWith(compareByDescending<EmberCard> { it.year ?: 0 }.thenByDescending { it.releaseDate.orEmpty() })
+            "title", "title_asc" -> filtered.sortedBy { it.title.lowercase(Locale.US) }
+            else -> filtered
+        }
+    }
+
+    /**
+     * Unified Search & Filter pipeline for Discover and Curated Rail views (including
+     * "Recommended for You"), applying all [EmberFilters] predicates consistently alongside
+     * rich metadata text search (title, overview, genres, networks, director, top cast, reason).
+     */
+    fun filterDiscoverItems(
+        items: List<com.example.data.repository.CuratedDiscoverItem>,
+        query: String = "",
+        filters: EmberFilters = EmberFilters(),
+        watchedKeys: Set<String> = emptySet(),
+        watchlistedKeys: Set<String> = emptySet()
+    ): List<com.example.data.repository.CuratedDiscoverItem> {
+        val cleanQuery = query.trim().lowercase(Locale.US)
+        val filtered = items.filter { item ->
+            val card = item.card
+            if (filters.hideCam && item.isCam) return@filter false
+            // Apply all structured filters (type, CAM, genres, year/decade, runtime, ratings, 4K, display toggles)
+            if (!matches(
+                    card = card,
+                    query = "",
+                    filters = filters,
+                    watchedKeys = watchedKeys,
+                    watchlistedKeys = watchlistedKeys
+                )
+            ) {
+                return@filter false
+            }
+            // Certification filter (if set) against item.mpaaRating
+            val targetCert = filters.certification?.trim()?.lowercase(Locale.US).orEmpty()
+            if (targetCert.isNotEmpty() && item.mpaaRating.isNotBlank()) {
+                val cert = item.mpaaRating.trim().lowercase(Locale.US)
+                if (cert != targetCert) {
+                    return@filter false
+                }
+            }
+            // Rich query match across title, overview, genres, networks, director, cast, year, sourceReason
+            if (cleanQuery.isNotEmpty()) {
+                val matchesText =
+                    card.title.lowercase(Locale.US).contains(cleanQuery) ||
+                        item.overview.lowercase(Locale.US).contains(cleanQuery) ||
+                        card.genres.any { it.lowercase(Locale.US).contains(cleanQuery) } ||
+                        item.networks.any { it.lowercase(Locale.US).contains(cleanQuery) } ||
+                        item.sourceReason.lowercase(Locale.US).contains(cleanQuery) ||
+                        item.director.lowercase(Locale.US).contains(cleanQuery) ||
+                        item.topCast.any { it.lowercase(Locale.US).contains(cleanQuery) } ||
+                        card.year?.toString()?.contains(cleanQuery) == true
+                if (!matchesText) return@filter false
+            }
+            true
+        }
+        return when (filters.sort) {
+            "imdb", "imdb_desc" -> filtered.sortedWith(
+                compareByDescending<com.example.data.repository.CuratedDiscoverItem> {
+                    it.card.imdb ?: it.imdbRating.toDoubleOrNull() ?: -1.0
+                }.thenBy { it.card.title.lowercase(Locale.US) }
+            )
+            "rt" -> filtered.sortedWith(
+                compareByDescending<com.example.data.repository.CuratedDiscoverItem> {
+                    it.card.rt ?: it.rottenTomatoes.filter { ch -> ch.isDigit() }.toDoubleOrNull() ?: -1.0
+                }.thenByDescending { it.card.imdb ?: -1.0 }
+            )
+            "year", "year_desc" -> filtered.sortedWith(
+                compareByDescending<com.example.data.repository.CuratedDiscoverItem> { it.card.year ?: 0 }
+                    .thenByDescending { it.releaseDate }
+            )
+            "title", "title_asc" -> filtered.sortedBy { it.card.title.lowercase(Locale.US) }
             else -> filtered
         }
     }

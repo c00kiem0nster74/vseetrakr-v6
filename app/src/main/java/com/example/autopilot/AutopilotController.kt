@@ -1,6 +1,8 @@
 package com.example.autopilot
 
 import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -251,20 +253,96 @@ object AutopilotController {
     }
 
     /**
-     * Returns true if [pkg] is currently in the foreground, false if another app is in front,
-     * or null when the accessibility service is not running.
+     * Checks whether PACKAGE_USAGE_STATS access has been granted for UsageStatsManager fallback
+     * when AccessibilityService is restricted on Android 14 / vSeeBox firmware.
      */
-    fun isAppInFront(pkg: String): Boolean? {
-        val service = serviceInstance ?: return null
-        val activePkg = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
-        return activePkg == pkg
+    fun hasUsageStatsPermission(context: Context): Boolean = runCatching {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName
+            )
+        }
+        mode == AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    /**
+     * Queries [UsageStatsManager] for the most recently resumed foreground `(packageName, className)`
+     * within [lookbackMs]. Returns null if UsageStats permission is not granted or unavailable.
+     */
+    fun detectForegroundComponentViaUsageStats(
+        context: Context,
+        lookbackMs: Long = 30_000L
+    ): Pair<String, String?>? {
+        if (!hasUsageStatsPermission(context)) return null
+        return runCatching {
+            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+                ?: return null
+            val end = System.currentTimeMillis()
+            val start = (end - lookbackMs).coerceAtLeast(0L)
+            val events = usm.queryEvents(start, end) ?: return null
+            val event = UsageEvents.Event()
+            var latestPkg: String? = null
+            var latestCls: String? = null
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val isForegroundEvent =
+                    event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                        @Suppress("DEPRECATION")
+                        (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND)
+                if (isForegroundEvent && !event.packageName.isNullOrBlank()) {
+                    latestPkg = event.packageName
+                    latestCls = event.className
+                }
+            }
+            latestPkg?.let { it to latestCls }
+        }.getOrNull()
+    }
+
+    /**
+     * Returns true when Heat VOD has transitioned past SplashActivity onto its MainActivity,
+     * as detected via [UsageStatsManager] fallback when Accessibility is restricted.
+     */
+    fun isHeatVodHomeVisibleViaUsageStats(context: Context, lookbackMs: Long = 15_000L): Boolean {
+        val component = detectForegroundComponentViaUsageStats(context, lookbackMs) ?: return false
+        return component.first == HeatVodLauncher.HEAT_VOD &&
+            component.second?.endsWith(".MainActivity") == true
+    }
+
+    /**
+     * Returns true if [pkg] is currently in the foreground, false if another app is in front,
+     * or null when neither Accessibility nor UsageStatsManager can determine foreground state.
+     */
+    fun isAppInFront(pkg: String, context: Context? = null): Boolean? {
+        val service = serviceInstance
+        if (service != null) {
+            val activePkg = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+            if (activePkg != null) return activePkg == pkg
+        }
+        if (context != null) {
+            val usageForeground = detectForegroundComponentViaUsageStats(context)
+            if (usageForeground != null) {
+                return usageForeground.first == pkg
+            }
+        }
+        return null
     }
 
     /**
      * Returns true if Heat VOD is currently in the foreground, false if another app is in front,
-     * or null when the accessibility service is not running.
+     * or null when neither Accessibility nor UsageStatsManager is available.
      */
-    fun heatVodInFront(): Boolean? = isAppInFront(HeatVodLauncher.HEAT_VOD)
+    fun heatVodInFront(context: Context? = null): Boolean? =
+        isAppInFront(HeatVodLauncher.HEAT_VOD, context)
 
     /**
      * Requests Live TV auto-tuning via the running Accessibility service.

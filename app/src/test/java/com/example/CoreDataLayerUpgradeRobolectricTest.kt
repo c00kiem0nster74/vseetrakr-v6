@@ -90,18 +90,18 @@ class CoreDataLayerUpgradeRobolectricTest {
     }
 
     @Test
-    fun preferencesDefaults_watchedThresholdIs90PercentAndHideCamVideosIsTrue(): Unit = runBlocking {
-        assertEquals(0.90f, UserPreferencesDataStore.DEFAULT_WATCHED_THRESHOLD, 0.0001f)
-        assertEquals(0.90f, prefs.getWatchedThreshold(), 0.0001f)
-        assertEquals(0.90f, prefs.watchedThresholdFlow.first(), 0.0001f)
+    fun preferencesDefaults_watchedThresholdIs85PercentAndHideCamVideosIsTrue(): Unit = runBlocking {
+        assertEquals(0.85f, UserPreferencesDataStore.DEFAULT_WATCHED_THRESHOLD, 0.0001f)
+        assertEquals(0.85f, prefs.getWatchedThreshold(), 0.0001f)
+        assertEquals(0.85f, prefs.watchedThresholdFlow.first(), 0.0001f)
 
         assertTrue(UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS)
         assertTrue(prefs.getHideCamVideos())
         assertTrue(prefs.hideCamVideos.first())
         assertTrue(prefs.getHideCam())
 
-        prefs.setWatchedThreshold(0.85f)
-        assertEquals(0.85f, prefs.watchedThresholdFlow.first(), 0.0001f)
+        prefs.setWatchedThreshold(0.90f)
+        assertEquals(0.90f, prefs.watchedThresholdFlow.first(), 0.0001f)
 
         prefs.setHideCamVideos(false)
         assertFalse(prefs.hideCamVideos.first())
@@ -124,48 +124,48 @@ class CoreDataLayerUpgradeRobolectricTest {
 
         // Zero duration must never divide by zero or mark watched
         assertEquals(0f, WatchProgressRepository.computePlaybackRatio(500_000L, 0L), 0.0001f)
-        assertFalse(WatchProgressRepository.hasReachedWatchedThreshold(500_000L, 0L, 0.90f))
+        assertFalse(WatchProgressRepository.hasReachedWatchedThreshold(500_000L, 0L, 0.85f))
 
-        // Movie at 89.9% (below 0.90 threshold) -> NOT watched
-        val movie899 = repo.recordMoviePlaybackPosition(
+        // Movie at 84.9% (below 0.85 default threshold) -> NOT watched
+        val movie849 = repo.recordMoviePlaybackPosition(
             mediaKey = "movie_101",
             tmdbId = 101,
             imdbId = "tt0101010",
             title = "Threshold Test Movie",
-            playbackPositionMs = 899_000L,
+            playbackPositionMs = 849_000L,
             durationMs = 1_000_000L
         )
-        assertFalse("89.9% must NOT mark movie watched at 90% threshold", movie899.isWatched)
-        assertEquals(0.899f, movie899.progress, 0.001f)
-        assertNull(movie899.lastWatchedAtMs)
+        assertFalse("84.9% must NOT mark movie watched at 85% threshold", movie849.isWatched)
+        assertEquals(0.849f, movie849.progress, 0.001f)
+        assertNull(movie849.lastWatchedAtMs)
 
-        // Movie at exactly 90.0% -> marked watched
-        val movie900 = repo.recordMoviePlaybackPosition(
+        // Movie at exactly 85.0% -> marked watched
+        val movie850 = repo.recordMoviePlaybackPosition(
             mediaKey = "movie_101",
             tmdbId = 101,
             imdbId = "tt0101010",
             title = "Threshold Test Movie",
-            playbackPositionMs = 900_000L,
+            playbackPositionMs = 850_000L,
             durationMs = 1_000_000L
         )
-        assertTrue("90.0% MUST mark movie watched at 90% threshold", movie900.isWatched)
-        assertEquals(1.0f, movie900.progress, 0.0001f)
-        assertEquals(1_750_000_000_000L, movie900.lastWatchedAtMs)
+        assertTrue("85.0% MUST mark movie watched at 85% threshold", movie850.isWatched)
+        assertEquals(1.0f, movie850.progress, 0.0001f)
+        assertEquals(1_750_000_000_000L, movie850.lastWatchedAtMs)
 
-        // Episode at 89% -> NOT watched; at 92% -> watched
-        val ep89 = repo.recordEpisodePlaybackPosition(
+        // Episode at 84% -> NOT watched; at 92% -> watched
+        val ep84 = repo.recordEpisodePlaybackPosition(
             showMediaKey = "tv_202",
             showTmdbId = 202,
             showImdbId = "tt0202020",
             seasonNumber = 1,
             episodeNumber = 1,
-            playbackPositionMs = 2_670_000L,
+            playbackPositionMs = 2_520_000L,
             durationMs = 3_000_000L,
             title = "Pilot",
             airDate = "2025-05-01"
         )
-        assertFalse(ep89.isWatched)
-        assertEquals(0.89f, ep89.progress, 0.001f)
+        assertFalse(ep84.isWatched)
+        assertEquals(0.84f, ep84.progress, 0.001f)
 
         val ep92 = repo.recordEpisodePlaybackPosition(
             showMediaKey = "tv_202",

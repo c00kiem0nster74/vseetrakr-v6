@@ -220,6 +220,24 @@ enum class SeasonalHoliday(
             val day = parts[2].toIntOrNull() ?: return null
             return activeForDate(month, day)
         }
+
+        /**
+         * Returns the active holiday window when inside one, or the nearest upcoming seasonal
+         * theme so the Seasonal Picks rail always has relevant content year-round.
+         */
+        fun nearestForIsoDate(isoDate: String): SeasonalHoliday {
+            activeForIsoDate(isoDate)?.let { return it }
+            val parts = isoDate.trim().take(10).split("-")
+            val month = parts.getOrNull(1)?.toIntOrNull() ?: return CHRISTMAS
+            val day = parts.getOrNull(2)?.toIntOrNull() ?: return CHRISTMAS
+            val md = month * 100 + day
+            return when {
+                md < 301 -> EASTER
+                md < 530 -> USA_PATRIOTIC
+                md < 915 -> HALLOWEEN_HORROR
+                else -> CHRISTMAS
+            }
+        }
     }
 }
 

@@ -3040,23 +3040,32 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 },
                 vseeListCardsByIdFlow
             ) { upNextCards, movieRows, episodeRows, watchlistItems, vseeCardsMap ->
+                ContinueWatchingInputs(
+                    upNextCards = upNextCards,
+                    movieRows = movieRows,
+                    episodeRows = episodeRows,
+                    watchlistItems = watchlistItems,
+                    vseeCardsMap = vseeCardsMap
+                )
+            }.combine(prefs.watchedThresholdFlow) { inputs, watchedThreshold ->
                 val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
                 val knownCardsByMediaKey = LinkedHashMap<String, EmberCard>()
                 _uiState.value.cards.forEach { card ->
                     knownCardsByMediaKey.putIfAbsent(card.toProgressMediaKey(), card)
                 }
-                vseeCardsMap.values.flatten().forEach { card ->
+                inputs.vseeCardsMap.values.flatten().forEach { card ->
                     knownCardsByMediaKey.putIfAbsent(card.toProgressMediaKey(), card)
                 }
-                watchlistItems.forEach { item ->
+                inputs.watchlistItems.forEach { item ->
                     val c = item.toEmberCard()
                     knownCardsByMediaKey.putIfAbsent(c.toProgressMediaKey(), c)
                 }
 
+                val roomEpisodesByShow = inputs.episodeRows.groupBy { it.showMediaKey }
                 val collected = LinkedHashMap<String, ContinueWatchingRailItem>()
 
-                // 1. Trakt Up Next episodes (shows with next unwatched aired episode)
-                upNextCards.forEachIndexed { idx, up ->
+                // 1. Trakt Up Next episodes (merged with Room in-progress episode state if present)
+                inputs.upNextCards.forEachIndexed { idx, up ->
                     val u = up.upNext
                     val normalizedPoster = EmberCard.resolvePosterUrl(
                         up.posterUrl ?: up.emberCard?.poster ?: u.posterUrl,
@@ -3076,28 +3085,53 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         poster = normalizedPoster ?: baseCard.poster
                     )
                     val mediaKey = card.toProgressMediaKey()
-                    val epCode = "S${u.seasonNumber} E${u.episodeNumber}"
-                    val epTitle = u.episodeTitle.trim().ifBlank { "Up Next" }
-                    collected[mediaKey] = ContinueWatchingRailItem(
-                        card = card,
-                        badgeText = epCode,
-                        subtitle = epTitle,
-                        progressFraction = 0f,
-                        unwatchedCount = u.unwatchedReleasedCount.coerceAtLeast(0),
-                        lastActivityMs = System.currentTimeMillis() - idx.toLong() * 1000L,
-                        traktId = u.traktId,
-                        seasonNumber = u.seasonNumber,
-                        episodeNumber = u.episodeNumber,
-                        episodeTitle = u.episodeTitle.trim(),
-                        episodeOverview = u.episodeOverview.trim(),
-                        episodeAirDate = u.airDate.trim(),
-                        episodeRuntimeMinutes = u.runtimeMinutes.coerceAtLeast(0)
-                    )
+                    val roomEps = roomEpisodesByShow[mediaKey].orEmpty()
+                    val roomInProgress = roomEps
+                        .filter { ep ->
+                            !ep.isWatched &&
+                                ContinueWatchingSorter.isShowPartiallyWatched(ep.progress, watchedThreshold)
+                        }
+                        .maxByOrNull { it.lastWatchedAtMs ?: it.updatedAtMs }
+                    val roomUnwatchedCount = roomEps.count { ep ->
+                        !ep.isWatched &&
+                            WatchProgressRepository.isAiredAndAvailable(
+                                airDate = ep.airDate,
+                                isAvailable = ep.isAvailable,
+                                todayIso = todayIso
+                            )
+                    }
+                    val resolvedUnwatched = maxOf(u.unwatchedReleasedCount.coerceAtLeast(0), roomUnwatchedCount)
+                    val resolvedProgress = roomInProgress?.progress?.coerceIn(0f, 1f) ?: 0f
+                    val resolvedSeason = roomInProgress?.seasonNumber ?: u.seasonNumber
+                    val resolvedEpisode = roomInProgress?.episodeNumber ?: u.episodeNumber
+                    val resolvedEpTitle = roomInProgress?.title?.trim()?.takeIf { it.isNotBlank() }
+                        ?: u.episodeTitle.trim().ifBlank { "Up Next" }
+                    val latestRoomActivity = roomEps.maxOfOrNull { it.lastWatchedAtMs ?: it.updatedAtMs } ?: 0L
+                    val activityMs = maxOf(latestRoomActivity, System.currentTimeMillis() - idx.toLong() * 1000L)
+                    if (ContinueWatchingSorter.isShowEligible(resolvedProgress, resolvedUnwatched, watchedThreshold)) {
+                        collected[mediaKey] = ContinueWatchingRailItem(
+                            card = card,
+                            badgeText = "S$resolvedSeason E$resolvedEpisode",
+                            subtitle = resolvedEpTitle,
+                            progressFraction = resolvedProgress,
+                            unwatchedCount = resolvedUnwatched,
+                            lastActivityMs = activityMs,
+                            traktId = u.traktId,
+                            seasonNumber = resolvedSeason,
+                            episodeNumber = resolvedEpisode,
+                            episodeTitle = resolvedEpTitle,
+                            episodeOverview = roomInProgress?.overview?.trim()?.takeIf { it.isNotBlank() }
+                                ?: u.episodeOverview.trim(),
+                            episodeAirDate = roomInProgress?.airDate?.trim()?.takeIf { it.isNotBlank() }
+                                ?: u.airDate.trim(),
+                            episodeRuntimeMinutes = (roomInProgress?.runtimeMinutes ?: u.runtimeMinutes).coerceAtLeast(0)
+                        )
+                    }
                 }
 
-                // 2. Room in-progress Movies (partially watched, below watched threshold)
-                movieRows
-                    .filter { !it.isWatched && it.progress > 0.01f }
+                // 2. Room in-progress Movies (partially watched > 0% and strictly < 96% complete)
+                inputs.movieRows
+                    .filter { ContinueWatchingSorter.isMovieEligible(it.progress, it.isWatched) }
                     .forEach { movie ->
                         val existing = knownCardsByMediaKey[movie.mediaKey]
                         val movieCard = existing ?: EmberCard(
@@ -3109,7 +3143,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             poster = resolvedPosterCache[movie.mediaKey],
                             imdbId = movie.imdbId.takeIf { it.isNotBlank() }
                         )
-                        val pct = kotlin.math.round(movie.progress.coerceIn(0f, 1f) * 100f).toInt().coerceIn(1, 99)
+                        val pct = kotlin.math.round(movie.progress.coerceIn(0f, 1f) * 100f).toInt().coerceIn(1, 95)
                         val mediaKey = movieCard.toProgressMediaKey()
                         if (!collected.containsKey(mediaKey)) {
                             collected[mediaKey] = ContinueWatchingRailItem(
@@ -3124,12 +3158,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                // 3. Room in-progress TV Shows (shows with watched/in-progress episodes & remaining aired episodes)
-                episodeRows
-                    .groupBy { it.showMediaKey }
+                // 3. Room in-progress TV Shows (in-progress episode < watchedThreshold OR available unwatched episodes)
+                roomEpisodesByShow
                     .forEach { (showKey, eps) ->
                         if (collected.containsKey(showKey)) return@forEach
-                        val hasActivity = eps.any { it.isWatched || it.progress > 0.01f }
+                        val hasActivity = eps.any {
+                            it.isWatched || it.progress > ContinueWatchingSorter.MIN_PARTIAL_PROGRESS_FRACTION
+                        }
                         if (!hasActivity) return@forEach
                         val airedUnwatched = eps
                             .filter { ep ->
@@ -3144,9 +3179,23 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                                 compareBy<com.example.data.local.EpisodeWatchProgressEntity> { it.seasonNumber }
                                     .thenBy { it.episodeNumber }
                             )
-                        val nextEp = airedUnwatched.firstOrNull { it.progress > 0.01f }
+                        val inProgressEp = eps
+                            .filter { ep ->
+                                !ep.isWatched &&
+                                    ContinueWatchingSorter.isShowPartiallyWatched(ep.progress, watchedThreshold)
+                            }
+                            .maxByOrNull { it.lastWatchedAtMs ?: it.updatedAtMs }
+                        val nextEp = inProgressEp
                             ?: airedUnwatched.firstOrNull()
                             ?: return@forEach
+                        val epProgress = if (inProgressEp != null) {
+                            inProgressEp.progress.coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        if (!ContinueWatchingSorter.isShowEligible(epProgress, airedUnwatched.size, watchedThreshold)) {
+                            return@forEach
+                        }
                         val latestActivityMs = eps.maxOfOrNull { it.lastWatchedAtMs ?: it.updatedAtMs } ?: 0L
                         val existingCard = knownCardsByMediaKey[showKey]
                         val showCard = existingCard ?: EmberCard(
@@ -3160,7 +3209,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             card = showCard,
                             badgeText = "S${nextEp.seasonNumber} E${nextEp.episodeNumber}",
                             subtitle = nextEp.title.trim().ifBlank { "Continue Watching" },
-                            progressFraction = nextEp.progress.coerceIn(0f, 1f),
+                            progressFraction = epProgress,
                             unwatchedCount = airedUnwatched.size,
                             lastActivityMs = latestActivityMs,
                             traktId = 0,
@@ -3173,7 +3222,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                collected.values.sortedByDescending { it.lastActivityMs }
+                ContinueWatchingSorter.filterAndSort(
+                    items = collected.values.toList(),
+                    watchedThreshold = watchedThreshold
+                )
             }.combine(roomPosterMapFlow) { items, posterMap ->
                 items.map { item ->
                     val updatedCard = applyCachedPoster(item.card, posterMap)
@@ -3616,8 +3668,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         .map { traktItemToEmberCard(it) }
                 } else emptyList()
 
+                val catalogPool = buildList {
+                    addAll(vseeCatalogCardsFlow.value)
+                    addAll(_uiState.value.cards)
+                }.distinctBy { it.key }
                 val catalogNewCards = if (railId == HomeRailConfigItem.BUILTIN_NEWLY_AVAILABLE) {
-                    vseeCatalogCardsFlow.value.take(20)
+                    catalogPool.take(40)
                 } else emptyList()
 
                 val curated = metadataRepo.fetchCuratedHomeRail(
@@ -3628,6 +3684,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     traktPopularMovies = traktPopMovies,
                     traktPopularShows = traktPopShows,
                     catalogNewCards = catalogNewCards,
+                    catalogFallbackCards = catalogPool,
                     limit = 20
                 )
 
@@ -5305,11 +5362,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             HomeRailConfigItem.BUILTIN_SEASONAL_PICKS ->
                 openDiscover(mediaType = "all", category = DiscoverCategory.SEASONAL_PICKS)
             HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU ->
-                openDiscover(mediaType = _uiState.value.filters.type ?: "show", category = DiscoverCategory.RECOMMENDED_FOR_YOU)
+                openDiscover(mediaType = _uiState.value.filters.type ?: "all", category = DiscoverCategory.RECOMMENDED_FOR_YOU)
             HomeRailConfigItem.BUILTIN_IN_THEATERS_NOW ->
                 openDiscover(mediaType = "movie", category = DiscoverCategory.IN_THEATRES_NOW)
             HomeRailConfigItem.BUILTIN_NEWLY_AVAILABLE ->
-                openDiscover(mediaType = _uiState.value.filters.type ?: "show", category = DiscoverCategory.NEWLY_AVAILABLE)
+                openDiscover(mediaType = _uiState.value.filters.type ?: "all", category = DiscoverCategory.NEWLY_AVAILABLE)
             HomeRailConfigItem.BUILTIN_UPCOMING_TRAILERS ->
                 openDiscover(mediaType = "movie", category = DiscoverCategory.COMING_SOON)
             HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES ->
@@ -5587,9 +5644,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Discover Screen Navigation, Filtering, Hero Focus & Quick Watchlist ----
 
+    private fun supportsMixedMediaDiscover(category: DiscoverCategory): Boolean =
+        category.isBuiltinCollection ||
+            category == DiscoverCategory.RECOMMENDED_FOR_YOU ||
+            category == DiscoverCategory.NEWLY_AVAILABLE
+
     fun openDiscover(mediaType: String, category: DiscoverCategory) {
         val normalizedType = when {
-            category.isBuiltinCollection && mediaType.equals("all", true) -> "all"
+            supportsMixedMediaDiscover(category) && mediaType.equals("all", true) -> "all"
             mediaType.equals("movie", true) -> "movie"
             else -> "show"
         }
@@ -5601,18 +5663,50 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val filterType = if (normalizedType == "all") null else normalizedType
         val stateChanged = _uiState.value.discoverMediaType != normalizedType ||
             _uiState.value.discoverCategory != resolvedCategory
+        val preseededItems = if (resolvedCategory == DiscoverCategory.RECOMMENDED_FOR_YOU) {
+            val cachedCards = builtinRailCardsFlow.value[HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU].orEmpty()
+            cachedCards
+                .filter { card ->
+                    when (filterType) {
+                        "show" -> card.isShow
+                        "movie" -> !card.isShow
+                        else -> true
+                    }
+                }
+                .map { card ->
+                    CuratedDiscoverItem(
+                        card = card,
+                        releaseDate = card.releaseDate.orEmpty(),
+                        expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(card.releaseDate),
+                        imdbId = card.imdbId.orEmpty(),
+                        imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
+                        youtubeTrailerKey = card.trailerKey,
+                        categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
+                        isCam = card.isCamRelease,
+                        sourceReason = "Recommended for You",
+                        runtimeMinutes = card.runtime ?: 0
+                    )
+                }
+        } else {
+            emptyList()
+        }
         _uiState.update { state ->
             state.copy(
                 currentScreen = EmberScreen.Discover,
                 discoverMediaType = normalizedType,
                 discoverCategory = resolvedCategory,
                 discoverQuery = if (stateChanged) "" else state.discoverQuery,
+                discoverItems = if (preseededItems.isNotEmpty() && (stateChanged || state.discoverItems.isEmpty())) {
+                    preseededItems
+                } else {
+                    state.discoverItems
+                },
                 discoverFilters = state.discoverFilters.copy(
                     type = filterType,
                     hideCam = state.filters.hideCam
                 ),
                 discoverError = null,
-                focusedDiscoverItem = if (stateChanged) null else state.focusedDiscoverItem,
+                focusedDiscoverItem = if (stateChanged) preseededItems.firstOrNull() else state.focusedDiscoverItem,
                 focusedDiscoverHero = if (stateChanged) null else state.focusedDiscoverHero
             )
         }
@@ -5632,12 +5726,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun updateDiscoverFilters(transform: (EmberFilters) -> EmberFilters) {
         val prevHideCam = _uiState.value.discoverFilters.hideCam
         val prevType = _uiState.value.discoverMediaType
-        val isBuiltin = _uiState.value.discoverCategory.isBuiltinCollection
+        val allowsAll = supportsMixedMediaDiscover(_uiState.value.discoverCategory)
         val updated = transform(_uiState.value.discoverFilters)
         val newType = when (updated.type) {
             "movie" -> "movie"
             "show" -> "show"
-            else -> if (isBuiltin) "all" else prevType
+            else -> if (allowsAll) "all" else prevType
         }
         val adjustedCategory = if (newType == "show" && _uiState.value.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
             DiscoverCategory.COMING_SOON
@@ -5661,8 +5755,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetDiscoverFilters() {
-        val isBuiltin = _uiState.value.discoverCategory.isBuiltinCollection
-        val currentType = if (isBuiltin) "all" else _uiState.value.discoverMediaType
+        val allowsAll = supportsMixedMediaDiscover(_uiState.value.discoverCategory)
+        val currentType = if (allowsAll) "all" else _uiState.value.discoverMediaType
         val prevHideCam = _uiState.value.discoverFilters.hideCam
         _uiState.update { state ->
             state.copy(
@@ -5689,8 +5783,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         discoverLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isDiscoverLoading = true, discoverError = null) }
             try {
+                val catalogPool = buildList {
+                    addAll(vseeCatalogCardsFlow.value)
+                    addAll(_uiState.value.cards)
+                }.distinctBy { it.key }
                 val catalogNew = if (category == DiscoverCategory.NEWLY_AVAILABLE) {
-                    _uiState.value.cards
+                    catalogPool
                 } else {
                     emptyList()
                 }
@@ -5706,12 +5804,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         pages = 1..2,
                         minVoteCount = 30
                     )
-                    val localCatalog = buildList {
-                        addAll(vseeCatalogCardsFlow.value)
-                        addAll(_uiState.value.cards)
-                    }.distinctBy { it.key }
                     val crossReferenced = com.example.data.repository.TheatreCatalogCrossReferencer
-                        .crossReferenceAll(theatrical, localCatalog)
+                        .crossReferenceAll(theatrical, catalogPool)
                     // Also check cloud vSeeBox catalog via api.resolveTraktTitle for unmatched top releases
                     crossReferenced.mapIndexed { idx, item ->
                         if (item.isStreamingNow || idx >= 12) {
@@ -5736,13 +5830,87 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     }
+                } else if (category == DiscoverCategory.RECOMMENDED_FOR_YOU) {
+                    // Unified Recommended for You dataset: merge cached Home rail + live Trakt recs + TMDB/fallback recs
+                    val merged = LinkedHashMap<String, CuratedDiscoverItem>()
+                    val includeTv = queryMediaType == null || queryMediaType.equals("show", true)
+                    val includeMovies = queryMediaType == null || queryMediaType.equals("movie", true)
+
+                    builtinRailCardsFlow.value[HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU]
+                        .orEmpty()
+                        .forEach { card ->
+                            val matchesType = (card.isShow && includeTv) || (!card.isShow && includeMovies)
+                            if (matchesType && (!hideCam || !card.isCamRelease)) {
+                                merged.putIfAbsent(
+                                    card.key,
+                                    CuratedDiscoverItem(
+                                        card = card,
+                                        releaseDate = card.releaseDate.orEmpty(),
+                                        expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(card.releaseDate),
+                                        imdbId = card.imdbId.orEmpty(),
+                                        imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
+                                        youtubeTrailerKey = card.trailerKey,
+                                        categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
+                                        isCam = card.isCamRelease,
+                                        sourceReason = "Recommended for You",
+                                        runtimeMinutes = card.runtime ?: 0
+                                    )
+                                )
+                            }
+                        }
+
+                    if (_uiState.value.isTraktConnected) {
+                        runCatching { traktHub.fetchPersonalRecommendations(limit = 20) }
+                            .getOrDefault(emptyList())
+                            .map { traktItemToEmberCard(it) }
+                            .forEach { card ->
+                                val matchesType = (card.isShow && includeTv) || (!card.isShow && includeMovies)
+                                if (matchesType && (!hideCam || !card.isCamRelease)) {
+                                    merged.putIfAbsent(
+                                        card.key,
+                                        CuratedDiscoverItem(
+                                            card = card,
+                                            releaseDate = card.releaseDate.orEmpty(),
+                                            expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(card.releaseDate),
+                                            imdbId = card.imdbId.orEmpty(),
+                                            imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
+                                            categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
+                                            isCam = card.isCamRelease,
+                                            sourceReason = "Trakt Personal Recommendation",
+                                            runtimeMinutes = card.runtime ?: 0
+                                        )
+                                    )
+                                }
+                            }
+                    }
+
+                    metadataRepo.fetchDiscoverCategory(
+                        category = category,
+                        mediaType = queryMediaType,
+                        hideCam = hideCam,
+                        watchHistory = watchHistory,
+                        catalogNewCards = catalogNew,
+                        catalogFallbackCards = catalogPool
+                    ).forEach { item ->
+                        merged.putIfAbsent(item.card.key, item)
+                    }
+
+                    val combinedList = merged.values.toList()
+                    // Keep the registered Home Recommended for You rail synced with the unified dataset
+                    if (combinedList.isNotEmpty() && queryMediaType == null) {
+                        builtinRailCardsFlow.update { cur ->
+                            cur + (HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU to combinedList.map { it.card })
+                        }
+                    }
+                    combinedList
                 } else {
                     metadataRepo.fetchDiscoverCategory(
                         category = category,
                         mediaType = queryMediaType,
                         hideCam = hideCam,
                         watchHistory = watchHistory,
-                        catalogNewCards = catalogNew
+                        catalogNewCards = catalogNew,
+                        catalogFallbackCards = catalogPool
                     )
                 }
                 val kidsActive = _uiState.value.isKidsModeActive
@@ -6360,4 +6528,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissAppUpdateDialog() {
         appUpdateManager.dismissDialog()
     }
+
+    private data class ContinueWatchingInputs(
+        val upNextCards: List<TraktUpNextCard>,
+        val movieRows: List<com.example.data.local.MovieWatchProgressEntity>,
+        val episodeRows: List<com.example.data.local.EpisodeWatchProgressEntity>,
+        val watchlistItems: List<SyncedWatchlistItemEntity>,
+        val vseeCardsMap: Map<Int, List<EmberCard>>
+    )
 }

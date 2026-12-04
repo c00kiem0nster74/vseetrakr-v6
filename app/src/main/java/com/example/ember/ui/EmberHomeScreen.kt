@@ -110,6 +110,7 @@ import coil.request.ImageRequest
 import com.example.data.repository.MetadataRepository
 import com.example.data.repository.WatchProgressRepository
 import com.example.ember.ContinueWatchingRailItem
+import com.example.ember.ContinueWatchingSorter
 import com.example.ember.EmberCard
 import com.example.ember.EmberCardFilterEngine
 import com.example.ember.EmberFilters
@@ -926,7 +927,7 @@ fun EmberHomeScreen(
                                                 .testTag("home_continue_watching_empty")
                                         ) {
                                             Text(
-                                                text = "No in-progress ${activeFilterLabel.lowercase(Locale.US)} yet — resumed titles and next-up episodes appear here automatically.",
+                                                text = ContinueWatchingSorter.EMPTY_STATE_MESSAGE,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)

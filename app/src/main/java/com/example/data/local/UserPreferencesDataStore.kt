@@ -21,9 +21,15 @@ private val Context.vseeDataStore: DataStore<Preferences> by preferencesDataStor
 
 class UserPreferencesDataStore(private val context: Context) {
     companion object {
-        const val DEFAULT_WATCHED_THRESHOLD: Float = 0.90f
+        const val DEFAULT_WATCHED_THRESHOLD: Float = 0.85f
         const val MIN_WATCHED_THRESHOLD: Float = 0.50f
         const val MAX_WATCHED_THRESHOLD: Float = 1.00f
+        val WATCHED_THRESHOLD_PRESETS: List<Pair<Float, String>> = listOf(
+            0.80f to "80%",
+            0.85f to "85% (Default)",
+            0.90f to "90%",
+            0.95f to "95%"
+        )
         const val DEFAULT_HIDE_CAM_VIDEOS: Boolean = true
 
         const val DEFAULT_POSTER_SCALE: Float = 1.00f

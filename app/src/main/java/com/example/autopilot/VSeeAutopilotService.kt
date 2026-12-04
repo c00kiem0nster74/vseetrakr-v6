@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import android.widget.Toast
+import com.example.data.local.VSeeTrakrDatabase
 import com.example.model.MediaType
 
 /**
@@ -77,32 +78,80 @@ class VSeeAutopilotService : AccessibilityService() {
     private var tuningOverlay: View? = null
     private val tuneTick = Runnable { tuneStep() }
 
+    /**
+     * Lazy Room database accessor guarded with defensive error handling.
+     * VSeeTrakrDatabase.getInstance() is configured with fallbackToDestructiveMigration(dropAllTables = true).
+     * Never initialized eagerly during onCreate()/onServiceConnected() so early DB issues
+     * can never crash or unbind the AccessibilityService on Android 14 / vSeeBox V6 Pro.
+     */
+    internal val lazyDatabase: VSeeTrakrDatabase? by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        try {
+            VSeeTrakrDatabase.getInstance(applicationContext)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Lazy Room initialization deferred after error", t)
+            null
+        }
+    }
+
+    override fun onCreate() {
+        try {
+            super.onCreate()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch in onCreate", t)
+        }
+    }
+
     override fun onServiceConnected() {
-        super.onServiceConnected()
-        runCatching {
+        try {
+            super.onServiceConnected()
             AutopilotController.setServiceConnected(true, this)
             Log.i(TAG, "vSeeTrakr Autopilot Accessibility Service connected (SDK ${Build.VERSION.SDK_INT})")
-        }.onFailure {
-            Log.w(TAG, "Error in onServiceConnected", it)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch in onServiceConnected", t)
         }
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        runCatching { cancelAllWork() }
-        AutopilotController.setServiceConnected(false, null)
-        return super.onUnbind(intent)
+        try {
+            cancelAllWork()
+            AutopilotController.setServiceConnected(false, null)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch in onUnbind", t)
+        }
+        return try {
+            super.onUnbind(intent)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch in super.onUnbind", t)
+            false
+        }
     }
 
     override fun onDestroy() {
-        runCatching { cancelAllWork() }
-        AutopilotController.setServiceConnected(false, null)
-        super.onDestroy()
+        try {
+            cancelAllWork()
+            AutopilotController.setServiceConnected(false, null)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch in onDestroy", t)
+        }
+        try {
+            super.onDestroy()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch in super.onDestroy", t)
+        }
     }
 
-    override fun onInterrupt() {}
+    override fun onInterrupt() {
+        try {
+            handler.removeCallbacks(vodTick)
+            handler.removeCallbacks(tuneTick)
+            handler.removeCallbacks(resumeTick)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch in onInterrupt", t)
+        }
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        runCatching {
+        try {
             val pkg = event?.packageName?.toString()
 
             // 1. Heat VOD splash-ready notification (used by direct HeatVodLaunchActivity handoff)
@@ -136,8 +185,8 @@ class VSeeAutopilotService : AccessibilityService() {
 
             handler.removeCallbacks(vodTick)
             handler.postDelayed(vodTick, if (scrollingToEpisode(job)) 200L else 320L)
-        }.onFailure {
-            Log.w(TAG, "Error handling accessibility event", it)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch handling accessibility event", t)
         }
     }
 
@@ -215,31 +264,35 @@ class VSeeAutopilotService : AccessibilityService() {
     // --- LIVE TV TUNER ---
 
     private fun tuneStep() {
-        val t = activeTune ?: return
-        handler.removeCallbacks(tuneTick)
-        handler.postDelayed(tuneTick, if (t.stage == LiveTuner.Stage.Search) 120L else 700L)
-
-        val root = rootInActiveWindow
-        val onScreen = root?.packageName?.toString()
-        if (onScreen == t.pkg) {
-            tuneSeen = true
-        } else if (tuneSeen && onScreen != null) {
-            activeTune = null
+        try {
+            val t = activeTune ?: return
             handler.removeCallbacks(tuneTick)
-            hideTuningOverlay()
-            Log.i(TAG, "live autopilot: ${t.number} ${t.name}: user left for $onScreen, stopped")
-            return
-        }
+            handler.postDelayed(tuneTick, if (t.stage == LiveTuner.Stage.Search) 120L else 700L)
 
-        val result = LiveTuner.step(this, root, t)
-        if (result != null) {
-            activeTune = null
-            handler.removeCallbacks(tuneTick)
-            hideTuningOverlay()
-            Log.i(TAG, "live autopilot: ${t.number} ${t.name}: $result")
-            if (result != LiveTuner.Result.Tuned) {
-                LiveTuner.fallback(this, t)
+            val root = rootInActiveWindow
+            val onScreen = root?.packageName?.toString()
+            if (onScreen == t.pkg) {
+                tuneSeen = true
+            } else if (tuneSeen && onScreen != null) {
+                activeTune = null
+                handler.removeCallbacks(tuneTick)
+                hideTuningOverlay()
+                Log.i(TAG, "live autopilot: ${t.number} ${t.name}: user left for $onScreen, stopped")
+                return
             }
+
+            val result = LiveTuner.step(this, root, t)
+            if (result != null) {
+                activeTune = null
+                handler.removeCallbacks(tuneTick)
+                hideTuningOverlay()
+                Log.i(TAG, "live autopilot: ${t.number} ${t.name}: $result")
+                if (result != LiveTuner.Result.Tuned) {
+                    LiveTuner.fallback(this, t)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch in tuneStep", t)
         }
     }
 
@@ -296,59 +349,67 @@ class VSeeAutopilotService : AccessibilityService() {
     }
 
     private fun resumeStep() {
-        if (SystemClock.elapsedRealtime() > resumeUntil) return
-        handler.removeCallbacks(resumeTick)
-        handler.postDelayed(resumeTick, 700L)
-        val root = rootInActiveWindow ?: return
-        val activePkg = root.packageName?.toString()
-        if (activePkg != resumeTargetPackage && activePkg !in AutopilotController.SUPPORTED_VOD_PACKAGES) return
+        try {
+            if (SystemClock.elapsedRealtime() > resumeUntil) return
+            handler.removeCallbacks(resumeTick)
+            handler.postDelayed(resumeTick, 700L)
+            val root = rootInActiveWindow ?: return
+            val activePkg = root.packageName?.toString()
+            if (activePkg != resumeTargetPackage && activePkg !in AutopilotController.SUPPORTED_VOD_PACKAGES) return
 
-        val hasResumePrompt =
-            root.findAccessibilityNodeInfosByText("restore the last playback progress").isNotEmpty() ||
-                root.findAccessibilityNodeInfosByText("Continue watching").isNotEmpty() ||
-                root.findAccessibilityNodeInfosByText("Resume from").isNotEmpty()
-        if (!hasResumePrompt) return
+            val hasResumePrompt =
+                root.findAccessibilityNodeInfosByText("restore the last playback progress").isNotEmpty() ||
+                    root.findAccessibilityNodeInfosByText("Continue watching").isNotEmpty() ||
+                    root.findAccessibilityNodeInfosByText("Resume from").isNotEmpty()
+            if (!hasResumePrompt) return
 
-        val confirmNode = listOf("Confirm", "Resume", "Continue", "OK", "Yes").firstNotNullOfOrNull { label ->
-            root.findAccessibilityNodeInfosByText(label).firstOrNull {
-                it.isVisibleToUser && it.text?.toString()?.trim().equals(label, ignoreCase = true)
-            }
-        } ?: return
+            val confirmNode = listOf("Confirm", "Resume", "Continue", "OK", "Yes").firstNotNullOfOrNull { label ->
+                root.findAccessibilityNodeInfosByText(label).firstOrNull {
+                    it.isVisibleToUser && it.text?.toString()?.trim().equals(label, ignoreCase = true)
+                }
+            } ?: return
 
-        activateNode(confirmNode)
-        Log.i(TAG, "autopilot: confirmed resume dialog in $activePkg")
-        resumeUntil = 0L
-        resumeTargetPackage = null
-        handler.removeCallbacks(resumeTick)
+            activateNode(confirmNode)
+            Log.i(TAG, "autopilot: confirmed resume dialog in $activePkg")
+            resumeUntil = 0L
+            resumeTargetPackage = null
+            handler.removeCallbacks(resumeTick)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch in resumeStep", t)
+        }
     }
 
     // --- UNIFIED VOD AUTOPILOT LOOP ---
 
     private fun vodStep() {
-        val job = AutopilotController.activeJob.value ?: return
-        if (job.targetPackage !in AutopilotController.SUPPORTED_VOD_PACKAGES) return
+        try {
+            val job = AutopilotController.activeJob.value ?: return
+            if (job.targetPackage !in AutopilotController.SUPPORTED_VOD_PACKAGES) return
 
-        val state = vodState?.takeIf { it.jobId == job.id }
-            ?: VodRunState(job.id, job.targetPackage).also { vodState = it }
+            val state = vodState?.takeIf { it.jobId == job.id }
+                ?: VodRunState(job.id, job.targetPackage).also { vodState = it }
 
-        if (System.currentTimeMillis() > job.deadlineMs) {
-            Log.i(TAG, "autopilot: timed out on \"${job.title}\" in ${job.targetDisplayName} at ${state.stage}")
-            vodState = null
+            if (System.currentTimeMillis() > job.deadlineMs) {
+                Log.i(TAG, "autopilot: timed out on \"${job.title}\" in ${job.targetDisplayName} at ${state.stage}")
+                vodState = null
+                handler.removeCallbacks(vodTick)
+                AutopilotController.cancelJob("Autopilot timed out — title copied to clipboard")
+                showToast("Autopilot timed out — title is on your clipboard")
+                return
+            }
+
             handler.removeCallbacks(vodTick)
-            AutopilotController.cancelJob("Autopilot timed out — title copied to clipboard")
-            showToast("Autopilot timed out — title is on your clipboard")
-            return
-        }
+            handler.postDelayed(vodTick, if (scrollingToEpisode(job)) EPISODE_STEP_MS else 850L)
 
-        handler.removeCallbacks(vodTick)
-        handler.postDelayed(vodTick, if (scrollingToEpisode(job)) EPISODE_STEP_MS else 850L)
+            val root = rootInActiveWindow
+            if (root == null || root.packageName?.toString() != job.targetPackage) return
 
-        val root = rootInActiveWindow
-        if (root == null || root.packageName?.toString() != job.targetPackage) return
-
-        when (job.targetPackage) {
-            HeatVodLauncher.VOD_ULTRA -> stepVodUltra(root, state, job)
-            HeatVodLauncher.HEAT_VOD -> stepHeatVod(root, state, job)
+            when (job.targetPackage) {
+                HeatVodLauncher.VOD_ULTRA -> stepVodUltra(root, state, job)
+                HeatVodLauncher.HEAT_VOD -> stepHeatVod(root, state, job)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Defensive catch in vodStep", t)
         }
     }
 
