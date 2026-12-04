@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 plugins {
   alias(libs.plugins.android.application)
@@ -18,14 +20,13 @@ android {
     minSdk = 24
     targetSdk = 36
 
-    // Versioning policy: future builds increment by +0.01 (+1 versionCode) unless directed otherwise
-    // (604 -> "6.04", 605 -> "6.05", 606 -> "6.06", ..., 699 -> "6.99", 700 -> "7.00").
-    val baseVersionCode = 610
-    val requestedVersionCode = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
-    val explicitVersionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() }
-    val resolvedVersionCode = maxOf(baseVersionCode, requestedVersionCode ?: baseVersionCode)
-    versionCode = resolvedVersionCode
-    versionName = explicitVersionName ?: "${resolvedVersionCode / 100}.${(resolvedVersionCode % 100).toString().padStart(2, '0')}"
+    // Versioning policy: v06.YYMM.XX (major locked at "06", monthly sequence XX resetting on YYMM change)
+    // with a monotonically increasing integer versionCode (default 100, CI passes 100 + github.run_number).
+    val ghRunNumber = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
+    val ghVersionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() }
+    val currentYm = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"))
+    versionCode = ghRunNumber ?: 100
+    versionName = ghVersionName ?: "v06.$currentYm.01"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -229,16 +230,3 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }
-
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-
-// Inside android { defaultConfig { ... } }:
-val ghRunNumber = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
-val ghVersionName = providers.gradleProperty("versionName").orNull
-
-val currentYm = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"))
-val buildSeq = String.format("%02d", ghRunNumber ?: 1)
-
-versionCode = ghRunNumber ?: 1
-versionName = ghVersionName ?: "v06.$currentYm.$buildSeq"
