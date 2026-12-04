@@ -549,6 +549,69 @@ class HouseholdProfilesRobolectricTest {
     }
 
     @Test
+    fun whosWatchingOverlay_naboEditProfilesToggle_opensInlineEditorInsteadOfSwitching() {
+        val primary = UserProfileEntity.defaultPrimaryProfile()
+        val parents = UserProfileEntity(
+            id = "prof_parents",
+            name = "Parents",
+            avatarColorHex = "#F59E0B",
+            avatarInitials = "PA",
+            pinCode = "2580",
+            isKidsProfile = false,
+            askOnStartup = false
+        )
+        var switchedTo: String? = null
+        var savedPin: String? = "UNCHANGED"
+
+        composeRule.setContent {
+            VSeeTrakrTheme {
+                WhosWatchingOverlay(
+                    profiles = listOf(primary, parents),
+                    activeProfileId = primary.id,
+                    profileTraktConnectedMap = emptyMap(),
+                    pendingPinProfile = null,
+                    pinErrorMessage = null,
+                    onSelectProfile = { switchedTo = it.id },
+                    onSubmitPin = {},
+                    onDismissPin = {},
+                    onSaveProfile = { _, _, _, _, pin, _, _ -> savedPin = pin },
+                    onDeleteProfile = {},
+                    onOpenProfileSettings = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Centered "Who's Watching?" title and "Edit Profiles" toggle button below avatar row
+        composeRule.onNodeWithTag("whos_watching_title").assertTextContains("Who's Watching?")
+        composeRule.onNodeWithTag("profile_manage_button").assertTextContains("Edit Profiles")
+
+        // Toggle "Edit Profiles" ON
+        composeRule.onNodeWithTag("profile_manage_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("profile_manage_button").assertTextContains("Done Editing")
+
+        // Selecting any profile while Edit Profiles is ON opens inline Edit Profile modal instead of switching
+        composeRule.onNodeWithTag("profile_card_${parents.id}").performClick()
+        composeRule.waitForIdle()
+        assertNull("Selecting a profile in Edit Mode must NOT switch profiles", switchedTo)
+        composeRule.onNodeWithTag("profile_editor_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_editor_clear_pin_button").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("profile_editor_save_button").performClick()
+        composeRule.waitForIdle()
+        assertNull("Clearing PIN in Edit Profile modal should persist null PIN", savedPin)
+
+        // Toggle "Edit Profiles" OFF -> clicking profile switches normally
+        composeRule.onNodeWithTag("profile_manage_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("profile_manage_button").assertTextContains("Edit Profiles")
+        composeRule.onNodeWithTag("profile_card_${parents.id}").performClick()
+        composeRule.waitForIdle()
+        assertEquals(parents.id, switchedTo)
+    }
+
+    @Test
     fun settingsProfilesSection_exposesAskOnLaunchKidsToggleTraktAuthAndProfileEditor() {
         val primary = UserProfileEntity.defaultPrimaryProfile()
         val kids = UserProfileEntity(

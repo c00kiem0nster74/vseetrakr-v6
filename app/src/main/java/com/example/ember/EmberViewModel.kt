@@ -5095,9 +5095,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 currentEnabledOrder.filter { it != watchlistId }.toMutableList()
             }
-            val disabledIds = currentConfigs
-                .map { it.railId }
-                .filter { it !in updatedEnabledOrder }
+            val disabledIds = if (!showOnHome) {
+                currentConfigs
+                    .filter { !it.isEnabled && it.railId != watchlistId }
+                    .map { it.railId } + watchlistId
+            } else {
+                currentConfigs
+                    .filter { !it.isEnabled && it.railId != watchlistId }
+                    .map { it.railId }
+            }
             val fullOrderIds = (updatedEnabledOrder + disabledIds).distinct()
 
             prefs.setEnabledHomeRailIds(updatedEnabledOrder)

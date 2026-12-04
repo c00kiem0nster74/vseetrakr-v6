@@ -1198,32 +1198,55 @@ private fun CustomizeHomeRailsOverlayDialog(
     val doneButtonRequester = remember { FocusRequester() }
     var pendingFocusKey by remember { mutableStateOf<String?>(null) }
     var pendingRailId by remember { mutableStateOf<String?>(null) }
+    var pendingScrollToTop by remember { mutableStateOf(false) }
+    var pendingBeforeSig by remember { mutableStateOf<String?>(null) }
     var pendingTick by remember { mutableIntStateOf(0) }
     val enabledSig = remember(enabledConfigs) { enabledConfigs.joinToString(",") { it.railId } }
+    val disabledSig = remember(disabledConfigs) { disabledConfigs.joinToString(",") { it.railId } }
+    val combinedSig = "$enabledSig|$disabledSig"
 
-    LaunchedEffect(enabledSig, pendingTick) {
+    fun isDialogIndexVisible(index: Int): Boolean {
+        val layoutInfo = listState.layoutInfo
+        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return false
+        return itemInfo.offset >= layoutInfo.viewportStartOffset &&
+            (itemInfo.offset + itemInfo.size) <= layoutInfo.viewportEndOffset
+    }
+
+    LaunchedEffect(combinedSig, pendingTick) {
         val targetKey = pendingFocusKey ?: return@LaunchedEffect
+        val beforeSig = pendingBeforeSig
+        if (beforeSig != null && combinedSig == beforeSig) {
+            return@LaunchedEffect
+        }
         val railId = pendingRailId
-        if (railId != null) {
+        if (pendingScrollToTop) {
+            if (!isDialogIndexVisible(0)) {
+                runCatching { listState.scrollToItem(0) }
+            }
+        } else if (railId != null) {
             val newIdx = enabledConfigs.indexOfFirst { it.railId == railId }
-            if (newIdx >= 0) {
-                val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == newIdx }
-                if (!visible) {
-                    runCatching { listState.scrollToItem(maxOf(0, newIdx - 1)) }
-                }
+            if (newIdx >= 0 && !isDialogIndexVisible(newIdx)) {
+                runCatching { listState.scrollToItem(maxOf(0, newIdx - 1)) }
             }
         }
         withFrameNanos { }
-        withFrameNanos { }
-        runCatching { requesters[targetKey]?.requestFocus() }
+        val focused = runCatching {
+            requesters[targetKey]?.requestFocus()
+            true
+        }.getOrDefault(false)
+        if (!focused) {
+            withFrameNanos { }
+            runCatching { requesters[targetKey]?.requestFocus() }
+        }
         pendingFocusKey = null
         pendingRailId = null
+        pendingScrollToTop = false
+        pendingBeforeSig = null
     }
 
     fun navigateToDialogRow(targetKey: String, targetIndex: Int) {
         scope.launch {
-            val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == targetIndex }
-            if (!visible) {
+            if (!isDialogIndexVisible(targetIndex)) {
                 runCatching { listState.scrollToItem(maxOf(0, targetIndex - 1)) }
                 withFrameNanos { }
             }
@@ -1329,6 +1352,8 @@ private fun CustomizeHomeRailsOverlayDialog(
                                         if (canMoveUp) {
                                             pendingFocusKey = upKey
                                             pendingRailId = rail.railId
+                                            pendingScrollToTop = false
+                                            pendingBeforeSig = combinedSig
                                             pendingTick++
                                             onMoveRail(rail.railId, true)
                                         }
@@ -1352,6 +1377,8 @@ private fun CustomizeHomeRailsOverlayDialog(
                                         if (canMoveDown) {
                                             pendingFocusKey = downKey
                                             pendingRailId = rail.railId
+                                            pendingScrollToTop = false
+                                            pendingBeforeSig = combinedSig
                                             pendingTick++
                                             onMoveRail(rail.railId, false)
                                         }
@@ -1372,11 +1399,26 @@ private fun CustomizeHomeRailsOverlayDialog(
                                 }
                                 Switch(
                                     checked = true,
-                                    onCheckedChange = {
-                                        pendingFocusKey = swKey
-                                        pendingRailId = rail.railId
+                                    onCheckedChange = { enabled ->
+                                        if (!enabled) {
+                                            val firstRemaining = enabledConfigs.firstOrNull { it.railId != rail.railId }
+                                            if (firstRemaining != null) {
+                                                pendingFocusKey = "dlg_sw_${firstRemaining.railId}"
+                                                pendingRailId = firstRemaining.railId
+                                                pendingScrollToTop = true
+                                            } else {
+                                                pendingFocusKey = swKey
+                                                pendingRailId = rail.railId
+                                                pendingScrollToTop = false
+                                            }
+                                        } else {
+                                            pendingFocusKey = swKey
+                                            pendingRailId = rail.railId
+                                            pendingScrollToTop = false
+                                        }
+                                        pendingBeforeSig = combinedSig
                                         pendingTick++
-                                        onToggleRail(rail.railId, it)
+                                        onToggleRail(rail.railId, enabled)
                                     },
                                     modifier = Modifier
                                         .focusRequester(swReq)
@@ -1424,6 +1466,8 @@ private fun CustomizeHomeRailsOverlayDialog(
                                     onCheckedChange = {
                                         pendingFocusKey = swKey
                                         pendingRailId = rail.railId
+                                        pendingScrollToTop = false
+                                        pendingBeforeSig = combinedSig
                                         pendingTick++
                                         onToggleRail(rail.railId, it)
                                     },

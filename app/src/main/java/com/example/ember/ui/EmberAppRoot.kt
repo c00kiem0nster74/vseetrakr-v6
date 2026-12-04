@@ -74,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -294,6 +295,7 @@ fun EmberAppRoot(
                             current = state.currentScreen,
                             isExpanded = isSidebarExpanded,
                             onToggleExpanded = { isSidebarExpanded = !isSidebarExpanded },
+                            onAutoCollapse = { isSidebarExpanded = false },
                             googleUser = state.googleUser,
                             traktUsername = state.traktUsername,
                             vseeEmail = state.vseeEmail,
@@ -315,6 +317,13 @@ fun EmberAppRoot(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
+                                .onFocusChanged { focusState ->
+                                    if (focusState.hasFocus && isSidebarExpanded) {
+                                        isSidebarExpanded = false
+                                    }
+                                }
+                                .focusGroup()
+                                .testTag("ember_main_content_pane")
                         ) {
                             Box(
                                 modifier = Modifier
@@ -710,7 +719,8 @@ internal fun EmberSidebar(
     onSelectSmartList: (String) -> Unit = {},
     onSelectDiscover: (String, DiscoverCategory) -> Unit = { _, _ -> },
     activeProfile: UserProfileEntity = UserProfileEntity.defaultPrimaryProfile(),
-    onOpenProfilePicker: () -> Unit = {}
+    onOpenProfilePicker: () -> Unit = {},
+    onAutoCollapse: () -> Unit = {}
 ) {
     val sidebarWidth by animateDpAsState(
         targetValue = if (isExpanded) {
@@ -727,6 +737,13 @@ internal fun EmberSidebar(
     var isDiscoverTreeExpanded by rememberSaveable { mutableStateOf(false) }
     var isDiscoverTvExpanded by rememberSaveable { mutableStateOf(false) }
     var isDiscoverMoviesExpanded by rememberSaveable { mutableStateOf(false) }
+    var hadFocusInSidebar by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isExpanded) {
+        if (!isExpanded) {
+            hadFocusInSidebar = false
+        }
+    }
 
     LaunchedEffect(current) {
         if (current == EmberScreen.Lists) {
@@ -755,6 +772,17 @@ internal fun EmberSidebar(
             .width(sidebarWidth)
             .background(MaterialTheme.colorScheme.surface)
             .padding(horizontal = horizontalPad, vertical = 10.dp)
+            .onFocusChanged { focusState ->
+                val focusedInside = focusState.hasFocus
+                if (focusedInside) {
+                    hadFocusInSidebar = true
+                } else if (hadFocusInSidebar) {
+                    hadFocusInSidebar = false
+                    if (isExpanded) {
+                        onAutoCollapse()
+                    }
+                }
+            }
             .focusGroup()
             .testTag("ember_collapsible_sidebar"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -787,39 +815,56 @@ internal fun EmberSidebar(
                 .testTag("sidebar_brand_title")
         )
 
-        // Active Household Profile Pill (opens "Who's Watching?" overlay)
+        // Nabo-style Sidebar Active Profile Anchor (circular colored ring + initials; opens "Who's Watching?")
         val profilePillInteraction = remember { MutableInteractionSource() }
         val profilePillFocused by profilePillInteraction.collectIsFocusedAsState()
-        val profilePillShape = RoundedCornerShape(24.dp)
         val profileAccent = parseProfileColor(activeProfile.avatarColorHex)
+        val profileAnchorShape = if (isExpanded) RoundedCornerShape(24.dp) else CircleShape
         Surface(
             onClick = onOpenProfilePicker,
             interactionSource = profilePillInteraction,
-            shape = profilePillShape,
-            color = profileAccent.copy(alpha = if (profilePillFocused) 0.28f else 0.16f),
-            border = BorderStroke(
-                width = if (profilePillFocused) 2.dp else 1.dp,
-                color = if (profilePillFocused) MaterialTheme.colorScheme.primary else profileAccent.copy(alpha = 0.65f)
-            ),
+            shape = profileAnchorShape,
+            color = if (isExpanded) {
+                if (profilePillFocused) profileAccent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f)
+            } else {
+                Color.Transparent
+            },
+            border = if (isExpanded) {
+                BorderStroke(
+                    width = if (profilePillFocused) 2.dp else 1.dp,
+                    color = if (profilePillFocused) Color.White else profileAccent.copy(alpha = 0.45f)
+                )
+            } else {
+                null
+            },
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .tvFocusBorderOverlay(focused = profilePillFocused, shape = profilePillShape)
+                .then(
+                    if (isExpanded) {
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    } else {
+                        Modifier.size(48.dp)
+                    }
+                )
+                .tvFocusBorderOverlay(focused = profilePillFocused, shape = profileAnchorShape)
                 .testTag("sidebar_active_profile_pill")
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (isExpanded) 8.dp else 4.dp, vertical = 6.dp),
+                    .padding(horizontal = if (isExpanded) 8.dp else 0.dp, vertical = if (isExpanded) 6.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (isExpanded) Arrangement.spacedBy(8.dp) else Arrangement.Center
+                horizontalArrangement = if (isExpanded) Arrangement.spacedBy(10.dp) else Arrangement.Center
             ) {
                 ProfileAvatarBadge(
                     initials = activeProfile.avatarInitials,
                     colorHex = activeProfile.avatarColorHex,
-                    size = if (isExpanded) 30.dp else 32.dp,
+                    size = if (isExpanded) 34.dp else 38.dp,
                     isKidsProfile = activeProfile.isKidsProfile,
-                    isPinProtected = activeProfile.isPinProtected
+                    isPinProtected = activeProfile.isPinProtected,
+                    isFocused = profilePillFocused,
+                    ringWidth = if (isExpanded) 2.2.dp else 2.5.dp
                 )
                 if (isExpanded) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -827,12 +872,12 @@ internal fun EmberSidebar(
                             text = activeProfile.name,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (activeProfile.isKidsProfile) "Kids • PG" else "Switch Profile",
+                            text = if (activeProfile.isKidsProfile) "Kids • PG" else "Who's Watching?",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

@@ -1,16 +1,26 @@
 package com.example
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.UserPreferencesDataStore
 import com.example.data.repository.CuratedDiscoverItem
@@ -140,6 +150,58 @@ class SidebarAndDiscoverRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_lists_trakt_hub").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("nav_lists_calendar").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `EmberSidebar auto-collapses when D-pad focus moves from expanded sidebar into main screen content`() {
+        var expanded by mutableStateOf(true)
+        val mainContentFocusRequester = FocusRequester()
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    EmberSidebar(
+                        screens = listOf(EmberScreen.Home, EmberScreen.Lists, EmberScreen.Discover),
+                        current = EmberScreen.Home,
+                        isExpanded = expanded,
+                        onToggleExpanded = { expanded = !expanded },
+                        onAutoCollapse = { expanded = false },
+                        googleUser = null,
+                        traktUsername = null,
+                        vseeEmail = null,
+                        onSelect = {},
+                        onOpenSettings = {}
+                    )
+                    Button(
+                        onClick = {},
+                        modifier = Modifier
+                            .focusRequester(mainContentFocusRequester)
+                            .testTag("main_content_target")
+                    ) {
+                        Text("Main Content")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Focus an item inside the expanded sidebar -> sidebar stays expanded
+        composeRule.onNodeWithTag("nav_home").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_home").assertIsFocused()
+        assertTrue("Sidebar should remain expanded while focus stays inside sidebar", expanded)
+
+        // Move focus to another sidebar item -> still stays expanded
+        composeRule.onNodeWithTag("nav_lists").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_lists").assertIsFocused()
+        assertTrue("Sidebar should stay expanded when moving between sidebar items", expanded)
+
+        // Move focus out of the sidebar into main screen content -> auto-collapses to compact width
+        composeRule.runOnIdle { mainContentFocusRequester.requestFocus() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("main_content_target").assertIsFocused()
+        assertFalse("Sidebar must auto-collapse when focus moves into main content", expanded)
     }
 
     @Test

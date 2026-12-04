@@ -59,6 +59,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -99,47 +102,64 @@ fun ProfileAvatarBadge(
     size: Dp = 36.dp,
     isKidsProfile: Boolean = false,
     isPinProtected: Boolean = false,
+    isFocused: Boolean = false,
+    ringWidth: Dp = (size.value * 0.055f).dp.coerceIn(2.2.dp, 4.5.dp),
     modifier: Modifier = Modifier
 ) {
-    val bg = parseProfileColor(colorHex)
+    val ringColor = parseProfileColor(colorHex)
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(bg, bg.copy(alpha = 0.78f))
-                    )
-                ),
-            contentAlignment = Alignment.Center
+        // Nabo-style dark circular core with subtle accent sheen & vibrant colored outer ring
+        Surface(
+            shape = CircleShape,
+            color = Color(0xFF101522),
+            border = BorderStroke(
+                width = if (isFocused) ringWidth + 1.dp else ringWidth,
+                color = ringColor
+            ),
+            shadowElevation = if (isFocused) 12.dp else 0.dp,
+            modifier = Modifier.fillMaxSize()
         ) {
-            Text(
-                text = initials.uppercase().take(2).ifBlank { "P" },
-                color = Color.White,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = (size.value * 0.40f).sp,
-                maxLines = 1
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                ringColor.copy(alpha = if (isFocused) 0.34f else 0.22f),
+                                Color(0xFF0E1320)
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = initials.uppercase().take(2).ifBlank { "P" },
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = (size.value * 0.36f).sp,
+                    letterSpacing = 0.5.sp,
+                    maxLines = 1
+                )
+            }
         }
         if (isPinProtected) {
             Surface(
                 shape = CircleShape,
                 color = Color(0xFF111827),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                border = BorderStroke(1.2.dp, Color(0xFFFBBF24)),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size((size.value * 0.34f).dp.coerceAtLeast(14.dp))
+                    .size((size.value * 0.30f).dp.coerceIn(14.dp, 28.dp))
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.Lock,
                         contentDescription = "PIN protected",
                         tint = Color(0xFFFBBF24),
-                        modifier = Modifier.size((size.value * 0.20f).dp.coerceAtLeast(9.dp))
+                        modifier = Modifier.size((size.value * 0.17f).dp.coerceIn(9.dp, 16.dp))
                     )
                 }
             }
@@ -147,17 +167,17 @@ fun ProfileAvatarBadge(
             Surface(
                 shape = CircleShape,
                 color = Color(0xFF065F46),
-                border = BorderStroke(1.dp, Color(0xFF34D399)),
+                border = BorderStroke(1.2.dp, Color(0xFF34D399)),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .size((size.value * 0.34f).dp.coerceAtLeast(14.dp))
+                    .size((size.value * 0.30f).dp.coerceIn(14.dp, 28.dp))
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.ChildCare,
                         contentDescription = "Kids profile",
                         tint = Color.White,
-                        modifier = Modifier.size((size.value * 0.22f).dp.coerceAtLeast(10.dp))
+                        modifier = Modifier.size((size.value * 0.19f).dp.coerceIn(10.dp, 17.dp))
                     )
                 }
             }
@@ -166,8 +186,10 @@ fun ProfileAvatarBadge(
 }
 
 /**
- * Full-screen Android TV "Who's Watching?" overlay featuring horizontal profile cards,
- * "+ Add Profile", "Manage Profiles", and inline editing / PIN prompt integration.
+ * Full-screen Nabo-style Android TV "Who's Watching?" overlay featuring a clean dark backdrop,
+ * centered title, centered horizontal row of large circular profile avatars with vibrant colored
+ * outer rings & bold centered initials, a "+" Add Profile circle, and a D-pad focusable
+ * "Edit Profiles" toggle button below the avatar row.
  */
 @Composable
 fun WhosWatchingOverlay(
@@ -192,141 +214,192 @@ fun WhosWatchingOverlay(
     onOpenProfileSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var isManageMode by remember { mutableStateOf(false) }
+    var isEditMode by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
     var showCreateEditor by remember { mutableStateOf(false) }
+    val initialProfileFocusRequester = remember { FocusRequester() }
+    val focusTargetProfileId = remember(profiles, activeProfileId) {
+        profiles.firstOrNull { it.id == activeProfileId }?.id ?: profiles.firstOrNull()?.id
+    }
 
     BackHandler(enabled = pendingPinProfile == null && !showCreateEditor && editingProfile == null) {
-        if (isManageMode) isManageMode = false else onDismiss()
+        if (isEditMode) isEditMode = false else onDismiss()
     }
 
     Surface(
-        color = Color(0xF5090C14),
+        color = Color(0xF7070A12),
         modifier = Modifier
             .fillMaxSize()
             .testTag("whos_watching_overlay")
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 40.dp, vertical = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFF141D33).copy(alpha = 0.55f),
+                            Color(0xFF070A12)
+                        ),
+                        radius = 1100f
+                    )
+                )
         ) {
-            Text(
-                text = if (isManageMode) "Manage Profiles" else "Who's Watching?",
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.ExtraBold,
-                color = Color.White,
-                modifier = Modifier.testTag("whos_watching_title")
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = if (isManageMode) {
-                    "Select any profile to edit name, avatar color, 4-digit PIN, or Kids PG/TV-PG ceiling"
-                } else {
-                    "Each household profile keeps isolated watchlists, watch history, Home rails, filters, and Trakt account"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFF94A3B8),
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(34.dp))
-
-            // Horizontal Row of Profile Cards + "+ Add Profile" card
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
                 modifier = Modifier
-                    .focusGroup()
-                    .testTag("whos_watching_profiles_row")
+                    .fillMaxSize()
+                    .padding(horizontal = 48.dp, vertical = 32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                items(profiles, key = { it.id }) { profile ->
-                    WhosWatchingProfileCard(
-                        profile = profile,
-                        isActive = profile.id == activeProfileId,
-                        isManageMode = isManageMode,
-                        isTraktConnected = profileTraktConnectedMap[profile.id] == true,
-                        onClick = {
-                            if (isManageMode) {
-                                editingProfile = profile
-                            } else {
-                                onSelectProfile(profile)
+                Text(
+                    text = "Who's Watching?",
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("whos_watching_title")
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = if (isEditMode) {
+                        "Edit Mode ON — Select any profile to rename, change ring color, set/clear PIN, Kids mode, or delete"
+                    } else {
+                        "Choose a profile to load its watchlists, watch history, Home rails, and Trakt account"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isEditMode) MaterialTheme.colorScheme.primary else Color(0xFF94A3B8),
+                    fontWeight = if (isEditMode) FontWeight.SemiBold else FontWeight.Normal,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("whos_watching_subtitle")
+                )
+
+                Spacer(modifier = Modifier.height(42.dp))
+
+                // Centered Horizontal Row of Large Circular Profile Avatars + "+" Add Profile Circle
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .testTag("whos_watching_profiles_row"),
+                    horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    items(profiles, key = { it.id }) { profile ->
+                        val isInitialFocusTarget = profile.id == focusTargetProfileId
+                        if (isInitialFocusTarget) {
+                            LaunchedEffect(profile.id) {
+                                runCatching { initialProfileFocusRequester.requestFocus() }
                             }
                         }
-                    )
+                        WhosWatchingProfileAvatarItem(
+                            profile = profile,
+                            isActive = profile.id == activeProfileId,
+                            isEditMode = isEditMode,
+                            isTraktConnected = profileTraktConnectedMap[profile.id] == true,
+                            focusRequester = if (isInitialFocusTarget) initialProfileFocusRequester else null,
+                            onClick = {
+                                if (isEditMode) {
+                                    editingProfile = profile
+                                } else {
+                                    onSelectProfile(profile)
+                                }
+                            }
+                        )
+                    }
+                    item(key = "add_profile_card") {
+                        AddProfileCircleItem(onClick = { showCreateEditor = true })
+                    }
                 }
-                item(key = "add_profile_card") {
-                    AddProfileCard(onClick = { showCreateEditor = true })
-                }
-            }
 
-            Spacer(modifier = Modifier.height(34.dp))
+                Spacer(modifier = Modifier.height(42.dp))
 
-            // Bottom Action Controls: Manage Profiles, Profile Settings, Close
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.focusGroup()
-            ) {
-                OutlinedButton(
-                    onClick = { isManageMode = !isManageMode },
-                    border = BorderStroke(
-                        1.5.dp,
-                        if (isManageMode) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.35f)
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 46.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
-                        .testTag("profile_manage_button")
+                // Bottom Controls: Prominent "Edit Profiles" Toggle Button + Settings & Close
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.focusGroup()
                 ) {
-                    Icon(
-                        imageVector = if (isManageMode) Icons.Default.Check else Icons.Default.Edit,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isManageMode) "Done Managing" else "Manage Profiles",
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                    val editBtnInteraction = remember { MutableInteractionSource() }
+                    val editBtnFocused by editBtnInteraction.collectIsFocusedAsState()
+                    val editBtnShape = RoundedCornerShape(24.dp)
+                    Surface(
+                        onClick = { isEditMode = !isEditMode },
+                        interactionSource = editBtnInteraction,
+                        shape = editBtnShape,
+                        color = when {
+                            isEditMode -> MaterialTheme.colorScheme.primary
+                            editBtnFocused -> Color.White.copy(alpha = 0.18f)
+                            else -> Color(0xFF141B2D)
+                        },
+                        border = BorderStroke(
+                            width = if (editBtnFocused || isEditMode) 2.dp else 1.2.dp,
+                            color = when {
+                                editBtnFocused -> Color.White
+                                isEditMode -> MaterialTheme.colorScheme.primary
+                                else -> Color.White.copy(alpha = 0.32f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tvFocusBorderOverlay(focused = editBtnFocused, selected = isEditMode, shape = editBtnShape)
+                            .testTag("profile_manage_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isEditMode) Icons.Default.Check else Icons.Default.Edit,
+                                contentDescription = null,
+                                tint = if (isEditMode) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isEditMode) "Done Editing" else "Edit Profiles",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isEditMode) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
 
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onOpenProfileSettings()
-                    },
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
-                    modifier = Modifier
-                        .heightIn(min = 46.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
-                        .testTag("profile_open_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Profile Settings", color = Color.White, fontWeight = FontWeight.SemiBold)
-                }
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenProfileSettings()
+                        },
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("profile_open_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = null,
+                            tint = Color(0xFFCBD5E1),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Profile Settings", color = Color(0xFFCBD5E1), fontWeight = FontWeight.Medium)
+                    }
 
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .heightIn(min = 46.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
-                        .testTag("profile_picker_close_button")
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = null, tint = Color(0xFFCBD5E1), modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Close", color = Color(0xFFCBD5E1))
+                    TextButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("profile_picker_close_button")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Close", color = Color(0xFF94A3B8))
+                    }
                 }
             }
         }
@@ -367,188 +440,185 @@ fun WhosWatchingOverlay(
 }
 
 @Composable
-private fun WhosWatchingProfileCard(
+private fun WhosWatchingProfileAvatarItem(
     profile: UserProfileEntity,
     isActive: Boolean,
-    isManageMode: Boolean,
+    isEditMode: Boolean,
     isTraktConnected: Boolean,
+    focusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val accent = parseProfileColor(profile.avatarColorHex)
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = if (isFocused) Color(0xFF1C2336) else Color(0xFF121725),
-        border = BorderStroke(
-            width = if (isFocused) 2.5.dp else if (isActive) 1.5.dp else 1.dp,
-            color = when {
-                isFocused -> Color.White
-                isActive -> accent
-                else -> Color.White.copy(alpha = 0.16f)
-            }
-        ),
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
-            .width(172.dp)
-            .heightIn(min = 212.dp)
-            .tvFocusBorderOverlay(focused = isFocused, selected = isActive, shape = RoundedCornerShape(20.dp))
+            .widthIn(min = 128.dp, max = 148.dp)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag("profile_card_${profile.id}")
     ) {
-        Column(
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .size(124.dp)
+                .scale(if (isFocused) 1.07f else 1.0f)
+                .tvFocusBorderOverlay(focused = isFocused, selected = isActive, shape = CircleShape)
+                .padding(4.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                ProfileAvatarBadge(
-                    initials = profile.avatarInitials,
-                    colorHex = profile.avatarColorHex,
-                    size = 86.dp,
-                    isKidsProfile = profile.isKidsProfile,
-                    isPinProtected = profile.isPinProtected
-                )
-                if (isManageMode) {
+            ProfileAvatarBadge(
+                initials = profile.avatarInitials,
+                colorHex = profile.avatarColorHex,
+                size = 116.dp,
+                isKidsProfile = profile.isKidsProfile,
+                isPinProtected = profile.isPinProtected,
+                isFocused = isFocused,
+                ringWidth = 4.dp
+            )
+            if (isEditMode) {
+                Box(
+                    modifier = Modifier
+                        .size(116.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.42f)),
+                    contentAlignment = Alignment.Center
+                ) {
                     Surface(
                         shape = CircleShape,
-                        color = Color(0xCC0F172A),
+                        color = Color(0xE60F172A),
                         border = BorderStroke(1.5.dp, Color.White),
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                Icons.Default.Edit,
+                                imageVector = Icons.Default.Edit,
                                 contentDescription = "Edit ${profile.name}",
                                 tint = Color.White,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
             }
+        }
 
-            Text(
-                text = profile.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        Text(
+            text = profile.name,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = if (isFocused || isActive) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (isFocused || isActive) Color.White else Color(0xFFCBD5E1),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (profile.isKidsProfile) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color(0xFF065F46),
-                        border = BorderStroke(1.dp, Color(0xFF34D399))
-                    ) {
-                        Text(
-                            text = "KIDS • PG",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                } else if (isActive) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = accent.copy(alpha = 0.28f),
-                        border = BorderStroke(1.dp, accent)
-                    ) {
-                        Text(
-                            text = "ACTIVE",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                } else if (isTraktConnected) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color(0xFF7F1D1D).copy(alpha = 0.45f)
-                    ) {
-                        Text(
-                            text = "Trakt",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFCA5A5),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                } else {
+        // Subtle status pill beneath the name
+        when {
+            isEditMode -> {
+                Text(
+                    text = "Tap to Edit",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            profile.isKidsProfile -> {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFF065F46),
+                    border = BorderStroke(1.dp, Color(0xFF34D399))
+                ) {
                     Text(
-                        text = if (profile.isPinProtected) "PIN Locked" else "Local & Cloud",
+                        text = "KIDS • PG",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF94A3B8)
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
+            }
+            isActive -> {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = accent.copy(alpha = 0.24f),
+                    border = BorderStroke(1.dp, accent)
+                ) {
+                    Text(
+                        text = "ACTIVE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            isTraktConnected -> {
+                Text(
+                    text = "Trakt Connected",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFCA5A5)
+                )
+            }
+            profile.isPinProtected -> {
+                Text(
+                    text = "PIN Locked",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFBBF24)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun AddProfileCard(onClick: () -> Unit) {
+private fun AddProfileCircleItem(onClick: () -> Unit) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = if (isFocused) Color(0xFF1C2336) else Color(0xFF101420),
-        border = BorderStroke(
-            width = if (isFocused) 2.5.dp else 1.dp,
-            color = if (isFocused) Color.White else Color.White.copy(alpha = 0.20f)
-        ),
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
-            .width(172.dp)
-            .heightIn(min = 212.dp)
-            .tvFocusBorderOverlay(focused = isFocused, shape = RoundedCornerShape(20.dp))
+            .widthIn(min = 128.dp, max = 148.dp)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag("profile_add_button")
     ) {
-        Column(
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .size(124.dp)
+                .scale(if (isFocused) 1.07f else 1.0f)
+                .tvFocusBorderOverlay(focused = isFocused, shape = CircleShape)
+                .padding(4.dp)
         ) {
             Surface(
                 shape = CircleShape,
-                color = Color.White.copy(alpha = 0.08f),
-                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.35f)),
-                modifier = Modifier.size(86.dp)
+                color = if (isFocused) Color(0xFF1E293B) else Color(0xFF101522),
+                border = BorderStroke(
+                    width = if (isFocused) 3.dp else 2.dp,
+                    color = if (isFocused) Color.White else Color.White.copy(alpha = 0.30f)
+                ),
+                modifier = Modifier.size(116.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.Add,
                         contentDescription = "Add Profile",
                         tint = Color.White,
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(44.dp)
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = "+ Add Profile",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Adult or Kids",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF94A3B8)
-            )
         }
+        Text(
+            text = "Add Profile",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = if (isFocused) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (isFocused) Color.White else Color(0xFFCBD5E1),
+            textAlign = TextAlign.Center
+        )
     }
 }
 
@@ -847,7 +917,11 @@ fun ProfileEditorDialog(
                         .testTag("profile_editor_name_input")
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     OutlinedTextField(
                         value = initials,
                         onValueChange = { initials = it.uppercase().take(2) },
@@ -867,11 +941,23 @@ fun ProfileEditorDialog(
                             .weight(1.5f)
                             .testTag("profile_editor_pin_input")
                     )
+                    if (pinCode.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { pinCode = "" },
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .testTag("profile_editor_clear_pin_button")
+                        ) {
+                            Text("Clear PIN", color = Color.White)
+                        }
+                    }
                 }
 
-                // Avatar Color Swatches
+                // Ring Color Swatches
                 Text(
-                    text = "Avatar Color",
+                    text = "Ring Color",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color(0xFFCBD5E1)
                 )

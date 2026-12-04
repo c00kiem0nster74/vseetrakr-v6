@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.requestFocus
 import com.example.data.local.SyncedWatchlistEntity
 import com.example.data.remote.ExportedWatchlistPayload
 import com.example.data.remote.LocalImportHttpServer
@@ -401,6 +403,121 @@ class ManageListsAndHomeRailsRobolectricTest {
         composeRule.onNodeWithTag("rail_move_up_${HomeRailConfigItem.BUILTIN_HALLMARK}").performClick()
         composeRule.waitForIdle()
         assertEquals(HomeRailConfigItem.BUILTIN_HALLMARK, rails[0].railId)
+    }
+
+    @Test
+    fun `Home Rails disabling a rail moves it to bottom and moves D-pad focus to top enabled rail while Up-Down keeps focus`() {
+        var rails by mutableStateOf(
+            listOf(
+                HomeRailConfigItem(
+                    railId = "wl_top",
+                    name = "Top Watchlist",
+                    source = "local",
+                    sourceLabel = "LOCAL LIST",
+                    itemCount = 5,
+                    isEnabled = true,
+                    sortOrder = 0
+                ),
+                HomeRailConfigItem(
+                    railId = HomeRailConfigItem.BUILTIN_SEASONAL_PICKS,
+                    name = "Seasonal Picks",
+                    source = "curated",
+                    sourceLabel = "CURATED",
+                    itemCount = 12,
+                    isEnabled = true,
+                    sortOrder = 1,
+                    isBuiltinCurated = true
+                ),
+                HomeRailConfigItem(
+                    railId = HomeRailConfigItem.BUILTIN_HALLMARK,
+                    name = "Hallmark",
+                    source = "curated",
+                    sourceLabel = "CURATED",
+                    itemCount = 15,
+                    isEnabled = true,
+                    sortOrder = 2,
+                    isBuiltinCurated = true
+                )
+            )
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberListsScreen(
+                    state = EmberUiState(homeRailConfigs = rails),
+                    selectedSection = "home_rails",
+                    onSelectSection = {},
+                    onConnectTrakt = {},
+                    onCancelPairing = {},
+                    onOpenSettings = {},
+                    onRefreshTrakt = {},
+                    onSelectTraktTab = {},
+                    onOpenUpNext = {},
+                    onMarkUpNextWatched = {},
+                    onOpenCalendarEntry = {},
+                    onOpenTraktCard = { _, _ -> },
+                    onOpenVseeSignIn = {},
+                    onSelectVseeList = {},
+                    onCreateVseeList = {},
+                    onRefreshVsee = {},
+                    onOpenTitle = {},
+                    onSelectSyncedList = {},
+                    onCreateLocalList = {},
+                    onToggleWatchlistOnHome = { id, enabled ->
+                        val updatedEnabled = rails.filter { it.isEnabled }.toMutableList()
+                        val updatedDisabled = rails.filter { !it.isEnabled }.toMutableList()
+                        if (!enabled) {
+                            val removed = updatedEnabled.firstOrNull { it.railId == id }
+                            if (removed != null) {
+                                updatedEnabled.removeAll { it.railId == id }
+                                updatedDisabled.add(removed.copy(isEnabled = false))
+                            }
+                        } else {
+                            val removed = updatedDisabled.firstOrNull { it.railId == id }
+                            if (removed != null) {
+                                updatedDisabled.removeAll { it.railId == id }
+                                updatedEnabled.add(removed.copy(isEnabled = true))
+                            }
+                        }
+                        rails = (updatedEnabled + updatedDisabled).mapIndexed { i, r -> r.copy(sortOrder = i) }
+                    },
+                    onMoveHomeWatchlistRail = { id, moveUp ->
+                        val enabledList = rails.filter { it.isEnabled }.toMutableList()
+                        val disabledList = rails.filter { !it.isEnabled }
+                        val idx = enabledList.indexOfFirst { it.railId == id }
+                        val target = if (moveUp) idx - 1 else idx + 1
+                        if (idx >= 0 && target in enabledList.indices) {
+                            val item = enabledList.removeAt(idx)
+                            enabledList.add(target, item)
+                            rails = (enabledList + disabledList).mapIndexed { i, r -> r.copy(sortOrder = i) }
+                        }
+                    },
+                    onOpenImportOverlay = {},
+                    onOpenManageLists = {},
+                    onOpenBuiltinRail = {},
+                    onSignInGoogle = {},
+                    onSyncCloudNow = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Focus Move Up on Seasonal Picks and move it to index 0 -> focus stays cleanly on that Move Up button
+        composeRule.onNodeWithTag("rail_move_up_${HomeRailConfigItem.BUILTIN_SEASONAL_PICKS}").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rail_move_up_${HomeRailConfigItem.BUILTIN_SEASONAL_PICKS}").performClick()
+        composeRule.waitForIdle()
+        assertEquals(HomeRailConfigItem.BUILTIN_SEASONAL_PICKS, rails.first().railId)
+        composeRule.onNodeWithTag("rail_move_up_${HomeRailConfigItem.BUILTIN_SEASONAL_PICKS}").assertIsFocused()
+
+        // 2. Toggle Hallmark OFF -> moves to bottom disabled section AND automatically moves D-pad focus to the first (top) enabled rail
+        composeRule.onNodeWithTag("rail_toggle_${HomeRailConfigItem.BUILTIN_HALLMARK}").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("rail_toggle_${HomeRailConfigItem.BUILTIN_HALLMARK}").performClick()
+        composeRule.waitForIdle()
+        assertEquals(HomeRailConfigItem.BUILTIN_HALLMARK, rails.last().railId)
+        assertTrue("Disabled rail should be marked isEnabled=false", !rails.last().isEnabled)
+        composeRule.onNodeWithTag("rail_toggle_${HomeRailConfigItem.BUILTIN_SEASONAL_PICKS}").assertIsFocused()
     }
 
     @Test

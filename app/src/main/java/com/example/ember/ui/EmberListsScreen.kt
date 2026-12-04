@@ -422,20 +422,40 @@ private fun EmberHomeRailsManagerSection(
     val enabledRails = remember(resolvedConfigs) { resolvedConfigs.filter { it.isEnabled } }
     val availableRails = remember(resolvedConfigs) { resolvedConfigs.filter { !it.isEnabled } }
 
-    // Strict D-pad focus lock across rail reordering & vertical navigation
+    // Strict D-pad focus lock across rail reordering, disabling & vertical navigation
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val controlRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var pendingFocusKey by remember { mutableStateOf<String?>(null) }
     var pendingScrollRailId by remember { mutableStateOf<String?>(null) }
+    var pendingScrollToTop by remember { mutableStateOf(false) }
+    var pendingBeforeSignature by remember { mutableStateOf<String?>(null) }
     var pendingFocusTick by remember { mutableIntStateOf(0) }
     val enabledOrderSignature = remember(enabledRails) { enabledRails.joinToString(",") { it.railId } }
     val availableOrderSignature = remember(availableRails) { availableRails.joinToString(",") { it.railId } }
+    val combinedOrderSignature = "$enabledOrderSignature|$availableOrderSignature"
 
-    LaunchedEffect(enabledOrderSignature, availableOrderSignature, pendingFocusTick) {
+    fun isLazyIndexComfortablyVisible(lazyIndex: Int): Boolean {
+        val layoutInfo = listState.layoutInfo
+        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == lazyIndex } ?: return false
+        return itemInfo.offset >= layoutInfo.viewportStartOffset &&
+            (itemInfo.offset + itemInfo.size) <= layoutInfo.viewportEndOffset
+    }
+
+    LaunchedEffect(combinedOrderSignature, pendingFocusTick) {
         val targetKey = pendingFocusKey ?: return@LaunchedEffect
+        val beforeSig = pendingBeforeSignature
+        // Wait for async ViewModel/DataStore mutation to commit the reordered/toggled list before focusing
+        if (beforeSig != null && combinedOrderSignature == beforeSig) {
+            return@LaunchedEffect
+        }
         val railIdToScroll = pendingScrollRailId
-        if (railIdToScroll != null) {
+        val shouldScrollTop = pendingScrollToTop
+        if (shouldScrollTop) {
+            if (!isLazyIndexComfortablyVisible(2)) {
+                runCatching { listState.scrollToItem(0) }
+            }
+        } else if (railIdToScroll != null) {
             val enabledIdx = enabledRails.indexOfFirst { it.railId == railIdToScroll }
             val availableIdx = availableRails.indexOfFirst { it.railId == railIdToScroll }
             val lazyIndex = when {
@@ -443,23 +463,43 @@ private fun EmberHomeRailsManagerSection(
                 availableIdx >= 0 -> 2 + (if (enabledRails.isEmpty()) 1 else enabledRails.size) + 1 + availableIdx
                 else -> -1
             }
-            if (lazyIndex >= 0) {
+            if (lazyIndex >= 0 && !isLazyIndexComfortablyVisible(lazyIndex)) {
                 runCatching { listState.scrollToItem((lazyIndex - 1).coerceAtLeast(0)) }
             }
         }
-        // Wait two frames so LazyColumn finishes laying out moved rows before locking focus
+        // Let LazyColumn finish laying out the moved/updated rows before requesting focus
         withFrameNanos { }
-        withFrameNanos { }
-        runCatching { controlRequesters[targetKey]?.requestFocus() }
-        pendingFocusKey = null
-        pendingScrollRailId = null
-    }
-
-    fun requestRowFocus(targetKey: String, listIndex: Int) {
-        scope.launch {
-            runCatching { listState.animateScrollToItem((listIndex - 1).coerceAtLeast(0)) }
+        val focused = runCatching {
+            controlRequesters[targetKey]?.requestFocus()
+            true
+        }.getOrDefault(false)
+        if (!focused) {
             withFrameNanos { }
             runCatching { controlRequesters[targetKey]?.requestFocus() }
+        }
+        pendingFocusKey = null
+        pendingScrollRailId = null
+        pendingScrollToTop = false
+        pendingBeforeSignature = null
+    }
+
+    fun requestRowFocus(targetKey: String, listIndex: Int, fallbackKey: String? = null) {
+        scope.launch {
+            if (!isLazyIndexComfortablyVisible(listIndex)) {
+                runCatching { listState.animateScrollToItem((listIndex - 1).coerceAtLeast(0)) }
+                withFrameNanos { }
+            }
+            val primaryRequester = controlRequesters[targetKey]
+            val resolvedKey = if (primaryRequester != null) targetKey else (fallbackKey ?: targetKey)
+            val focused = runCatching {
+                controlRequesters[resolvedKey]?.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!focused) {
+                runCatching { listState.scrollToItem((listIndex - 1).coerceAtLeast(0)) }
+                withFrameNanos { }
+                runCatching { controlRequesters[resolvedKey]?.requestFocus() }
+            }
         }
     }
 
@@ -646,7 +686,11 @@ private fun EmberHomeRailsManagerSection(
                         onDpadNavigateVertical = { column, moveUpDir ->
                             if (moveUpDir) {
                                 if (prevRailId != null) {
-                                    requestRowFocus("${column}_$prevRailId", listIndex = 2 + (idx - 1))
+                                    requestRowFocus(
+                                        targetKey = "${column}_$prevRailId",
+                                        listIndex = 2 + (idx - 1),
+                                        fallbackKey = "up_$prevRailId"
+                                    )
                                     true
                                 } else {
                                     // Stay locked at row 0 instead of jumping randomly to top bar
@@ -655,7 +699,11 @@ private fun EmberHomeRailsManagerSection(
                             } else {
                                 when {
                                     nextEnabledRailId != null -> {
-                                        requestRowFocus("${column}_$nextEnabledRailId", listIndex = 2 + (idx + 1))
+                                        requestRowFocus(
+                                            targetKey = "${column}_$nextEnabledRailId",
+                                            listIndex = 2 + (idx + 1),
+                                            fallbackKey = "up_$nextEnabledRailId"
+                                        )
                                         true
                                     }
                                     firstAvailRailId != null -> {
@@ -668,25 +716,45 @@ private fun EmberHomeRailsManagerSection(
                         },
                         onMoveUp = {
                             if (idx > 0) {
-                                // Keep focus strictly locked on this exact Up button as the row moves up!
+                                // Keep focus strictly locked on this exact Up button after the row moves up
                                 pendingFocusKey = upKey
                                 pendingScrollRailId = rail.railId
+                                pendingScrollToTop = false
+                                pendingBeforeSignature = combinedOrderSignature
                                 pendingFocusTick++
                                 onMoveHomeWatchlistRail(rail.railId, true)
                             }
                         },
                         onMoveDown = {
                             if (idx < enabledRails.lastIndex) {
-                                // Keep focus strictly locked on this exact Down button as the row moves down!
+                                // Keep focus strictly locked on this exact Down button after the row moves down
                                 pendingFocusKey = downKey
                                 pendingScrollRailId = rail.railId
+                                pendingScrollToTop = false
+                                pendingBeforeSignature = combinedOrderSignature
                                 pendingFocusTick++
                                 onMoveHomeWatchlistRail(rail.railId, false)
                             }
                         },
                         onToggle = { enabled ->
-                            pendingFocusKey = switchKey
-                            pendingScrollRailId = rail.railId
+                            if (!enabled) {
+                                // When disabling a rail, move it to the bottom and automatically focus the first (top) enabled rail
+                                val topRemainingEnabled = enabledRails.firstOrNull { it.railId != rail.railId }
+                                if (topRemainingEnabled != null) {
+                                    pendingFocusKey = "switch_${topRemainingEnabled.railId}"
+                                    pendingScrollRailId = topRemainingEnabled.railId
+                                    pendingScrollToTop = true
+                                } else {
+                                    pendingFocusKey = switchKey
+                                    pendingScrollRailId = rail.railId
+                                    pendingScrollToTop = false
+                                }
+                            } else {
+                                pendingFocusKey = switchKey
+                                pendingScrollRailId = rail.railId
+                                pendingScrollToTop = false
+                            }
+                            pendingBeforeSignature = combinedOrderSignature
                             pendingFocusTick++
                             onToggleWatchlistOnHome(rail.railId, enabled)
                         },
@@ -754,6 +822,8 @@ private fun EmberHomeRailsManagerSection(
                         onToggle = { enabled ->
                             pendingFocusKey = switchKey
                             pendingScrollRailId = rail.railId
+                            pendingScrollToTop = false
+                            pendingBeforeSignature = combinedOrderSignature
                             pendingFocusTick++
                             onToggleWatchlistOnHome(rail.railId, enabled)
                         },
