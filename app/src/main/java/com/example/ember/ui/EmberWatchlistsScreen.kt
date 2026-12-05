@@ -139,8 +139,22 @@ fun EmberWatchlistsScreen(
     var localFilters by remember { mutableStateOf(EmberFilters(type = null, hideCam = state.filters.hideCam)) }
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
 
-    val filteredCards = remember(rawSelectedCards, localFilters) {
+    val watchedKeys = remember(
+        state.movieWatchedMap,
+        state.showWatchedMap,
+        state.traktWatchedMovieKeys,
+        state.traktWatchedShowKeys
+    ) { state.watchedMediaKeys() }
+
+    val filteredCards = remember(rawSelectedCards, localFilters, state.filters.effectiveWatchedFilter, watchedKeys) {
         val base = rawSelectedCards.filter { card ->
+            val mediaKey = card.toProgressMediaKey()
+            val isWatched = mediaKey in watchedKeys || card.key in watchedKeys
+            val matchesWatched = when (state.filters.effectiveWatchedFilter) {
+                com.example.ember.WatchedFilterMode.HIDE_WATCHED -> !isWatched
+                com.example.ember.WatchedFilterMode.SHOW_ONLY_WATCHED -> isWatched
+                com.example.ember.WatchedFilterMode.SHOW_WATCHED -> true
+            }
             val matchesType = when (localFilters.type) {
                 "show" -> card.isShow
                 "movie" -> !card.isShow
@@ -151,7 +165,7 @@ fun EmberWatchlistsScreen(
             val matchesYearFrom = localFilters.yearMin == null || (card.year ?: Int.MAX_VALUE) >= localFilters.yearMin!!
             val matchesYearTo = localFilters.yearMax == null || (card.year ?: 0) <= localFilters.yearMax!!
             val matchesFourK = !localFilters.fourK || card.quality?.equals("4k", ignoreCase = true) == true
-            matchesType && matchesCam && matchesImdb && matchesYearFrom && matchesYearTo && matchesFourK
+            matchesWatched && matchesType && matchesCam && matchesImdb && matchesYearFrom && matchesYearTo && matchesFourK
         }
         when (localFilters.sort) {
             "imdb_desc" -> base.sortedByDescending { it.imdb ?: 0.0 }

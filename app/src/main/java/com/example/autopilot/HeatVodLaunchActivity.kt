@@ -47,20 +47,40 @@ object HeatVodLauncher {
         isShow: Boolean,
         year: Int,
         autoPlay: Boolean,
-        episode: EpisodeLaunchPayload? = null
+        episode: EpisodeLaunchPayload? = null,
+        tmdbId: Int = 0,
+        imdbId: String = "",
+        seasonNumber: Int? = episode?.season,
+        episodeNumber: Int? = episode?.episode
     ): Boolean {
         if (!isInstalled(context, HEAT_VOD)) return false
+        AutopilotStateHolder.armHeatVodLaunch(
+            PendingHeatVodLaunch(
+                contentId = contentId,
+                title = title,
+                tmdbId = tmdbId,
+                imdbId = imdbId,
+                isTvShow = isShow,
+                releaseYear = year,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                autoPlay = autoPlay,
+                episodePayload = episode
+            )
+        )
         val intent = Intent(context, HeatVodLaunchActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(HeatVodLaunchActivity.EXTRA_ID, contentId)
             .putExtra(HeatVodLaunchActivity.EXTRA_TITLE, title)
+            .putExtra(HeatVodLaunchActivity.EXTRA_TMDB_ID, tmdbId)
+            .putExtra(HeatVodLaunchActivity.EXTRA_IMDB_ID, imdbId)
             .putExtra(HeatVodLaunchActivity.EXTRA_SHOW, isShow)
             .putExtra(HeatVodLaunchActivity.EXTRA_YEAR, year)
             .putExtra(HeatVodLaunchActivity.EXTRA_AUTO_PLAY, autoPlay)
+        seasonNumber?.let { intent.putExtra(HeatVodLaunchActivity.EXTRA_SEASON, it) }
+        episodeNumber?.let { intent.putExtra(HeatVodLaunchActivity.EXTRA_EPISODE, it) }
         if (episode != null) {
-            intent.putExtra(HeatVodLaunchActivity.EXTRA_SEASON, episode.season)
-                .putExtra(HeatVodLaunchActivity.EXTRA_EPISODE, episode.episode)
-                .putExtra(HeatVodLaunchActivity.EXTRA_EP_INDEX, episode.index)
+            intent.putExtra(HeatVodLaunchActivity.EXTRA_EP_INDEX, episode.index)
                 .putStringArrayListExtra(HeatVodLaunchActivity.EXTRA_EP_IDS, episode.ids)
                 .putStringArrayListExtra(HeatVodLaunchActivity.EXTRA_EP_TITLES, episode.titles)
         }
@@ -68,6 +88,7 @@ object HeatVodLauncher {
             context.startActivity(intent)
             true
         } catch (e: Exception) {
+            AutopilotStateHolder.clearHeatVodLaunch()
             Log.w(TAG, "Unable to launch HeatVodLaunchActivity", e)
             false
         }
@@ -261,25 +282,34 @@ class HeatVodLaunchActivity : ComponentActivity() {
         }
         val show = intent.getBooleanExtra(EXTRA_SHOW, false)
         val year = intent.getIntExtra(EXTRA_YEAR, 0)
+        val tmdbId = intent.getIntExtra(EXTRA_TMDB_ID, 0)
+        val imdbId = intent.getStringExtra(EXTRA_IMDB_ID).orEmpty()
         val autoPlay = intent.getBooleanExtra(EXTRA_AUTO_PLAY, true)
+        val skipSplash = intent.getBooleanExtra(EXTRA_SKIP_SPLASH, false)
+        val reqSeason = intent.getIntExtra(EXTRA_SEASON, 0).takeIf { it > 0 }
+        val reqEpisode = intent.getIntExtra(EXTRA_EPISODE, 0).takeIf { it > 0 }
         val detail = HeatVodLauncher.heatVodDetail(id, title, show, year)
         val ids = intent.getStringArrayListExtra(EXTRA_EP_IDS)
         val titles = intent.getStringArrayListExtra(EXTRA_EP_TITLES)
         val index = intent.getIntExtra(EXTRA_EP_INDEX, -1)
 
-        // An explicit episode launch always goes directly to PlayActivity with the season list;
-        // a show without an episode opens DetailActivity; a movie opens PlayActivity (or Detail if autoPlay is off).
+        val hasDirectEpisodePlayPayload =
+            ids != null && titles != null && index in ids.indices && titles.size == ids.size
+
+        // An explicit episode launch with direct Heat episode IDs goes straight to PlayActivity;
+        // a show opening DetailActivity with a target Season & Episode arms VSeeAutopilotService
+        // to select that exact Season tab and Episode number and click Play automatically.
         val first = when {
-            ids != null && titles != null && index in ids.indices && titles.size == ids.size -> {
-                Log.i(TAG, "Launching Heat VOD episode: showId=$id epHeatId=${ids[index]} S${intent.getIntExtra(EXTRA_SEASON, 0)}E${intent.getIntExtra(EXTRA_EPISODE, 0)} idx=$index/${ids.size}")
+            hasDirectEpisodePlayPayload -> {
+                Log.i(TAG, "Launching Heat VOD episode: showId=$id epHeatId=${ids!![index]} S${reqSeason ?: 0}E${reqEpisode ?: 0} idx=$index/${ids.size}")
                 HeatVodLauncher.heatVodEpisode(
                     showId = id,
                     showTitle = title,
-                    season = intent.getIntExtra(EXTRA_SEASON, 0),
-                    episode = intent.getIntExtra(EXTRA_EPISODE, 0),
+                    season = reqSeason ?: 0,
+                    episode = reqEpisode ?: 0,
                     index = index,
                     ids = ids,
-                    titles = titles
+                    titles = titles!!
                 )
             }
             show -> {
@@ -290,33 +320,71 @@ class HeatVodLaunchActivity : ComponentActivity() {
             else -> detail
         }
 
-        val inFront = AutopilotController.heatVodInFront(this)
-        if (inFront == true) {
-            Log.i(TAG, "Heat VOD already in front: opening title directly")
+        val armEpisodeAutopilotIfNeeded: () -> Unit = {
+            if (show && !hasDirectEpisodePlayPayload && reqSeason != null && reqEpisode != null &&
+                AutopilotController.serviceInstance != null
+            ) {
+                AutopilotController.startShowEpisodeAutopilot(
+                    target = com.example.model.VodAppTarget.HEAT_VOD,
+                    item = com.example.model.VodTitle(
+                        mediaKey = "tv_${if (tmdbId > 0) tmdbId else id}",
+                        title = title,
+                        mediaType = com.example.model.MediaType.SHOW,
+                        releaseYear = year,
+                        tmdbId = tmdbId,
+                        imdbId = imdbId,
+                        vodApps = listOf("Heat VOD")
+                    ),
+                    season = reqSeason,
+                    episode = reqEpisode,
+                    episodeTitle = null,
+                    autoPlay = autoPlay
+                )
+            }
+        }
+
+        val inFront = skipSplash || AutopilotController.heatVodInFront(this) == true
+        if (inFront) {
+            Log.i(TAG, "Heat VOD home ready / in front: opening title directly")
+            AutopilotStateHolder.clearHeatVodLaunch()
+            armEpisodeAutopilotIfNeeded()
             open(first, detail, title)
             return
         }
 
+        // Stage 1: Launch Heat VOD SplashActivity first so Heat VOD completes auth/session init
         try {
             startActivity(HeatVodLauncher.heatVodSplash())
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't start Heat VOD splash; trying direct open", e)
+            AutopilotStateHolder.clearHeatVodLaunch()
+            armEpisodeAutopilotIfNeeded()
             open(first, detail, title)
             return
         }
 
+        // Stage 2: Wait for TYPE_WINDOW_STATE_CHANGED (MainActivity), UsageStatsManager, or 4.5s fallback
         if (AutopilotController.serviceInstance != null) {
             AutopilotController.onHeatVodHome = {
-                handler.postDelayed({ open(first, detail, title) }, READY_DELAY_MS)
+                AutopilotStateHolder.clearHeatVodLaunch()
+                handler.postDelayed({
+                    armEpisodeAutopilotIfNeeded()
+                    open(first, detail, title)
+                }, READY_DELAY_MS)
             }
-            handler.postDelayed({ open(first, detail, title) }, WATCHED_MAX_WAIT_MS)
+            handler.postDelayed({
+                AutopilotStateHolder.clearHeatVodLaunch()
+                armEpisodeAutopilotIfNeeded()
+                open(first, detail, title)
+            }, WATCHED_MAX_WAIT_MS)
         } else if (AutopilotController.hasUsageStatsPermission(this)) {
-            // Accessibility restricted: poll UsageStatsManager for Heat VOD Splash -> MainActivity transition
+            // Accessibility disabled: poll UsageStatsManager for Heat VOD Splash -> MainActivity transition
             val pollRunnable = object : Runnable {
                 override fun run() {
                     if (opened) return
                     if (AutopilotController.isHeatVodHomeVisibleViaUsageStats(this@HeatVodLaunchActivity)) {
                         Log.i(TAG, "Heat VOD MainActivity detected via UsageStatsManager fallback")
+                        AutopilotStateHolder.clearHeatVodLaunch()
                         handler.postDelayed({ open(first, detail, title) }, READY_DELAY_MS)
                     } else {
                         handler.postDelayed(this, USAGE_STATS_POLL_MS)
@@ -324,11 +392,17 @@ class HeatVodLaunchActivity : ComponentActivity() {
                 }
             }
             handler.postDelayed(pollRunnable, USAGE_STATS_POLL_MS)
-            // Always guarantee delayed fallback even if firmware suppresses UsageEvents
-            handler.postDelayed({ open(first, detail, title) }, HeatVodLauncher.SPLASH_WAIT_MS)
+            // 4.5-second safety fallback if firmware suppresses UsageEvents
+            handler.postDelayed({
+                AutopilotStateHolder.clearHeatVodLaunch()
+                open(first, detail, title)
+            }, HeatVodLauncher.SPLASH_WAIT_MS)
         } else {
-            // Delayed fallback when both Accessibility and UsageStats are restricted
-            handler.postDelayed({ open(first, detail, title) }, HeatVodLauncher.SPLASH_WAIT_MS)
+            // 4.5-second safety fallback when both Accessibility and UsageStats are unavailable
+            handler.postDelayed({
+                AutopilotStateHolder.clearHeatVodLaunch()
+                open(first, detail, title)
+            }, HeatVodLauncher.SPLASH_WAIT_MS)
         }
     }
 
@@ -408,6 +482,9 @@ class HeatVodLaunchActivity : ComponentActivity() {
         const val EXTRA_EP_TITLES = "ep_titles"
         const val EXTRA_CHANNEL_NUMBER = "channel_number"
         const val EXTRA_CHANNEL_NAME = "channel_name"
+        const val EXTRA_TMDB_ID = "tmdb_id"
+        const val EXTRA_IMDB_ID = "imdb_id"
+        const val EXTRA_SKIP_SPLASH = "skip_splash"
 
         private const val READY_DELAY_MS = 400L
         private const val USAGE_STATS_POLL_MS = 300L

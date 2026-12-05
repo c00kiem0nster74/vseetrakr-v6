@@ -81,12 +81,21 @@ object LiveLauncher {
                     LiveTuner.supported() &&
                     AutopilotController.requestTune(number, name, app.pkg)
                 if (!auto) {
+                    LiveTuner.copyChannelToClipboard(context, number, name)
+                    val chLabel = name?.takeIf { it.isNotBlank() }?.let { " for $it" }.orEmpty()
                     Toast.makeText(
                         context.applicationContext,
-                        "Press ${spaced(number)} on your remote",
+                        "Autopilot is OFF — Press ${spaced(number)} on your remote$chLabel (or OK → Search → $number)",
                         Toast.LENGTH_LONG
                     ).show()
                 }
+            } else if (!name.isNullOrBlank() && !AutopilotController.isServiceEnabled(context)) {
+                LiveTuner.copyChannelToClipboard(context, null, name)
+                Toast.makeText(
+                    context.applicationContext,
+                    "Autopilot is OFF — \"$name\" copied. Press OK → Search in ${app.fallbackName}.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
             true
         } catch (e: Exception) {

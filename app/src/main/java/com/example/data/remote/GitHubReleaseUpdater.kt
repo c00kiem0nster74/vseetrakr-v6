@@ -1,12 +1,17 @@
 package com.example.data.remote
 
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import com.example.updater.AppUpdateInstallStatusReceiver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -38,26 +43,72 @@ data class UpdateDownloadProgress(
 sealed interface ApkInstallLaunchResult {
     data object LaunchedInstaller : ApkInstallLaunchResult
     data object RequiresUnknownSourcesPermission : ApkInstallLaunchResult
+    data class Conflict(val message: String) : ApkInstallLaunchResult
     data class Failed(val message: String) : ApkInstallLaunchResult
 }
 
 /**
- * Deterministic version code parser & comparator for GitHub Releases tags (e.g. `v6.08`, `6.10`, `v7.0`, `v6.09-tv`)
- * compared against `BuildConfig.VERSION_CODE` (`608`, `610`, `700`, etc.).
+ * Deterministic version comparator for GitHub Releases tags supporting BOTH:
+ * - vSeeTrakr's 3-segment release convention (`v06.2612.01`, `v06.2612.02`, `v06.2701.01`)
+ * - Legacy 2-segment tags (`v6.08`, `v6.09`, `6.10`, `v7.0`) and pure integer codes (`609`)
+ *
+ * Compares remote releases against BOTH `BuildConfig.VERSION_NAME` and `BuildConfig.VERSION_CODE`
+ * so an installed build never triggers an infinite self-update loop.
  */
 object ReleaseVersionComparator {
-    private val MAJOR_MINOR_REGEX = Regex("""(?i)^v?(\d+)\.(\d+)(?:\.(\d+))?""")
-    private val BUILD_CODE_REGEX = Regex("""(?i)(?:versionCode|version_code|build)\s*[:=#]?\s*(\d{3,6})""")
-    private val PURE_INT_REGEX = Regex("""^v?(\d{3,6})$""")
+    private val THREE_PART_REGEX = Regex("""(?i)^v?(\d+)\.(\d+)\.(\d+)""")
+    private val TWO_PART_REGEX = Regex("""(?i)^v?(\d+)\.(\d+)(?:[^0-9.].*)?$""")
+    private val BUILD_CODE_REGEX = Regex("""(?i)(?:versionCode|version_code|build)\s*[:=#]?\s*(\d{3,8})""")
+    private val PURE_INT_REGEX = Regex("""^v?(\d{3,8})$""")
+
+    data class VersionTuple(
+        val major: Int,
+        val minor: Int,
+        val patch: Int,
+        val isThreePart: Boolean
+    ) : Comparable<VersionTuple> {
+        override fun compareTo(other: VersionTuple): Int {
+            if (major != other.major) return major.compareTo(other.major)
+            if (minor != other.minor) return minor.compareTo(other.minor)
+            return patch.compareTo(other.patch)
+        }
+    }
+
+    fun normalizeTag(raw: String): String =
+        raw.trim().removePrefix("v").removePrefix("V").trim()
+
+    fun parseVersionTuple(tagOrVersionName: String): VersionTuple? {
+        val clean = tagOrVersionName.trim()
+        if (clean.isEmpty()) return null
+        THREE_PART_REGEX.find(clean)?.let { match ->
+            val major = match.groupValues[1].toIntOrNull() ?: return null
+            val middle = match.groupValues[2].toIntOrNull() ?: return null
+            val patch = match.groupValues[3].toIntOrNull() ?: return null
+            return VersionTuple(major = major, minor = middle, patch = patch, isThreePart = true)
+        }
+        TWO_PART_REGEX.find(clean)?.let { match ->
+            val major = match.groupValues[1].toIntOrNull() ?: return null
+            val minorStr = match.groupValues[2]
+            val minorVal = minorStr.toIntOrNull() ?: return null
+            val normalizedMinor = when {
+                minorStr.length == 1 && minorVal == 0 -> 0
+                minorStr.length == 1 -> minorVal * 10
+                else -> minorVal.coerceAtMost(99)
+            }
+            return VersionTuple(major = major, minor = normalizedMinor, patch = 0, isThreePart = false)
+        }
+        return null
+    }
 
     /**
      * Converts a GitHub release `tag_name` (and optional release notes containing `versionCode: 609`)
-     * into an integer version code aligned with vSeeTrakr's `major * 100 + minor` convention:
+     * into a monotonically increasing integer version code:
+     * - `"v06.2612.01"` -> `261201`
+     * - `"v06.2612.02"` -> `261202`
      * - `"v6.08"` -> `608`
      * - `"v6.09"` -> `609`
-     * - `"v6.10"` -> `610`
+     * - `"6.10"` -> `610`
      * - `"v7.0"` -> `700`
-     * - `"v7.00"` -> `700`
      * - `"612"` -> `612`
      */
     fun parseTagToVersionCode(tagName: String, releaseBody: String = ""): Int? {
@@ -69,21 +120,30 @@ object ReleaseVersionComparator {
             if (explicit > 0) return explicit
         }
 
-        // Standard semantic major.minor(.patch) tag (e.g., v6.08, v6.9, v7.00)
-        MAJOR_MINOR_REGEX.find(clean)?.let { match ->
+        // 3-segment v06.YYMM.XX tag (e.g., v06.2612.01 -> 261201, v06.2612.02 -> 261202)
+        THREE_PART_REGEX.find(clean)?.let { match ->
+            val major = match.groupValues[1].toIntOrNull() ?: return null
+            val middleStr = match.groupValues[2]
+            val middle = middleStr.toIntOrNull() ?: return null
+            val patch = match.groupValues[3].toIntOrNull() ?: return null
+            return if (middleStr.length == 4) {
+                // v06.YYMM.XX -> monotonic YYMM * 100 + XX (e.g. 261201, 261202)
+                middle * 100 + patch.coerceIn(0, 99)
+            } else {
+                major * 10_000 + middle.coerceIn(0, 99) * 100 + patch.coerceIn(0, 99)
+            }
+        }
+
+        // Legacy 2-segment major.minor tag (e.g., v6.08 -> 608, v6.09 -> 609, v7.0 -> 700)
+        TWO_PART_REGEX.find(clean)?.let { match ->
             val major = match.groupValues[1].toIntOrNull() ?: return null
             val minorStr = match.groupValues[2]
             val minorVal = minorStr.toIntOrNull() ?: return null
             val normalizedMinor = when {
                 minorStr.length == 1 && minorVal == 0 -> 0
-                minorStr.length == 1 -> minorVal * 10 // e.g., v6.9 -> 690 vs v6.09 -> 609; wait: handle carefully below
+                minorStr.length == 1 -> minorVal * 10
                 else -> minorVal.coerceAtMost(99)
             }
-            // Match Gradle's formatting: 608 -> "6.08", 610 -> "6.10", 700 -> "7.00".
-            // If someone writes "v6.9", treat single digit minor 1..9 as 609 when major == 6? No:
-            // Standard semver: v6.9 is 6.90 (minor 90) or v6.09 is 6.09 (minor 9).
-            // For safety with 2-digit Gradle minor (00..99):
-            // "6.09" has length 2 -> 9 -> 609. "6.10" has length 2 -> 10 -> 610. "7.0" has length 1 -> 0 -> 700.
             return major * 100 + normalizedMinor
         }
 
@@ -105,11 +165,35 @@ object ReleaseVersionComparator {
         }
     }
 
+    /**
+     * Evaluates whether [remoteTagName] is strictly newer than the installed build, checking BOTH
+     * [currentVersionName] (e.g., `v06.2612.02 > v06.2612.01`) and [currentVersionCode].
+     */
     fun isRemoteNewer(
         remoteTagName: String,
         currentVersionCode: Int,
-        releaseBody: String = ""
+        releaseBody: String = "",
+        currentVersionName: String? = null
     ): Boolean {
+        val cleanRemote = normalizeTag(remoteTagName)
+        if (cleanRemote.isEmpty()) return false
+
+        val cleanCurrentName = currentVersionName?.let(::normalizeTag).orEmpty()
+        if (cleanCurrentName.isNotEmpty()) {
+            // Exact same version tag -> NEVER newer (prevents infinite self-update loop)
+            if (cleanRemote.equals(cleanCurrentName, ignoreCase = true)) return false
+
+            val remoteTuple = parseVersionTuple(remoteTagName)
+            val currentTuple = parseVersionTuple(cleanCurrentName)
+            if (remoteTuple != null && currentTuple != null && remoteTuple.isThreePart == currentTuple.isThreePart) {
+                val cmp = remoteTuple.compareTo(currentTuple)
+                if (cmp != 0) return cmp > 0
+                // Tuples equal -> fall through to explicit versionCode check if present in releaseBody
+                val explicitCode = BUILD_CODE_REGEX.find(releaseBody)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                return explicitCode != null && explicitCode > currentVersionCode
+            }
+        }
+
         val remoteCode = parseTagToVersionCode(remoteTagName, releaseBody) ?: return false
         return remoteCode > currentVersionCode
     }
@@ -119,9 +203,10 @@ object ReleaseVersionComparator {
  * Non-blocking GitHub Releases startup auto-updater for `c00kiem0nster74/vseetrakr-v6`.
  *
  * - Queries `https://api.github.com/repos/c00kiem0nster74/vseetrakr-v6/releases/latest`
- * - Compares release `tag_name` / version code against `BuildConfig.VERSION_CODE`
+ * - Compares release `tag_name` / version code against BOTH `BuildConfig.VERSION_NAME` & `BuildConfig.VERSION_CODE`
  * - Downloads APK to `cacheDir/updates/app-vseetrakr.apk` with live progress reporting
- * - Launches Android system `PackageInstaller` via `FileProvider` (`ACTION_VIEW`, `application/vnd.android.package-archive`)
+ * - Validates downloaded APK size (> 1 MB) and archive parse via `PackageManager.getPackageArchiveInfo()`
+ * - Installs primarily via session-based `android.content.pm.PackageInstaller` with FileProvider & clean uninstall fallbacks
  */
 class GitHubReleaseUpdater(
     private val httpClient: OkHttpClient = defaultHttpClient(),
@@ -133,6 +218,7 @@ class GitHubReleaseUpdater(
         const val UPDATE_CACHE_SUBDIR = "updates"
         const val UPDATE_APK_FILENAME = "app-vseetrakr.apk"
         const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+        const val MIN_VALID_APK_BYTES: Long = 1L * 1024L * 1024L // 1 MB minimum valid APK threshold
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
@@ -148,6 +234,38 @@ class GitHubReleaseUpdater(
         }
 
         fun fileProviderAuthority(context: Context): String = "${context.packageName}.fileprovider"
+
+        /**
+         * Verifies that the downloaded APK file exists, exceeds [minValidBytes] (default 1 MB),
+         * and parses cleanly via `PackageManager.getPackageArchiveInfo()` before launching any installer.
+         */
+        @Suppress("DEPRECATION")
+        fun verifyDownloadedApk(
+            context: Context,
+            apkFile: File,
+            minValidBytes: Long = MIN_VALID_APK_BYTES
+        ): Result<PackageInfo> = runCatching {
+            require(apkFile.exists() && apkFile.isFile) {
+                "Downloaded update APK does not exist."
+            }
+            val size = apkFile.length()
+            require(size > minValidBytes) {
+                "Downloaded update APK is incomplete or too small ($size bytes; expected > $minValidBytes bytes)."
+            }
+            val pm = context.packageManager
+            val info: PackageInfo? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.PackageInfoFlags.of(0L)
+                )
+            } else {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
+            }
+            checkNotNull(info) {
+                "Downloaded APK failed package verification (corrupt or invalid archive)."
+            }
+            info
+        }
 
         /**
          * Builds the `ACTION_VIEW` installation intent backed by Android `FileProvider`
@@ -166,6 +284,15 @@ class GitHubReleaseUpdater(
             }
         }
 
+        /**
+         * Builds `Intent.ACTION_DELETE` targeting the current package so a conflicting/mismatched
+         * old build can be cleanly uninstalled before installing the saved Downloads APK.
+         */
+        fun buildUninstallIntent(context: Context): Intent =
+            Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
         fun buildUnknownSourcesSettingsIntent(context: Context): Intent =
             Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -174,12 +301,13 @@ class GitHubReleaseUpdater(
     }
 
     /**
-     * Checks GitHub Releases for a newer release than [currentVersionCode].
+     * Checks GitHub Releases for a newer release than [currentVersionCode] / [currentVersionName].
      * Returns `Result.success(release)` when an update with an APK asset is available,
      * `Result.success(null)` when already up-to-date, or `Result.failure(e)` on error.
      */
     suspend fun checkLatestRelease(
-        currentVersionCode: Int = BuildConfig.VERSION_CODE
+        currentVersionCode: Int = BuildConfig.VERSION_CODE,
+        currentVersionName: String? = if (currentVersionCode == BuildConfig.VERSION_CODE) BuildConfig.VERSION_NAME else null
     ): Result<GitHubReleaseInfo?> = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
@@ -195,14 +323,15 @@ class GitHubReleaseUpdater(
                 }
                 val rawBody = response.body?.string().orEmpty()
                 if (rawBody.isBlank()) return@use null
-                parseReleaseJson(rawBody, currentVersionCode)
+                parseReleaseJson(rawBody, currentVersionCode, currentVersionName)
             }
         }
     }
 
     internal fun parseReleaseJson(
         rawJson: String,
-        currentVersionCode: Int
+        currentVersionCode: Int,
+        currentVersionName: String? = null
     ): GitHubReleaseInfo? {
         val json = JSONObject(rawJson)
         if (json.optBoolean("draft", false)) return null
@@ -212,7 +341,13 @@ class GitHubReleaseUpdater(
         val releaseNotes = json.optString("body", "").trim()
         val remoteCode = ReleaseVersionComparator.parseTagToVersionCode(tagName, releaseNotes)
             ?: return null
-        if (remoteCode <= currentVersionCode) return null
+        val isNewer = ReleaseVersionComparator.isRemoteNewer(
+            remoteTagName = tagName,
+            currentVersionCode = currentVersionCode,
+            releaseBody = releaseNotes,
+            currentVersionName = currentVersionName
+        )
+        if (!isNewer) return null
 
         val assets = json.optJSONArray("assets")
         var bestUrl = ""
@@ -336,9 +471,89 @@ class GitHubReleaseUpdater(
     }
 
     /**
-     * Launches the Android system `PackageInstaller` via `FileProvider` (`ACTION_VIEW`, `application/vnd.android.package-archive`).
+     * Primary installer path: validates the APK (`> 1 MB` + `getPackageArchiveInfo`), then commits
+     * a session via Android's `PackageInstaller` (`createSession` -> `openWrite` -> `session.commit`)
+     * routed to [AppUpdateInstallStatusReceiver] so `STATUS_PENDING_USER_ACTION`, `STATUS_SUCCESS`,
+     * and `STATUS_FAILURE_CONFLICT` are handled explicitly.
      */
-    fun launchPackageInstall(context: Context, apkFile: File): ApkInstallLaunchResult {
+    fun launchSessionInstall(
+        context: Context,
+        apkFile: File,
+        minValidBytes: Long = MIN_VALID_APK_BYTES
+    ): ApkInstallLaunchResult {
+        val verification = verifyDownloadedApk(context, apkFile, minValidBytes)
+        if (verification.isFailure) {
+            return ApkInstallLaunchResult.Failed(
+                verification.exceptionOrNull()?.message
+                    ?: "Downloaded update APK failed integrity verification."
+            )
+        }
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !context.packageManager.canRequestPackageInstalls()
+            ) {
+                context.startActivity(buildUnknownSourcesSettingsIntent(context))
+                return ApkInstallLaunchResult.RequiresUnknownSourcesPermission
+            }
+
+            val installer = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setSize(apkFile.length())
+                setAppPackageName(context.packageName)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                }
+            }
+            val sessionId = installer.createSession(params)
+            installer.openSession(sessionId).use { session ->
+                session.openWrite(UPDATE_APK_FILENAME, 0L, apkFile.length()).use { out ->
+                    apkFile.inputStream().use { input ->
+                        input.copyTo(out)
+                    }
+                    session.fsync(out)
+                }
+                val callbackIntent = Intent(context, AppUpdateInstallStatusReceiver::class.java).apply {
+                    action = AppUpdateInstallStatusReceiver.ACTION_INSTALL_SESSION_STATUS
+                }
+                val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val statusPendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    callbackIntent,
+                    piFlags
+                )
+                session.commit(statusPendingIntent.intentSender)
+            }
+            ApkInstallLaunchResult.LaunchedInstaller
+        } catch (sessionErr: Exception) {
+            // Fall back to FileProvider ACTION_VIEW if PackageInstaller session fails on restricted TV ROM
+            launchFileProviderInstall(context, apkFile)
+        }
+    }
+
+    /**
+     * Fallback installer path using `FileProvider` (`ACTION_VIEW`, `application/vnd.android.package-archive`).
+     */
+    fun launchPackageInstall(
+        context: Context,
+        apkFile: File,
+        minValidBytes: Long = MIN_VALID_APK_BYTES
+    ): ApkInstallLaunchResult {
+        val verification = verifyDownloadedApk(context, apkFile, minValidBytes)
+        if (verification.isFailure) {
+            return ApkInstallLaunchResult.Failed(
+                verification.exceptionOrNull()?.message
+                    ?: "Downloaded update APK failed integrity verification."
+            )
+        }
+        return launchFileProviderInstall(context, apkFile)
+    }
+
+    private fun launchFileProviderInstall(context: Context, apkFile: File): ApkInstallLaunchResult {
         if (!apkFile.exists() || apkFile.length() <= 0L) {
             return ApkInstallLaunchResult.Failed("Downloaded update APK is missing or empty.")
         }

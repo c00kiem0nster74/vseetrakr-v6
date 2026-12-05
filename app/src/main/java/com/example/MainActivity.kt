@@ -147,6 +147,11 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onDismiss = {
                                     appUpdateManager.dismissDialog()
+                                },
+                                isInstallConflict = appUpdateState.isInstallConflict,
+                                backupExportedPath = appUpdateState.backupExportedPath,
+                                onCleanReinstall = {
+                                    appUpdateManager.launchCleanReinstallFlow(this@MainActivity)
                                 }
                             )
                         }

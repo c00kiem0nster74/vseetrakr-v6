@@ -58,7 +58,10 @@ fun AppUpdateSplashDialog(
     errorMessage: String?,
     onConfirmUpdate: () -> Unit,
     onRetryInstall: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isInstallConflict: Boolean = false,
+    backupExportedPath: String? = null,
+    onCleanReinstall: (() -> Unit)? = null
 ) {
     val promptTitle = "Update Available: ${release.displayVersion}. Download now?"
     val primaryActionFocusRequester = remember { FocusRequester() }
@@ -162,8 +165,11 @@ fun AppUpdateSplashDialog(
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        val backupNote = if (!backupExportedPath.isNullOrBlank()) {
+                            " Settings, profiles, watchlists, and Trakt tokens are backed up to Downloads/vSeeTrakr_Backup."
+                        } else ""
                         Text(
-                            text = "APK downloaded to cache. Launch the Android Package Installer to complete updating—vSeeTrakr will relaunch automatically once installed.",
+                            text = "APK ready to install. If Android reports a package conflict, select \"Conflict / Clean Reinstall\" below.$backupNote",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(10.dp)
@@ -178,6 +184,22 @@ fun AppUpdateSplashDialog(
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.testTag("app_update_error_text")
                     )
+                }
+
+                if (onCleanReinstall != null && (!downloadedApkPath.isNullOrBlank() || isInstallConflict) && !isDownloading) {
+                    OutlinedButton(
+                        onClick = onCleanReinstall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("app_update_clean_reinstall_button")
+                    ) {
+                        Text(
+                            text = if (isInstallConflict) "Conflict / Clean Reinstall (Uninstall Old & Restore Settings)" else "Conflict / Clean Reinstall",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         },

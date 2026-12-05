@@ -436,6 +436,10 @@ fun EmberTitleOverlay(
                         }
 
                         val seasonHasUltra = canShowUltraButton && EmberAvailability.episodeAvailableOnVodUltra(detail, activeSeason)
+                        // Hide Watched / Show Only Watched is strictly scoped to top-level poster cards.
+                        // Inside TV Show drill-down, ALWAYS render 100% of the selected season's episodes
+                        // with the green watched checkmark icon so users can review, replay, or toggle watched status.
+                        val allSeasonEpisodes = activeSeason.episodes
                         LazyColumn(
                             state = episodeListState,
                             modifier = Modifier
@@ -446,7 +450,7 @@ fun EmberTitleOverlay(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(
-                                items = activeSeason.episodes,
+                                items = allSeasonEpisodes,
                                 key = { "${activeSeason.number}_${it.episode}" }
                             ) { episode ->
                                 val epHeatAvailable = canShowHeatButton && EmberAvailability.episodeAvailableOnHeatVod(detail, episode)

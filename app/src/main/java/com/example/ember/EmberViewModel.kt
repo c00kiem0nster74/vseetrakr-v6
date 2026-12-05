@@ -702,12 +702,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            db.watchProgressDao().observeAllEpisodes().collectLatest { allEps ->
+            combine(
+                prefs.activeProfileIdFlow,
+                db.watchProgressDao().observeAllEpisodes()
+            ) { activePid, rawEps ->
+                activePid to rawEps.filter { it.profileId == activePid }
+            }.collectLatest { (activePid, allEps) ->
                 val milestones = allEps
                     .filter {
                         it.isSeriesPremiere || it.isSeasonPremiere || it.isSeasonFinale || it.isSeriesFinale
                     }
-                    .groupBy { it.showMediaKey }
+                    .groupBy { UserProfileEntity.unscopeKey(activePid, it.showMediaKey) }
                     .mapValues { (_, eps) ->
                         val preferred = eps.firstOrNull { !it.isWatched }
                             ?: eps.maxByOrNull { it.seasonNumber * 10_000 + it.episodeNumber }
@@ -726,7 +731,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     .asSequence()
                     .filter { it.isWatched }
                     .flatMap { ep ->
-                        val base = ep.showMediaKey
+                        val base = UserProfileEntity.unscopeKey(activePid, ep.showMediaKey)
                         val alt = when {
                             base.startsWith("show_") -> "tv_${base.removePrefix("show_")}"
                             base.startsWith("tv_") -> "show_${base.removePrefix("tv_")}"
@@ -739,6 +744,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     .toSet()
                 val evaluatedShowWatchedMap = WatchProgressRepository.evaluateWatchedShowMap(allEps)
+                    .mapKeys { (key, _) -> UserProfileEntity.unscopeKey(activePid, key) }
                 _uiState.update { state ->
                     state.copy(
                         episodeMilestonesByShowKey = milestones,
@@ -1497,6 +1503,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val autopilotOn = AutopilotController.isServiceEnabled(appContext)
         val launched = HeatVodLauncher.openInHeatVod(
             context = appContext,
             contentId = card.contentId,
@@ -1504,7 +1511,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             isShow = card.isShow,
             year = card.year ?: 0,
             autoPlay = session.autoPlayOnLaunch,
-            episode = epPayload
+            episode = epPayload,
+            tmdbId = card.tmdbId,
+            imdbId = card.imdbId.orEmpty(),
+            seasonNumber = targetSeason?.number,
+            episodeNumber = targetEpisode?.episode
         )
         if (!launched) {
             showMessage("Could not open Heat VOD.")
@@ -1519,7 +1530,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             episodeMinutes = targetEpisode?.minutes
         )
         val epSuffix = if (targetSeason != null && targetEpisode != null) " S${targetSeason.number}E${targetEpisode.episode}" else ""
-        showMessage("Opening ${card.title}$epSuffix in Heat VOD…")
+        if (!autopilotOn) {
+            val guidance = "Autopilot is OFF — \"${card.title}\" copied. If Heat VOD opens to Home, press Search → Paste → OK$epSuffix."
+            AutopilotController.copyAndShowManualGuidance(
+                context = appContext,
+                clipboardText = card.title,
+                remoteInstructions = guidance
+            )
+            showMessage(guidance)
+        } else {
+            showMessage("Opening ${card.title}$epSuffix in Heat VOD…")
+        }
     }
 
     fun searchTitleInHeatVod(card: EmberCard) {
@@ -1629,6 +1650,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 episodeTitle = pending.episodeTitle,
                 autoPlay = session.autoPlayOnLaunch
             )
+        } else {
+            val epHint = if (pending.season != null && pending.episode != null) {
+                " → S%02dE%02d".format(pending.season, pending.episode)
+            } else ""
+            val guidance = "Autopilot is OFF — \"${card.title}\" copied. Press Up → Search → Paste → OK$epHint in VOD Ultra."
+            AutopilotController.copyAndShowManualGuidance(
+                context = appContext,
+                clipboardText = card.title,
+                remoteInstructions = guidance
+            )
+            showMessage(guidance)
         }
         val opened = HeatVodLauncher.openVodUltra(appContext, fresh = withAutopilot)
         if (!opened) {
@@ -6579,6 +6611,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     fun retryInstallDownloadedApk() {
         appUpdateManager.retryInstall(
+            context = getApplication(),
+            onStatusMessage = { message -> showMessage(message) }
+        )
+    }
+
+    fun launchCleanReinstallAppUpdate() {
+        appUpdateManager.launchCleanReinstallFlow(
             context = getApplication(),
             onStatusMessage = { message -> showMessage(message) }
         )

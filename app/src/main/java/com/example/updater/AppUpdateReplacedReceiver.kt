@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.example.MainActivity
 import com.example.data.remote.GitHubReleaseUpdater
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -23,6 +24,16 @@ class AppUpdateReplacedReceiver : BroadcastReceiver() {
             if (cachedApk.exists()) cachedApk.delete()
             val tempApk = File(cachedApk.parentFile, "${GitHubReleaseUpdater.UPDATE_APK_FILENAME}.tmp")
             if (tempApk.exists()) tempApk.delete()
+        }
+
+        // Clear any dismissed/failed update marker now that the new package is installed
+        runCatching {
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                runCatching {
+                    com.example.data.local.UserPreferencesDataStore(context.applicationContext)
+                        .clearDismissedOrFailedUpdateTag()
+                }
+            }
         }
 
         // Automatically relaunch vSeeTrakr immediately after update completion

@@ -528,7 +528,8 @@ fun EmberAppRoot(
                 errorMessage = state.appUpdateError,
                 onConfirmUpdate = viewModel::confirmAppUpdateDownload,
                 onRetryInstall = viewModel::retryInstallDownloadedApk,
-                onDismiss = viewModel::dismissAppUpdateDialog
+                onDismiss = viewModel::dismissAppUpdateDialog,
+                onCleanReinstall = viewModel::launchCleanReinstallAppUpdate
             )
         }
     }

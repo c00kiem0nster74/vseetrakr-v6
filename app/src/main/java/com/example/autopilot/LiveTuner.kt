@@ -1,17 +1,28 @@
 package com.example.autopilot
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import androidx.annotation.Keep
 
 /**
- * Accessibility auto-tuner for Heat Live, Live Ultra, and Live Ultra+ (Android 13+ DPAD actions).
- * Navigates player -> channel list -> Search tab -> on-screen keyboard -> exact channel number match.
+ * Accessibility auto-tuner for Heat Live (`com.google.heatlive`), Live Ultra (`com.google.liveultra`),
+ * and Live Ultra+ (`com.google.liveultraplus`) using Android 13+/14 DPAD actions.
+ *
+ * Flow:
+ * 1. Player overlay -> press `GLOBAL_ACTION_DPAD_CENTER` to open Channel List.
+ * 2. Channel List -> locate & select `"Search"` tab.
+ * 3. Search screen -> enter exact channel digits via on-screen keypad Accessibility nodes (`0`..`9`)
+ *    (falling back to channel name letters if digit keys are unavailable on a variant skin).
+ * 4. Confirm matching channel row (`tv_item_channel_no` == exact channel number) to tune automatically.
  */
+@Keep
 object LiveTuner {
     const val HEAT_LIVE = "com.google.heatlive"
     const val LIVE_ULTRA = "com.google.liveultra"
@@ -27,6 +38,7 @@ object LiveTuner {
     class Tune(val number: Int, val name: String, val deadline: Long, val pkg: String = HEAT_LIVE) {
         internal var stage = Stage.Start
         internal var typed = ""
+        internal var useNameFallback = false
         internal var lastActionAt = 0L
         internal var playerSeenAt = 0L
         internal var menuPresses = 0
@@ -37,6 +49,12 @@ object LiveTuner {
 
     fun supported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
+    /**
+     * Exact digit sequence for channel tuning (e.g., `206` -> `"206"`).
+     */
+    fun digitQuery(number: Int): String =
+        number.toString().filter { it.isDigit() }.take(MAX_TYPED)
+
     fun step(service: AccessibilityService, root: AccessibilityNodeInfo?, t: Tune): Result? {
         val now = SystemClock.elapsedRealtime()
         if (now > t.deadline) return Result.TimedOut
@@ -46,7 +64,7 @@ object LiveTuner {
         val all = { id: String -> all(root, t.pkg, id) }
         val since = now - t.lastActionAt
 
-        // Search screen
+        // 1. Search screen: match exact channel row or type channel digits via on-screen keypad nodes
         node("tv_activity_channel_search_count")?.let { count ->
             t.stage = if (t.stage == Stage.Picked) Stage.Picked else Stage.Search
             val results = node("rv_activity_channel_search_result")
@@ -78,12 +96,38 @@ object LiveTuner {
                 }
                 t.typed = ""
             }
-            val query = query(t.name)
-            val next = query.getOrNull(t.typed.length)
-            val key = next?.let { keyFor(root, t.pkg, it) }
+
+            // Primary: enter exact channel digits via on-screen keypad Accessibility nodes
+            val digits = digitQuery(t.number)
+            val targetSequence = if (!t.useNameFallback && digits.isNotEmpty()) digits else query(t.name)
+            val next = targetSequence.getOrNull(t.typed.length)
+            var key = next?.let { keyFor(root, t.pkg, it) }
+
+            // If digit keypad key is not available on this skin and nothing typed yet, fall back to name query
+            if (key == null && !t.useNameFallback && t.typed.isEmpty() && next != null) {
+                t.useNameFallback = true
+                val nameNext = query(t.name).getOrNull(0)
+                key = nameNext?.let { keyFor(root, t.pkg, it) }
+                if (key != null && nameNext != null) {
+                    click(key)
+                    t.typed += nameNext
+                    Log.d(TAG, "live autopilot (name fallback): typed \"${t.typed}\"")
+                    t.lastActionAt = now
+                    return null
+                }
+            }
+
             if (key == null) {
                 if (results != null && t.scrolls < MAX_SCROLLS && results.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) {
                     t.scrolls++
+                    t.lastActionAt = now
+                    return null
+                }
+                // If digits finished typing and no exact channel number row appeared, try clearing and using channel name
+                if (!t.useNameFallback && t.typed == digits && since > 1_200 && query(t.name).isNotEmpty()) {
+                    t.useNameFallback = true
+                    t.typed = ""
+                    node("iv_activity_channel_search_clear")?.let { click(it) }
                     t.lastActionAt = now
                     return null
                 }
@@ -91,14 +135,14 @@ object LiveTuner {
             }
             click(key)
             t.typed += next
-            Log.d(TAG, "live autopilot: typed \"${t.typed}\"")
+            Log.d(TAG, "live autopilot: typed \"${t.typed}\" (digitsMode=${!t.useNameFallback})")
             t.lastActionAt = now
             return null
         }
 
         if (t.stage == Stage.Picked) return Result.Tuned
 
-        // Channel list -> Search tab
+        // 2. Channel list -> Search tab
         val tags = all("tv_item_tag")
         if (tags.isNotEmpty()) {
             if (since < MENU_GAP_MS) return null
@@ -123,7 +167,7 @@ object LiveTuner {
             return null
         }
 
-        // Player -> OK to open channel list
+        // 3. Player overlay -> press OK (DPAD_CENTER) to open Channel List
         val player = node("focus_catcher") ?: node("playerMain") ?: node("tv_dialog_action_bar_channel_no")
         if (player != null) {
             if (t.playerSeenAt == 0L) t.playerSeenAt = now
@@ -137,11 +181,27 @@ object LiveTuner {
     }
 
     fun fallback(context: Context, t: Tune) {
+        copyChannelToClipboard(context, t.number, t.name)
         Toast.makeText(
             context.applicationContext,
-            "Press ${LiveLauncher.spaced(t.number)} on your remote for ${t.name}",
+            "Press ${LiveLauncher.spaced(t.number)} on your remote for ${t.name} (or OK → Search → ${t.number})",
             Toast.LENGTH_LONG
         ).show()
+    }
+
+    fun copyChannelToClipboard(context: Context, number: Int?, name: String?) {
+        val clip = buildString {
+            if (number != null && number > 0) append(number)
+            if (!name.isNullOrBlank()) {
+                if (isNotEmpty()) append(" ")
+                append(name.trim())
+            }
+        }.trim()
+        if (clip.isEmpty()) return
+        runCatching {
+            val cm = context.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("vSeeTrakr Live Channel", clip))
+        }
     }
 
     internal fun query(name: String): String {
@@ -167,11 +227,26 @@ object LiveTuner {
         return n
     }
 
-    private fun keyFor(root: AccessibilityNodeInfo, pkg: String, c: Char): AccessibilityNodeInfo? = when (c) {
+    internal fun keyFor(root: AccessibilityNodeInfo, pkg: String, c: Char): AccessibilityNodeInfo? = when (c) {
         ' ' -> node(root, pkg, "tv_activity_channel_search_space")
         '.' -> node(root, pkg, "tv_activity_channel_search_dot")
         '\'' -> node(root, pkg, "tv_activity_channel_search_0")
-        else -> all(root, pkg, "tv_item_fragment_menu_search_key").firstOrNull { it.text?.toString()?.trim() == c.toString() }
+        in '0'..'9' -> {
+            // 1. Primary search keypad tile matching exact digit text
+            all(root, pkg, "tv_item_fragment_menu_search_key")
+                .firstOrNull { it.text?.toString()?.trim() == c.toString() }
+                // 2. Dedicated digit button ID fallback (e.g. tv_activity_channel_search_2)
+                ?: node(root, pkg, "tv_activity_channel_search_$c")
+                // 3. Generic clickable text match for digit on-screen keypad
+                ?: root.findAccessibilityNodeInfosByText(c.toString())
+                    .firstOrNull {
+                        it.isVisibleToUser &&
+                            it.text?.toString()?.trim() == c.toString() &&
+                            (it.isClickable || it.parent?.isClickable == true)
+                    }
+        }
+        else -> all(root, pkg, "tv_item_fragment_menu_search_key")
+            .firstOrNull { it.text?.toString()?.trim() == c.toString() }
     }
 
     private fun all(root: AccessibilityNodeInfo, pkg: String, id: String): List<AccessibilityNodeInfo> =

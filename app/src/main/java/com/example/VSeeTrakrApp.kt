@@ -245,6 +245,16 @@ class VSeeTrakrApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         StartupCrashStore.install(this)
+        // Restore pre-uninstall upgrade backup (if present in Downloads/vSeeTrakr_Backup/)
+        // before UI state or ViewModels initialize so settings, profiles, Trakt tokens,
+        // watchlists, and watch history come back seamlessly after a clean reinstall.
+        runCatching {
+            if (com.example.data.local.UpdateBackupManager.hasPendingBackup(this)) {
+                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    com.example.data.local.UpdateBackupManager.restoreBackupIfPresentOnStartup(this@VSeeTrakrApp)
+                }
+            }
+        }
         runCatching {
             if (FirebaseApp.getApps(this).isEmpty()) {
                 FirebaseApp.initializeApp(this)

@@ -145,12 +145,24 @@ object VSeeBoxIntentDispatcher {
         val intent = buildLiveChannelDeepIntent(context, app, channelNumber, channelName)
         return try {
             context.startActivity(intent)
-            if (channelNumber != null &&
+            val autoTuned = channelNumber != null &&
                 !channelName.isNullOrBlank() &&
                 app.packageName in LiveTuner.TUNABLE &&
-                LiveTuner.supported()
-            ) {
+                LiveTuner.supported() &&
                 AutopilotController.requestTune(channelNumber, channelName, app.packageName)
+            if (!autoTuned && (channelNumber != null || !channelName.isNullOrBlank())) {
+                LiveTuner.copyChannelToClipboard(context, channelNumber, channelName)
+                val guidance = if (channelNumber != null) {
+                    val label = channelName?.takeIf { it.isNotBlank() }?.let { " for $it" }.orEmpty()
+                    "Autopilot is OFF — Press ${LiveLauncher.spaced(channelNumber)} on your remote$label (or OK → Search → $channelNumber)."
+                } else {
+                    "Autopilot is OFF — \"${channelName.orEmpty()}\" copied. Press OK → Search in ${app.displayName}."
+                }
+                AutopilotController.copyAndShowManualGuidance(
+                    context = context,
+                    clipboardText = channelNumber?.toString() ?: channelName.orEmpty(),
+                    remoteInstructions = guidance
+                )
             }
             true
         } catch (e: Exception) {
@@ -192,6 +204,9 @@ object UltraAutopilot {
      * Launches `com.google.heatvodultra` via [VSeeBoxIntentDispatcher] and arms
      * [AutopilotController] + [VSeeAutopilotService] to search, disambiguate year/type,
      * navigate to season/episode, and trigger playback.
+     *
+     * If Autopilot Accessibility is disabled, still launches VOD Ultra, copies the title to
+     * clipboard, and shows a clear TV toast with exact remote keys to press.
      */
     fun launchAndAutopilot(
         context: Context,
@@ -210,28 +225,40 @@ object UltraAutopilot {
         val cleanTitle = title.trim()
         if (cleanTitle.isBlank()) return false
 
+        val autopilotReady = isAccessibilityReady(context)
         val intent = VSeeBoxIntentDispatcher.buildVodUltraDeepIntent(
             context = context,
             title = cleanTitle,
             seasonNumber = seasonNumber,
             episodeNumber = episodeNumber,
             autoPlay = autoPlay,
-            freshTask = freshTask
+            freshTask = freshTask && autopilotReady
         )
         return try {
-            AutopilotController.startJob(
-                target = com.example.model.VodAppTarget.VOD_ULTRA,
-                item = com.example.model.VodTitle(
-                    mediaKey = "ultra_${cleanTitle.lowercase().replace(Regex("[^a-z0-9]+"), "_")}",
-                    title = cleanTitle,
-                    mediaType = mediaType,
-                    releaseYear = releaseYear ?: 0
-                ),
-                season = seasonNumber,
-                episode = episodeNumber,
-                episodeTitle = null,
-                autoPlay = autoPlay
-            )
+            if (autopilotReady) {
+                AutopilotController.startJob(
+                    target = com.example.model.VodAppTarget.VOD_ULTRA,
+                    item = com.example.model.VodTitle(
+                        mediaKey = "ultra_${cleanTitle.lowercase().replace(Regex("[^a-z0-9]+"), "_")}",
+                        title = cleanTitle,
+                        mediaType = mediaType,
+                        releaseYear = releaseYear ?: 0
+                    ),
+                    season = seasonNumber,
+                    episode = episodeNumber,
+                    episodeTitle = null,
+                    autoPlay = autoPlay
+                )
+            } else {
+                val epHint = if (seasonNumber != null && episodeNumber != null) {
+                    " → S%02dE%02d".format(seasonNumber, episodeNumber)
+                } else ""
+                AutopilotController.copyAndShowManualGuidance(
+                    context = context,
+                    clipboardText = cleanTitle,
+                    remoteInstructions = "Autopilot is OFF — \"$cleanTitle\" copied to clipboard. Press Up → Search → Paste → OK$epHint in VOD Ultra."
+                )
+            }
             context.startActivity(intent)
             true
         } catch (e: Exception) {

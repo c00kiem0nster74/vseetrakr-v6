@@ -63,6 +63,7 @@ class VSeeAutopilotService : AccessibilityService() {
         var focused = 0
         var seasonClickAttempts = 0
         var playAttempts = 0
+        var homeSearchDpadAttempts = 0
     }
 
     private var vodState: VodRunState? = null
@@ -104,6 +105,29 @@ class VSeeAutopilotService : AccessibilityService() {
     override fun onServiceConnected() {
         try {
             super.onServiceConnected()
+            // Reinforce Android 14 TV AccessibilityServiceInfo flags programmatically without
+            // touching Room DB or network on the main thread during bind.
+            runCatching {
+                val info = serviceInfo
+                if (info != null) {
+                    info.eventTypes =
+                        AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+                            AccessibilityEvent.TYPE_VIEW_FOCUSED
+                    info.feedbackType = android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_GENERIC
+                    info.flags =
+                        android.accessibilityservice.AccessibilityServiceInfo.DEFAULT or
+                            android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                            android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                            android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+                    info.notificationTimeout = 100L
+                    // Filter target packages dynamically in Kotlin so Android 14 TV never drops binding
+                    info.packageNames = null
+                    serviceInfo = info
+                }
+            }
+            isServiceBoundAtomic.set(true)
+            _isServiceBound.value = true
             AutopilotController.setServiceConnected(true, this)
             Log.i(TAG, "vSeeTrakr Autopilot Accessibility Service connected (SDK ${Build.VERSION.SDK_INT})")
         } catch (t: Throwable) {
@@ -114,6 +138,8 @@ class VSeeAutopilotService : AccessibilityService() {
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         try {
             cancelAllWork()
+            isServiceBoundAtomic.set(false)
+            _isServiceBound.value = false
             AutopilotController.setServiceConnected(false, null)
         } catch (t: Throwable) {
             Log.w(TAG, "Defensive catch in onUnbind", t)
@@ -129,6 +155,8 @@ class VSeeAutopilotService : AccessibilityService() {
     override fun onDestroy() {
         try {
             cancelAllWork()
+            isServiceBoundAtomic.set(false)
+            _isServiceBound.value = false
             AutopilotController.setServiceConnected(false, null)
         } catch (t: Throwable) {
             Log.w(TAG, "Defensive catch in onDestroy", t)
@@ -153,13 +181,32 @@ class VSeeAutopilotService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         try {
             val pkg = event?.packageName?.toString()
+            // Dynamic Kotlin package filter (XML intentionally omits android:packageNames)
+            if (pkg != null && pkg !in TARGET_PACKAGES) return
 
-            // 1. Heat VOD splash-ready notification (used by direct HeatVodLaunchActivity handoff)
+            // 1. Heat VOD splash-ready notification (two-stage Splash -> MainActivity -> Detail/Play)
             if (pkg == HeatVodLauncher.HEAT_VOD &&
-                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-                event.className?.toString()?.endsWith(".MainActivity") == true
+                event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             ) {
-                AutopilotController.onHeatVodHome?.invoke()
+                val cls = event.className?.toString().orEmpty()
+                val isHeatHomeWindow = cls.endsWith(".MainActivity") ||
+                    cls.endsWith(".HomeActivity") ||
+                    (cls.contains("chuangkevideo", ignoreCase = true) &&
+                        !cls.contains("Splash", ignoreCase = true) &&
+                        !cls.contains("Login", ignoreCase = true) &&
+                        !cls.contains("Detail", ignoreCase = true) &&
+                        !cls.contains("Play", ignoreCase = true))
+                if (isHeatHomeWindow) {
+                    val activeCallback = AutopilotController.onHeatVodHome
+                    if (activeCallback != null) {
+                        activeCallback.invoke()
+                    } else {
+                        val pending = AutopilotStateHolder.consumeHeatVodLaunch()
+                        if (pending != null) {
+                            dispatchPendingHeatVodOnHome(pending)
+                        }
+                    }
+                }
             }
 
             // 2. Live TV auto-tuning
@@ -188,6 +235,34 @@ class VSeeAutopilotService : AccessibilityService() {
         } catch (t: Throwable) {
             Log.w(TAG, "Defensive catch handling accessibility event", t)
         }
+    }
+
+    private fun dispatchPendingHeatVodOnHome(pending: PendingHeatVodLaunch) {
+        handler.postDelayed({
+            runCatching {
+                val trampoline = android.content.Intent(this, HeatVodLaunchActivity::class.java).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(HeatVodLaunchActivity.EXTRA_ID, pending.contentId)
+                    putExtra(HeatVodLaunchActivity.EXTRA_TITLE, pending.title)
+                    putExtra(HeatVodLaunchActivity.EXTRA_TMDB_ID, pending.tmdbId)
+                    putExtra(HeatVodLaunchActivity.EXTRA_IMDB_ID, pending.imdbId)
+                    putExtra(HeatVodLaunchActivity.EXTRA_SHOW, pending.isTvShow)
+                    putExtra(HeatVodLaunchActivity.EXTRA_YEAR, pending.releaseYear)
+                    putExtra(HeatVodLaunchActivity.EXTRA_AUTO_PLAY, pending.autoPlay)
+                    putExtra(HeatVodLaunchActivity.EXTRA_SKIP_SPLASH, true)
+                    pending.seasonNumber?.let { putExtra(HeatVodLaunchActivity.EXTRA_SEASON, it) }
+                    pending.episodeNumber?.let { putExtra(HeatVodLaunchActivity.EXTRA_EPISODE, it) }
+                    pending.episodePayload?.let { ep ->
+                        putExtra(HeatVodLaunchActivity.EXTRA_EP_INDEX, ep.index)
+                        putStringArrayListExtra(HeatVodLaunchActivity.EXTRA_EP_IDS, ep.ids)
+                        putStringArrayListExtra(HeatVodLaunchActivity.EXTRA_EP_TITLES, ep.titles)
+                    }
+                }
+                startActivity(trampoline)
+            }.onFailure { err ->
+                Log.w(TAG, "Failed dispatching HeatVodLaunchActivity for pending launch", err)
+            }
+        }, 350L)
     }
 
     internal fun kickVodJob() {
@@ -489,11 +564,24 @@ class VSeeAutopilotService : AccessibilityService() {
             return
         }
 
-        // 4. Home screen: open Search
-        (node(root, pkg, "iv_activity_main_search") ?: findSearchButtonGeneric(root))?.let { search ->
+        // 4. Home screen: open Search (with D-pad fallback when Search icon lacks text/viewId)
+        val searchNode = node(root, pkg, "iv_activity_main_search") ?: findSearchButtonGeneric(root)
+        if (searchNode != null) {
             if (state.stage == VodRunStage.Waiting) {
                 AutopilotController.updateJob { it.copy(stage = AutopilotStage.OPENING_SEARCH) }
-                activateNode(search)
+                activateNode(searchNode)
+            }
+            return
+        }
+        if (state.stage == VodRunStage.Waiting && state.homeSearchDpadAttempts < 6) {
+            state.homeSearchDpadAttempts++
+            AutopilotController.updateJob { it.copy(stage = AutopilotStage.OPENING_SEARCH) }
+            when (state.homeSearchDpadAttempts) {
+                1, 2 -> pressDpad(DpadKey.UP)
+                3 -> pressDpad(DpadKey.LEFT)
+                4 -> pressDpad(DpadKey.CENTER)
+                5 -> pressDpad(DpadKey.RIGHT)
+                else -> pressDpad(DpadKey.CENTER)
             }
         }
     }
@@ -1065,6 +1153,22 @@ class VSeeAutopilotService : AccessibilityService() {
         private const val FOCUS_TRIES = 4
         private const val RESUME_WATCH_MS = 15_000L
         private const val SEARCH_NO_MATCH_MS = 8_000L
+
+        /** Dynamic Kotlin package filter (replaces hardcoded XML android:packageNames). */
+        val TARGET_PACKAGES: Set<String> = setOf(
+            HeatVodLauncher.HEAT_VOD,
+            HeatVodLauncher.VOD_ULTRA,
+            LiveTuner.HEAT_LIVE,
+            LiveTuner.LIVE_ULTRA,
+            LiveTuner.LIVE_ULTRA_PLUS
+        )
+
+        /** Thread-safe AtomicBoolean + StateFlow publishing live AccessibilityService bind state. */
+        val isServiceBoundAtomic: java.util.concurrent.atomic.AtomicBoolean =
+            java.util.concurrent.atomic.AtomicBoolean(false)
+
+        private val _isServiceBound = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val isServiceBound: kotlinx.coroutines.flow.StateFlow<Boolean> = _isServiceBound
 
         internal fun searchText(title: String): String =
             AutopilotMatcher.sanitizeSearchQuery(title)

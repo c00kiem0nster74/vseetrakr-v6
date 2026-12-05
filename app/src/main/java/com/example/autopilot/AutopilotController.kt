@@ -542,4 +542,87 @@ object AutopilotController {
         _statusMessage.value = reason
         serviceInstance?.cancelAllWork()
     }
+
+    /**
+     * Graceful disabled-Autopilot fallback: copies [clipboardText] to system clipboard and displays
+     * an on-screen Android TV toast instructing the exact remote keys to press.
+     */
+    fun copyAndShowManualGuidance(
+        context: Context,
+        clipboardText: String,
+        remoteInstructions: String
+    ) {
+        val cleanClip = clipboardText.trim()
+        if (cleanClip.isNotEmpty()) {
+            runCatching {
+                val cm = context.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("vSeeTrakr", cleanClip))
+            }
+        }
+        runCatching {
+            android.widget.Toast.makeText(
+                context.applicationContext,
+                remoteInstructions,
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
+    }
 }
+
+/**
+ * Pending two-stage Heat VOD launch target armed before launching Heat VOD's SplashActivity.
+ * Consumed by [VSeeAutopilotService] / [HeatVodLaunchActivity] once Heat VOD transitions from
+ * Splash/Login to its MainActivity home window so `DetailActivity`/`PlayActivity` opens cleanly
+ * on top without blind fixed-timer failures.
+ */
+@androidx.annotation.Keep
+data class PendingHeatVodLaunch(
+    val contentId: String,
+    val title: String,
+    val tmdbId: Int = 0,
+    val imdbId: String = "",
+    val isTvShow: Boolean = false,
+    val releaseYear: Int = 0,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val autoPlay: Boolean = true,
+    val episodePayload: EpisodeLaunchPayload? = null,
+    val armedAtMs: Long = System.currentTimeMillis()
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis(), maxAgeMs: Long = 20_000L): Boolean =
+        nowMs - armedAtMs > maxAgeMs
+}
+
+/**
+ * Thread-safe state holder coordinating two-stage Heat VOD launches between UI launchers,
+ * [HeatVodLaunchActivity], and [VSeeAutopilotService].
+ */
+@androidx.annotation.Keep
+object AutopilotStateHolder {
+    private val _pendingHeatVodLaunch = MutableStateFlow<PendingHeatVodLaunch?>(null)
+    val pendingHeatVodLaunch: StateFlow<PendingHeatVodLaunch?> = _pendingHeatVodLaunch.asStateFlow()
+
+    fun armHeatVodLaunch(target: PendingHeatVodLaunch) {
+        _pendingHeatVodLaunch.value = target
+    }
+
+    fun peekHeatVodLaunch(nowMs: Long = System.currentTimeMillis()): PendingHeatVodLaunch? {
+        val current = _pendingHeatVodLaunch.value ?: return null
+        if (current.isExpired(nowMs)) {
+            _pendingHeatVodLaunch.value = null
+            return null
+        }
+        return current
+    }
+
+    fun consumeHeatVodLaunch(nowMs: Long = System.currentTimeMillis()): PendingHeatVodLaunch? {
+        val current = _pendingHeatVodLaunch.value ?: return null
+        _pendingHeatVodLaunch.value = null
+        return if (current.isExpired(nowMs)) null else current
+    }
+
+    fun clearHeatVodLaunch() {
+        _pendingHeatVodLaunch.value = null
+    }
+}
+

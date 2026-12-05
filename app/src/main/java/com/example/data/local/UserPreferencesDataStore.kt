@@ -79,6 +79,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val SHOW_PROFILE_PICKER_ON_LAUNCH = booleanPreferencesKey("show_profile_picker_on_launch")
         val UPDATE_FEED_URL = stringPreferencesKey("update_feed_url")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
+        val DISMISSED_OR_FAILED_UPDATE_TAG = stringPreferencesKey("dismissed_or_failed_update_tag")
         val TV_PREVIEW_LANDSCAPE = booleanPreferencesKey("tv_preview_landscape")
         val VOD_LAUNCH_MODE = stringPreferencesKey("vod_launch_mode")
         val AUTO_PLAY_ON_LAUNCH = booleanPreferencesKey("auto_play_on_launch")
@@ -285,6 +286,27 @@ class UserPreferencesDataStore(private val context: Context) {
 
     val lastUpdateCheckMsFlow: Flow<Long> = context.vseeDataStore.data.map { prefs ->
         prefs[Keys.LAST_UPDATE_CHECK_MS] ?: 0L
+    }
+
+    val dismissedOrFailedUpdateTagFlow: Flow<String?> = context.vseeDataStore.data.map { prefs ->
+        prefs[Keys.DISMISSED_OR_FAILED_UPDATE_TAG]?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    suspend fun getDismissedOrFailedUpdateTag(): String? = dismissedOrFailedUpdateTagFlow.first()
+
+    suspend fun setDismissedOrFailedUpdateTag(tag: String?) {
+        val clean = tag?.trim().orEmpty()
+        context.vseeDataStore.edit { prefs ->
+            if (clean.isEmpty()) {
+                prefs.remove(Keys.DISMISSED_OR_FAILED_UPDATE_TAG)
+            } else {
+                prefs[Keys.DISMISSED_OR_FAILED_UPDATE_TAG] = clean
+            }
+        }
+    }
+
+    suspend fun clearDismissedOrFailedUpdateTag() {
+        setDismissedOrFailedUpdateTag(null)
     }
 
     val tvPreviewLandscapeFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
@@ -679,6 +701,67 @@ class UserPreferencesDataStore(private val context: Context) {
             )
         }
         return arr.toString()
+    }
+
+    /**
+     * Exports every persisted DataStore preference (global and per-profile isolated keys,
+     * including Trakt tokens, display scales, default filters, Smart Lists, and Home Rails)
+     * with explicit type metadata for lossless restore across clean app reinstalls.
+     */
+    suspend fun exportAllPreferencesJson(): org.json.JSONObject {
+        val prefs = context.vseeDataStore.data.first()
+        val entries = org.json.JSONObject()
+        prefs.asMap().forEach { (key, value) ->
+            val entry = org.json.JSONObject()
+            when (value) {
+                is Boolean -> {
+                    entry.put("type", "boolean")
+                    entry.put("value", value)
+                    entries.put(key.name, entry)
+                }
+                is Float -> {
+                    entry.put("type", "float")
+                    entry.put("value", value.toDouble())
+                    entries.put(key.name, entry)
+                }
+                is Long -> {
+                    entry.put("type", "long")
+                    entry.put("value", value)
+                    entries.put(key.name, entry)
+                }
+                is Int -> {
+                    entry.put("type", "int")
+                    entry.put("value", value)
+                    entries.put(key.name, entry)
+                }
+                is String -> {
+                    entry.put("type", "string")
+                    entry.put("value", value)
+                    entries.put(key.name, entry)
+                }
+            }
+        }
+        return entries
+    }
+
+    /**
+     * Restores all preferences exported by [exportAllPreferencesJson] into DataStore.
+     */
+    suspend fun importAllPreferencesJson(entries: org.json.JSONObject) {
+        context.vseeDataStore.edit { mutablePrefs ->
+            val keysIter = entries.keys()
+            while (keysIter.hasNext()) {
+                val keyName = keysIter.next()
+                val obj = entries.optJSONObject(keyName) ?: continue
+                when (obj.optString("type")) {
+                    "boolean" -> mutablePrefs[booleanPreferencesKey(keyName)] = obj.optBoolean("value")
+                    "float" -> mutablePrefs[floatPreferencesKey(keyName)] = obj.optDouble("value").toFloat()
+                    "long" -> mutablePrefs[longPreferencesKey(keyName)] = obj.optLong("value")
+                    "int" -> mutablePrefs[androidx.datastore.preferences.core.intPreferencesKey(keyName)] = obj.optInt("value")
+                    "string" -> mutablePrefs[stringPreferencesKey(keyName)] = obj.optString("value")
+                }
+            }
+        }
     }
 
     internal suspend fun clearAll() {
