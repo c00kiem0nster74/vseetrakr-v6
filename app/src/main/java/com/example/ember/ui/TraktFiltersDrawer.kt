@@ -167,9 +167,9 @@ fun TraktFiltersDrawerOverlay(
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
             Surface(
-                color = Color(0xFF0C1220),
+                color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
-                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 shadowElevation = 20.dp,
                 modifier = Modifier
                     .width(580.dp)
@@ -289,7 +289,7 @@ fun TraktFiltersDrawerOverlay(
                                 DropdownMenu(
                                     expanded = showSaveMenu,
                                     onDismissRequest = { showSaveMenu = false },
-                                    containerColor = Color(0xFF162036),
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier.testTag("trakt_filter_save_menu")
                                 ) {
                                     DropdownMenuItem(
@@ -361,8 +361,8 @@ fun TraktFiltersDrawerOverlay(
                         // Media Type Toggle: [ All Media | Shows | Movies ]
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = Color(0xFF161F33),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("trakt_filter_media_type_toggle")
@@ -401,8 +401,8 @@ fun TraktFiltersDrawerOverlay(
                         // 2. MODE SWITCHER: Simple Filters vs Advanced Filters
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFF161F33),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("trakt_filter_mode_switcher")
@@ -480,11 +480,11 @@ fun TraktFiltersDrawerOverlay(
                                         onClick = { showWatchedMenu = !showWatchedMenu },
                                         interactionSource = watchedInteraction,
                                         shape = watchedShape,
-                                        color = Color(0xFF172136),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
                                         border = BorderStroke(
                                             1.dp,
                                             if (isWatchedFiltered) MaterialTheme.colorScheme.primary
-                                            else Color.White.copy(alpha = 0.18f)
+                                            else MaterialTheme.colorScheme.outline
                                         ),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -525,7 +525,7 @@ fun TraktFiltersDrawerOverlay(
                                     DropdownMenu(
                                         expanded = showWatchedMenu,
                                         onDismissRequest = { showWatchedMenu = false },
-                                        containerColor = Color(0xFF162036),
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
                                         modifier = Modifier.testTag("trakt_filter_watched_dropdown_menu")
                                     ) {
                                         TraktFilterOptions.WATCHED_OPTIONS.forEach { option ->
@@ -599,11 +599,11 @@ fun TraktFiltersDrawerOverlay(
                                     onClick = { showGenreDialog = true },
                                     interactionSource = genreInteraction,
                                     shape = genreShape,
-                                    color = Color(0xFF172136),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     border = BorderStroke(
                                         1.dp,
                                         if (filters.genres.isNotEmpty()) MaterialTheme.colorScheme.primary
-                                        else Color.White.copy(alpha = 0.18f)
+                                        else MaterialTheme.colorScheme.outline
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -740,9 +740,9 @@ fun TraktFiltersDrawerOverlay(
                         item(key = "row_trakt_rating") {
                             val ratingVal = (filters.traktRatingMin ?: 0.0).toFloat().coerceIn(0f, 10f)
                             Surface(
-                                color = Color(0xFF141D30),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("trakt_filter_row_trakt_rating")
@@ -824,9 +824,9 @@ fun TraktFiltersDrawerOverlay(
                         // Simple Row 9: DISPLAY Section (Watched, Watchlisted, CAM Releases toggles)
                         item(key = "section_display") {
                             Surface(
-                                color = Color(0xFF141D30),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("trakt_filter_display_section")
@@ -1023,7 +1023,7 @@ fun TraktFiltersDrawerOverlay(
                             // PARENTAL GUIDANCE SECTION (5 dual-thumb sliders rated 0 to 10)
                             item(key = "adv_parental_guidance") {
                                 Surface(
-                                    color = Color(0xFF141D30),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     shape = RoundedCornerShape(14.dp),
                                     border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f)),
                                     modifier = Modifier
@@ -1223,7 +1223,7 @@ private fun DrawerDisplayToggleRow(
         onClick = { onCheckedChange(!checked) },
         interactionSource = interaction,
         shape = shape,
-        color = if (focused) Color(0xFF21304E) else Color.Transparent,
+        color = if (focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
             .tvFocusBorderOverlay(focused = focused, shape = shape)
@@ -1271,9 +1271,9 @@ private fun DualThumbRangeCard(
     nudgeStep: Int
 ) {
     Surface(
-        color = Color(0xFF141D30),
+        color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1439,8 +1439,8 @@ private fun StepNudgeButton(
         onClick = onClick,
         interactionSource = interaction,
         shape = shape,
-        color = Color(0xFF1E293B),
-        border = BorderStroke(1.dp, if (focused) Color.White else Color.White.copy(alpha = 0.2f)),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, if (focused) Color.White else MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .size(26.dp)
             .tvFocusBorderOverlay(focused = focused, shape = shape)

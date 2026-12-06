@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -7,26 +8,26 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
 
-private val DarkColorScheme = darkColorScheme(
-    primary = ElectricCyan,
-    onPrimary = Color(0xFF002026),
-    primaryContainer = Color(0xFF003844),
-    onPrimaryContainer = Color(0xFF9BF0FF),
-    secondary = AmberGold,
-    onSecondary = Color(0xFF281A00),
-    secondaryContainer = Color(0xFF473000),
-    onSecondaryContainer = Color(0xFFFFDF99),
+val VSeeDarkColorScheme = darkColorScheme(
+    primary = TraktViolet,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF2E1E5C),
+    onPrimaryContainer = Color(0xFFEDE9FE),
+    secondary = TraktViolet,
+    onSecondary = Color.White,
+    secondaryContainer = CharcoalInteractivePill,
+    onSecondaryContainer = TextPrimaryDark,
     tertiary = EmeraldWatched,
     onTertiary = Color(0xFF002418),
-    background = ObsidianBg,
+    background = CharcoalCanvas,
     onBackground = TextPrimaryDark,
-    surface = ObsidianSurface,
+    surface = CharcoalElevatedSurface,
     onSurface = TextPrimaryDark,
-    surfaceVariant = ObsidianSurfaceVariant,
+    surfaceVariant = CharcoalInteractivePill,
     onSurfaceVariant = TextSecondaryDark,
-    outline = BorderSubtleDark,
+    outline = CharcoalPillBorder,
+    outlineVariant = CharcoalPillBorder,
     error = CoralError,
     onError = Color(0xFF33000B)
 )
@@ -34,8 +35,8 @@ private val DarkColorScheme = darkColorScheme(
 private val LightColorScheme = lightColorScheme(
     primary = DaylightPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFCFF6FF),
-    onPrimaryContainer = Color(0xFF002A34),
+    primaryContainer = Color(0xFFEDE9FE),
+    onPrimaryContainer = Color(0xFF2E1065),
     secondary = DaylightSecondary,
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFFEF3C7),
@@ -55,8 +56,8 @@ private val LightColorScheme = lightColorScheme(
 
 val VSeeShapes = Shapes(
     small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp)
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp)
 )
 
 @Composable
@@ -64,7 +65,7 @@ fun VSeeTrakrTheme(
     darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val colorScheme = if (darkTheme) VSeeDarkColorScheme else LightColorScheme
     MaterialTheme(
         colorScheme = colorScheme,
         typography = VSeeTypography,

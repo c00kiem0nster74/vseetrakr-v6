@@ -165,7 +165,8 @@ data class ContinueWatchingRailItem(
     val episodeTitle: String = "",
     val episodeOverview: String = "",
     val episodeAirDate: String = "",
-    val episodeRuntimeMinutes: Int = 0
+    val episodeRuntimeMinutes: Int = 0,
+    val episodeStillUrl: String = ""
 )
 
 /**

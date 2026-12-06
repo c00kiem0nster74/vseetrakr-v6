@@ -181,6 +181,9 @@ class VSeeAutopilotService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         try {
             val pkg = event?.packageName?.toString()
+            if (!pkg.isNullOrBlank() && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                WatchSessionTracker.onForegroundPackageChanged(pkg)
+            }
             // Dynamic Kotlin package filter (XML intentionally omits android:packageNames)
             if (pkg != null && pkg !in TARGET_PACKAGES) return
 

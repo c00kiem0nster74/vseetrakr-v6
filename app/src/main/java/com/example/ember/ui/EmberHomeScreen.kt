@@ -48,10 +48,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.BookmarkRemove
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DashboardCustomize
+import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
@@ -144,7 +149,11 @@ fun EmberHomeScreen(
     onMoveHomeWatchlistRail: (String, Boolean) -> Unit = { _, _ -> },
     onOpenBuiltinRail: (String) -> Unit = {},
     onResetHomeRails: () -> Unit = {},
-    onOpenTraktFilters: (() -> Unit)? = null
+    onOpenTraktFilters: (() -> Unit)? = null,
+    onQuickMarkWatched: (EmberCard) -> Unit = {},
+    onQuickToggleWatchlist: (EmberCard) -> Unit = {},
+    onQuickWatchHeatVod: (EmberCard) -> Unit = {},
+    onQuickWatchVodUltra: (EmberCard) -> Unit = {}
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val hostView = LocalView.current
@@ -152,6 +161,7 @@ fun EmberHomeScreen(
     var hasSearchFieldFocusedOnce by remember { mutableStateOf(false) }
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
     var showCustomizeRailsDialog by remember { mutableStateOf(false) }
+    var quickMenuCard by remember { mutableStateOf<EmberCard?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
 
     val showTvKeyboard = remember(hostView, keyboardController) {
@@ -293,24 +303,72 @@ fun EmberHomeScreen(
             .testTag("ember_home_screen"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Compact 25%-scaled top search + white Speech-to-Text + white Refresh row (padded end=152.dp for top-right Clock/Date overlay)
+        // Single-Row 36.dp Top Bar: [Shows | Movies | Media] left, [Filters] + white [Search] center, [Date • Time] top-right
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 152.dp)
-                .focusGroup(),
+                .height(36.dp)
+                .padding(end = 176.dp)
+                .focusGroup()
+                .testTag("ember_home_top_bar"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (isSearchEditing) {
+            MediaTypeSegmentedPills(
+                selectedType = state.filters.type,
+                onSelectType = { chosen -> onUpdateFilters { it.copy(type = chosen) } }
+            )
+
+            Spacer(Modifier.weight(1f))
+
+            if (onOpenTraktFilters != null) {
+                val filterInteraction = remember { MutableInteractionSource() }
+                val filterFocused by filterInteraction.collectIsFocusedAsState()
+                val activeCount = state.filters.activeFilterCount
+                Surface(
+                    onClick = onOpenTraktFilters,
+                    interactionSource = filterInteraction,
+                    shape = RoundedCornerShape(50),
+                    color = if (activeCount > 0) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (activeCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .tvFocusBorderOverlay(focused = filterFocused, shape = RoundedCornerShape(50))
+                        .testTag("open_trakt_filters_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = "Open Filters",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (activeCount > 0) "Filters ($activeCount)" else "Filters",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+
+            if (isSearchEditing || state.query.isNotBlank()) {
                 OutlinedTextField(
                     value = state.query,
                     onValueChange = onQueryChange,
-                    textStyle = MaterialTheme.typography.bodySmall.copy(color = Color.White),
+                    textStyle = MaterialTheme.typography.labelMedium.copy(color = Color.White),
                     placeholder = {
                         Text(
-                            "Search movies, shows, actors…",
-                            style = MaterialTheme.typography.bodySmall,
+                            "Search titles, actors…",
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     },
@@ -320,8 +378,8 @@ fun EmberHomeScreen(
                         unfocusedTextColor = Color.White,
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                         cursorColor = MaterialTheme.colorScheme.primary
                     ),
                     leadingIcon = {
@@ -342,13 +400,13 @@ fun EmberHomeScreen(
                                     keyboardController?.hide()
                                 }
                             },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Clear,
                                 contentDescription = "Clear search",
                                 tint = Color.White,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     },
@@ -360,13 +418,14 @@ fun EmberHomeScreen(
                         }
                     ),
                     modifier = Modifier
-                        .weight(1f)
+                        .width(230.dp)
+                        .height(36.dp)
                         .focusRequester(searchFocusRequester)
                         .onFocusChanged { focusState ->
                             if (focusState.isFocused || focusState.hasFocus) {
                                 hasSearchFieldFocusedOnce = true
                                 showTvKeyboard()
-                            } else if (hasSearchFieldFocusedOnce) {
+                            } else if (hasSearchFieldFocusedOnce && state.query.isBlank()) {
                                 isSearchEditing = false
                             }
                         }
@@ -385,7 +444,7 @@ fun EmberHomeScreen(
                                 else -> false
                             }
                         }
-                        .tvSelectionOutline(shape = RoundedCornerShape(9.dp))
+                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
                         .testTag("ember_search_input")
                 )
             } else {
@@ -398,42 +457,36 @@ fun EmberHomeScreen(
                         showTvKeyboard()
                     },
                     interactionSource = searchInteraction,
-                    shape = RoundedCornerShape(9.dp),
+                    shape = RoundedCornerShape(50),
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 32.dp)
-                        .tvFocusBorderOverlay(focused = searchFocused, shape = RoundedCornerShape(9.dp))
+                        .height(34.dp)
+                        .tvFocusBorderOverlay(focused = searchFocused, shape = RoundedCornerShape(50))
                         .testTag("ember_search_trigger")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Search,
-                            contentDescription = "Search Watch on vSeeBox",
+                            contentDescription = "Search",
                             tint = Color.White,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = state.query.ifBlank { "Search movies, shows, actors…" },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (state.query.isBlank()) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                Color.White
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Search",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
                     }
                 }
             }
 
-            // Compact white Speech-to-Text icon button (25% smaller)
+            // Compact white Voice Search button
             val voiceInteraction = remember { MutableInteractionSource() }
             val voiceFocused by voiceInteraction.collectIsFocusedAsState()
             Surface(
@@ -450,10 +503,10 @@ fun EmberHomeScreen(
                 },
                 interactionSource = voiceInteraction,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(34.dp)
                     .tvFocusBorderOverlay(focused = voiceFocused, shape = CircleShape)
                     .testTag("ember_voice_search_button")
             ) {
@@ -462,22 +515,22 @@ fun EmberHomeScreen(
                         imageVector = Icons.Default.Mic,
                         contentDescription = "Voice search",
                         tint = Color.White,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
 
-            // Compact white Refresh icon button (25% smaller)
+            // Compact white Refresh button
             val refreshInteraction = remember { MutableInteractionSource() }
             val refreshFocused by refreshInteraction.collectIsFocusedAsState()
             Surface(
                 onClick = onRefresh,
                 interactionSource = refreshInteraction,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(34.dp)
                     .tvFocusBorderOverlay(focused = refreshFocused, shape = CircleShape)
                     .testTag("ember_refresh_button")
             ) {
@@ -486,82 +539,61 @@ fun EmberHomeScreen(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Refresh catalog",
                         tint = Color.White,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
-            if (onOpenTraktFilters != null) {
-                OutlinedButton(
-                    onClick = onOpenTraktFilters,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
+
+            if (state.homeRailConfigs.isNotEmpty() || state.syncedWatchlists.isNotEmpty()) {
+                val railsInteraction = remember { MutableInteractionSource() }
+                val railsFocused by railsInteraction.collectIsFocusedAsState()
+                Surface(
+                    onClick = { showCustomizeRailsDialog = true },
+                    interactionSource = railsInteraction,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
-                        .heightIn(min = 32.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                        .testTag("open_trakt_filters_button")
+                        .size(34.dp)
+                        .tvFocusBorderOverlay(focused = railsFocused, shape = CircleShape)
+                        .testTag("customize_home_rails_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = "Open Filters",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.DashboardCustomize,
+                            contentDescription = "Home Rails",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            if (state.query.isNotBlank() || state.filters.advancedFilterCount > 0) {
+                TextButton(
+                    onClick = onResetFilters,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                        .testTag("reset_filters_button")
+                ) {
                     Text(
-                        text = if (state.filters.activeFilterCount > 0) "Filters (${state.filters.activeFilterCount})" else "Filters",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        text = "Reset",
+                        style = MaterialTheme.typography.labelMedium,
                         color = Color.White
                     )
                 }
             }
         }
 
-        // Basic Filter Segmented Pills (Shows default, Movies, Media) + Home Rails (single unified Filters entry point in top bar)
-        EmberBasicAndAdvancedFilterBar(
-            filters = state.filters,
-            facets = state.facets,
-            isAdvancedExpanded = isAdvancedFiltersExpanded,
-            onToggleAdvanced = {
-                if (onOpenTraktFilters != null) onOpenTraktFilters()
-                else isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded
-            },
-            onUpdateFilters = onUpdateFilters,
-            onResetFilters = onResetFilters,
-            showResetAction = state.query.isNotBlank() || state.filters.advancedFilterCount > 0,
-            showSliderButton = onOpenTraktFilters == null,
-            trailingActions = {
-                if (state.homeRailConfigs.isNotEmpty() || state.syncedWatchlists.isNotEmpty()) {
-                    OutlinedButton(
-                        onClick = { showCustomizeRailsDialog = true },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
-                        modifier = Modifier
-                            .heightIn(min = 30.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                            .testTag("customize_home_rails_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DashboardCustomize,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "Home Rails",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                            color = Color.White
-                        )
-                    }
-                }
-            }
-        )
-
-        // Expanded Permanent Top ~32% Full-Width Nabo-Style Focused Media Info Hero Banner (using reclaimed top-bar space)
+        // Borderless Ambient Hero Zone (~32% height) fading seamlessly into #0E1014 canvas
         NaboFocusedHeroBanner(
             hero = resolvedHero,
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.32f)
-                .heightIn(min = 164.dp)
+                .heightIn(min = 160.dp)
         )
 
         if (state.isCatalogLoading) {
@@ -875,6 +907,9 @@ fun EmberHomeScreen(
                         legacyBaseDp = 72.dp,
                         posterScale = posterScale
                     )
+                    val continueWatchingLandscapeWidth = UiScalingConfig.scaledLandscapeWidth(
+                        posterScale = posterScale
+                    )
                     val firstVisibleIdx = gridState.firstVisibleItemIndex
                     val resolvedActiveRail = railHeaderDescriptors.firstOrNull { it.railKey == activeRailKey }
                         ?: railHeaderDescriptors.lastOrNull { it.gridIndex <= firstVisibleIdx }
@@ -992,10 +1027,13 @@ fun EmberHomeScreen(
                                                         progressFraction = progress,
                                                         isWatched = false,
                                                         compact = true,
+                                                        landscapeMode = true,
+                                                        landscapeImageUrl = item.episodeStillUrl.ifBlank { null },
                                                         onFocused = { onContinueWatchingFocused(item) },
                                                         onClick = { onOpenTitle(item.card) },
+                                                        onLongPress = { quickMenuCard = item.card },
                                                         modifier = Modifier
-                                                            .width(railPosterWidth)
+                                                            .width(continueWatchingLandscapeWidth)
                                                             .then(
                                                                 railCardFocusModifier(
                                                                     railKey = "continue_watching",
@@ -1123,6 +1161,7 @@ fun EmberHomeScreen(
                                                     compact = true,
                                                     onFocused = { onCardFocused(railCard) },
                                                     onClick = { onOpenTitle(railCard) },
+                                                    onLongPress = { quickMenuCard = railCard },
                                                     modifier = Modifier
                                                         .width(railPosterWidth)
                                                         .then(
@@ -1210,6 +1249,7 @@ fun EmberHomeScreen(
                                         onCardFocused(card)
                                     },
                                     onClick = { onOpenTitle(card) },
+                                    onLongPress = { quickMenuCard = card },
                                     modifier = if (idx == 0) {
                                         Modifier
                                             .focusRequester(firstCatalogCardRequester)
@@ -1267,6 +1307,167 @@ fun EmberHomeScreen(
             onResetDefaults = onResetHomeRails,
             onDismiss = { showCustomizeRailsDialog = false }
         )
+    }
+
+    quickMenuCard?.let { selectedCard ->
+        val watchedKeys = state.watchedMediaKeys()
+        val mediaKey = selectedCard.toProgressMediaKey()
+        val isWatched = mediaKey in watchedKeys || selectedCard.key in watchedKeys
+        val isInWatchlist = mediaKey in state.watchlistMediaKeys || selectedCard.key in state.watchlistMediaKeys
+        PosterQuickActionsDialog(
+            card = selectedCard,
+            isWatched = isWatched,
+            isInWatchlist = isInWatchlist,
+            onMarkWatched = {
+                quickMenuCard = null
+                onQuickMarkWatched(selectedCard)
+            },
+            onToggleWatchlist = {
+                quickMenuCard = null
+                onQuickToggleWatchlist(selectedCard)
+            },
+            onWatchHeatVod = {
+                quickMenuCard = null
+                onQuickWatchHeatVod(selectedCard)
+            },
+            onWatchVodUltra = {
+                quickMenuCard = null
+                onQuickWatchVodUltra(selectedCard)
+            },
+            onDismiss = { quickMenuCard = null }
+        )
+    }
+}
+
+/**
+ * Compact D-pad Quick-Action Dialog triggered by Long-Press OK on any Home poster card.
+ */
+@Composable
+internal fun PosterQuickActionsDialog(
+    card: EmberCard,
+    isWatched: Boolean,
+    isInWatchlist: Boolean,
+    onMarkWatched: () -> Unit,
+    onToggleWatchlist: () -> Unit,
+    onWatchHeatVod: () -> Unit,
+    onWatchVodUltra: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("poster_quick_actions_dialog"),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = card.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = listOfNotNull(card.year?.toString(), if (card.isShow) "TV Show" else "Movie").joinToString(" • "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusGroup(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickActionMenuRow(
+                    label = if (isWatched) "Mark Unwatched" else "Mark Watched",
+                    icon = Icons.Default.CheckCircle,
+                    testTag = "quick_action_mark_watched",
+                    onClick = onMarkWatched
+                )
+                QuickActionMenuRow(
+                    label = if (isInWatchlist) "Remove from Watchlist" else "+ Watchlist",
+                    icon = if (isInWatchlist) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
+                    testTag = "quick_action_toggle_watchlist",
+                    onClick = onToggleWatchlist
+                )
+                QuickActionMenuRow(
+                    label = "Watch on Heat VOD",
+                    icon = Icons.Default.PlayArrow,
+                    accent = true,
+                    testTag = "quick_action_watch_heat_vod",
+                    onClick = onWatchHeatVod
+                )
+                QuickActionMenuRow(
+                    label = "Watch on VOD Ultra",
+                    icon = Icons.Default.LiveTv,
+                    accent = true,
+                    testTag = "quick_action_watch_vod_ultra",
+                    onClick = onWatchVodUltra
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                    .testTag("quick_action_close")
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun QuickActionMenuRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    testTag: String,
+    onClick: () -> Unit,
+    accent: Boolean = false
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        shape = shape,
+        color = if (accent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (accent) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .tvFocusBorderOverlay(focused = focused, shape = shape)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -1621,8 +1822,10 @@ private fun CustomizeHomeRailsOverlayDialog(
 }
 
 /**
- * Permanent full-width Top ~25% Nabo-style Focused Media Hero Banner.
- * Updates live whenever any TV show or movie poster receives D-pad focus or selection.
+ * Borderless Ambient Hero Zone (~32% height):
+ * Seamlessly blends backdrop art into the Charcoal Canvas (#0E1014) with zero rectangular borders
+ * around descriptions, dynamically showing Episode details when an episode is focused or
+ * Show/Movie overview otherwise.
  */
 @Composable
 internal fun NaboFocusedHeroBanner(
@@ -1630,26 +1833,24 @@ internal fun NaboFocusedHeroBanner(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val shape = RoundedCornerShape(14.dp)
+    val canvasBg = MaterialTheme.colorScheme.background
 
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)),
-        modifier = modifier.testTag("home_focused_hero_banner")
+    Box(
+        modifier = modifier
+            .background(canvasBg)
+            .testTag("home_focused_hero_banner")
     ) {
         if (hero == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "Highlight any show or movie below",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.titleLarge,
                         color = Color.White
                     )
                     Text(
@@ -1659,111 +1860,124 @@ internal fun NaboFocusedHeroBanner(
                     )
                 }
             }
-            return@Surface
+            return
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Subtle backdrop art with dark readable gradient scrim
-            val backdropUrl = remember(hero.backdropUrl) {
-                EmberCard.resolvePosterUrl(hero.backdropUrl, width = 780)
+        // Seamless ambient backdrop fading directly into #0E1014 canvas (no rectangular frame or borders)
+        val backdropUrl = remember(hero.backdropUrl, hero.posterUrl) {
+            EmberCard.resolvePosterUrl(hero.backdropUrl?.takeIf { it.isNotBlank() } ?: hero.posterUrl, width = 780)
+        }
+        if (!backdropUrl.isNullOrBlank()) {
+            val backdropReq = remember(context, backdropUrl) {
+                ImageRequest.Builder(context)
+                    .data(backdropUrl)
+                    .crossfade(true)
+                    .build()
             }
-            if (!backdropUrl.isNullOrBlank()) {
-                val backdropReq = remember(context, backdropUrl) {
-                    ImageRequest.Builder(context)
-                        .data(backdropUrl)
-                        .crossfade(true)
-                        .build()
-                }
-                AsyncImage(
-                    model = backdropReq,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    alpha = 0.24f,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
-                            )
+            AsyncImage(
+                model = backdropReq,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.34f,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        // Horizontal scrim from solid #0E1014 on left for ultra-clean text contrast
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        colorStops = arrayOf(
+                            0.0f to canvasBg.copy(alpha = 0.96f),
+                            0.48f to canvasBg.copy(alpha = 0.78f),
+                            0.85f to canvasBg.copy(alpha = 0.52f),
+                            1.0f to canvasBg.copy(alpha = 0.90f)
                         )
                     )
-            )
+                )
+        )
+        // Bottom vertical scrim seamlessly melting hero into the rails below
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to canvasBg.copy(alpha = 0.35f),
+                            0.65f to Color.Transparent,
+                            1.0f to canvasBg
+                        )
+                    )
+                )
+        )
 
-            Row(
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Crisp borderless 2:3 mini poster thumbnail on the far left
+            val posterUrl = remember(hero.posterUrl) {
+                EmberCard.resolvePosterUrl(hero.posterUrl, width = 342)
+            }
+            var posterError by remember(posterUrl) { mutableStateOf(false) }
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxHeight()
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface),
+                contentAlignment = Alignment.Center
             ) {
-                // Crisp mini 2:3 poster thumbnail on the far left
-                val posterUrl = remember(hero.posterUrl) {
-                    EmberCard.resolvePosterUrl(hero.posterUrl, width = 342)
-                }
-                var posterError by remember(posterUrl) { mutableStateOf(false) }
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (!posterUrl.isNullOrBlank() && !posterError) {
-                        val posterReq = remember(context, posterUrl) {
-                            ImageRequest.Builder(context)
-                                .data(posterUrl)
-                                .crossfade(true)
-                                .build()
-                        }
-                        AsyncImage(
-                            model = posterReq,
-                            contentDescription = hero.title,
-                            contentScale = ContentScale.Crop,
-                            onError = { posterError = true },
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (hero.isShow) Icons.Default.Tv else Icons.Default.Movie,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(28.dp)
-                        )
+                if (!posterUrl.isNullOrBlank() && !posterError) {
+                    val posterReq = remember(context, posterUrl) {
+                        ImageRequest.Builder(context)
+                            .data(posterUrl)
+                            .crossfade(true)
+                            .build()
                     }
+                    AsyncImage(
+                        model = posterReq,
+                        contentDescription = hero.title,
+                        contentScale = ContentScale.Crop,
+                        onError = { posterError = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (hero.isShow) Icons.Default.Tv else Icons.Default.Movie,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
+            }
 
-                // Center-Left Main Info Column: Title, Year(s), Content Rating, IMDb ★, Episode (TV), Expanded Multi-Line Description
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+            // Center-Left Main Info Column: 24.sp Bold Hero Title, Metadata, Episode Details, Borderless Description
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    // Header Line: Title • Year(s) • MPAA/TV Badge • IMDb ★ score
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = hero.title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .testTag("hero_title")
-                        )
+                    Text(
+                        text = hero.title,
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("hero_title")
+                    )
                         if (hero.yearDisplay.isNotBlank()) {
                             Text(
                                 text = hero.yearDisplay,
@@ -1964,7 +2178,6 @@ internal fun NaboFocusedHeroBanner(
                 }
             }
         }
-    }
 }
 
 private data class HomeRailHeaderMeta(
@@ -1990,9 +2203,9 @@ private fun PinnedHomeActiveRailHeader(
     onOpenBuiltinRail: (String) -> Unit
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("home_pinned_active_rail_header")
@@ -2021,8 +2234,7 @@ private fun PinnedHomeActiveRailHeader(
             }
             Text(
                 text = rail.title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

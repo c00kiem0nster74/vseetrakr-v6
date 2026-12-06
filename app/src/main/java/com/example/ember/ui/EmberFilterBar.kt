@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,7 +39,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,16 +48,59 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ember.EmberFacets
 import com.example.ember.EmberFilters
-import com.example.ember.EmberServices
 import com.example.ember.EmberSorts
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 
 /**
+ * Reusable 36.dp-aligned [Shows | Movies | Media] segmented interactive pill group.
+ * Styled with Charcoal Interactive Pill (#222630), 1.dp 8% white border, and Trakt Violet active pill.
+ */
+@Composable
+fun MediaTypeSegmentedPills(
+    selectedType: String?,
+    onSelectType: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier
+            .height(34.dp)
+            .testTag("basic_filter_pills")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            BasicFilterSegmentPill(
+                label = "Shows",
+                selected = selectedType == "show",
+                onClick = { onSelectType("show") },
+                testTag = "filter_pill_shows"
+            )
+            BasicFilterSegmentPill(
+                label = "Movies",
+                selected = selectedType == "movie",
+                onClick = { onSelectType("movie") },
+                testTag = "filter_pill_movies"
+            )
+            BasicFilterSegmentPill(
+                label = "Media",
+                selected = selectedType == null,
+                onClick = { onSelectType(null) },
+                testTag = "filter_pill_media"
+            )
+        }
+    }
+}
+
+/**
  * Shared Basic Filter segmented pills (`Shows`, `Movies`, `Media`) paired with a consistent
  * white-tinted Filter Slider icon button right beside the pills, plus an expandable
- * Advanced Filters bar (Genre, Year, Rating, Sort Order, Availability) that expands cleanly
- * underneath without shifting top-bar alignment.
+ * Advanced Filters bar (Genre, Year, Rating, Sort Order, Availability, CAM Releases).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -100,15 +144,18 @@ fun EmberBasicAndAdvancedFilterBar(
             8.0 to "IMDb 8.0+"
         )
     }
-    val serviceChoices = remember(facets) {
-        facets.service.map { it.value }.ifEmpty { EmberServices.all.map { it.first } }
+    val availabilityChoices = remember {
+        listOf(
+            null to "Show All",
+            "streaming_now" to "Streaming Now",
+            "coming_soon" to "Coming Soon"
+        )
     }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // Compact 25%-scaled Basic Filter Segmented Pills + optional Filter Slider Button row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -117,42 +164,13 @@ fun EmberBasicAndAdvancedFilterBar(
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             if (showMediaPills) {
-                // Segmented Pill Group in exact order: Shows (default), Movies, Media
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                    modifier = Modifier.testTag("basic_filter_pills")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        BasicFilterSegmentPill(
-                            label = "Shows",
-                            selected = filters.type == "show",
-                            onClick = { onUpdateFilters { it.copy(type = "show") } },
-                            testTag = "filter_pill_shows"
-                        )
-                        BasicFilterSegmentPill(
-                            label = "Movies",
-                            selected = filters.type == "movie",
-                            onClick = { onUpdateFilters { it.copy(type = "movie") } },
-                            testTag = "filter_pill_movies"
-                        )
-                        BasicFilterSegmentPill(
-                            label = "Media",
-                            selected = filters.type == null,
-                            onClick = { onUpdateFilters { it.copy(type = null) } },
-                            testTag = "filter_pill_media"
-                        )
-                    }
-                }
+                MediaTypeSegmentedPills(
+                    selectedType = filters.type,
+                    onSelectType = { chosen -> onUpdateFilters { it.copy(type = chosen) } }
+                )
             }
 
             if (showSliderButton) {
-                // Consistent compact Filter Slider Icon Button right beside basic filter pills
                 val sliderInteraction = remember { MutableInteractionSource() }
                 val sliderFocused by sliderInteraction.collectIsFocusedAsState()
                 val activeAdvCount = filters.advancedFilterCount
@@ -164,18 +182,18 @@ fun EmberBasicAndAdvancedFilterBar(
                     color = if (sliderActive) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                        MaterialTheme.colorScheme.surfaceVariant
                     },
                     border = BorderStroke(
                         width = 1.dp,
                         color = if (sliderActive) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            MaterialTheme.colorScheme.outline
                         }
                     ),
                     modifier = Modifier
-                        .heightIn(min = 30.dp)
+                        .height(34.dp)
                         .tvFocusBorderOverlay(focused = sliderFocused, shape = RoundedCornerShape(50))
                         .testTag("filter_slider_toggle_button")
                 ) {
@@ -186,7 +204,7 @@ fun EmberBasicAndAdvancedFilterBar(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Tune,
-                            contentDescription = if (isAdvancedExpanded) "Hide advanced filters" else "Show advanced filters",
+                            contentDescription = if (isAdvancedExpanded) "Hide filters" else "Show filters",
                             tint = Color.White,
                             modifier = Modifier.size(15.dp)
                         )
@@ -219,7 +237,7 @@ fun EmberBasicAndAdvancedFilterBar(
                 ) {
                     Text(
                         text = "Reset",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        style = MaterialTheme.typography.labelMedium,
                         color = Color.White
                     )
                 }
@@ -229,16 +247,16 @@ fun EmberBasicAndAdvancedFilterBar(
             trailingActions()
         }
 
-        // Expandable Advanced Filters Bar (Genre, Year, Rating, Sort Order, Availability)
+        // Expandable Filters Bar (Sort, Genre, Year, Rating, Availability & CAM Releases — no third-party streaming service lists)
         AnimatedVisibility(
             visible = isAdvancedExpanded,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {
             Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("advanced_filters_bar")
@@ -301,13 +319,12 @@ fun EmberBasicAndAdvancedFilterBar(
                         }
                     }
 
-                    // Row 3: Year + Rating + Availability
+                    // Row 3: Year + Rating
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        // Year
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -331,7 +348,6 @@ fun EmberBasicAndAdvancedFilterBar(
                             }
                         }
 
-                        // Rating
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -355,18 +371,18 @@ fun EmberBasicAndAdvancedFilterBar(
                         }
                     }
 
-                    // Row 4: Availability (4K + Streaming Services)
+                    // Row 4: Availability + CAM Releases + 4K
                     AdvancedFilterSectionRow(title = "Availability") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item {
+                            items(availabilityChoices, key = { "avail_${it.first ?: "all"}" }) { (mode, label) ->
                                 FilterChip(
-                                    selected = filters.fourK,
-                                    onClick = { onUpdateFilters { it.copy(fourK = !it.fourK) } },
-                                    label = { Text("4K Ultra HD", style = MaterialTheme.typography.labelMedium) },
+                                    selected = filters.availability == mode,
+                                    onClick = { onUpdateFilters { it.copy(availability = mode) } },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier
                                         .heightIn(min = 40.dp)
                                         .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                        .testTag("filter_4k")
+                                        .testTag("filter_avail_${mode ?: "all"}")
                                 )
                             }
                             item {
@@ -375,7 +391,7 @@ fun EmberBasicAndAdvancedFilterBar(
                                     onClick = { onUpdateFilters { it.copy(hideCam = !it.hideCam) } },
                                     label = {
                                         Text(
-                                            text = if (filters.hideCam) "CAM Hidden" else "Hide CAM",
+                                            if (filters.hideCam) "Hiding CAM" else "Hide CAM",
                                             style = MaterialTheme.typography.labelMedium
                                         )
                                     },
@@ -385,21 +401,15 @@ fun EmberBasicAndAdvancedFilterBar(
                                         .testTag("filter_hide_cam")
                                 )
                             }
-                            items(serviceChoices.take(12), key = { it }) { svc ->
-                                val selected = svc in filters.services
+                            item {
                                 FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        onUpdateFilters { cur ->
-                                            cur.copy(
-                                                services = if (selected) cur.services - svc else cur.services + svc
-                                            )
-                                        }
-                                    },
-                                    label = { Text(EmberServices.name(svc), style = MaterialTheme.typography.labelMedium) },
+                                    selected = filters.fourK,
+                                    onClick = { onUpdateFilters { it.copy(fourK = !it.fourK) } },
+                                    label = { Text("4K Ultra HD", style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier
                                         .heightIn(min = 40.dp)
                                         .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                        .testTag("filter_4k")
                                 )
                             }
                         }
@@ -432,17 +442,17 @@ private fun BasicFilterSegmentPill(
             BorderStroke(1.dp, Color.Transparent)
         },
         modifier = Modifier
-            .heightIn(min = 28.dp)
+            .height(28.dp)
             .tvFocusBorderOverlay(focused = focused, shape = shape)
             .testTag(testTag)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White
             )

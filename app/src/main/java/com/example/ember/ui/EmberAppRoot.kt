@@ -131,6 +131,7 @@ fun EmberAppRoot(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> viewModel.syncAllSyncedDataOnAppOpen()
+                Lifecycle.Event.ON_RESUME -> viewModel.onAppResumedFromExternalPlayer()
                 Lifecycle.Event.ON_STOP -> viewModel.syncAllSyncedDataBeforeClose()
                 else -> Unit
             }
@@ -175,15 +176,7 @@ fun EmberAppRoot(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
-                        MaterialTheme.colorScheme.background
-                    ),
-                    radius = 1200f
-                )
-            )
+            .background(MaterialTheme.colorScheme.background)
             .testTag("ember_app_root")
     ) {
         if (state.showManageListsOverlay) {
@@ -295,6 +288,7 @@ fun EmberAppRoot(
                             current = state.currentScreen,
                             isExpanded = isSidebarExpanded,
                             onToggleExpanded = { isSidebarExpanded = !isSidebarExpanded },
+                            onAutoExpand = { isSidebarExpanded = true },
                             onAutoCollapse = { isSidebarExpanded = false },
                             googleUser = state.googleUser,
                             traktUsername = state.traktUsername,
@@ -390,11 +384,11 @@ fun EmberAppRoot(
             }
         }
 
-        // Persistent upper-right Date / Time widget ONLY (no app name rendered here; leaves top-center clear)
+        // Persistent upper-right Date • Time widget ONLY (no app name rendered here; aligned with 36.dp top bar)
         NaboClockDateOverlay(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 12.dp, end = 20.dp)
+                .padding(top = 6.dp, end = 16.dp)
         )
 
         // Right-hand Trakt Filters slide-over drawer (accessible from Home, Search, Discover, and Lists)
@@ -559,7 +553,11 @@ private fun EmberScreenHost(
             onMoveHomeWatchlistRail = viewModel::moveHomeWatchlistRail,
             onOpenBuiltinRail = viewModel::openBuiltinRail,
             onResetHomeRails = viewModel::resetHomeRailsToDefaults,
-            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") }
+            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
+            onQuickMarkWatched = viewModel::toggleCardWatchedFromQuickMenu,
+            onQuickToggleWatchlist = viewModel::toggleCardWatchlistFromQuickMenu,
+            onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
+            onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra
         )
         EmberScreen.Lists, EmberScreen.Trakt, EmberScreen.Watchlists -> EmberListsScreen(
             state = state,
@@ -661,7 +659,11 @@ private fun EmberScreenHost(
                 onMoveHomeWatchlistRail = viewModel::moveHomeWatchlistRail,
                 onOpenBuiltinRail = viewModel::openBuiltinRail,
                 onResetHomeRails = viewModel::resetHomeRailsToDefaults,
-                onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") }
+                onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
+                onQuickMarkWatched = viewModel::toggleCardWatchedFromQuickMenu,
+                onQuickToggleWatchlist = viewModel::toggleCardWatchlistFromQuickMenu,
+                onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
+                onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra
             )
         }
         EmberScreen.Settings -> EmberSettingsScreen(
@@ -721,6 +723,7 @@ internal fun EmberSidebar(
     onSelectDiscover: (String, DiscoverCategory) -> Unit = { _, _ -> },
     activeProfile: UserProfileEntity = UserProfileEntity.defaultPrimaryProfile(),
     onOpenProfilePicker: () -> Unit = {},
+    onAutoExpand: () -> Unit = {},
     onAutoCollapse: () -> Unit = {}
 ) {
     val sidebarWidth by animateDpAsState(
@@ -732,19 +735,14 @@ internal fun EmberSidebar(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "sidebar_width"
     )
-    val horizontalPad = if (isExpanded) 5.dp else 4.dp
+    val horizontalPad = if (isExpanded) 6.dp else 4.dp
 
     var isListsTreeExpanded by rememberSaveable { mutableStateOf(true) }
     var isDiscoverTreeExpanded by rememberSaveable { mutableStateOf(false) }
     var isDiscoverTvExpanded by rememberSaveable { mutableStateOf(false) }
     var isDiscoverMoviesExpanded by rememberSaveable { mutableStateOf(false) }
     var hadFocusInSidebar by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isExpanded) {
-        if (!isExpanded) {
-            hadFocusInSidebar = false
-        }
-    }
+    var suppressAutoExpandUntilBlur by remember { mutableStateOf(false) }
 
     LaunchedEffect(current) {
         if (current == EmberScreen.Lists) {
@@ -777,8 +775,12 @@ internal fun EmberSidebar(
                 val focusedInside = focusState.hasFocus
                 if (focusedInside) {
                     hadFocusInSidebar = true
+                    if (!isExpanded && !suppressAutoExpandUntilBlur) {
+                        onAutoExpand()
+                    }
                 } else if (hadFocusInSidebar) {
                     hadFocusInSidebar = false
+                    suppressAutoExpandUntilBlur = false
                     if (isExpanded) {
                         onAutoCollapse()
                     }
@@ -789,103 +791,64 @@ internal fun EmberSidebar(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = if (isExpanded) Alignment.Start else Alignment.CenterHorizontally
     ) {
-        // Top Header: compact vSeeTrakr app name text (+60% expanded text size, zero truncation)
-        Text(
-            text = "vSeeTrakr",
-            style = if (isExpanded) {
-                MaterialTheme.typography.titleSmall.copy(
-                    fontSize = UiScalingConfig.SIDEBAR_BRAND_EXPANDED_SP,
-                    lineHeight = 24.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            } else {
-                MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.2).sp
-                )
-            },
-            color = MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Visible,
-            textAlign = if (isExpanded) TextAlign.Start else TextAlign.Center,
+        // Top Header: vSeeTrakr monogram / title strictly at top of sidebar (never above top-right clock)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (isExpanded) Arrangement.spacedBy(6.dp) else Arrangement.Center,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = if (isExpanded) 4.dp else 0.dp)
-                .testTag("sidebar_brand_title")
-        )
-
-        // Nabo-style Sidebar Active Profile Anchor (circular colored ring + initials; opens "Who's Watching?")
-        val profilePillInteraction = remember { MutableInteractionSource() }
-        val profilePillFocused by profilePillInteraction.collectIsFocusedAsState()
-        val profileAccent = parseProfileColor(activeProfile.avatarColorHex)
-        val profileAnchorShape = if (isExpanded) RoundedCornerShape(24.dp) else CircleShape
-        Surface(
-            onClick = onOpenProfilePicker,
-            interactionSource = profilePillInteraction,
-            shape = profileAnchorShape,
-            color = if (isExpanded) {
-                if (profilePillFocused) profileAccent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f)
-            } else {
-                Color.Transparent
-            },
-            border = if (isExpanded) {
-                BorderStroke(
-                    width = if (profilePillFocused) 2.dp else 1.dp,
-                    color = if (profilePillFocused) Color.White else profileAccent.copy(alpha = 0.45f)
-                )
-            } else {
-                null
-            },
-            modifier = Modifier
-                .then(
-                    if (isExpanded) {
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    } else {
-                        Modifier.size(48.dp)
-                    }
-                )
-                .tvFocusBorderOverlay(focused = profilePillFocused, shape = profileAnchorShape)
-                .testTag("sidebar_active_profile_pill")
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isExpanded) 8.dp else 0.dp, vertical = if (isExpanded) 6.dp else 0.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (isExpanded) Arrangement.spacedBy(10.dp) else Arrangement.Center
-            ) {
-                ProfileAvatarBadge(
-                    initials = activeProfile.avatarInitials,
-                    colorHex = activeProfile.avatarColorHex,
-                    size = if (isExpanded) 34.dp else 38.dp,
-                    isKidsProfile = activeProfile.isKidsProfile,
-                    isPinProtected = activeProfile.isPinProtected,
-                    isFocused = profilePillFocused,
-                    ringWidth = if (isExpanded) 2.2.dp else 2.5.dp
-                )
-                if (isExpanded) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activeProfile.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (activeProfile.isKidsProfile) "Kids • PG" else "Who's Watching?",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+            if (!isExpanded) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "vT",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                        }
                     }
+                    Text(
+                        text = "vSeeTrakr",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.2).sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Visible,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .testTag("sidebar_brand_title")
+                    )
                 }
+            } else {
+                Text(
+                    text = "vSeeTrakr",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = UiScalingConfig.SIDEBAR_BRAND_EXPANDED_SP,
+                        lineHeight = 24.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sidebar_brand_title")
+                )
             }
         }
 
@@ -894,11 +857,14 @@ internal fun EmberSidebar(
         val toggleFocused by toggleInteraction.collectIsFocusedAsState()
         val toggleShape = RoundedCornerShape(8.dp)
         Surface(
-            onClick = onToggleExpanded,
+            onClick = {
+                suppressAutoExpandUntilBlur = isExpanded
+                onToggleExpanded()
+            },
             interactionSource = toggleInteraction,
             shape = toggleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 34.dp)
@@ -918,7 +884,7 @@ internal fun EmberSidebar(
                     },
                     contentDescription = if (isExpanded) "Collapse sidebar" else "Expand sidebar",
                     tint = Color.White,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 if (isExpanded) {
                     Text(
@@ -1012,8 +978,8 @@ internal fun EmberSidebar(
                         Icon(
                             imageVector = screenIcon(screen),
                             contentDescription = screen.label,
-                            tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            tint = if (selected || focused) Color.White else Color.White.copy(alpha = 0.82f),
+                            modifier = Modifier.size(20.dp)
                         )
                         if (isExpanded) {
                             Text(
@@ -1201,7 +1167,80 @@ internal fun EmberSidebar(
             }
         }
 
-        // Bottom-left compact User Avatar + Username chip — clickable & D-pad-focusable to open Settings
+        // Bottom-left Active Profile circular ring alongside Settings
+        val profilePillInteraction = remember { MutableInteractionSource() }
+        val profilePillFocused by profilePillInteraction.collectIsFocusedAsState()
+        val profileAccent = parseProfileColor(activeProfile.avatarColorHex)
+        val profileAnchorShape = if (isExpanded) RoundedCornerShape(24.dp) else CircleShape
+        Surface(
+            onClick = onOpenProfilePicker,
+            interactionSource = profilePillInteraction,
+            shape = profileAnchorShape,
+            color = if (isExpanded) {
+                if (profilePillFocused) profileAccent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant
+            } else {
+                Color.Transparent
+            },
+            border = if (isExpanded) {
+                BorderStroke(
+                    width = 1.dp,
+                    color = profileAccent.copy(alpha = 0.55f)
+                )
+            } else {
+                null
+            },
+            modifier = Modifier
+                .then(
+                    if (isExpanded) {
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                    } else {
+                        Modifier.size(44.dp)
+                    }
+                )
+                .tvFocusBorderOverlay(focused = profilePillFocused, shape = profileAnchorShape)
+                .testTag("sidebar_active_profile_pill")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isExpanded) 8.dp else 0.dp, vertical = if (isExpanded) 5.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (isExpanded) Arrangement.spacedBy(8.dp) else Arrangement.Center
+            ) {
+                ProfileAvatarBadge(
+                    initials = activeProfile.avatarInitials,
+                    colorHex = activeProfile.avatarColorHex,
+                    size = if (isExpanded) 32.dp else 36.dp,
+                    isKidsProfile = activeProfile.isKidsProfile,
+                    isPinProtected = activeProfile.isPinProtected,
+                    isFocused = profilePillFocused,
+                    ringWidth = 2.2.dp
+                )
+                if (isExpanded) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeProfile.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (activeProfile.isKidsProfile) "Kids • PG" else "Who's Watching?",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom-left Settings chip — clickable & D-pad-focusable to open Settings
         val settingsSelected = current == EmberScreen.Settings
         val userInteraction = remember { MutableInteractionSource() }
         val userFocused by userInteraction.collectIsFocusedAsState()
@@ -1213,60 +1252,41 @@ internal fun EmberSidebar(
             color = if (settingsSelected) {
                 MaterialTheme.colorScheme.primaryContainer
             } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                MaterialTheme.colorScheme.surfaceVariant
             },
             border = BorderStroke(
                 width = 1.dp,
                 color = if (settingsSelected) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    MaterialTheme.colorScheme.outline
                 }
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 36.dp)
+                .heightIn(min = 38.dp)
                 .tvFocusBorderOverlay(focused = userFocused, shape = userShape)
                 .testTag("sidebar_user_settings_chip")
         ) {
             Row(
                 modifier = Modifier.padding(
-                    horizontal = if (isExpanded) 7.dp else 0.dp,
-                    vertical = 5.dp
+                    horizontal = if (isExpanded) 8.dp else 0.dp,
+                    vertical = 6.dp
                 ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (isExpanded) Arrangement.spacedBy(7.dp) else Arrangement.Center
+                horizontalArrangement = if (isExpanded) Arrangement.spacedBy(8.dp) else Arrangement.Center
             ) {
-                if (!googleUser?.photoUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = googleUser?.photoUrl,
-                        contentDescription = "User profile and Settings",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                    )
-                } else {
-                    Surface(
-                        color = if (settingsSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
-                        shape = CircleShape,
-                        modifier = Modifier.size(20.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.AccountCircle,
-                                contentDescription = "User profile and Settings",
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = "Settings",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
                 if (isExpanded) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = displayUsername,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
                             maxLines = 1,
@@ -1274,7 +1294,7 @@ internal fun EmberSidebar(
                         )
                         Text(
                             text = "Settings",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
                         )
@@ -1387,7 +1407,7 @@ private fun SidebarTreeLeafItem(
 @Composable
 private fun EmberHintBar(current: EmberScreen) {
     val hints = when (current) {
-        EmberScreen.Home -> listOf("◀▶▲▼" to "Navigate", "OK" to "Open Title")
+        EmberScreen.Home -> listOf("◀▶▲▼" to "Navigate", "OK" to "Open Title", "HOLD OK" to "Quick Actions")
         EmberScreen.Lists -> listOf("◀▶▲▼" to "Browse Lists & Calendar", "OK" to "Open / Toggle", "BACK" to "Home")
         EmberScreen.Discover -> listOf("◀▶▲▼" to "Browse Discover", "OK" to "Details / Watchlist / Trailer", "BACK" to "Home")
         EmberScreen.Trakt -> listOf("◀▶▲▼" to "Browse Trakt", "OK" to "Open / Mark Watched", "BACK" to "Home")
@@ -1644,26 +1664,35 @@ fun NaboClockDateOverlay(
     val dateText = remember(date) { dateFormat.format(date) }
 
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-        modifier = modifier.testTag("nabo_clock_date_overlay")
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier
+            .height(34.dp)
+            .testTag("nabo_clock_date_overlay")
     ) {
-        Column(
+        Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.End
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = timeText,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                text = dateText,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
             Text(
-                text = dateText,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = "•",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
+            )
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
         }

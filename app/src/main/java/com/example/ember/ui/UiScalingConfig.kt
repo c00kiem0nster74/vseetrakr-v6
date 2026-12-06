@@ -43,7 +43,7 @@ object UiScalingConfig {
     /** Expanded sidebar width reduced by 10% from 192.dp (`192 * 0.90 = 172.8.dp`). */
     val SIDEBAR_LEGACY_EXPANDED_WIDTH_DP: Dp = 192.dp
     val SIDEBAR_EXPANDED_WIDTH_DP: Dp = 172.8.dp
-    val SIDEBAR_COLLAPSED_WIDTH_DP: Dp = 50.dp
+    val SIDEBAR_COLLAPSED_WIDTH_DP: Dp = 56.dp
 
     /** +60% font expansion for main navigation sidebar labels. */
     const val SIDEBAR_FONT_MULTIPLIER = 1.60f
@@ -84,6 +84,17 @@ object UiScalingConfig {
     ): Dp {
         val safeScale = snapPosterScale(posterScale)
         return (legacyBaseDp.value * BASE_POSTER_MULTIPLIER * safeScale).dp
+    }
+
+    /**
+     * Computes scaled 16:9 landscape card width for the Continue Watching rail.
+     */
+    fun scaledLandscapeWidth(
+        baseLandscapeDp: Dp = 186.dp,
+        posterScale: Float = POSTER_SCALE_DEFAULT
+    ): Dp {
+        val safeScale = snapPosterScale(posterScale)
+        return (baseLandscapeDp.value * safeScale).dp
     }
 
     /**

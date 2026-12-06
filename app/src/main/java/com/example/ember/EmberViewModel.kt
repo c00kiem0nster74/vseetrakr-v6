@@ -12,6 +12,7 @@ import com.example.autopilot.AutopilotController
 import com.example.autopilot.EpisodeLaunchPayload
 import com.example.autopilot.HeatVodLauncher
 import com.example.autopilot.LiveLauncher
+import com.example.autopilot.WatchSessionTracker
 import com.example.data.local.EpisodeWatchProgressEntity
 import com.example.data.local.KidsContentFilter
 import com.example.data.local.SyncedWatchlistEntity
@@ -34,6 +35,7 @@ import com.example.data.remote.TraktDeviceCode
 import com.example.data.remote.TraktDeviceCodeResult
 import com.example.data.remote.TraktHubManager
 import com.example.data.remote.TraktMediaItem
+import com.example.data.remote.TraktPlaybackItem
 import com.example.data.remote.TraktPollResult
 import com.example.data.remote.UploadedWatchlistPayload
 import com.example.data.repository.CamVideoDetector
@@ -482,6 +484,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private val attemptedNoArtworkKeys = mutableSetOf<String>()
     private val posterBackfillSemaphore = Semaphore(4)
     private val traktUpNextFlow = MutableStateFlow<List<TraktUpNextCard>>(emptyList())
+    private val traktPlaybackFlow = MutableStateFlow<List<TraktPlaybackItem>>(emptyList())
     private val traktListsFlow = MutableStateFlow<Pair<List<TraktResolvedCard>, List<TraktResolvedList>>>(
         emptyList<TraktResolvedCard>() to emptyList()
     )
@@ -546,6 +549,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     watchedMovieTmdbIds = emptySet()
                     watchlistTmdbKeys = emptySet()
                     traktUpNextFlow.value = emptyList()
+                    traktPlaybackFlow.value = emptyList()
                     traktListsFlow.value = emptyList<TraktResolvedCard>() to emptyList()
                     _uiState.update {
                         it.copy(
@@ -1496,7 +1500,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 card = card,
                 season = targetSeason?.number,
                 episode = targetEpisode?.episode,
-                episodeMinutes = targetEpisode?.minutes
+                episodeMinutes = targetEpisode?.minutes,
+                targetPackage = HeatVodLauncher.HEAT_VOD,
+                episodeTitle = targetEpisode?.title.orEmpty()
             )
             val epSuffix = if (targetSeason != null && targetEpisode != null) " S${targetSeason.number}E${targetEpisode.episode}" else ""
             showMessage("Opening ${card.title}$epSuffix in Heat VOD (Autopilot active)…")
@@ -1522,12 +1528,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // Never mark watched at 0% on launch: send scrobble/start and schedule 90% completion timer.
+        // Never mark watched at 0% on launch: send scrobble/start, start live 15s foreground tracker & threshold worker.
         schedulePlaybackTracking(
             card = card,
             season = targetSeason?.number,
             episode = targetEpisode?.episode,
-            episodeMinutes = targetEpisode?.minutes
+            episodeMinutes = targetEpisode?.minutes,
+            targetPackage = HeatVodLauncher.HEAT_VOD,
+            episodeTitle = targetEpisode?.title.orEmpty()
         )
         val epSuffix = if (targetSeason != null && targetEpisode != null) " S${targetSeason.number}E${targetEpisode.episode}" else ""
         if (!autopilotOn) {
@@ -1668,17 +1676,123 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             showMessage("Could not open VOD Ultra.")
             return
         }
-        // Never mark watched at 0% on launch: send scrobble/start and schedule 90% completion timer.
+        // Never mark watched at 0% on launch: send scrobble/start, start live 15s foreground tracker & threshold worker.
         schedulePlaybackTracking(
             card = card,
             season = pending.season,
             episode = pending.episode,
-            episodeMinutes = pending.episodeMinutes
+            episodeMinutes = pending.episodeMinutes,
+            targetPackage = HeatVodLauncher.VOD_ULTRA
         )
         showMessage(
             if (withAutopilot) "Opening ${card.title} in VOD Ultra (Autopilot active)…"
             else "Opening VOD Ultra — search for \"${card.title}\"."
         )
+    }
+
+    fun onAppResumedFromExternalPlayer() {
+        WatchSessionTracker.finalizeIfReturnedToApp(appContext.packageName)
+    }
+
+    fun toggleCardWatchedFromQuickMenu(card: EmberCard) {
+        if (!card.isShow) {
+            toggleMovieWatchedOnTrakt(card)
+            return
+        }
+        viewModelScope.launch {
+            val mediaKey = card.toProgressMediaKey()
+            val alreadyWatched = mediaKey in _uiState.value.watchedMediaKeys() || card.key in _uiState.value.watchedMediaKeys()
+            if (alreadyWatched) {
+                runCatching {
+                    val eps = db.watchProgressDao().getShowEpisodes(mediaKey)
+                    eps.filter { it.isWatched }.forEach { ep ->
+                        watchProgressRepo.toggleEpisodeWatched(
+                            showMediaKey = mediaKey,
+                            seasonNumber = ep.seasonNumber,
+                            episodeNumber = ep.episodeNumber,
+                            watched = false,
+                            showTmdbId = card.tmdbId,
+                            traktId = 0,
+                            emberCardKey = card.key
+                        )
+                    }
+                    if (_uiState.value.isTraktConnected && card.tmdbId > 0) {
+                        val traktId = traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId)
+                        if (traktId > 0) traktHub.removeFromHistory(isTvShow = true, traktId = traktId, tmdbId = card.tmdbId)
+                    }
+                }
+                showMessage("Marked \"${card.title}\" unwatched")
+            } else {
+                runCatching {
+                    val eps = db.watchProgressDao().getShowEpisodes(mediaKey)
+                    val todayIso = WatchProgressRepository.currentIsoDate()
+                    val aired = eps.filter { WatchProgressRepository.isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
+                    if (aired.isNotEmpty()) {
+                        aired.forEach { ep ->
+                            watchProgressRepo.toggleEpisodeWatched(
+                                showMediaKey = mediaKey,
+                                seasonNumber = ep.seasonNumber,
+                                episodeNumber = ep.episodeNumber,
+                                watched = true,
+                                showTmdbId = card.tmdbId,
+                                traktId = 0,
+                                emberCardKey = card.key
+                            )
+                        }
+                    } else {
+                        watchProgressRepo.toggleEpisodeWatched(
+                            showMediaKey = mediaKey,
+                            seasonNumber = 1,
+                            episodeNumber = 1,
+                            watched = true,
+                            showTmdbId = card.tmdbId,
+                            airDate = todayIso,
+                            traktId = 0,
+                            emberCardKey = card.key
+                        )
+                    }
+                    if (_uiState.value.isTraktConnected && card.tmdbId > 0) {
+                        val traktId = traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId)
+                        if (traktId > 0) traktHub.markAsWatched(isTvShow = true, traktId = traktId, tmdbId = card.tmdbId)
+                    }
+                }
+                showMessage("Marked \"${card.title}\" watched")
+            }
+        }
+    }
+
+    fun toggleCardWatchlistFromQuickMenu(card: EmberCard) {
+        quickToggleWatchlist(card)
+    }
+
+    fun quickLaunchOnHeatVod(card: EmberCard) {
+        val cwItem = _uiState.value.continueWatchingItems.firstOrNull { it.card.key == card.key }
+        val season = cwItem?.seasonNumber?.let { sNum ->
+            EmberSeason(number = sNum, episodes = emptyList())
+        }
+        val episode = if (cwItem?.seasonNumber != null && cwItem.episodeNumber != null) {
+            EmberEpisode(
+                episode = cwItem.episodeNumber,
+                title = cwItem.episodeTitle.ifBlank { "Episode ${cwItem.episodeNumber}" },
+                minutes = cwItem.episodeRuntimeMinutes.takeIf { it > 0 }
+            )
+        } else null
+        launchOnHeatVod(card, season, episode)
+    }
+
+    fun quickLaunchOnVodUltra(card: EmberCard) {
+        val cwItem = _uiState.value.continueWatchingItems.firstOrNull { it.card.key == card.key }
+        val season = cwItem?.seasonNumber?.let { sNum ->
+            EmberSeason(number = sNum, episodes = emptyList())
+        }
+        val episode = if (cwItem?.seasonNumber != null && cwItem.episodeNumber != null) {
+            EmberEpisode(
+                episode = cwItem.episodeNumber,
+                title = cwItem.episodeTitle.ifBlank { "Episode ${cwItem.episodeNumber}" },
+                minutes = cwItem.episodeRuntimeMinutes.takeIf { it > 0 }
+            )
+        } else null
+        requestLaunchOnVodUltra(card, season, episode)
     }
 
     fun playTrailer(youtubeId: String) {
@@ -1697,20 +1811,27 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * Tracks playback without marking anything watched at 0%:
      * 1. Sends Trakt `scrobble/start` (progress = 5.0%, "watching now" only) if connected & auto-scrobble is ON.
-     * 2. Schedules [WatchCompletionWorker] for 90% of the resolved runtime (replacing any previous timer
-     *    if the user switches to a different movie or episode before reaching 90%).
+     * 2. Starts [WatchSessionTracker] for live foreground tracking in Heat VOD / VOD Ultra with 15s Room persistence,
+     *    Trakt `POST /scrobble/pause` on exit (5%..<threshold), and `POST /scrobble/stop` at >=threshold.
+     * 3. Schedules [WatchCompletionWorker] fallback timer for threshold completion.
      */
     private fun schedulePlaybackTracking(
         card: EmberCard,
         season: Int?,
         episode: Int?,
-        episodeMinutes: Int?
+        episodeMinutes: Int?,
+        targetPackage: String = HeatVodLauncher.HEAT_VOD,
+        episodeTitle: String = "",
+        episodeOverview: String = "",
+        episodeAirDate: String? = null,
+        episodeStillUrl: String? = null
     ) {
         val isPlayableUnit = !card.isShow || (season != null && episode != null)
         if (!isPlayableUnit) return
 
         val traktId = _uiState.value.activeTraktId
         val shouldScrobble = _uiState.value.isTraktConnected && _uiState.value.autoScrobbleTrakt
+        val watchedThreshold = _uiState.value.watchedThreshold
 
         viewModelScope.launch {
             val runtimeMinutes = resolveRuntimeMinutes(
@@ -1733,6 +1854,28 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+            WatchSessionTracker.startSession(
+                context = appContext,
+                progressRepo = watchProgressRepo,
+                traktHub = traktHub,
+                mediaKey = card.toProgressMediaKey(),
+                cardKey = card.key,
+                title = card.title,
+                isShow = card.isShow,
+                tmdbId = card.tmdbId,
+                traktId = traktId,
+                imdbId = card.imdbId.orEmpty(),
+                seasonNumber = season,
+                episodeNumber = episode,
+                episodeTitle = episodeTitle,
+                episodeOverview = episodeOverview,
+                episodeAirDate = episodeAirDate,
+                episodeStillUrl = episodeStillUrl,
+                runtimeMinutes = runtimeMinutes,
+                targetPackage = targetPackage,
+                watchedThreshold = watchedThreshold,
+                shouldScrobbleTrakt = shouldScrobble
+            )
             WatchCompletionWorker.scheduleAt90PercentForEmber(
                 context = appContext,
                 card = card,
@@ -1740,7 +1883,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 traktId = traktId,
                 season = season,
                 episode = episode,
-                thresholdFraction = _uiState.value.watchedThreshold.toDouble()
+                thresholdFraction = watchedThreshold.toDouble()
             )
         }
     }
@@ -1899,6 +2042,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
             val profileDef = async { traktHub.fetchUserProfile() }
             val upNextDef = async { traktHub.fetchUpNextEpisodes(limit = 16) }
+            val playbackDef = async { traktHub.fetchPlaybackProgress() }
             val calendarDef = async {
                 traktHub.fetchCalendarWeek(weekStartIso = activeMonday, includeMovies = true)
             }
@@ -1909,11 +2053,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
             val profile = profileDef.await()
             val upNextRaw = upNextDef.await()
+            val playbackRaw = playbackDef.await()
             val calendarRaw = calendarDef.await()
             val watchlistRaw = watchlistDef.await()
             val customListsRaw = listsDef.await()
             watchedMovieTmdbIds = watchedMoviesDef.await()
             val watchedShowTmdbIds = watchedShowsDef.await()
+            traktPlaybackFlow.value = playbackRaw
             val traktMovieKeys = watchedMovieTmdbIds.flatMap { id ->
                 listOf("movie_$id", "movie/$id")
             }.toSet()
@@ -3132,6 +3278,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     watchlistItems = watchlistItems,
                     vseeCardsMap = vseeCardsMap
                 )
+            }.combine(traktPlaybackFlow) { inputs, playbackItems ->
+                inputs.copy(traktPlaybackItems = playbackItems)
             }.combine(prefs.watchedThresholdFlow) { inputs, watchedThreshold ->
                 val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
                 val knownCardsByMediaKey = LinkedHashMap<String, EmberCard>()
@@ -3209,7 +3357,85 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                                 ?: u.episodeOverview.trim(),
                             episodeAirDate = roomInProgress?.airDate?.trim()?.takeIf { it.isNotBlank() }
                                 ?: u.airDate.trim(),
-                            episodeRuntimeMinutes = (roomInProgress?.runtimeMinutes ?: u.runtimeMinutes).coerceAtLeast(0)
+                            episodeRuntimeMinutes = (roomInProgress?.runtimeMinutes ?: u.runtimeMinutes).coerceAtLeast(0),
+                            episodeStillUrl = roomInProgress?.stillUrl.orEmpty()
+                        )
+                    }
+                }
+
+                // 1b. Trakt GET /sync/playback partially watched Movies (<96%) & Episodes (<watchedThreshold)
+                inputs.traktPlaybackItems.forEach { pb ->
+                    val mediaKey = if (pb.isShow) {
+                        if (pb.tmdbId > 0) "tv_${pb.tmdbId}" else "trakt_tv_${pb.traktId}"
+                    } else {
+                        if (pb.tmdbId > 0) "movie_${pb.tmdbId}" else "trakt_movie_${pb.traktId}"
+                    }
+                    val existingCard = knownCardsByMediaKey[mediaKey]
+                    if (!pb.isShow) {
+                        val isRoomWatched = inputs.movieRows.any { it.mediaKey == mediaKey && it.isWatched }
+                        if (!ContinueWatchingSorter.isMovieEligible(pb.progress, isRoomWatched)) return@forEach
+                        val movieCard = existingCard ?: EmberCard(
+                            key = "movie/${if (pb.tmdbId > 0) pb.tmdbId else pb.traktId}",
+                            type = "movie",
+                            title = pb.title,
+                            year = pb.year,
+                            runtime = pb.runtimeMinutes.takeIf { it > 0 },
+                            poster = resolvedPosterCache[mediaKey],
+                            imdbId = pb.imdbId
+                        )
+                        val pct = kotlin.math.round(pb.progress.coerceIn(0f, 1f) * 100f).toInt().coerceIn(1, 95)
+                        val prior = collected[mediaKey]
+                        if (prior == null || pb.progress > prior.progressFraction || pb.pausedAtMs > prior.lastActivityMs) {
+                            collected[mediaKey] = ContinueWatchingRailItem(
+                                card = movieCard,
+                                badgeText = "$pct%",
+                                subtitle = "Resume Movie • $pct%",
+                                progressFraction = maxOf(pb.progress, prior?.progressFraction ?: 0f).coerceIn(0f, 0.95f),
+                                unwatchedCount = 0,
+                                lastActivityMs = maxOf(pb.pausedAtMs, prior?.lastActivityMs ?: 0L),
+                                traktId = pb.traktId
+                            )
+                        }
+                    } else {
+                        if (!ContinueWatchingSorter.isShowPartiallyWatched(pb.progress, watchedThreshold)) return@forEach
+                        val sNum = pb.seasonNumber ?: 1
+                        val eNum = pb.episodeNumber ?: 1
+                        val roomEps = roomEpisodesByShow[mediaKey].orEmpty()
+                        val roomUnwatched = roomEps.count { ep ->
+                            !ep.isWatched && WatchProgressRepository.isAiredAndAvailable(ep.airDate, ep.isAvailable, todayIso)
+                        }
+                        val roomMatchedEp = roomEps.firstOrNull { it.seasonNumber == sNum && it.episodeNumber == eNum }
+                        val showCard = existingCard ?: collected[mediaKey]?.card ?: EmberCard(
+                            key = "show/${if (pb.tmdbId > 0) pb.tmdbId else pb.traktId}",
+                            type = "show",
+                            title = pb.title,
+                            year = pb.year,
+                            runtime = pb.runtimeMinutes.takeIf { it > 0 },
+                            poster = resolvedPosterCache[mediaKey],
+                            imdbId = pb.imdbId
+                        )
+                        val prior = collected[mediaKey]
+                        val pct = kotlin.math.round(pb.progress.coerceIn(0f, 1f) * 100f).toInt().coerceIn(1, 99)
+                        val epTitle = pb.episodeTitle?.takeIf { it.isNotBlank() }
+                            ?: roomMatchedEp?.title?.takeIf { it.isNotBlank() }
+                            ?: "Episode $eNum"
+                        collected[mediaKey] = ContinueWatchingRailItem(
+                            card = showCard,
+                            badgeText = "S$sNum E$eNum • $pct%",
+                            subtitle = epTitle,
+                            progressFraction = maxOf(pb.progress, prior?.progressFraction ?: 0f),
+                            unwatchedCount = maxOf(roomUnwatched, prior?.unwatchedCount ?: 0),
+                            lastActivityMs = maxOf(pb.pausedAtMs, prior?.lastActivityMs ?: 0L),
+                            traktId = pb.traktId.takeIf { it > 0 } ?: prior?.traktId ?: 0,
+                            seasonNumber = sNum,
+                            episodeNumber = eNum,
+                            episodeTitle = epTitle,
+                            episodeOverview = pb.episodeOverview?.takeIf { it.isNotBlank() }
+                                ?: roomMatchedEp?.overview.orEmpty(),
+                            episodeAirDate = pb.episodeAirDate?.takeIf { it.isNotBlank() }
+                                ?: roomMatchedEp?.airDate.orEmpty(),
+                            episodeRuntimeMinutes = pb.runtimeMinutes.coerceAtLeast(roomMatchedEp?.runtimeMinutes ?: 0),
+                            episodeStillUrl = roomMatchedEp?.stillUrl.orEmpty()
                         )
                     }
                 }
@@ -3303,7 +3529,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             episodeTitle = nextEp.title.trim(),
                             episodeOverview = nextEp.overview.trim(),
                             episodeAirDate = nextEp.airDate.orEmpty().trim(),
-                            episodeRuntimeMinutes = nextEp.runtimeMinutes.coerceAtLeast(0)
+                            episodeRuntimeMinutes = nextEp.runtimeMinutes.coerceAtLeast(0),
+                            episodeStillUrl = nextEp.stillUrl.orEmpty()
                         )
                     }
 
@@ -6382,6 +6609,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             // Reset profile-scoped in-memory Trakt & list state so switching profiles has strict isolation
             if (previousId != profile.id) {
                 traktUpNextFlow.value = emptyList()
+                traktPlaybackFlow.value = emptyList()
                 traktListsFlow.value = emptyList<TraktResolvedCard>() to emptyList()
                 _uiState.update { state ->
                     val profileFilter = runCatching { prefs.getDefaultFilterForProfile(profile.id) }.getOrNull()
@@ -6632,6 +6860,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val movieRows: List<com.example.data.local.MovieWatchProgressEntity>,
         val episodeRows: List<com.example.data.local.EpisodeWatchProgressEntity>,
         val watchlistItems: List<SyncedWatchlistItemEntity>,
-        val vseeCardsMap: Map<Int, List<EmberCard>>
+        val vseeCardsMap: Map<Int, List<EmberCard>>,
+        val traktPlaybackItems: List<TraktPlaybackItem> = emptyList()
     )
 }

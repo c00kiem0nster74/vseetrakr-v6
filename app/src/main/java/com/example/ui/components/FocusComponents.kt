@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -18,43 +19,56 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.ui.theme.FocusYellowDark
+import androidx.compose.ui.zIndex
+import com.example.ui.theme.FocusWhite
 import com.example.ui.theme.FocusYellowLight
 
 /**
- * Returns the high-visibility yellow outline color appropriate for the active theme.
+ * Returns the crisp high-contrast TV focus ring color (Color.White in dark charcoal theme).
  */
 @Composable
 fun tvFocusYellow(): Color {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return if (isDark) FocusYellowDark else FocusYellowLight
+    return if (isDark) FocusWhite else FocusYellowLight
 }
 
 /**
- * Draws a crisp, zero-layout-shift high-visibility yellow outline ONLY when this composable
- * holds active D-pad/keyboard focus (unfocused selected items rely on Material 3's native
- * selected container/indicator so the yellow outline uniquely pinpoints the live focus cursor).
+ * Zero-jitter TV focus ring: draws a crisp 2.dp Color.White outer ring via drawWithContent
+ * and applies a smooth GPU-only graphicsLayer scale (1.0f -> 1.05f) without ever mutating
+ * padding or layout border width so rows never shift or jitter during D-pad navigation.
  */
 fun Modifier.tvSelectionOutline(
     selected: Boolean = false,
     shape: Shape = RoundedCornerShape(12.dp),
-    focusedStrokeWidth: Dp = 3.dp,
+    focusedStrokeWidth: Dp = 2.dp,
     selectedStrokeWidth: Dp = 2.dp,
-    observeChildFocus: Boolean = true
+    observeChildFocus: Boolean = true,
+    focusScale: Float = 1.05f
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
-    val focusYellow = tvFocusYellow()
-    val targetColor = if (isFocused) focusYellow else Color.Transparent
+    val focusRingColor = tvFocusYellow()
+    val targetColor = if (isFocused) focusRingColor else Color.Transparent
     val animatedColor by animateColorAsState(
         targetValue = targetColor,
-        animationSpec = tween(durationMillis = 110),
+        animationSpec = tween(durationMillis = 120),
         label = "tvSelectionOutlineColor"
+    )
+    val animatedScale by animateFloatAsState(
+        targetValue = if (isFocused) focusScale else 1.0f,
+        animationSpec = tween(durationMillis = 140),
+        label = "tvSelectionOutlineScale"
     )
 
     this
+        .zIndex(if (isFocused) 1f else 0f)
+        .graphicsLayer {
+            scaleX = animatedScale
+            scaleY = animatedScale
+        }
         .onFocusChanged { state ->
             isFocused = if (observeChildFocus) state.hasFocus else state.isFocused
         }
@@ -76,37 +90,49 @@ fun Modifier.tvSelectionOutline(
 }
 
 /**
- * Draws a crisp yellow outline ONLY when explicitly focused (for cards using a shared
- * MutableInteractionSource so parent card focus never collides with inner action buttons).
+ * Zero-jitter explicit TV focus ring for cards using a shared MutableInteractionSource.
+ * Uses a crisp 2.dp Color.White ring and smooth 1.0f -> 1.05f graphicsLayer scale.
  */
 fun Modifier.tvFocusBorderOverlay(
     focused: Boolean,
     selected: Boolean = false,
-    shape: Shape = RoundedCornerShape(16.dp),
-    focusedStrokeWidth: Dp = 3.dp,
-    selectedStrokeWidth: Dp = 2.dp
+    shape: Shape = RoundedCornerShape(14.dp),
+    focusedStrokeWidth: Dp = 2.dp,
+    selectedStrokeWidth: Dp = 2.dp,
+    focusScale: Float = 1.05f
 ): Modifier = composed {
-    val focusYellow = tvFocusYellow()
-    val targetColor = if (focused) focusYellow else Color.Transparent
+    val focusRingColor = tvFocusYellow()
+    val targetColor = if (focused) focusRingColor else Color.Transparent
     val animatedColor by animateColorAsState(
         targetValue = targetColor,
-        animationSpec = tween(durationMillis = 110),
+        animationSpec = tween(durationMillis = 120),
         label = "tvFocusBorderOverlayColor"
     )
+    val animatedScale by animateFloatAsState(
+        targetValue = if (focused) focusScale else 1.0f,
+        animationSpec = tween(durationMillis = 140),
+        label = "tvFocusBorderOverlayScale"
+    )
 
-    this.drawWithContent {
-        drawContent()
-        if (animatedColor.alpha > 0.01f) {
-            val strokePx = focusedStrokeWidth.toPx()
-            val halfStroke = strokePx / 2f
-            inset(halfStroke) {
-                val outline = shape.createOutline(size, layoutDirection, this)
-                drawOutline(
-                    outline = outline,
-                    color = animatedColor,
-                    style = Stroke(width = strokePx)
-                )
+    this
+        .zIndex(if (focused) 1f else 0f)
+        .graphicsLayer {
+            scaleX = animatedScale
+            scaleY = animatedScale
+        }
+        .drawWithContent {
+            drawContent()
+            if (animatedColor.alpha > 0.01f) {
+                val strokePx = focusedStrokeWidth.toPx()
+                val halfStroke = strokePx / 2f
+                inset(halfStroke) {
+                    val outline = shape.createOutline(size, layoutDirection, this)
+                    drawOutline(
+                        outline = outline,
+                        color = animatedColor,
+                        style = Stroke(width = strokePx)
+                    )
+                }
             }
         }
-    }
 }

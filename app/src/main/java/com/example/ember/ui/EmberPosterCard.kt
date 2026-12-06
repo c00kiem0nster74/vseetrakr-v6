@@ -1,13 +1,15 @@
 package com.example.ember.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,10 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,9 +39,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,7 +61,20 @@ import com.example.ui.components.tvFocusBorderOverlay
 private val UnwatchedBadgeGold = Color(0xFFF59E0B)
 private val UnwatchedBadgeInk = Color(0xFF1F1300)
 private val WatchedBadgeEmerald = Color(0xFF10B981)
+private const val OK_LONG_PRESS_THRESHOLD_MS = 450L
 
+/**
+ * Unified Media Card following Mixed Card Ratios & Rule of 3:
+ * - Continue Watching (`landscapeMode = true`): 16:9 landscape still/backdrop.
+ * - Standard Rails & Grids (`landscapeMode = false`): 2:3 vertical poster.
+ * - Maximum 3 primary visual elements on standard cards:
+ *   1) Poster / Still Art
+ *   2) Top-right available-only unwatched episode pill OR watched checkmark
+ *   3) Bottom Trakt Violet % watched progress bar (when partial progress exists)
+ * - Supports D-pad Long-Press OK (`Key.DirectionCenter`/`Key.Enter` hold or long-click)
+ *   to open the Quick Action Menu (`Mark Watched`, `+ Watchlist`, `Watch on Heat VOD`, `Watch on VOD Ultra`).
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EmberPosterCard(
     card: EmberCard,
@@ -69,17 +88,28 @@ fun EmberPosterCard(
     isWatched: Boolean = false,
     compact: Boolean = false,
     milestoneBadgeText: String? = null,
-    onFocused: (() -> Unit)? = null
+    onFocused: (() -> Unit)? = null,
+    landscapeMode: Boolean = false,
+    landscapeImageUrl: String? = null,
+    onLongPress: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val cornerRadius = if (compact) 8.dp else 14.dp
+    val cornerRadius = if (compact) 10.dp else 14.dp
     val shape = RoundedCornerShape(cornerRadius)
-    val posterUrl = remember(posterUrlOverride, card.poster) {
-        EmberCard.resolvePosterUrl(posterUrlOverride ?: card.poster, width = 342)
+    val artworkUrl = remember(landscapeMode, landscapeImageUrl, posterUrlOverride, card.poster) {
+        if (landscapeMode) {
+            EmberCard.resolvePosterUrl(landscapeImageUrl ?: posterUrlOverride ?: card.poster, width = 500)
+        } else {
+            EmberCard.resolvePosterUrl(posterUrlOverride ?: card.poster, width = 342)
+        }
     }
-    var imageFailed by remember(posterUrl) { mutableStateOf(false) }
+    var imageFailed by remember(artworkUrl) { mutableStateOf(false) }
+
+    // D-pad OK / Enter long-press tracker
+    var okDownTimeMs by remember { mutableLongStateOf(0L) }
+    var okLongPressFired by remember { mutableStateOf(false) }
 
     LaunchedEffect(isFocused) {
         if (isFocused) {
@@ -87,17 +117,46 @@ fun EmberPosterCard(
         }
     }
 
-    Card(
-        onClick = {
-            onFocused?.invoke()
-            onClick()
-        },
-        interactionSource = interactionSource,
+    val keyModifier = if (onLongPress != null) {
+        Modifier.onPreviewKeyEvent { ev ->
+            val isOk = ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter
+            if (!isOk) return@onPreviewKeyEvent false
+            when (ev.type) {
+                KeyEventType.KeyDown -> {
+                    val nativeRepeat = ev.nativeKeyEvent.repeatCount
+                    if (nativeRepeat == 0) {
+                        okDownTimeMs = System.currentTimeMillis()
+                        okLongPressFired = false
+                        false
+                    } else if (!okLongPressFired && (nativeRepeat >= 2 || (System.currentTimeMillis() - okDownTimeMs) >= OK_LONG_PRESS_THRESHOLD_MS)) {
+                        okLongPressFired = true
+                        onFocused?.invoke()
+                        onLongPress()
+                        true
+                    } else {
+                        okLongPressFired
+                    }
+                }
+                KeyEventType.KeyUp -> {
+                    val wasLong = okLongPressFired
+                    okDownTimeMs = 0L
+                    okLongPressFired = false
+                    wasLong // Swallow KeyUp if long-press menu was triggered
+                }
+                else -> false
+            }
+        }
+    } else {
+        Modifier
+    }
+
+    Surface(
         shape = shape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier
             .fillMaxWidth()
+            .then(keyModifier)
             .onFocusChanged { focusState ->
                 if (focusState.isFocused || focusState.hasFocus) {
                     onFocused?.invoke()
@@ -106,7 +165,23 @@ fun EmberPosterCard(
             .tvFocusBorderOverlay(
                 focused = isFocused,
                 shape = shape,
-                focusedStrokeWidth = if (compact) 2.dp else 3.dp
+                focusedStrokeWidth = 2.dp
+            )
+            .clip(shape)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = {
+                    onFocused?.invoke()
+                    onClick()
+                },
+                onLongClick = onLongPress?.let { handler ->
+                    {
+                        onFocused?.invoke()
+                        handler()
+                    }
+                }
             )
             .testTag("poster_card_${card.key}")
     ) {
@@ -114,7 +189,7 @@ fun EmberPosterCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(2f / 3f)
+                    .aspectRatio(if (landscapeMode) 16f / 9f else 2f / 3f)
                     .clip(RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius))
                     .background(
                         Brush.verticalGradient(
@@ -124,11 +199,16 @@ fun EmberPosterCard(
                             )
                         )
                     )
+                    .then(
+                        if (landscapeMode) Modifier.testTag("poster_card_landscape_${card.key}")
+                        else Modifier.testTag("poster_card_portrait_${card.key}")
+                    )
             ) {
-                if (!posterUrl.isNullOrBlank() && !imageFailed) {
-                    val request = remember(context, posterUrl) {
+                // Element 1: Poster or 16:9 Still Artwork
+                if (!artworkUrl.isNullOrBlank() && !imageFailed) {
+                    val request = remember(context, artworkUrl) {
                         ImageRequest.Builder(context)
-                            .data(posterUrl)
+                            .data(artworkUrl)
                             .crossfade(true)
                             .build()
                     }
@@ -140,20 +220,19 @@ fun EmberPosterCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    // Clean styled poster fallback card when TMDB has no artwork
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f),
                                         MaterialTheme.colorScheme.surfaceVariant,
                                         MaterialTheme.colorScheme.surface
                                     )
                                 )
                             )
-                            .padding(if (compact) 5.dp else 10.dp)
+                            .padding(if (compact) 6.dp else 10.dp)
                             .testTag("poster_fallback_${card.key}"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -162,7 +241,7 @@ fun EmberPosterCard(
                             verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)
                         ) {
                             Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
                                 shape = RoundedCornerShape(50),
                                 border = BorderStroke(
                                     width = 1.dp,
@@ -174,25 +253,20 @@ fun EmberPosterCard(
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
-                                        .padding(if (compact) 5.dp else 9.dp)
-                                        .size(if (compact) 16.dp else 26.dp)
+                                        .padding(if (compact) 5.dp else 8.dp)
+                                        .size(if (compact) 16.dp else 24.dp)
                                 )
                             }
                             if (card.title.isNotBlank()) {
                                 Text(
                                     text = card.title,
-                                    style = if (compact) {
-                                        MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 8.5.sp,
-                                            lineHeight = 10.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    } else {
-                                        MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-                                    },
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = if (compact) 9.sp else 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
                                     color = Color.White.copy(alpha = 0.92f),
                                     textAlign = TextAlign.Center,
-                                    maxLines = 3,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -200,115 +274,34 @@ fun EmberPosterCard(
                     }
                 }
 
-                // Subtle bottom scrim for crisp overlays
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
-                            )
-                        )
-                        .padding(
-                            horizontal = if (compact) 4.dp else 8.dp,
-                            vertical = if (compact) 2.dp else 6.dp
-                        )
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        card.imdb?.takeIf { it > 0 }?.let { score ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = "IMDb rating",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(if (compact) 9.dp else 13.dp)
-                                )
-                                Text(
-                                    text = String.format("%.1f", score),
-                                    style = if (compact) {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp)
-                                    } else {
-                                        MaterialTheme.typography.labelSmall
-                                    },
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                        } ?: Text(
-                            text = if (card.isShow) "TV" else "MOVIE",
-                            style = if (compact) {
-                                MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp)
-                            } else {
-                                MaterialTheme.typography.labelSmall
-                            },
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-
-                        if (!card.isCamRelease && card.quality?.equals("4k", ignoreCase = true) == true) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = RoundedCornerShape(3.dp)
-                            ) {
-                                Text(
-                                    text = "4K",
-                                    style = if (compact) {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp)
-                                    } else {
-                                        MaterialTheme.typography.labelSmall
-                                    },
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = if (compact) 2.5.dp else 5.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Top-Left Badge Stack:
-                // 1) Prominent Red "CAM" badge strictly at top-left whenever isCam == true
-                // 2) Milestone badge (Premiere/Finale), Continue Watching badge, or Dynamic Status ("Streaming Now" vs "Coming Soon")
+                // Conditional Top-Left Special Flags (ONLY when CAM, Calendar Milestone, Continue Watching Episode Tag, or Explicit Catalog Status is present)
                 val statusTag = card.catalogStatus?.takeIf { it.isNotBlank() }
-                if (card.isCamRelease || !milestoneBadgeText.isNullOrBlank() || !badgeText.isNullOrBlank() || statusTag != null) {
+                if (card.isCamRelease || !milestoneBadgeText.isNullOrBlank() || (!badgeText.isNullOrBlank() && landscapeMode) || statusTag != null) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(if (compact) 3.dp else 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
+                            .padding(if (compact) 4.dp else 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         if (card.isCamRelease) {
                             Surface(
                                 color = Color(0xFFDC2626),
                                 shape = RoundedCornerShape(4.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.9f)),
-                                shadowElevation = 3.dp,
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
+                                shadowElevation = 2.dp,
                                 modifier = Modifier.testTag("cam_badge_${card.key}")
                             ) {
                                 Text(
                                     text = "CAM",
-                                    style = if (compact) {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 7.5.sp, lineHeight = 9.sp)
-                                    } else {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp)
-                                    },
-                                    fontWeight = FontWeight.ExtraBold,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = if (compact) 8.sp else 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
                                     color = Color.White,
-                                    modifier = Modifier.padding(
-                                        horizontal = if (compact) 4.dp else 6.dp,
-                                        vertical = 1.dp
-                                    )
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
                         }
-
                         if (!milestoneBadgeText.isNullOrBlank()) {
                             val milestoneBg = when {
                                 milestoneBadgeText.contains("SERIES PREMIERE", ignoreCase = true) -> Color(0xFF059669)
@@ -320,38 +313,36 @@ fun EmberPosterCard(
                             Surface(
                                 color = milestoneBg.copy(alpha = 0.95f),
                                 shape = RoundedCornerShape(4.dp),
-                                shadowElevation = 2.dp,
                                 modifier = Modifier.testTag("milestone_badge_${card.key}")
                             ) {
                                 Text(
                                     text = milestoneBadgeText,
-                                    style = if (compact) {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 6.2.sp, lineHeight = 8.sp)
-                                    } else {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp)
-                                    },
-                                    fontWeight = FontWeight.ExtraBold,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = if (compact) 7.sp else 9.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
                                     color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = if (compact) 3.dp else 6.dp, vertical = 1.dp)
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                 )
                             }
-                        } else if (!badgeText.isNullOrBlank()) {
+                        } else if (!badgeText.isNullOrBlank() && landscapeMode) {
                             Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
-                                shape = RoundedCornerShape(4.dp)
+                                color = Color(0xCC0E1014),
+                                shape = RoundedCornerShape(5.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                             ) {
                                 Text(
                                     text = badgeText,
-                                    style = if (compact) {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 7.sp)
-                                    } else {
-                                        MaterialTheme.typography.labelSmall
-                                    },
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = if (compact) 3.dp else 6.dp, vertical = 1.dp)
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         } else if (statusTag != null) {
@@ -360,63 +351,54 @@ fun EmberPosterCard(
                                 ignoreCase = true
                             )
                             Surface(
-                                color = if (isStreamingNow) {
-                                    Color(0xFF059669).copy(alpha = 0.94f)
-                                } else {
-                                    Color(0xFFD97706).copy(alpha = 0.94f)
-                                },
+                                color = if (isStreamingNow) Color(0xFF059669).copy(alpha = 0.92f) else Color(0xFFD97706).copy(alpha = 0.92f),
                                 shape = RoundedCornerShape(4.dp),
-                                shadowElevation = 2.dp,
                                 modifier = Modifier.testTag("status_badge_${card.key}")
                             ) {
                                 Text(
                                     text = statusTag,
-                                    style = if (compact) {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 6.2.sp, lineHeight = 8.sp)
-                                    } else {
-                                        MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp)
-                                    },
-                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = if (compact) 7.sp else 8.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
                                     color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = if (compact) 3.dp else 6.dp, vertical = 1.dp)
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                // Top-Right Unwatched Aired Episode Count Badge (TV shows only; hidden when 0)
+                // Element 2: Top-Right Available-Only Unwatched Episode Count Pill OR Watched Checkmark
                 if (card.isShow && unwatchedCount > 0) {
                     Surface(
                         color = UnwatchedBadgeGold,
-                        shape = RoundedCornerShape(if (compact) 5.dp else 8.dp),
+                        shape = RoundedCornerShape(6.dp),
                         shadowElevation = 2.dp,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(if (compact) 3.dp else 6.dp)
+                            .padding(if (compact) 4.dp else 6.dp)
                             .testTag("unwatched_badge_${card.key}")
                     ) {
                         Text(
                             text = if (unwatchedCount > 99) "99+" else unwatchedCount.toString(),
-                            style = if (compact) {
-                                MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp)
-                            } else {
-                                MaterialTheme.typography.labelSmall
-                            },
-                            fontWeight = FontWeight.ExtraBold,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = if (compact) 8.5.sp else 10.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
                             color = UnwatchedBadgeInk,
-                            modifier = Modifier.padding(horizontal = if (compact) 4.dp else 7.dp, vertical = 1.dp)
+                            modifier = Modifier.padding(horizontal = if (compact) 5.dp else 7.dp, vertical = 1.dp)
                         )
                     }
-                } else if (!card.isShow && isWatched) {
+                } else if (isWatched) {
                     Surface(
                         color = WatchedBadgeEmerald.copy(alpha = 0.94f),
-                        shape = RoundedCornerShape(if (compact) 5.dp else 8.dp),
+                        shape = RoundedCornerShape(6.dp),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(if (compact) 3.dp else 6.dp)
+                            .padding(if (compact) 4.dp else 6.dp)
                             .testTag("watched_badge_${card.key}")
                     ) {
                         Icon(
@@ -424,40 +406,43 @@ fun EmberPosterCard(
                             contentDescription = "Watched",
                             tint = Color.White,
                             modifier = Modifier
-                                .padding(if (compact) 2.dp else 4.dp)
-                                .size(if (compact) 9.dp else 14.dp)
+                                .padding(if (compact) 2.5.dp else 4.dp)
+                                .size(if (compact) 10.dp else 14.dp)
                         )
                     }
                 }
 
-                // Movie partial playback progress bar at bottom edge of poster
-                if (!card.isShow && !isWatched && progressFraction > 0.01f && progressFraction < 0.995f) {
+                // Element 3: Bottom Trakt Violet % Watched Progress Bar (Movies & Partially Watched Episodes)
+                if (!isWatched && progressFraction > 0.01f && progressFraction < 0.995f) {
                     LinearProgressIndicator(
                         progress = { progressFraction.coerceIn(0f, 1f) },
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color.Black.copy(alpha = 0.55f),
+                        trackColor = Color.Black.copy(alpha = 0.60f),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(if (compact) 2.5.dp else 4.dp)
+                            .height(if (landscapeMode) 4.dp else if (compact) 3.dp else 4.dp)
                             .align(Alignment.BottomCenter)
                             .testTag("progress_bar_${card.key}")
                     )
                 }
             }
 
+            // Clean compact footer: Title + Subtitle/Year
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        horizontal = if (compact) 5.dp else 10.dp,
-                        vertical = if (compact) 3.dp else 8.dp
+                        horizontal = if (compact) 6.dp else 10.dp,
+                        vertical = if (compact) 4.dp else 7.dp
                     ),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
                     text = card.title,
-                    style = if (compact) {
-                        MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 9.sp)
+                    style = if (landscapeMode) {
+                        MaterialTheme.typography.labelLarge
+                    } else if (compact) {
+                        MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     } else {
                         MaterialTheme.typography.titleSmall
                     },
@@ -471,11 +456,9 @@ fun EmberPosterCard(
                 ).joinToString(" • ")
                 Text(
                     text = meta,
-                    style = if (compact) {
-                        MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp)
-                    } else {
-                        MaterialTheme.typography.labelSmall
-                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = if (compact && !landscapeMode) 8.5.sp else 11.sp
+                    ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

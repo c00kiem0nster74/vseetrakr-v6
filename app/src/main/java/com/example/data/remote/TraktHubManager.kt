@@ -124,6 +124,22 @@ class TraktHubManager(
     }
 
     /**
+     * Fetches partially watched movies and episodes from Trakt (`GET /sync/playback?extended=full`)
+     * to populate and synchronize the Continue Watching rail across devices.
+     */
+    suspend fun fetchPlaybackProgress(): List<TraktPlaybackItem> = withContext(Dispatchers.IO) {
+        try {
+            val resp = executeAuthenticated { token ->
+                buildGet("$baseUrl/sync/playback?extended=full", token)
+            } ?: return@withContext emptyList()
+            if (!resp.isSuccessful) return@withContext emptyList()
+            parsePlaybackProgressJson(resp.body.ifBlank { "[]" })
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
      * Fetches the 21-day Trakt calendar window covering **-14 days (catch-up)** through
      * **+7 days (upcoming)** relative to [todayIso] (`yyyy-MM-dd`).
      *
@@ -1185,8 +1201,92 @@ class TraktHubManager(
                 }.getOrDefault("")
             }
         }
+
+        fun parsePlaybackProgressJson(rawJson: String): List<TraktPlaybackItem> {
+            val arr = runCatching { JSONArray(rawJson) }.getOrNull() ?: return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val entry = arr.optJSONObject(i) ?: continue
+                    val id = entry.optLong("id", 0L)
+                    val progressPct = entry.optDouble("progress", 0.0)
+                    if (progressPct.isNaN() || progressPct <= 0.0) continue
+                    val progressFraction = (progressPct / 100.0).toFloat().coerceIn(0f, 1f)
+                    val pausedAtRaw = entry.optString("paused_at").trim()
+                    val pausedAtMs = runCatching {
+                        if (pausedAtRaw.isNotBlank()) java.time.Instant.parse(pausedAtRaw).toEpochMilli() else 0L
+                    }.getOrDefault(0L)
+                    val type = entry.optString("type").trim().lowercase(Locale.US)
+                    if (type == "episode" || entry.has("episode")) {
+                        val showObj = entry.optJSONObject("show") ?: continue
+                        val epObj = entry.optJSONObject("episode") ?: continue
+                        val ids = showObj.optJSONObject("ids") ?: JSONObject()
+                        val title = showObj.optString("title").trim()
+                        if (title.isBlank()) continue
+                        add(
+                            TraktPlaybackItem(
+                                id = id,
+                                isShow = true,
+                                progress = progressFraction,
+                                pausedAtMs = pausedAtMs,
+                                title = title,
+                                year = showObj.optInt("year", 0).takeIf { it > 0 },
+                                tmdbId = ids.optInt("tmdb", 0),
+                                traktId = ids.optInt("trakt", 0),
+                                imdbId = ids.optString("imdb").takeIf { it.isNotBlank() },
+                                overview = showObj.optString("overview").takeIf { it.isNotBlank() },
+                                runtimeMinutes = epObj.optInt("runtime", showObj.optInt("runtime", 45)).takeIf { it > 0 } ?: 45,
+                                seasonNumber = epObj.optInt("season", 1),
+                                episodeNumber = epObj.optInt("number", 1),
+                                episodeTitle = epObj.optString("title").takeIf { it.isNotBlank() },
+                                episodeOverview = epObj.optString("overview").takeIf { it.isNotBlank() },
+                                episodeAirDate = epObj.optString("first_aired").take(10).takeIf { it.isNotBlank() }
+                            )
+                        )
+                    } else if (type == "movie" || entry.has("movie")) {
+                        val movieObj = entry.optJSONObject("movie") ?: continue
+                        val ids = movieObj.optJSONObject("ids") ?: JSONObject()
+                        val title = movieObj.optString("title").trim()
+                        if (title.isBlank()) continue
+                        add(
+                            TraktPlaybackItem(
+                                id = id,
+                                isShow = false,
+                                progress = progressFraction,
+                                pausedAtMs = pausedAtMs,
+                                title = title,
+                                year = movieObj.optInt("year", 0).takeIf { it > 0 },
+                                tmdbId = ids.optInt("tmdb", 0),
+                                traktId = ids.optInt("trakt", 0),
+                                imdbId = ids.optString("imdb").takeIf { it.isNotBlank() },
+                                overview = movieObj.optString("overview").takeIf { it.isNotBlank() },
+                                runtimeMinutes = movieObj.optInt("runtime", 105).takeIf { it > 0 } ?: 105
+                            )
+                        )
+                    }
+                }
+            }
+        }
     }
 }
+
+data class TraktPlaybackItem(
+    val id: Long = 0L,
+    val isShow: Boolean,
+    val progress: Float,
+    val pausedAtMs: Long = 0L,
+    val title: String,
+    val year: Int? = null,
+    val tmdbId: Int = 0,
+    val traktId: Int = 0,
+    val imdbId: String? = null,
+    val overview: String? = null,
+    val runtimeMinutes: Int = 0,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val episodeTitle: String? = null,
+    val episodeOverview: String? = null,
+    val episodeAirDate: String? = null
+)
 
 data class TraktUserProfile(
     val username: String,
