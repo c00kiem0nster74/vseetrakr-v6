@@ -174,9 +174,13 @@ class FirestoreSyncRepository(
             val safeName = displayName.trim().take(80).ifBlank { "vSeeBox Viewer" }
 
             if (!snap.exists()) {
+                val safeEmail = auth.currentUser?.email?.trim().orEmpty().take(160)
+                val safeAppVersion = com.example.BuildConfig.VERSION_NAME.take(64)
+                val safeDeviceModel = "${android.os.Build.MANUFACTURER.orEmpty()} ${android.os.Build.MODEL.orEmpty()}".trim().take(120)
                 userRef.set(
                     mapOf(
                         "userId" to uid,
+                        "email" to safeEmail,
                         "displayName" to safeName,
                         "activeProfileId" to "prof_main",
                         "darkModeEnabled" to true,
@@ -188,9 +192,16 @@ class FirestoreSyncRepository(
                         "updateFeedUrl" to "",
                         "vodLaunchMode" to "WATCH_ON_VSEEBOX",
                         "autoPlayOnLaunch" to false,
+                        "appVersion" to safeAppVersion,
+                        "deviceModel" to safeDeviceModel,
+                        "tier" to "founder",
+                        "status" to "active",
+                        "betaAccess" to true,
                         "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                        "lastSeenAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
                 ).await()
             }
 
@@ -1312,6 +1323,107 @@ class FirestoreSyncRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- SILENT MULTI-USER TELEMETRY & GLOBAL APP CONFIG (ZERO PAYWALLS) ---
+
+    /**
+     * Merges lightweight user presence and future entitlement metadata into `users/{uid}`
+     * (`SetOptions.merge()`). Sets `createdAt` and default `tier`/`status`/`betaAccess` ONLY
+     * when missing so existing server-managed values and original creation timestamps are preserved.
+     */
+    suspend fun syncSignedInUserTelemetry(
+        email: String,
+        displayName: String,
+        appVersion: String,
+        deviceModel: String
+    ): Result<UserAccount?> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val userRef = db.collection("users").document(uid)
+            path = userRef.path
+            val snap = userRef.get().await()
+            val safeName = displayName.trim().take(80).ifBlank { "vSeeBox Viewer" }
+            val safeEmail = email.trim().take(160)
+            val safeVersion = appVersion.trim().take(64)
+            val safeModel = deviceModel.trim().take(120)
+
+            val payload = mutableMapOf<String, Any>(
+                "email" to safeEmail,
+                "displayName" to safeName,
+                "appVersion" to safeVersion,
+                "deviceModel" to safeModel,
+                "lastSeenAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            if (!snap.exists()) {
+                payload["userId"] = uid
+                payload["activeProfileId"] = "prof_main"
+                payload["darkModeEnabled"] = true
+                payload["notificationsEnabled"] = true
+                payload["autoScrobbleEnabled"] = true
+                payload["preferredVodApp"] = "HEAT_VOD"
+                payload["tier"] = "founder"
+                payload["status"] = "active"
+                payload["betaAccess"] = true
+                payload["createdAt"] = FieldValue.serverTimestamp()
+            } else {
+                if (snap.getString("tier").isNullOrBlank()) {
+                    payload["tier"] = "founder"
+                }
+                if (snap.getString("status").isNullOrBlank()) {
+                    payload["status"] = "active"
+                }
+                if (!snap.contains("betaAccess")) {
+                    payload["betaAccess"] = true
+                }
+                if (snap.getTimestamp("createdAt") == null) {
+                    payload["createdAt"] = FieldValue.serverTimestamp()
+                }
+            }
+
+            userRef.set(payload, SetOptions.merge()).await()
+            val updatedSnap = runCatching { userRef.get().await() }.getOrNull() ?: snap
+            val account = updatedSnap.toObject(
+                UserAccount::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            Result.success(account)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Fetches read-only remote app configuration from `app_config/global`.
+     * Returns safe non-blocking defaults when the document does not exist.
+     */
+    suspend fun fetchGlobalAppConfig(): Result<com.example.auth.GlobalAppConfig> {
+        val path = "app_config/global"
+        return try {
+            requireUserId()
+            val doc = db.collection("app_config").document("global").get().await()
+            if (!doc.exists()) {
+                return Result.success(com.example.auth.GlobalAppConfig())
+            }
+            val config = com.example.auth.GlobalAppConfig(
+                inviteOnly = doc.getBoolean("inviteOnly") ?: false,
+                minVersionCode = (doc.getLong("minVersionCode") ?: 1L).toInt().coerceAtLeast(1),
+                bannerMessage = doc.getString("bannerMessage")?.trim()?.takeIf { it.isNotBlank() },
+                enforceTiers = doc.getBoolean("enforceTiers") ?: false
+            )
+            Result.success(config)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
             Result.failure(e)
         }
     }

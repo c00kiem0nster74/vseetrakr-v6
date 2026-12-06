@@ -454,6 +454,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private val appUpdateManager: com.example.updater.AppUpdateManager
         get() = com.example.updater.AppUpdateManager.from(getApplication())
 
+    private val entitlementManager: com.example.auth.EntitlementManager
+        get() = com.example.auth.EntitlementManager.from(getApplication())
+
+    val entitlements: StateFlow<com.example.auth.UserEntitlements>
+        get() = entitlementManager.entitlements
+
     private val _uiState = MutableStateFlow(EmberUiState())
     val uiState: StateFlow<EmberUiState> = _uiState.asStateFlow()
 
@@ -5035,6 +5041,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         startCloudSyncListeners(user.uid)
+        entitlementManager.syncNow(
+            emailOverride = user.email,
+            displayNameOverride = user.displayName
+        )
         syncAllCloudAndTraktNow()
         showMessage("Signed in as ${user.displayName} — Cloud Sync active")
     }

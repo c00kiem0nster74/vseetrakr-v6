@@ -223,10 +223,19 @@ object AutopilotController {
     private const val SOURCE_DOWNLOADED_FILE = 3
     private const val SOURCE_LOCAL_FILE = 4
 
+    const val WATCH_ON_VSEEBOX_PACKAGE = "app.ember.tv"
+
     val SUPPORTED_VOD_PACKAGES: Set<String> = setOf(
         HeatVodLauncher.HEAT_VOD,
         HeatVodLauncher.VOD_ULTRA
     )
+
+    /**
+     * Silent optional check for legacy companion package `app.ember.tv`.
+     * vSeeTrakr operates 100% standalone when this returns false.
+     */
+    fun isWatchOnVseeBoxInstalled(context: Context): Boolean =
+        HeatVodLauncher.isInstalled(context, WATCH_ON_VSEEBOX_PACKAGE)
 
     private val _serviceConnected = MutableStateFlow(false)
     val serviceConnected: StateFlow<Boolean> = _serviceConnected.asStateFlow()

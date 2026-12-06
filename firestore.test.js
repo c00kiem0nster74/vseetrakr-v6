@@ -357,3 +357,80 @@ test("TvLaunchCommands: create, status update, enum validation, and cross-user d
     })
   );
 });
+
+test("UserAccount telemetry merge, tier escalation protection, and read-only app_config/global", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const past = new Date(Date.now() - 5000);
+
+  // Seed app_config/global with security rules disabled
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("app_config").doc("global").set({
+      inviteOnly: false,
+      minVersionCode: 1,
+      bannerMessage: "",
+      enforceTiers: false,
+    });
+  });
+
+  // Signed-in user can read app_config/global, cannot list or write
+  await assertSucceeds(aliceDb.collection("app_config").doc("global").get());
+  await assertFails(aliceDb.collection("app_config").get());
+  await assertFails(
+    aliceDb.collection("app_config").doc("global").set({
+      inviteOnly: true,
+      minVersionCode: 99,
+      enforceTiers: true,
+    })
+  );
+
+  // Unauthenticated user cannot read app_config/global
+  await assertFails(unauthDb.collection("app_config").doc("global").get());
+
+  // Creating UserAccount with default founder/active telemetry succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      email: "alice@example.com",
+      displayName: "Alice",
+      activeProfileId: "prof_main",
+      darkModeEnabled: true,
+      notificationsEnabled: true,
+      autoScrobbleEnabled: true,
+      preferredVodApp: "HEAT_VOD",
+      appVersion: "v06.2612.01",
+      deviceModel: "vSeeBox V6 Plus",
+      tier: "founder",
+      status: "active",
+      betaAccess: true,
+      createdAt: past,
+      updatedAt: past,
+      lastSeenAt: past,
+    })
+  );
+
+  // Updating lastSeenAt, appVersion, deviceModel succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      appVersion: "v06.2612.02",
+      deviceModel: "vSeeBox V6 Plus",
+      lastSeenAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Client cannot self-modify tier or status once set
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      tier: "vip",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      status: "suspended",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+

@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -85,6 +86,12 @@ class UserPreferencesDataStore(private val context: Context) {
         val AUTO_PLAY_ON_LAUNCH = booleanPreferencesKey("auto_play_on_launch")
         val TV_RECEIVER_ENABLED = booleanPreferencesKey("tv_receiver_enabled")
         val DEVICE_ID = stringPreferencesKey("device_id")
+
+        // Cached Firestore app_config/global remote config keys
+        val APP_CONFIG_INVITE_ONLY = booleanPreferencesKey("app_config_invite_only")
+        val APP_CONFIG_MIN_VERSION_CODE = intPreferencesKey("app_config_min_version_code")
+        val APP_CONFIG_BANNER_MESSAGE = stringPreferencesKey("app_config_banner_message")
+        val APP_CONFIG_ENFORCE_TIERS = booleanPreferencesKey("app_config_enforce_tiers")
 
         // Base names for per-profile isolated keys (Primary profile uses legacy bare names;
         // additional profiles use `p_<profileId>_<baseName>` for full isolation)
@@ -761,6 +768,33 @@ class UserPreferencesDataStore(private val context: Context) {
                     "string" -> mutablePrefs[stringPreferencesKey(keyName)] = obj.optString("value")
                 }
             }
+        }
+    }
+
+    // ── Cached Global App Config (app_config/global) ───────────────────────
+
+    val globalAppConfigFlow: Flow<com.example.auth.GlobalAppConfig> = context.vseeDataStore.data.map { prefs ->
+        com.example.auth.GlobalAppConfig(
+            inviteOnly = prefs[Keys.APP_CONFIG_INVITE_ONLY] ?: false,
+            minVersionCode = (prefs[Keys.APP_CONFIG_MIN_VERSION_CODE] ?: 1).coerceAtLeast(1),
+            bannerMessage = prefs[Keys.APP_CONFIG_BANNER_MESSAGE]?.trim()?.takeIf { it.isNotBlank() },
+            enforceTiers = prefs[Keys.APP_CONFIG_ENFORCE_TIERS] ?: false
+        )
+    }
+
+    suspend fun getGlobalAppConfig(): com.example.auth.GlobalAppConfig = globalAppConfigFlow.first()
+
+    suspend fun saveGlobalAppConfig(config: com.example.auth.GlobalAppConfig) {
+        context.vseeDataStore.edit { prefs ->
+            prefs[Keys.APP_CONFIG_INVITE_ONLY] = config.inviteOnly
+            prefs[Keys.APP_CONFIG_MIN_VERSION_CODE] = config.minVersionCode.coerceAtLeast(1)
+            val cleanBanner = config.bannerMessage?.trim().orEmpty()
+            if (cleanBanner.isBlank()) {
+                prefs.remove(Keys.APP_CONFIG_BANNER_MESSAGE)
+            } else {
+                prefs[Keys.APP_CONFIG_BANNER_MESSAGE] = cleanBanner
+            }
+            prefs[Keys.APP_CONFIG_ENFORCE_TIERS] = config.enforceTiers
         }
     }
 

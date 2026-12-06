@@ -186,13 +186,13 @@ data class ContinueWatchingRailItem(
  */
 object ContinueWatchingSorter {
     const val MOVIE_MAX_IN_PROGRESS_FRACTION: Float = 0.96f
-    const val MIN_PARTIAL_PROGRESS_FRACTION: Float = 0.001f
+    const val MIN_PARTIAL_PROGRESS_FRACTION: Float = 0.05f
     const val EMPTY_STATE_MESSAGE: String = "Nothing Available to Continue Right Now."
 
     fun isMovieEligible(progress: Float, isWatched: Boolean): Boolean =
         !isWatched &&
             progress.isFinite() &&
-            progress > MIN_PARTIAL_PROGRESS_FRACTION &&
+            progress >= MIN_PARTIAL_PROGRESS_FRACTION &&
             progress < MOVIE_MAX_IN_PROGRESS_FRACTION
 
     fun isShowPartiallyWatched(
@@ -201,7 +201,7 @@ object ContinueWatchingSorter {
     ): Boolean {
         val threshold = watchedThreshold.coerceIn(0.50f, 1.00f)
         return progress.isFinite() &&
-            progress > MIN_PARTIAL_PROGRESS_FRACTION &&
+            progress >= MIN_PARTIAL_PROGRESS_FRACTION &&
             progress < threshold
     }
 
@@ -218,7 +218,7 @@ object ContinueWatchingSorter {
         isShowPartiallyWatched(item.progressFraction, watchedThreshold)
     } else {
         item.progressFraction.isFinite() &&
-            item.progressFraction > MIN_PARTIAL_PROGRESS_FRACTION &&
+            item.progressFraction >= MIN_PARTIAL_PROGRESS_FRACTION &&
             item.progressFraction < MOVIE_MAX_IN_PROGRESS_FRACTION
     }
 
@@ -229,7 +229,7 @@ object ContinueWatchingSorter {
         isShowEligible(item.progressFraction, item.unwatchedCount, watchedThreshold)
     } else {
         item.progressFraction.isFinite() &&
-            item.progressFraction > MIN_PARTIAL_PROGRESS_FRACTION &&
+            item.progressFraction >= MIN_PARTIAL_PROGRESS_FRACTION &&
             item.progressFraction < MOVIE_MAX_IN_PROGRESS_FRACTION
     }
 
@@ -725,10 +725,36 @@ enum class WatchedFilterMode(val key: String, val label: String) {
 }
 
 /**
+ * 3-option CAM Releases filter mode (Show All / Hide CAM / CAM Only) shared across browse rails,
+ * full-grid rail views, Watchlists, Smart Lists, Discover, and Calendar.
+ */
+enum class CamFilterMode(val key: String, val label: String) {
+    SHOW_ALL("show_all", "Show All"),
+    HIDE_CAM("hide_cam", "Hide CAM"),
+    CAM_ONLY("cam_only", "CAM Only");
+
+    companion object {
+        val ORDERED_OPTIONS: List<CamFilterMode> = listOf(
+            SHOW_ALL,
+            HIDE_CAM,
+            CAM_ONLY
+        )
+
+        fun fromKey(raw: String?): CamFilterMode? = when (raw?.trim()?.lowercase(Locale.US)) {
+            "show_all", "all", "show" -> SHOW_ALL
+            "hide_cam", "hide" -> HIDE_CAM
+            "cam_only", "only_cam", "only" -> CAM_ONLY
+            else -> null
+        }
+    }
+}
+
+/**
  * Canonical Filter options for Simple & Advanced filter rows.
  */
 object TraktFilterOptions {
     val WATCHED_OPTIONS: List<WatchedFilterMode> = WatchedFilterMode.ORDERED_OPTIONS
+    val CAM_OPTIONS: List<CamFilterMode> = CamFilterMode.ORDERED_OPTIONS
 
     val AVAILABILITY: List<Pair<String?, String>> = listOf(
         null to "All",
@@ -838,6 +864,7 @@ data class EmberFilters(
     val watchedFilter: WatchedFilterMode? = null,
     val showWatched: Boolean = true,
     val showWatchlisted: Boolean = true,
+    val camFilter: CamFilterMode? = null,
     // PARENTAL GUIDANCE section: 5 dual-thumb sliders rated 0..10
     val pgSexNudity: ParentalGuidanceRange = ParentalGuidanceRange.ANY,
     val pgViolenceGore: ParentalGuidanceRange = ParentalGuidanceRange.ANY,
@@ -848,9 +875,17 @@ data class EmberFilters(
     val effectiveWatchedFilter: WatchedFilterMode
         get() = watchedFilter ?: if (showWatched) WatchedFilterMode.SHOW_WATCHED else WatchedFilterMode.HIDE_WATCHED
 
+    val effectiveCamFilter: CamFilterMode
+        get() = camFilter ?: if (hideCam) CamFilterMode.HIDE_CAM else CamFilterMode.SHOW_ALL
+
     fun withWatchedFilter(mode: WatchedFilterMode): EmberFilters = copy(
         watchedFilter = mode,
         showWatched = mode != WatchedFilterMode.HIDE_WATCHED
+    )
+
+    fun withCamFilter(mode: CamFilterMode): EmberFilters = copy(
+        camFilter = mode,
+        hideCam = mode == CamFilterMode.HIDE_CAM
     )
     val hasParentalGuidanceFilters: Boolean
         get() = pgSexNudity.isActive ||
@@ -870,7 +905,7 @@ data class EmberFilters(
             rtMin != null,
             votesMin != null,
             fourK,
-            hideCam,
+            effectiveCamFilter != CamFilterMode.SHOW_ALL,
             sort != null,
             availability != null,
             runtimeMin != null || runtimeMax != null,
@@ -890,8 +925,11 @@ data class EmberFilters(
     val activeFilterCount: Int
         get() = advancedFilterCount
 
-    fun matchesCamPolicy(card: EmberCard): Boolean =
-        !hideCam || !card.isCamRelease
+    fun matchesCamPolicy(card: EmberCard): Boolean = when (effectiveCamFilter) {
+        CamFilterMode.SHOW_ALL -> true
+        CamFilterMode.HIDE_CAM -> !card.isCamRelease
+        CamFilterMode.CAM_ONLY -> card.isCamRelease
+    }
 
     fun effectiveYearBounds(): Pair<Int?, Int?> {
         if (yearMin != null || yearMax != null) return yearMin to yearMax
@@ -922,7 +960,11 @@ data class EmberFilters(
         }
         imdbMin?.let { add("IMDb ${String.format(Locale.US, "%.1f+", it)}") }
         if (fourK) add("4K")
-        if (hideCam) add("No CAM")
+        when (effectiveCamFilter) {
+            CamFilterMode.HIDE_CAM -> add("No CAM")
+            CamFilterMode.CAM_ONLY -> add("CAM Only")
+            CamFilterMode.SHOW_ALL -> Unit
+        }
         when (effectiveWatchedFilter) {
             WatchedFilterMode.HIDE_WATCHED -> add(WatchedFilterMode.HIDE_WATCHED.label)
             WatchedFilterMode.SHOW_ONLY_WATCHED -> add(WatchedFilterMode.SHOW_ONLY_WATCHED.label)
@@ -960,6 +1002,7 @@ data class EmberFilters(
         traktRatingMin?.let { obj.put("traktRatingMin", it) }
         traktRatingMax?.let { obj.put("traktRatingMax", it) }
         watchedFilter?.let { obj.put("watchedFilter", it.key) }
+        camFilter?.let { obj.put("camFilter", it.key) }
         obj.put("showWatched", effectiveWatchedFilter != WatchedFilterMode.HIDE_WATCHED)
         obj.put("showWatchlisted", showWatchlisted)
         fun putPg(key: String, r: ParentalGuidanceRange) {
@@ -1024,6 +1067,12 @@ data class EmberFilters(
                 } else "show"
 
                 val parsedWatchedFilter = WatchedFilterMode.fromKey(optStrOrNull("watchedFilter"))
+                val parsedCamFilter = CamFilterMode.fromKey(optStrOrNull("camFilter"))
+                val parsedHideCam = if (parsedCamFilter != null) {
+                    parsedCamFilter == CamFilterMode.HIDE_CAM
+                } else {
+                    obj.optBoolean("hideCam", false)
+                }
                 val parsedShowWatched = if (parsedWatchedFilter != null) {
                     parsedWatchedFilter != WatchedFilterMode.HIDE_WATCHED
                 } else {
@@ -1045,7 +1094,7 @@ data class EmberFilters(
                     rtMin = optIntOrNull("rtMin"),
                     votesMin = optIntOrNull("votesMin"),
                     fourK = obj.optBoolean("fourK", false),
-                    hideCam = obj.optBoolean("hideCam", false),
+                    hideCam = parsedHideCam,
                     sort = optStrOrNull("sort"),
                     availability = optStrOrNull("availability"),
                     decade = optStrOrNull("decade"),
@@ -1059,6 +1108,7 @@ data class EmberFilters(
                     watchedFilter = parsedWatchedFilter,
                     showWatched = parsedShowWatched,
                     showWatchlisted = obj.optBoolean("showWatchlisted", true),
+                    camFilter = parsedCamFilter,
                     pgSexNudity = readPg("pgSexNudity"),
                     pgViolenceGore = readPg("pgViolenceGore"),
                     pgProfanity = readPg("pgProfanity"),
@@ -1341,10 +1391,15 @@ object EmberCardFilterEngine {
         val cleanQuery = query.trim().lowercase(Locale.US)
         val filtered = items.filter { item ->
             val card = item.card
-            if (filters.hideCam && item.isCam) return@filter false
+            val itemIsCam = item.isCam || card.isCamRelease
+            when (filters.effectiveCamFilter) {
+                CamFilterMode.HIDE_CAM -> if (itemIsCam) return@filter false
+                CamFilterMode.CAM_ONLY -> if (!itemIsCam) return@filter false
+                CamFilterMode.SHOW_ALL -> Unit
+            }
             // Apply all structured filters (type, CAM, genres, year/decade, runtime, ratings, 4K, display toggles)
             if (!matches(
-                    card = card,
+                    card = if (itemIsCam && !card.isCam) card.copy(isCam = true) else card,
                     query = "",
                     filters = filters,
                     watchedKeys = watchedKeys,

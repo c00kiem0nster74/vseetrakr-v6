@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
 
             LaunchedEffect(Unit) {
                 appUpdateManager.checkForUpdateOnStartup()
+                com.example.auth.EntitlementManager.from(applicationContext).refreshSilently()
             }
 
             LaunchedEffect(tvPreviewLandscape, isTv) {

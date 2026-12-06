@@ -79,6 +79,10 @@ class VSeeAutopilotService : AccessibilityService() {
     private var tuningOverlay: View? = null
     private val tuneTick = Runnable { tuneStep() }
 
+    // --- Video playback accessibility event throttle (500ms) ---
+    @Volatile
+    private var lastPlaybackEventAtMs: Long = 0L
+
     /**
      * Lazy Room database accessor guarded with defensive error handling.
      * VSeeTrakrDatabase.getInstance() is configured with fallbackToDestructiveMigration(dropAllTables = true).
@@ -223,7 +227,25 @@ class VSeeAutopilotService : AccessibilityService() {
             // 3. Unified VOD Autopilot (BOTH Heat VOD and VOD Ultra) & post-play resume confirmation
             val job = AutopilotController.activeJob.value
             if (job == null) {
-                if (SystemClock.elapsedRealtime() < resumeUntil &&
+                val nowElapsed = SystemClock.elapsedRealtime()
+                val inPlayback = WatchSessionTracker.isVodPlayerSessionActive()
+                if (shouldThrottlePlaybackEvent(
+                        eventType = event?.eventType ?: 0,
+                        isPlaybackActive = inPlayback,
+                        hasActiveAutopilotJob = false,
+                        hasActiveLiveTune = activeTune != null,
+                        nowElapsedMs = nowElapsed,
+                        lastPlaybackEventMs = lastPlaybackEventAtMs
+                    )
+                ) {
+                    return
+                }
+                if (inPlayback && (event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                        event?.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED)
+                ) {
+                    lastPlaybackEventAtMs = nowElapsed
+                }
+                if (nowElapsed < resumeUntil &&
                     (pkg == null || pkg == resumeTargetPackage || pkg in AutopilotController.SUPPORTED_VOD_PACKAGES)
                 ) {
                     handler.removeCallbacks(resumeTick)
@@ -1156,6 +1178,26 @@ class VSeeAutopilotService : AccessibilityService() {
         private const val FOCUS_TRIES = 4
         private const val RESUME_WATCH_MS = 15_000L
         private const val SEARCH_NO_MATCH_MS = 8_000L
+        internal const val VIDEO_PLAYBACK_THROTTLE_MS = 500L
+
+        /**
+         * Throttles noisy window-content/focus AccessibilityEvents to once every 500ms while video
+         * playback is active and no Autopilot navigation job or Live TV tune is in flight.
+         */
+        internal fun shouldThrottlePlaybackEvent(
+            eventType: Int,
+            isPlaybackActive: Boolean,
+            hasActiveAutopilotJob: Boolean,
+            hasActiveLiveTune: Boolean,
+            nowElapsedMs: Long,
+            lastPlaybackEventMs: Long
+        ): Boolean {
+            if (!isPlaybackActive || hasActiveAutopilotJob || hasActiveLiveTune) return false
+            val isNoisyEvent = eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+                eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED
+            if (!isNoisyEvent) return false
+            return lastPlaybackEventMs > 0L && (nowElapsedMs - lastPlaybackEventMs) < VIDEO_PLAYBACK_THROTTLE_MS
+        }
 
         /** Dynamic Kotlin package filter (replaces hardcoded XML android:packageNames). */
         val TARGET_PACKAGES: Set<String> = setOf(

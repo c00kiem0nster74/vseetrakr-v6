@@ -32,8 +32,12 @@
 -keep class com.example.autopilot.VSeeAutopilotService { *; }
 -keep class com.example.autopilot.AutopilotStateHolder { *; }
 -keep class com.example.autopilot.PendingHeatVodLaunch { *; }
+-keep class com.example.autopilot.WatchSessionTracker { *; }
 -keep class com.example.data.local.UpdateBackupManager { *; }
 -keep class com.example.updater.AppUpdateInstallStatusReceiver { *; }
+-keep class com.example.auth.EntitlementManager { *; }
+-keep class com.example.auth.UserEntitlements { *; }
+-keep class com.example.auth.GlobalAppConfig { *; }
 
 # ── Firestore & Cloud Sync Data Models (reflection-deserialized) ─────────────
 -keep class com.example.model.** { *; }

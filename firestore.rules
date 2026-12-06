@@ -49,6 +49,13 @@ service cloud.firestore {
              (!('dismissedRecommendedJson' in data) || (data.dismissedRecommendedJson is string && data.dismissedRecommendedJson.size() <= 8000)) &&
              (!('vodLaunchMode' in data) || (data.vodLaunchMode is string && data.vodLaunchMode in ['BUILT_IN_AUTOPILOT', 'WATCH_ON_VSEEBOX', 'DIRECT_VOD'])) &&
              (!('autoPlayOnLaunch' in data) || data.autoPlayOnLaunch is bool) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 64)) &&
+             (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 120)) &&
+             (!('tier' in data) || (data.tier is string && data.tier in ['founder', 'pro', 'vip', 'free', 'beta'])) &&
+             (!('status' in data) || (data.status is string && data.status in ['active', 'inactive', 'suspended'])) &&
+             (!('betaAccess' in data) || data.betaAccess is bool) &&
+             (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -186,6 +193,12 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // Read-only Global App Config (inviteOnly, minVersionCode, bannerMessage, enforceTiers)
+    match /app_config/global {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
     // Root User Account
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
@@ -194,7 +207,9 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'upNextViewMode', 'updateFeedUrl', 'traktAccessToken', 'traktRefreshToken', 'traktExpiresAt', 'dismissedUpNextJson', 'dismissedRecommendedJson', 'vodLaunchMode', 'autoPlayOnLaunch', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'upNextViewMode', 'updateFeedUrl', 'traktAccessToken', 'traktRefreshToken', 'traktExpiresAt', 'dismissedUpNextJson', 'dismissedRecommendedJson', 'vodLaunchMode', 'autoPlayOnLaunch', 'appVersion', 'deviceModel', 'tier', 'status', 'betaAccess', 'createdAt', 'updatedAt', 'lastSeenAt']) &&
+                       (!('tier' in incoming()) || incoming().tier == 'founder') &&
+                       (!('status' in incoming()) || incoming().status == 'active') &&
                        isValidUserAccount(incoming(), userId);
 
       allow update: if isOwner(userId) &&
@@ -202,7 +217,11 @@ service cloud.firestore {
                        isValidUserAccount(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'upNextViewMode', 'updateFeedUrl', 'traktAccessToken', 'traktRefreshToken', 'traktExpiresAt', 'dismissedUpNextJson', 'dismissedRecommendedJson', 'vodLaunchMode', 'autoPlayOnLaunch', 'updatedAt']);
+                       (!('tier' in existing()) || incoming().tier == existing().tier) &&
+                       (!('tier' in incoming()) || ('tier' in existing()) || incoming().tier == 'founder') &&
+                       (!('status' in existing()) || incoming().status == existing().status) &&
+                       (!('status' in incoming()) || ('status' in existing()) || incoming().status == 'active') &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'upNextViewMode', 'updateFeedUrl', 'traktAccessToken', 'traktRefreshToken', 'traktExpiresAt', 'dismissedUpNextJson', 'dismissedRecommendedJson', 'vodLaunchMode', 'autoPlayOnLaunch', 'appVersion', 'deviceModel', 'tier', 'status', 'betaAccess', 'updatedAt', 'lastSeenAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 

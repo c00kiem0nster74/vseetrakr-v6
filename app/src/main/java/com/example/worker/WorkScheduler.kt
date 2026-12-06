@@ -339,15 +339,44 @@ class WatchProgressSyncWorker(
         val traktId = inputData.getInt("trakt_id", 0)
         val title = inputData.getString("title").orEmpty()
         val emberCardKey = inputData.getString("ember_card_key").orEmpty()
+        val scrobbleAction = inputData.getString("scrobble_action").orEmpty().lowercase()
+        val explicitProgressPercent = inputData.getDouble("progress_percent", -1.0)
+        val effectivePercent = if (explicitProgressPercent >= 0.0) {
+            explicitProgressPercent.coerceIn(0.0, 100.0)
+        } else {
+            (progress.toDouble() * 100.0).coerceIn(0.0, 100.0)
+        }
 
         val prefs = UserPreferencesDataStore(applicationContext)
         val db = VSeeTrakrDatabase.getInstance(applicationContext)
         val traktHub = TraktHubManager(TraktAuthManager(prefs))
 
-        // 1. Trakt.tv sync (scrobble / history / full-season toggle)
+        // 1. Trakt.tv sync (explicit scrobble pause/stop or history / full-season toggle)
         if (traktId > 0 || tmdbId > 0) {
             runCatching {
                 when {
+                    scrobbleAction == "pause" -> {
+                        traktHub.sendScrobble(
+                            action = "pause",
+                            isTvShow = isShow,
+                            traktId = traktId,
+                            tmdbId = tmdbId,
+                            season = if (isShow && season >= 0) season else null,
+                            episode = if (isShow && episode > 0) episode else null,
+                            progress = effectivePercent.coerceIn(5.0, 99.0)
+                        )
+                    }
+                    scrobbleAction == "stop" -> {
+                        traktHub.sendScrobble(
+                            action = "stop",
+                            isTvShow = isShow,
+                            traktId = traktId,
+                            tmdbId = tmdbId,
+                            season = if (isShow && season >= 0) season else null,
+                            episode = if (isShow && episode > 0) episode else null,
+                            progress = effectivePercent.coerceIn(80.0, 100.0)
+                        )
+                    }
                     isShow && episode < 0 -> {
                         if (watched) {
                             traktHub.markAsWatched(
@@ -382,7 +411,7 @@ class WatchProgressSyncWorker(
                                 tmdbId = tmdbId,
                                 season = season,
                                 episode = episode,
-                                progress = (progress * 100.0).coerceIn(1.0, 99.0)
+                                progress = effectivePercent.coerceIn(1.0, 99.0)
                             )
                         } else {
                             traktHub.removeFromHistory(
@@ -405,7 +434,7 @@ class WatchProgressSyncWorker(
                                 tmdbId = tmdbId,
                                 season = null,
                                 episode = null,
-                                progress = (progress * 100.0).coerceIn(1.0, 99.0)
+                                progress = effectivePercent.coerceIn(1.0, 99.0)
                             )
                         } else {
                             traktHub.removeFromHistory(isTvShow = false, traktId = traktId, tmdbId = tmdbId)
@@ -525,6 +554,105 @@ class WatchProgressSyncWorker(
                 ExistingWorkPolicy.REPLACE,
                 req
             )
+        }
+
+        fun scrobbleWorkName(mediaKey: String, seasonNumber: Int, episodeNumber: Int): String =
+            "vseetrakr_scrobble_${mediaKey}_s${seasonNumber}_e${episodeNumber}"
+
+        /**
+         * Enqueues a deduplicated WorkManager task sending `POST /scrobble/pause` with exact
+         * [progressPercent] (`5.0..99.0`) to Trakt and syncing partial progress to Firestore.
+         */
+        fun enqueueScrobblePause(
+            context: Context,
+            mediaKey: String,
+            isShow: Boolean,
+            seasonNumber: Int,
+            episodeNumber: Int,
+            progressPercent: Double,
+            tmdbId: Int,
+            traktId: Int,
+            title: String,
+            emberCardKey: String
+        ): Boolean {
+            val clampedPct = progressPercent.coerceIn(5.0, 99.0)
+            val data = workDataOf(
+                "media_key" to mediaKey,
+                "is_show" to isShow,
+                "season" to seasonNumber,
+                "episode" to episodeNumber,
+                "watched" to false,
+                "progress" to (clampedPct / 100.0).toFloat(),
+                "progress_percent" to clampedPct,
+                "scrobble_action" to "pause",
+                "tmdb_id" to tmdbId,
+                "trakt_id" to traktId,
+                "title" to title,
+                "ember_card_key" to emberCardKey
+            )
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = OneTimeWorkRequestBuilder<WatchProgressSyncWorker>()
+                .setInputData(data)
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                .build()
+            val wm = safeWorkManager(context) ?: return false
+            wm.enqueueUniqueWork(
+                scrobbleWorkName(mediaKey, seasonNumber, episodeNumber),
+                ExistingWorkPolicy.REPLACE,
+                req
+            )
+            return true
+        }
+
+        /**
+         * Enqueues a deduplicated WorkManager task sending `POST /scrobble/stop` with exact
+         * [progressPercent] (`>= watchedThreshold * 100`) to Trakt and syncing watched completion to Firestore.
+         */
+        fun enqueueScrobbleStop(
+            context: Context,
+            mediaKey: String,
+            isShow: Boolean,
+            seasonNumber: Int,
+            episodeNumber: Int,
+            progressPercent: Double,
+            tmdbId: Int,
+            traktId: Int,
+            title: String,
+            emberCardKey: String
+        ): Boolean {
+            val clampedPct = progressPercent.coerceIn(80.0, 100.0)
+            val data = workDataOf(
+                "media_key" to mediaKey,
+                "is_show" to isShow,
+                "season" to seasonNumber,
+                "episode" to episodeNumber,
+                "watched" to true,
+                "progress" to (clampedPct / 100.0).toFloat(),
+                "progress_percent" to clampedPct,
+                "scrobble_action" to "stop",
+                "tmdb_id" to tmdbId,
+                "trakt_id" to traktId,
+                "title" to title,
+                "ember_card_key" to emberCardKey
+            )
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = OneTimeWorkRequestBuilder<WatchProgressSyncWorker>()
+                .setInputData(data)
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
+                .build()
+            val wm = safeWorkManager(context) ?: return false
+            wm.enqueueUniqueWork(
+                scrobbleWorkName(mediaKey, seasonNumber, episodeNumber),
+                ExistingWorkPolicy.REPLACE,
+                req
+            )
+            return true
         }
     }
 }

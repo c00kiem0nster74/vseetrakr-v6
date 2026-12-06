@@ -242,6 +242,10 @@ class VSeeTrakrApp : Application(), ImageLoaderFactory {
         AppUpdateManager(applicationContext)
     }
 
+    val entitlementManager: com.example.auth.EntitlementManager by lazy {
+        com.example.auth.EntitlementManager(applicationContext)
+    }
+
     override fun onCreate() {
         super.onCreate()
         StartupCrashStore.install(this)
@@ -260,6 +264,7 @@ class VSeeTrakrApp : Application(), ImageLoaderFactory {
                 FirebaseApp.initializeApp(this)
             }
         }
+        runCatching { entitlementManager.start() }
         runCatching { NotificationHelper.ensureChannel(this) }
         runCatching { EpisodeReleaseWorker.schedulePeriodic(this) }
         runCatching { OfflineSyncWorker.scheduleOnConnectivity(this) }

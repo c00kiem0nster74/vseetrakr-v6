@@ -24,10 +24,28 @@
         "dismissedRecommendedJson": { "type": "string", "description": "JSON map of profileId to dismissed Recommended media keys" },
         "vodLaunchMode": { "type": "string", "enum": ["BUILT_IN_AUTOPILOT", "WATCH_ON_VSEEBOX", "DIRECT_VOD"], "description": "Preferred VOD launch mode synced across devices" },
         "autoPlayOnLaunch": { "type": "boolean", "description": "Whether Watch on vSeeBox handoffs and Play on TV commands auto-play immediately" },
+        "email": { "type": "string", "description": "Signed-in account email address" },
+        "appVersion": { "type": "string", "description": "Last seen vSeeTrakr versionName" },
+        "deviceModel": { "type": "string", "description": "Last seen Android TV device model" },
+        "tier": { "type": "string", "enum": ["founder", "pro", "vip", "free", "beta"], "description": "Account entitlement tier (defaults to founder)" },
+        "status": { "type": "string", "enum": ["active", "inactive", "suspended"], "description": "Account status (defaults to active)" },
+        "betaAccess": { "type": "boolean", "description": "Beta feature access flag (defaults to true)" },
+        "lastSeenAt": { "type": "string", "format": "date-time", "description": "Last active session server timestamp" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["userId", "displayName", "activeProfileId", "darkModeEnabled", "notificationsEnabled", "autoScrobbleEnabled", "preferredVodApp", "createdAt", "updatedAt"]
+    },
+    "GlobalAppConfig": {
+      "title": "GlobalAppConfig",
+      "description": "Read-only remote app configuration cached in DataStore",
+      "type": "object",
+      "properties": {
+        "inviteOnly": { "type": "boolean" },
+        "minVersionCode": { "type": "integer" },
+        "bannerMessage": { "type": "string" },
+        "enforceTiers": { "type": "boolean" }
+      }
     },
     "HouseholdProfile": {
       "title": "HouseholdProfile",
@@ -187,6 +205,10 @@
     }
   },
   "firestore": {
+    "/app_config/global": {
+      "schema": { "$ref": "#/entities/GlobalAppConfig" },
+      "description": "Read-only global application config for signed-in clients"
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },
       "description": "Authenticated user account settings"

@@ -62,6 +62,7 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
 data class UserAccount(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val email: String = "",
     val displayName: String = "Viewer",
     val activeProfileId: String = "prof_main",
     val darkModeEnabled: Boolean = true,
@@ -80,8 +81,14 @@ data class UserAccount(
     val dismissedRecommendedJson: String = "",
     val vodLaunchMode: String = "BUILT_IN_AUTOPILOT",
     val autoPlayOnLaunch: Boolean = false,
+    val appVersion: String = "",
+    val deviceModel: String = "",
+    val tier: String = "founder",
+    val status: String = "active",
+    val betaAccess: Boolean = true,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @ServerTimestamp val lastSeenAt: Timestamp? = null
 )
 
 @Keep

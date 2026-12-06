@@ -5,6 +5,7 @@ import android.util.Log
 import com.example.data.local.UserPreferencesDataStore
 import com.example.data.remote.TraktHubManager
 import com.example.data.repository.WatchProgressRepository
+import com.example.worker.WatchProgressSyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -77,6 +78,8 @@ object WatchSessionTracker {
     const val PERSIST_INTERVAL_MS: Long = 15_000L
     const val POLL_INTERVAL_MS: Long = 5_000L
     const val MIN_PAUSE_SCROBBLE_FRACTION: Float = 0.05f
+    const val DEFAULT_EPISODE_RUNTIME_MINUTES: Int = 45
+    const val DEFAULT_MOVIE_RUNTIME_MINUTES: Int = 100
     private const val LAUNCH_GRACE_WINDOW_MS: Long = 20_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -88,10 +91,16 @@ object WatchSessionTracker {
     private var monitorJob: Job? = null
 
     @Volatile
+    private var activeAppContext: Context? = null
+
+    @Volatile
     private var activeProgressRepo: WatchProgressRepository? = null
 
     @Volatile
     private var activeTraktHub: TraktHubManager? = null
+
+    @Volatile
+    private var lastDetectedVodPackage: String? = null
 
     private val _activeSessionFlow = MutableStateFlow<ActiveWatchSession?>(null)
     val activeSessionFlow: StateFlow<ActiveWatchSession?> = _activeSessionFlow.asStateFlow()
@@ -100,15 +109,38 @@ object WatchSessionTracker {
     val livePercentWatchedFlow: StateFlow<Float> = _livePercentWatchedFlow.asStateFlow()
 
     /**
+     * Resolves exact runtime in minutes, defaulting to 45 min for TV episodes and 100 min for movies
+     * whenever TMDB/Trakt metadata omits runtime.
+     */
+    fun resolveRuntimeMinutes(runtimeMinutes: Int?, isShow: Boolean): Int {
+        if (runtimeMinutes != null && runtimeMinutes > 0) return runtimeMinutes
+        return if (isShow) DEFAULT_EPISODE_RUNTIME_MINUTES else DEFAULT_MOVIE_RUNTIME_MINUTES
+    }
+
+    /**
+     * Pure deterministic calculation of watched percentage `[0.0..100.0]`:
+     * `((activeForegroundMs / (runtimeMinutes * 60_000.0)) * 100.0).coerceIn(0.0, 100.0)`
+     */
+    fun computePercentWatchedDouble(activeForegroundMs: Long, runtimeMinutes: Int): Double {
+        if (activeForegroundMs <= 0L || runtimeMinutes <= 0) return 0.0
+        val runtimeMs = runtimeMinutes.toDouble() * 60_000.0
+        return ((activeForegroundMs.toDouble() / runtimeMs) * 100.0).coerceIn(0.0, 100.0)
+    }
+
+    /**
      * Pure deterministic calculation of watched fraction `[0f..1f]` from foreground elapsed time
      * and resolved runtime in minutes.
      */
-    fun computePercentWatched(elapsedForegroundMs: Long, runtimeMinutes: Int): Float {
-        if (elapsedForegroundMs <= 0L || runtimeMinutes <= 0) return 0f
-        val runtimeMs = runtimeMinutes.toLong() * 60_000L
-        return (elapsedForegroundMs.toDouble() / runtimeMs.toDouble())
+    fun computePercentWatched(elapsedForegroundMs: Long, runtimeMinutes: Int): Float =
+        (computePercentWatchedDouble(elapsedForegroundMs, runtimeMinutes) / 100.0)
             .toFloat()
             .coerceIn(0f, 1f)
+
+    /** True when Heat VOD or VOD Ultra is currently tracked in the foreground (used for 500ms playback throttle). */
+    fun isVodPlayerSessionActive(): Boolean {
+        val session = currentSession
+        return (session != null && !session.completedAndStopped && session.isTargetAppForeground) ||
+            lastDetectedVodPackage in AutopilotController.SUPPORTED_VOD_PACKAGES
     }
 
     /**
@@ -189,13 +221,14 @@ object WatchSessionTracker {
         if (isShow && (seasonNumber == null || episodeNumber == null)) return
 
         val appCtx = context.applicationContext
-        val safeRuntime = runtimeMinutes.coerceAtLeast(1)
+        val safeRuntime = resolveRuntimeMinutes(runtimeMinutes.takeIf { it > 0 }, isShow)
         val safeThreshold = watchedThreshold.coerceIn(
             UserPreferencesDataStore.MIN_WATCHED_THRESHOLD,
             UserPreferencesDataStore.MAX_WATCHED_THRESHOLD
         )
 
         monitorJob?.cancel()
+        activeAppContext = appCtx
         activeProgressRepo = progressRepo
         activeTraktHub = traktHub
 
@@ -282,6 +315,11 @@ object WatchSessionTracker {
      * with zero Room DB work on the main thread.
      */
     fun onForegroundPackageChanged(packageName: String) {
+        lastDetectedVodPackage = if (packageName in AutopilotController.SUPPORTED_VOD_PACKAGES) {
+            packageName
+        } else {
+            null
+        }
         val session = currentSession ?: return
         if (session.completedAndStopped) return
         val now = System.currentTimeMillis()
@@ -319,6 +357,7 @@ object WatchSessionTracker {
         monitorJob?.cancel()
         monitorJob = null
         currentSession = null
+        lastDetectedVodPackage = null
         _activeSessionFlow.value = null
         _livePercentWatchedFlow.value = 0f
     }
@@ -327,7 +366,8 @@ object WatchSessionTracker {
         session: ActiveWatchSession,
         reason: String,
         progressRepoOverride: WatchProgressRepository? = null,
-        traktHubOverride: TraktHubManager? = null
+        traktHubOverride: TraktHubManager? = null,
+        contextOverride: Context? = null
     ): WatchExitAction {
         if (session.completedAndStopped) return WatchExitAction.NONE
         val finalized = session.copy(completedAndStopped = true, isTargetAppForeground = false)
@@ -338,52 +378,92 @@ object WatchSessionTracker {
             monitorJob = null
         }
 
-        val pct = finalized.percentWatched
+        val percentDouble = computePercentWatchedDouble(finalized.accumulatedForegroundMs, finalized.runtimeMinutes)
+        val pct = (percentDouble / 100.0).toFloat().coerceIn(0f, 1f)
         val action = evaluateExitAction(pct, finalized.watchedThreshold)
         val repo = progressRepoOverride ?: activeProgressRepo
         val hub = traktHubOverride ?: activeTraktHub
+        val ctx = contextOverride ?: activeAppContext
 
         when (action) {
             WatchExitAction.STOP_AND_MARK_WATCHED -> {
                 if (repo != null) {
                     persistProgressToRoom(finalized, maxOf(pct, finalized.watchedThreshold), repo)
                 }
-                if (finalized.shouldScrobbleTrakt && hub != null) {
-                    runCatching {
-                        hub.sendScrobble(
-                            action = "stop",
-                            isTvShow = finalized.isShow,
-                            traktId = finalized.traktId,
+                if (finalized.shouldScrobbleTrakt) {
+                    val stopPct = percentDouble.coerceIn(finalized.watchedThreshold * 100.0, 100.0)
+                    val enqueued = if (ctx != null && traktHubOverride == null) {
+                        WatchProgressSyncWorker.enqueueScrobbleStop(
+                            context = ctx,
+                            mediaKey = finalized.mediaKey,
+                            isShow = finalized.isShow,
+                            seasonNumber = finalized.seasonNumber ?: 0,
+                            episodeNumber = finalized.episodeNumber ?: 0,
+                            progressPercent = stopPct,
                             tmdbId = finalized.tmdbId,
-                            season = finalized.seasonNumber,
-                            episode = finalized.episodeNumber,
-                            progress = (pct * 100.0).coerceIn(finalized.watchedThreshold * 100.0, 100.0)
+                            traktId = finalized.traktId,
+                            title = finalized.title,
+                            emberCardKey = finalized.cardKey
                         )
+                    } else {
+                        false
+                    }
+                    if (!enqueued && hub != null) {
+                        runCatching {
+                            hub.sendScrobble(
+                                action = "stop",
+                                isTvShow = finalized.isShow,
+                                traktId = finalized.traktId,
+                                tmdbId = finalized.tmdbId,
+                                season = finalized.seasonNumber,
+                                episode = finalized.episodeNumber,
+                                progress = stopPct
+                            )
+                        }
                     }
                 }
-                Log.i(TAG, "Finalized '${finalized.title}' ($reason): STOP_AND_MARK_WATCHED (${(pct * 100).toInt()}%)")
+                Log.i(TAG, "Finalized '${finalized.title}' ($reason): STOP_AND_MARK_WATCHED (${percentDouble.toInt()}%)")
             }
             WatchExitAction.PAUSE_SCROBBLE -> {
                 if (repo != null) {
                     persistProgressToRoom(finalized, pct, repo)
                 }
-                if (finalized.shouldScrobbleTrakt && hub != null) {
-                    runCatching {
-                        hub.sendScrobble(
-                            action = "pause",
-                            isTvShow = finalized.isShow,
-                            traktId = finalized.traktId,
+                if (finalized.shouldScrobbleTrakt) {
+                    val pausePct = percentDouble.coerceIn(5.0, 99.0)
+                    val enqueued = if (ctx != null && traktHubOverride == null) {
+                        WatchProgressSyncWorker.enqueueScrobblePause(
+                            context = ctx,
+                            mediaKey = finalized.mediaKey,
+                            isShow = finalized.isShow,
+                            seasonNumber = finalized.seasonNumber ?: 0,
+                            episodeNumber = finalized.episodeNumber ?: 0,
+                            progressPercent = pausePct,
                             tmdbId = finalized.tmdbId,
-                            season = finalized.seasonNumber,
-                            episode = finalized.episodeNumber,
-                            progress = (pct * 100.0).coerceIn(5.0, 99.0)
+                            traktId = finalized.traktId,
+                            title = finalized.title,
+                            emberCardKey = finalized.cardKey
                         )
+                    } else {
+                        false
+                    }
+                    if (!enqueued && hub != null) {
+                        runCatching {
+                            hub.sendScrobble(
+                                action = "pause",
+                                isTvShow = finalized.isShow,
+                                traktId = finalized.traktId,
+                                tmdbId = finalized.tmdbId,
+                                season = finalized.seasonNumber,
+                                episode = finalized.episodeNumber,
+                                progress = pausePct
+                            )
+                        }
                     }
                 }
-                Log.i(TAG, "Finalized '${finalized.title}' ($reason): PAUSE_SCROBBLE (${(pct * 100).toInt()}%)")
+                Log.i(TAG, "Finalized '${finalized.title}' ($reason): PAUSE_SCROBBLE (${percentDouble.toInt()}%)")
             }
             WatchExitAction.NONE -> {
-                Log.d(TAG, "Finalized '${finalized.title}' ($reason): under 5% (${(pct * 100).toInt()}%), skipped")
+                Log.d(TAG, "Finalized '${finalized.title}' ($reason): under 5% (${percentDouble.toInt()}%), skipped")
             }
         }
         return action

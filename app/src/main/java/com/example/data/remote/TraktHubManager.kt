@@ -6,6 +6,8 @@ import com.example.model.MediaType
 import com.example.model.UpNextItem
 import com.example.model.VodTitle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -124,11 +126,55 @@ class TraktHubManager(
     }
 
     /**
-     * Fetches partially watched movies and episodes from Trakt (`GET /sync/playback?extended=full`)
-     * to populate and synchronize the Continue Watching rail across devices.
+     * Fetches partially watched movies from Trakt (`GET /sync/playback/movies?extended=full`).
+     */
+    suspend fun fetchPlaybackMovies(): List<TraktPlaybackItem> = withContext(Dispatchers.IO) {
+        try {
+            val resp = executeAuthenticated { token ->
+                buildGet("$baseUrl/sync/playback/movies?extended=full", token)
+            } ?: return@withContext emptyList()
+            if (!resp.isSuccessful) return@withContext emptyList()
+            parsePlaybackProgressJson(resp.body.ifBlank { "[]" })
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Fetches partially watched episodes from Trakt (`GET /sync/playback/episodes?extended=full`).
+     */
+    suspend fun fetchPlaybackEpisodes(): List<TraktPlaybackItem> = withContext(Dispatchers.IO) {
+        try {
+            val resp = executeAuthenticated { token ->
+                buildGet("$baseUrl/sync/playback/episodes?extended=full", token)
+            } ?: return@withContext emptyList()
+            if (!resp.isSuccessful) return@withContext emptyList()
+            parsePlaybackProgressJson(resp.body.ifBlank { "[]" })
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Fetches partially watched movies and episodes from Trakt in parallel via
+     * `GET /sync/playback/movies?extended=full` and `GET /sync/playback/episodes?extended=full`
+     * (with fallback to `GET /sync/playback?extended=full`) to hydrate Continue Watching.
      */
     suspend fun fetchPlaybackProgress(): List<TraktPlaybackItem> = withContext(Dispatchers.IO) {
         try {
+            val merged = coroutineScope {
+                val moviesDef = async { fetchPlaybackMovies() }
+                val episodesDef = async { fetchPlaybackEpisodes() }
+                moviesDef.await() + episodesDef.await()
+            }
+            if (merged.isNotEmpty()) {
+                return@withContext merged
+                    .sortedByDescending { it.pausedAtMs }
+                    .distinctBy {
+                        if (it.isShow) "ep_${it.tmdbId}_${it.traktId}_${it.seasonNumber}_${it.episodeNumber}"
+                        else "mv_${it.tmdbId}_${it.traktId}"
+                    }
+            }
             val resp = executeAuthenticated { token ->
                 buildGet("$baseUrl/sync/playback?extended=full", token)
             } ?: return@withContext emptyList()
@@ -1259,7 +1305,7 @@ class TraktHubManager(
                                 traktId = ids.optInt("trakt", 0),
                                 imdbId = ids.optString("imdb").takeIf { it.isNotBlank() },
                                 overview = movieObj.optString("overview").takeIf { it.isNotBlank() },
-                                runtimeMinutes = movieObj.optInt("runtime", 105).takeIf { it > 0 } ?: 105
+                                runtimeMinutes = movieObj.optInt("runtime", 100).takeIf { it > 0 } ?: 100
                             )
                         )
                     }
