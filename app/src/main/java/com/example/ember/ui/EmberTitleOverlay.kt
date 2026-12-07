@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,12 +19,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -73,6 +76,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.local.EpisodeWatchProgressEntity
@@ -130,6 +134,7 @@ fun EmberTitleOverlay(
     BackHandler(enabled = !showInlineTrailer && !showExtendedInfoModal && !showWatchlistModal, onBack = onClose)
 
     val episodeListState = rememberLazyListState()
+    val showHeaderScrollState = rememberScrollState()
     val movieScrollState = rememberScrollState()
 
     val hasHeatVod = !state.isDetailLoading && EmberAvailability.hasHeatVod(detail)
@@ -238,6 +243,7 @@ fun EmberTitleOverlay(
         showInlineTrailer = false
         showExtendedInfoModal = false
         if (isShowWithEpisodes) {
+            showHeaderScrollState.scrollTo(0)
             episodeListState.scrollToItem(0)
         } else {
             movieScrollState.scrollTo(0)
@@ -289,186 +295,200 @@ fun EmberTitleOverlay(
             .testTag("ember_title_overlay")
     ) {
         if (isShowWithEpisodes) {
-            // TV Show layout: Frozen Top Header above the "Episodes" section header,
-            // while Season tabs, Season Batch Controls, and Episode list scroll underneath.
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TitleFrozenHeaderSection(
-                    card = card,
-                    detail = detail,
-                    state = state,
-                    isCompactForShow = true,
-                    isCamRelease = isCamRelease,
-                    isShowAllCaughtUp = isShowAllCaughtUp,
-                    hasHeatVod = hasHeatVod,
-                    hasVodUltra = hasVodUltra,
-                    heatQuality = heatQuality,
-                    ultraQuality = ultraQuality,
-                    canShowHeatButton = canShowHeatButton,
-                    canShowUltraButton = canShowUltraButton,
-                    heatWatchNextEnabled = heatWatchNextEnabled,
-                    ultraWatchNextEnabled = ultraWatchNextEnabled,
-                    missingBoxAppsLabel = missingBoxAppsLabel,
-                    containingWatchlistCount = containingWatchlistIds.size,
-                    focusedEpisode = focusedEpisode,
-                    focusedEpisodeEntity = focusedEpisodeEntity,
-                    resolvedTrailerKey = resolvedTrailerKey,
-                    showInlineTrailer = showInlineTrailer,
-                    showExtendedInfoBanner = showExtendedInfoModal,
-                    backFocusRequester = backFocusRequester,
-                    infoActionFocusRequester = infoActionFocusRequester,
-                    onHeaderFocused = { focusedEpisodePair = null },
-                    onClose = onClose,
-                    onRetry = onRetry,
-                    onInfoClick = onInfoChipClick,
-                    onWatchNextHeat = {
-                        onLaunchHeatVod(card, nextHeatEpisode?.first, nextHeatEpisode?.second)
-                    },
-                    onWatchNextUltra = {
-                        onLaunchVodUltra(card, nextUltraEpisode?.first, nextUltraEpisode?.second)
-                    },
-                    onToggleInlineTrailer = { showInlineTrailer = !showInlineTrailer },
-                    onOpenExternalTrailer = onPlayTrailer,
-                    onToggleMovieWatched = { onToggleMovieWatched(card) },
-                    onOpenWatchlistModal = { showWatchlistModal = true },
-                    onOpenPersonProfile = onOpenPersonProfile
-                )
+            // TV Show layout: Bounded top header above the "Episodes" pane so Season Tabs,
+            // Season Batch Controls, and the scrollable Episode list NEVER collapse or hide —
+            // even on 540dp TV viewports or when all episodes/seasons/shows are marked watched.
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val heroMaxHeight = (maxHeight - 310.dp)
+                    .coerceIn(130.dp, (maxHeight * 0.44f).coerceAtLeast(130.dp))
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                // Lower Scrollable Section starting at "Episodes"
                 Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .testTag("episodes_scrollable_pane"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "Episodes",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.testTag("episodes_section_header")
+                    TitleFrozenHeaderSection(
+                        card = card,
+                        detail = detail,
+                        state = state,
+                        isCompactForShow = true,
+                        heroMaxHeight = heroMaxHeight,
+                        heroScrollState = showHeaderScrollState,
+                        isCamRelease = isCamRelease,
+                        isShowAllCaughtUp = isShowAllCaughtUp,
+                        hasHeatVod = hasHeatVod,
+                        hasVodUltra = hasVodUltra,
+                        heatQuality = heatQuality,
+                        ultraQuality = ultraQuality,
+                        canShowHeatButton = canShowHeatButton,
+                        canShowUltraButton = canShowUltraButton,
+                        heatWatchNextEnabled = heatWatchNextEnabled,
+                        ultraWatchNextEnabled = ultraWatchNextEnabled,
+                        missingBoxAppsLabel = missingBoxAppsLabel,
+                        containingWatchlistCount = containingWatchlistIds.size,
+                        focusedEpisode = focusedEpisode,
+                        focusedEpisodeEntity = focusedEpisodeEntity,
+                        resolvedTrailerKey = resolvedTrailerKey,
+                        showInlineTrailer = showInlineTrailer,
+                        showExtendedInfoBanner = showExtendedInfoModal,
+                        backFocusRequester = backFocusRequester,
+                        infoActionFocusRequester = infoActionFocusRequester,
+                        onHeaderFocused = { focusedEpisodePair = null },
+                        onClose = onClose,
+                        onRetry = onRetry,
+                        onInfoClick = onInfoChipClick,
+                        onWatchNextHeat = {
+                            onLaunchHeatVod(card, nextHeatEpisode?.first, nextHeatEpisode?.second)
+                        },
+                        onWatchNextUltra = {
+                            onLaunchVodUltra(card, nextUltraEpisode?.first, nextUltraEpisode?.second)
+                        },
+                        onToggleInlineTrailer = { showInlineTrailer = !showInlineTrailer },
+                        onOpenExternalTrailer = onPlayTrailer,
+                        onToggleMovieWatched = { onToggleMovieWatched(card) },
+                        onOpenWatchlistModal = { showWatchlistModal = true },
+                        onOpenPersonProfile = onOpenPersonProfile
                     )
 
-                    // Horizontal Row of Season Tabs
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusGroup()
-                            .onFocusChanged { if (it.hasFocus) focusedEpisodePair = null }
-                            .testTag("season_tabs_row")
-                    ) {
-                        items(state.activeSeasons, key = { it.number }) { season ->
-                            val selected = season.number == activeSeason?.number
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    focusedEpisodePair = null
-                                    onSelectSeason(season.number)
-                                },
-                                label = {
-                                    Text(
-                                        text = if (season.number == 0) "Specials" else "Season ${season.number}",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                    .testTag("season_chip_${season.number}")
-                            )
-                        }
-                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
 
-                    // Season Batch Controls BELOW Season tabs and ABOVE the first episode
-                    if (activeSeason != null) {
+                    // Lower Scrollable Section starting at "Episodes"
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("episodes_scrollable_pane"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Episodes",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.testTag("episodes_section_header")
+                        )
+
+                        // Horizontal Row of Season Tabs
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .requiredHeightIn(min = 40.dp)
                                 .focusGroup()
                                 .onFocusChanged { if (it.hasFocus) focusedEpisodePair = null }
-                                .testTag("season_batch_controls_row")
+                                .testTag("season_tabs_row")
                         ) {
-                            item(key = "mark_season_watched") {
-                                SeasonBatchActionButton(
-                                    label = "Mark Season Watched",
-                                    icon = Icons.Default.DoneAll,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    testTag = "mark_season_watched_button",
-                                    onClick = { onToggleSeasonWatched(activeSeason.number, true) }
-                                )
-                            }
-                            item(key = "mark_season_unwatched") {
-                                SeasonBatchActionButton(
-                                    label = "Mark Season Unwatched",
-                                    icon = Icons.Default.RemoveDone,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    testTag = "mark_season_unwatched_button",
-                                    onClick = { onToggleSeasonWatched(activeSeason.number, false) }
-                                )
-                            }
-                            item(key = "mark_all_seasons_watched") {
-                                SeasonBatchActionButton(
-                                    label = "Mark All Seasons Watched",
-                                    icon = Icons.Default.DoneAll,
-                                    tint = TitleWatchlistGreen,
-                                    testTag = "mark_all_seasons_watched_button",
-                                    onClick = { onToggleAllSeasonsWatched(true) }
-                                )
-                            }
-                            item(key = "mark_all_seasons_unwatched") {
-                                SeasonBatchActionButton(
-                                    label = "Mark All Seasons Unwatched",
-                                    icon = Icons.Default.RemoveDone,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    testTag = "mark_all_seasons_unwatched_button",
-                                    onClick = { onToggleAllSeasonsWatched(false) }
+                            items(state.activeSeasons, key = { it.number }) { season ->
+                                val selected = season.number == activeSeason?.number
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        focusedEpisodePair = null
+                                        onSelectSeason(season.number)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (season.number == 0) "Specials" else "Season ${season.number}",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .requiredHeightIn(min = 40.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                        .testTag("season_chip_${season.number}")
                                 )
                             }
                         }
 
-                        val seasonHasUltra = canShowUltraButton && EmberAvailability.episodeAvailableOnVodUltra(detail, activeSeason)
-                        // Hide Watched / Show Only Watched is strictly scoped to top-level poster cards.
-                        // Inside TV Show drill-down, ALWAYS render 100% of the selected season's episodes
-                        // with the green watched checkmark icon so users can review, replay, or toggle watched status.
-                        val allSeasonEpisodes = activeSeason.episodes
-                        LazyColumn(
-                            state = episodeListState,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .testTag("episodes_lazy_list"),
-                            contentPadding = PaddingValues(bottom = 20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(
-                                items = allSeasonEpisodes,
-                                key = { "${activeSeason.number}_${it.episode}" }
-                            ) { episode ->
-                                val epHeatAvailable = canShowHeatButton && EmberAvailability.episodeAvailableOnHeatVod(detail, episode)
-                                val isWatched = (activeSeason.number to episode.episode) in state.watchedEpisodes
-                                val epEntity = state.activeEpisodeProgressMap[activeSeason.number to episode.episode]
-                                EmberEpisodeRow(
-                                    seasonNumber = activeSeason.number,
-                                    episode = episode,
-                                    episodeEntity = epEntity,
-                                    isWatched = isWatched,
-                                    canLaunchHeatVod = epHeatAvailable,
-                                    canLaunchVodUltra = seasonHasUltra,
-                                    onFocused = { focusedEpisodePair = activeSeason.number to episode.episode },
-                                    onLaunchHeatVod = { onLaunchHeatVod(card, activeSeason, episode) },
-                                    onLaunchVodUltra = { onLaunchVodUltra(card, activeSeason, episode) },
-                                    onToggleWatched = { onToggleEpisodeWatched(card, activeSeason.number, episode.episode) },
-                                    onOpenDetails = { onOpenEpisodeDetail(card, activeSeason, episode) }
-                                )
+                        // Season Batch Controls BELOW Season tabs and ABOVE the first episode.
+                        // Enforced non-collapsible height so buttons never squash when all episodes/seasons are watched.
+                        if (activeSeason != null) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .requiredHeightIn(min = 42.dp)
+                                    .focusGroup()
+                                    .onFocusChanged { if (it.hasFocus) focusedEpisodePair = null }
+                                    .testTag("season_batch_controls_row")
+                            ) {
+                                item(key = "mark_season_watched") {
+                                    SeasonBatchActionButton(
+                                        label = "Mark Season Watched",
+                                        icon = Icons.Default.DoneAll,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        testTag = "mark_season_watched_button",
+                                        onClick = { onToggleSeasonWatched(activeSeason.number, true) }
+                                    )
+                                }
+                                item(key = "mark_season_unwatched") {
+                                    SeasonBatchActionButton(
+                                        label = "Mark Season Unwatched",
+                                        icon = Icons.Default.RemoveDone,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        testTag = "mark_season_unwatched_button",
+                                        onClick = { onToggleSeasonWatched(activeSeason.number, false) }
+                                    )
+                                }
+                                item(key = "mark_all_seasons_watched") {
+                                    SeasonBatchActionButton(
+                                        label = "Mark All Seasons Watched",
+                                        icon = Icons.Default.DoneAll,
+                                        tint = TitleWatchlistGreen,
+                                        testTag = "mark_all_seasons_watched_button",
+                                        onClick = { onToggleAllSeasonsWatched(true) }
+                                    )
+                                }
+                                item(key = "mark_all_seasons_unwatched") {
+                                    SeasonBatchActionButton(
+                                        label = "Mark All Seasons Unwatched",
+                                        icon = Icons.Default.RemoveDone,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        testTag = "mark_all_seasons_unwatched_button",
+                                        onClick = { onToggleAllSeasonsWatched(false) }
+                                    )
+                                }
+                            }
+
+                            val seasonHasUltra = canShowUltraButton && EmberAvailability.episodeAvailableOnVodUltra(detail, activeSeason)
+                            // Hide Watched / Show Only Watched is strictly scoped to top-level poster cards.
+                            // Inside TV Show drill-down, ALWAYS render 100% of the selected season's episodes
+                            // with the green watched checkmark icon so users can review, replay, or toggle watched status.
+                            val allSeasonEpisodes = activeSeason.episodes
+                            LazyColumn(
+                                state = episodeListState,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .heightIn(min = 120.dp)
+                                    .testTag("episodes_lazy_list"),
+                                contentPadding = PaddingValues(bottom = 20.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(
+                                    items = allSeasonEpisodes,
+                                    key = { "${activeSeason.number}_${it.episode}" }
+                                ) { episode ->
+                                    val epHeatAvailable = canShowHeatButton && EmberAvailability.episodeAvailableOnHeatVod(detail, episode)
+                                    val isWatched = (activeSeason.number to episode.episode) in state.watchedEpisodes
+                                    val epEntity = state.activeEpisodeProgressMap[activeSeason.number to episode.episode]
+                                    EmberEpisodeRow(
+                                        seasonNumber = activeSeason.number,
+                                        episode = episode,
+                                        episodeEntity = epEntity,
+                                        isWatched = isWatched,
+                                        canLaunchHeatVod = epHeatAvailable,
+                                        canLaunchVodUltra = seasonHasUltra,
+                                        onFocused = { focusedEpisodePair = activeSeason.number to episode.episode },
+                                        onLaunchHeatVod = { onLaunchHeatVod(card, activeSeason, episode) },
+                                        onLaunchVodUltra = { onLaunchVodUltra(card, activeSeason, episode) },
+                                        onToggleWatched = { onToggleEpisodeWatched(card, activeSeason.number, episode.episode) },
+                                        onOpenDetails = { onOpenEpisodeDetail(card, activeSeason, episode) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -542,6 +562,8 @@ private fun TitleFrozenHeaderSection(
     detail: EmberTitleDetail?,
     state: EmberUiState,
     isCompactForShow: Boolean,
+    heroMaxHeight: Dp? = null,
+    heroScrollState: ScrollState? = null,
     isCamRelease: Boolean,
     isShowAllCaughtUp: Boolean,
     hasHeatVod: Boolean,
@@ -646,6 +668,36 @@ private fun TitleFrozenHeaderSection(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            // Compact inline All-Watched badge when showing TV Show episodes so header height NEVER expands
+            if (isShowAllCaughtUp && isCompactForShow) {
+                Surface(
+                    color = TitleWatchlistGreen.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.2.dp, TitleWatchlistGreen.copy(alpha = 0.78f)),
+                    modifier = Modifier.testTag("show_all_caught_up_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = "All caught up",
+                            tint = TitleWatchlistGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "You are all caught up!",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = TitleWatchlistGreen,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
         }
 
         if (state.isDetailLoading) {
@@ -656,8 +708,8 @@ private fun TitleFrozenHeaderSection(
             )
         }
 
-        // All-Watched Splash Banner for TV Shows when 0 unwatched available episodes remain
-        if (isShowAllCaughtUp) {
+        // Full-width All-Watched Splash Banner for non-compact layout
+        if (isShowAllCaughtUp && !isCompactForShow) {
             Surface(
                 color = TitleWatchlistGreen.copy(alpha = 0.16f),
                 shape = RoundedCornerShape(12.dp),
@@ -687,9 +739,19 @@ private fun TitleFrozenHeaderSection(
             }
         }
 
-        // Hero Row: Poster + 3-Row Header / Reactive Episode Info + CAM Badge + Action Row
+        // Hero Row: Poster + 3-Row Header / Reactive Episode Info + CAM Badge + Action Row.
+        // For TV shows with episodes, bound height & scroll ONLY this hero body so the Top Bar
+        // (Back, Title, inline All Caught Up badge) stays pinned and the Episodes pane never collapses.
+        val heroRowModifier = if (heroMaxHeight != null && heroScrollState != null) {
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = heroMaxHeight)
+                .verticalScroll(heroScrollState)
+        } else {
+            Modifier.fillMaxWidth()
+        }
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = heroRowModifier,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.Top
         ) {
@@ -1600,9 +1662,14 @@ private fun SeasonBatchActionButton(
 ) {
     OutlinedButton(
         onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.55f)),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         modifier = Modifier
-            .heightIn(min = 40.dp)
+            .requiredHeightIn(min = 40.dp)
             .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
             .testTag(testTag)
     ) {
@@ -1616,7 +1683,9 @@ private fun SeasonBatchActionButton(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            maxLines = 1
+            softWrap = false,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1660,6 +1729,7 @@ private fun EmberEpisodeRow(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
         modifier = Modifier
             .fillMaxWidth()
+            .requiredHeightIn(min = 64.dp)
             .onFocusChanged { if (it.hasFocus) onFocused() }
             .testTag("episode_row_${seasonNumber}_${episode.episode}")
     ) {

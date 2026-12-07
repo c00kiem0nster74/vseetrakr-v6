@@ -2,9 +2,13 @@ package com.example
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -50,11 +54,13 @@ import com.example.ember.EmberAppAvailability
 import com.example.ember.EmberAvailability
 import com.example.ember.EmberCard
 import com.example.ember.EmberEpisode
+import com.example.ember.EmberFilters
 import com.example.ember.EmberSeason
 import com.example.ember.EmberTitleDetail
 import com.example.ember.EmberUiState
 import com.example.ember.EmberWatchApp
 import com.example.ember.UnifiedWatchlistSummary
+import com.example.ember.WatchedFilterMode
 import com.example.ember.ui.CastCrewProfileOverlay
 import com.example.ember.ui.EmberTitleOverlay
 import com.example.ember.ui.EpisodeDetailOverlay
@@ -679,5 +685,153 @@ class TitleDrillDownAndCastProfileRobolectricTest {
             intervalSec = 5
         )
         assertEquals("https://trakt.tv/activate/ZX99-88AB", code.activationQrUrl)
+    }
+
+    @Test
+    fun `EmberTitleOverlay keeps SeasonBatch buttons non-collapsed and all episodes visible and scrollable when all watched on compact 540dp TV viewport`() {
+        val showCard = EmberCard(
+            key = "show/1399",
+            type = "show",
+            title = "Breaking Bad",
+            year = 2008,
+            imdb = 9.5,
+            genres = listOf("Drama", "Crime", "Thriller")
+        )
+        val season1Episodes = (1..8).map { epNum ->
+            EmberEpisode(
+                episode = epNum,
+                title = "Episode $epNum Title",
+                airDate = "2008-01-${(10 + epNum).toString().padStart(2, '0')}",
+                heatId = "ep_s1_$epNum"
+            )
+        }
+        val season2Episodes = (1..4).map { epNum ->
+            EmberEpisode(
+                episode = epNum,
+                title = "Season 2 Episode $epNum",
+                airDate = "2009-03-${(10 + epNum).toString().padStart(2, '0')}",
+                heatId = "ep_s2_$epNum"
+            )
+        }
+        val seasons = listOf(
+            EmberSeason(number = 1, sources = listOf("heatvod", "heatvod_ultra"), episodes = season1Episodes),
+            EmberSeason(number = 2, sources = listOf("heatvod", "heatvod_ultra"), episodes = season2Episodes)
+        )
+        val allWatchedPairs = (season1Episodes.map { 1 to it.episode } + season2Episodes.map { 2 to it.episode }).toSet()
+        val detail = EmberTitleDetail(
+            card = showCard,
+            overview = "A high school chemistry teacher diagnosed with inoperable lung cancer turns to manufacturing and selling methamphetamine with a former student in order to secure his family's future.",
+            cast = listOf("Bryan Cranston", "Aaron Paul", "Anna Gunn", "Dean Norris", "Bob Odenkirk"),
+            apps = listOf(
+                EmberAppAvailability(key = "heatvod", name = "Heat VOD", quality = "4K"),
+                EmberAppAvailability(key = "heatvod_ultra", name = "VOD Ultra", quality = "4K")
+            )
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                // Simulate a compact 540dp Android TV viewport (e.g., 1080p @ 320dpi on vSeeBox V6 Plus)
+                Box(modifier = Modifier.size(960.dp, 540.dp)) {
+                    EmberTitleOverlay(
+                        state = EmberUiState(
+                            activeCard = showCard,
+                            activeDetail = detail,
+                            activeSeasons = seasons,
+                            selectedSeasonNumber = 1,
+                            watchedEpisodes = allWatchedPairs,
+                            filters = EmberFilters(watchedFilter = WatchedFilterMode.HIDE_WATCHED),
+                            activeImdbHeaderBar = ImdbHeaderBarUiModel(
+                                imdbId = "tt0903747",
+                                imdbRating = "9.5",
+                                imdbVotes = "2.2M",
+                                rottenTomatoes = "96%",
+                                year = "2008",
+                                contentRating = "TV-MA",
+                                runtime = "49 min",
+                                mpaaReason = "Rated TV-MA for intense violence, strong language, and mature thematic elements.",
+                                mainCast = listOf(
+                                    EpisodeCastMember(id = 17419, name = "Bryan Cranston", character = "Walter White", profileUrl = null, order = 0),
+                                    EpisodeCastMember(id = 84497, name = "Aaron Paul", character = "Jesse Pinkman", profileUrl = null, order = 1),
+                                    EpisodeCastMember(id = 134531, name = "Anna Gunn", character = "Skyler White", profileUrl = null, order = 2)
+                                ),
+                                guestStars = listOf(
+                                    EpisodeCastMember(id = 59410, name = "Giancarlo Esposito", character = "Gus Fring", profileUrl = null, isGuestStar = true, order = 0),
+                                    EpisodeCastMember(id = 783, name = "Jonathan Banks", character = "Mike Ehrmantraut", profileUrl = null, isGuestStar = true, order = 1)
+                                )
+                            ),
+                            activeWatchSummary = WatchProgressSummary(
+                                mediaKey = showCard.key,
+                                isShow = true,
+                                percentComplete = 100,
+                                progressFraction = 1f,
+                                totalAiredCount = allWatchedPairs.size,
+                                watchedCount = allWatchedPairs.size,
+                                unwatchedAiredCount = 0
+                            ),
+                            isDetailLoading = false
+                        ),
+                        onClose = {},
+                        onSelectSeason = {},
+                        onLaunchHeatVod = { _, _, _ -> },
+                        onLaunchVodUltra = { _, _, _ -> },
+                        onPlayTrailer = {},
+                        onToggleMovieWatched = {},
+                        onToggleEpisodeWatched = { _, _, _ -> }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // "You are all caught up!" indicator stays visible without starving the episodes pane
+        composeRule.onNodeWithTag("show_all_caught_up_banner").assertIsDisplayed()
+
+        // Season batch controls row and every SeasonBatchActionButton maintain non-collapsed height (>= 40.dp)
+        val batchRowBounds = composeRule.onNodeWithTag("season_batch_controls_row")
+            .assertIsDisplayed()
+            .getBoundsInRoot()
+        assertTrue(
+            "Expected season_batch_controls_row height >= 40.dp, was ${batchRowBounds.bottom - batchRowBounds.top}",
+            (batchRowBounds.bottom - batchRowBounds.top) >= 40.dp
+        )
+
+        val batchButtonTags = listOf(
+            "mark_season_watched_button",
+            "mark_season_unwatched_button",
+            "mark_all_seasons_watched_button",
+            "mark_all_seasons_unwatched_button"
+        )
+        batchButtonTags.forEach { tag ->
+            composeRule.onNodeWithTag("season_batch_controls_row").performScrollToNode(hasTestTag(tag))
+            composeRule.waitForIdle()
+            val bounds = composeRule.onNodeWithTag(tag)
+                .assertIsDisplayed()
+                .getBoundsInRoot()
+            assertTrue(
+                "Expected $tag height >= 40.dp when all episodes are watched, was ${bounds.bottom - bounds.top}",
+                (bounds.bottom - bounds.top) >= 40.dp
+            )
+        }
+
+        // Individual episodes remain rendered, non-collapsed (>= 60.dp), and scrollable even when all watched + Hide Watched active
+        val ep1Bounds = composeRule.onNodeWithTag("episode_row_1_1")
+            .assertIsDisplayed()
+            .getBoundsInRoot()
+        assertTrue(
+            "Expected episode_row_1_1 height >= 60.dp, was ${ep1Bounds.bottom - ep1Bounds.top}",
+            (ep1Bounds.bottom - ep1Bounds.top) >= 60.dp
+        )
+
+        composeRule.onNodeWithTag("episodes_lazy_list")
+            .performScrollToNode(hasTestTag("episode_row_1_8"))
+        composeRule.waitForIdle()
+
+        val ep8Bounds = composeRule.onNodeWithTag("episode_row_1_8")
+            .assertIsDisplayed()
+            .getBoundsInRoot()
+        assertTrue(
+            "Expected episode_row_1_8 height >= 60.dp after scrolling, was ${ep8Bounds.bottom - ep8Bounds.top}",
+            (ep8Bounds.bottom - ep8Bounds.top) >= 60.dp
+        )
     }
 }
