@@ -82,6 +82,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -90,6 +91,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -125,6 +127,7 @@ fun EmberAppRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val homeGridState = rememberLazyGridState()
     var isSidebarExpanded by rememberSaveable { mutableStateOf(false) }
+    var globalQuickActionCard by remember { mutableStateOf<com.example.ember.EmberCard?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
@@ -208,7 +211,8 @@ fun EmberAppRoot(
                 state = state,
                 onClose = viewModel::closePersonProfile,
                 onOpenTitle = viewModel::openTitleFromFilmography,
-                onToggleWatchlist = viewModel::toggleCardInUnifiedWatchlist
+                onToggleWatchlist = viewModel::toggleCardInUnifiedWatchlist,
+                onLongPressCard = { globalQuickActionCard = it }
             )
         } else if (state.selectedEpisodeDetail != null && state.activeCard != null) {
             val epDetail = state.selectedEpisodeDetail!!
@@ -269,13 +273,13 @@ fun EmberAppRoot(
         } else {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 720.dp
-                // Main sidebar navigation: Home, Lists (Watchlists / Calendar / Home Rails / optional Trakt.tv Hub),
-                // Discover (top-level main section directly below Lists -> TV Shows / Movies), optional Live TV.
-                // Settings is accessed via the bottom-left user chip.
+                // Main sidebar navigation: Home -> Lists -> Calendar -> Discover -> optional Live TV.
+                // Settings is accessed via the bottom-left settings chip.
                 val sidebarScreens = remember(state.isLiveTvEnabled) {
                     buildList {
                         add(EmberScreen.Home)
                         add(EmberScreen.Lists)
+                        add(EmberScreen.Calendar)
                         add(EmberScreen.Discover)
                         if (state.isLiveTvEnabled) add(EmberScreen.Live)
                     }
@@ -307,7 +311,7 @@ fun EmberAppRoot(
                             activeProfile = state.activeProfile,
                             onOpenProfilePicker = viewModel::openProfilePicker
                         )
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -319,18 +323,12 @@ fun EmberAppRoot(
                                 .focusGroup()
                                 .testTag("ember_main_content_pane")
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth()
-                            ) {
-                                EmberScreenHost(
-                                    state = state,
-                                    viewModel = viewModel,
-                                    homeGridState = homeGridState
-                                )
-                            }
-                            EmberHintBar(current = state.currentScreen)
+                            EmberScreenHost(
+                                state = state,
+                                viewModel = viewModel,
+                                homeGridState = homeGridState,
+                                onLongPressCard = { globalQuickActionCard = it }
+                            )
                         }
                     }
                 } else {
@@ -376,7 +374,8 @@ fun EmberAppRoot(
                             EmberScreenHost(
                                 state = state,
                                 viewModel = viewModel,
-                                homeGridState = homeGridState
+                                homeGridState = homeGridState,
+                                onLongPressCard = { globalQuickActionCard = it }
                             )
                         }
                     }
@@ -414,9 +413,9 @@ fun EmberAppRoot(
         )
     }
 
-    // Trakt Device Code + QR Pairing Dialog (suppressed when inline Trakt QR is visible in Lists -> Trakt or Lists -> Calendar)
-    val isInlineTraktVisible = (state.currentScreen == EmberScreen.Lists &&
-        (state.selectedListsSection == "trakt" || state.selectedListsSection == "calendar")) ||
+    // Trakt Device Code + QR Pairing Dialog (suppressed when inline Trakt QR is visible in Calendar or Lists -> Trakt)
+    val isInlineTraktVisible = state.currentScreen == EmberScreen.Calendar ||
+        (state.currentScreen == EmberScreen.Lists && state.selectedListsSection == "trakt") ||
         state.currentScreen == EmberScreen.Trakt
     if (
         !isInlineTraktVisible &&
@@ -509,6 +508,45 @@ fun EmberAppRoot(
         }
     }
 
+    // Global Long-Press OK Watchlist & Quick Actions Dialog (accessible from any screen)
+    globalQuickActionCard?.let { selectedCard ->
+        val watchedKeys = state.watchedMediaKeys()
+        val mediaKey = selectedCard.toProgressMediaKey()
+        val isWatched = mediaKey in watchedKeys || selectedCard.key in watchedKeys
+        val isInWatchlist = mediaKey in state.watchlistMediaKeys || selectedCard.key in state.watchlistMediaKeys
+        GlobalWatchlistQuickActionDialog(
+            card = selectedCard,
+            isWatched = isWatched,
+            isInWatchlist = isInWatchlist,
+            unifiedWatchlists = state.unifiedWatchlists,
+            onToggleDefaultWatchlist = {
+                globalQuickActionCard = null
+                viewModel.toggleCardWatchlistFromQuickMenu(selectedCard)
+            },
+            onToggleSpecificWatchlist = { watchlistId ->
+                globalQuickActionCard = null
+                viewModel.toggleCardInUnifiedWatchlist(watchlistId, selectedCard)
+            },
+            onMarkWatched = {
+                globalQuickActionCard = null
+                viewModel.toggleCardWatchedFromQuickMenu(selectedCard)
+            },
+            onWatchHeatVod = {
+                globalQuickActionCard = null
+                viewModel.quickLaunchOnHeatVod(selectedCard)
+            },
+            onWatchVodUltra = {
+                globalQuickActionCard = null
+                viewModel.quickLaunchOnVodUltra(selectedCard)
+            },
+            onOpenDetails = {
+                globalQuickActionCard = null
+                viewModel.openTitle(selectedCard)
+            },
+            onDismiss = { globalQuickActionCard = null }
+        )
+    }
+
     // GitHub Releases Startup Auto-Updater Splash Dialog
     if (state.showAppUpdateDialog) {
         state.availableAppUpdate?.let { release ->
@@ -534,7 +572,8 @@ fun EmberAppRoot(
 private fun EmberScreenHost(
     state: EmberUiState,
     viewModel: EmberViewModel,
-    homeGridState: LazyGridState
+    homeGridState: LazyGridState,
+    onLongPressCard: (com.example.ember.EmberCard) -> Unit
 ) {
     when (state.currentScreen) {
         EmberScreen.Home -> EmberHomeScreen(
@@ -557,12 +596,13 @@ private fun EmberScreenHost(
             onQuickMarkWatched = viewModel::toggleCardWatchedFromQuickMenu,
             onQuickToggleWatchlist = viewModel::toggleCardWatchlistFromQuickMenu,
             onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
-            onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra
+            onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra,
+            onLongPressCard = onLongPressCard
         )
         EmberScreen.Lists, EmberScreen.Trakt, EmberScreen.Watchlists -> EmberListsScreen(
             state = state,
             selectedSection = when (state.currentScreen) {
-                EmberScreen.Trakt -> if (state.showTraktHub) "trakt" else "calendar"
+                EmberScreen.Trakt -> if (state.showTraktHub) "trakt" else "watchlists"
                 EmberScreen.Watchlists -> "watchlists"
                 else -> state.selectedListsSection
             },
@@ -606,7 +646,25 @@ private fun EmberScreenHost(
             onSyncCloudNow = viewModel::syncAllCloudAndTraktNow,
             onOpenDiscover = {
                 viewModel.openDiscover(state.discoverMediaType, state.discoverCategory)
-            }
+            },
+            onLongPressCard = onLongPressCard
+        )
+        EmberScreen.Calendar -> EmberCalendarSection(
+            state = state,
+            onConnectTrakt = viewModel::startTraktPairing,
+            onCancelPairing = viewModel::cancelTraktPairing,
+            onOpenSettings = { viewModel.navigateTo(EmberScreen.Settings) },
+            onRefreshTrakt = viewModel::refreshCalendarWeek,
+            onOpenCalendarEntry = viewModel::openCalendarEntry,
+            onPreviousWeek = viewModel::previousCalendarWeek,
+            onToday = viewModel::jumpCalendarToToday,
+            onNextWeek = viewModel::nextCalendarWeek,
+            onViewModeChange = viewModel::setCalendarViewMode,
+            onMediaTypeChange = viewModel::setCalendarMediaType,
+            onShowWatchedChange = viewModel::setCalendarShowWatched,
+            onPremieresFinalesOnlyChange = viewModel::setCalendarPremieresFinalesOnly,
+            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("lists") },
+            onLongPressCard = onLongPressCard
         )
         EmberScreen.Discover -> EmberDiscoverScreen(
             state = state,
@@ -624,7 +682,8 @@ private fun EmberScreenHost(
             onSelectTheatreFilter = viewModel::setTheatreGuideFilter,
             onToggleReleaseReminder = viewModel::toggleTheatreReleaseReminder,
             onOpenInlineTrailer = viewModel::openInlineTrailer,
-            onCloseInlineTrailer = viewModel::closeInlineTrailer
+            onCloseInlineTrailer = viewModel::closeInlineTrailer,
+            onLongPressCard = onLongPressCard
         )
         EmberScreen.Live -> if (state.isLiveTvEnabled) {
             LiveTvScreen(
@@ -663,7 +722,8 @@ private fun EmberScreenHost(
                 onQuickMarkWatched = viewModel::toggleCardWatchedFromQuickMenu,
                 onQuickToggleWatchlist = viewModel::toggleCardWatchlistFromQuickMenu,
                 onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
-                onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra
+                onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra,
+                onLongPressCard = onLongPressCard
             )
         }
         EmberScreen.Settings -> EmberSettingsScreen(
@@ -695,7 +755,12 @@ private fun EmberScreenHost(
             onSetPosterScale = viewModel::setPosterScale,
             onSetFontScale = viewModel::setFontScale,
             onResetDisplayScaling = viewModel::resetDisplayScaling,
-            onCheckForUpdates = { viewModel.checkForAppUpdate(silent = false) }
+            onCheckForUpdates = { viewModel.checkForAppUpdate(silent = false) },
+            onToggleWatchlistOnHome = viewModel::toggleWatchlistOnHome,
+            onMoveHomeWatchlistRail = viewModel::moveHomeWatchlistRail,
+            onResetHomeRails = viewModel::resetHomeRailsToDefaults,
+            onOpenBuiltinRail = viewModel::openBuiltinRail,
+            onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") }
         )
     }
 }
@@ -738,23 +803,12 @@ internal fun EmberSidebar(
     val horizontalPad = if (isExpanded) 6.dp else 4.dp
 
     var isListsTreeExpanded by rememberSaveable { mutableStateOf(true) }
-    var isDiscoverTreeExpanded by rememberSaveable { mutableStateOf(false) }
-    var isDiscoverTvExpanded by rememberSaveable { mutableStateOf(false) }
-    var isDiscoverMoviesExpanded by rememberSaveable { mutableStateOf(false) }
     var hadFocusInSidebar by remember { mutableStateOf(false) }
     var suppressAutoExpandUntilBlur by remember { mutableStateOf(false) }
 
     LaunchedEffect(current) {
         if (current == EmberScreen.Lists) {
             isListsTreeExpanded = true
-        }
-        if (current == EmberScreen.Discover) {
-            isDiscoverTreeExpanded = true
-            if (discoverMediaType.equals("movie", true)) {
-                isDiscoverMoviesExpanded = true
-            } else if (discoverMediaType.equals("show", true)) {
-                isDiscoverTvExpanded = true
-            }
         }
     }
 
@@ -791,48 +845,50 @@ internal fun EmberSidebar(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = if (isExpanded) Alignment.Start else Alignment.CenterHorizontally
     ) {
-        // Top Header: vSeeTrakr monogram / title strictly at top of sidebar (never above top-right clock)
+        // Top Header: Crisp Monochrome Emblem (#1) when collapsed; Glossy Slate & Silver emblem + brand title when expanded
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (isExpanded) Arrangement.spacedBy(6.dp) else Arrangement.Center,
+            horizontalArrangement = if (isExpanded) Arrangement.spacedBy(8.dp) else Arrangement.Center,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = if (isExpanded) 4.dp else 0.dp)
         ) {
             if (!isExpanded) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "vT",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                    Text(
-                        text = "vSeeTrakr",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.2).sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Visible,
-                        textAlign = TextAlign.Center,
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("sidebar_brand_emblem")
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_emblem_monochrome),
+                        contentDescription = "vSeeTrakr",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .padding(top = 2.dp)
-                            .testTag("sidebar_brand_title")
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(10.dp))
                     )
                 }
             } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .size(30.dp)
+                        .testTag("sidebar_brand_emblem")
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_emblem_slate_silver),
+                        contentDescription = "vSeeTrakr emblem",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(9.dp))
+                    )
+                }
                 Text(
                     text = "vSeeTrakr",
                     style = MaterialTheme.typography.titleSmall.copy(
@@ -840,13 +896,13 @@ internal fun EmberSidebar(
                         lineHeight = 24.sp,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Visible,
+                    overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Start,
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .testTag("sidebar_brand_title")
                 )
             }
@@ -903,7 +959,7 @@ internal fun EmberSidebar(
         }
 
         // Scrollable Main Navigation Tree:
-        // Home -> Lists (Watchlists, Calendar, Home Rails, optional Trakt.tv Hub) -> Discover (top-level main section: TV Shows, Movies) -> optional Live TV
+        // Home -> Lists (Watchlists, Smart Lists, optional Trakt.tv Hub) -> Calendar -> Discover (flat top-level) -> optional Live TV
         Column(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
@@ -913,12 +969,12 @@ internal fun EmberSidebar(
         ) {
             screens.forEach { screen ->
                 val isListsParent = screen == EmberScreen.Lists
-                val isDiscoverParent = screen == EmberScreen.Discover
-                val isExpandableParent = isListsParent || isDiscoverParent
+                val isExpandableParent = isListsParent
                 val selected = when (screen) {
                     EmberScreen.Lists -> current == EmberScreen.Lists ||
                         current == EmberScreen.Trakt ||
                         current == EmberScreen.Watchlists
+                    EmberScreen.Calendar -> current == EmberScreen.Calendar
                     EmberScreen.Discover -> current == EmberScreen.Discover
                     else -> screen == current
                 }
@@ -936,14 +992,6 @@ internal fun EmberSidebar(
                                 } else {
                                     isListsTreeExpanded = !isListsTreeExpanded
                                     onSelect(EmberScreen.Lists)
-                                }
-                            }
-                            isDiscoverParent -> {
-                                if (!isExpanded) {
-                                    onToggleExpanded()
-                                    isDiscoverTreeExpanded = true
-                                } else {
-                                    isDiscoverTreeExpanded = !isDiscoverTreeExpanded
                                 }
                             }
                             else -> onSelect(screen)
@@ -1002,19 +1050,13 @@ internal fun EmberSidebar(
                                     tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp)
                                 )
-                            } else if (isDiscoverParent) {
-                                Icon(
-                                    imageVector = if (isDiscoverTreeExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = if (isDiscoverTreeExpanded) "Collapse Discover" else "Expand Discover",
-                                    tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
                             }
                         }
                     }
                 }
 
-                // Lists expandable children: Watchlists, Calendar, Home Rails, optional Trakt.tv Hub
+                // Lists expandable children: Watchlists, Smart Lists, optional Trakt.tv Hub
+                // (Calendar is now top-level after Lists; Home Screen Watchlists config lives strictly in Settings)
                 if (isListsParent && isExpanded && isListsTreeExpanded) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1029,20 +1071,6 @@ internal fun EmberSidebar(
                             selected = current == EmberScreen.Lists && selectedListsSection == "watchlists",
                             testTag = "nav_lists_watchlists",
                             onClick = { onSelectListsSection("watchlists") }
-                        )
-                        SidebarTreeChildItem(
-                            label = "Calendar",
-                            icon = Icons.Default.CalendarMonth,
-                            selected = current == EmberScreen.Lists && selectedListsSection == "calendar",
-                            testTag = "nav_lists_calendar",
-                            onClick = { onSelectListsSection("calendar") }
-                        )
-                        SidebarTreeChildItem(
-                            label = "Home Rails",
-                            icon = Icons.Default.DashboardCustomize,
-                            selected = current == EmberScreen.Lists && selectedListsSection == "home_rails",
-                            testTag = "nav_lists_home_rails",
-                            onClick = { onSelectListsSection("home_rails") }
                         )
 
                         // Smart Lists hub + automatically exposed saved Smart Lists directly under Lists
@@ -1075,92 +1103,6 @@ internal fun EmberSidebar(
                                 testTag = "nav_lists_trakt_hub",
                                 onClick = { onSelectListsSection("trakt") }
                             )
-                        }
-                    }
-                }
-
-                // Discover (top-level main section directly below Lists): TV Shows & Movies subsections
-                if (isDiscoverParent && isExpanded && isDiscoverTreeExpanded) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 6.dp)
-                            .testTag("sidebar_discover_children")
-                    ) {
-                        // TV Shows
-                        SidebarTreeChildItem(
-                            label = "TV Shows",
-                            icon = Icons.Default.Tv,
-                            selected = current == EmberScreen.Discover && discoverMediaType == "show",
-                            expandable = true,
-                            isExpanded = isDiscoverTvExpanded,
-                            testTag = "nav_discover_tv",
-                            onClick = { isDiscoverTvExpanded = !isDiscoverTvExpanded }
-                        )
-                        if (isDiscoverTvExpanded) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 6.dp)
-                                    .testTag("sidebar_discover_tv_items")
-                            ) {
-                                val tvItems = listOf(
-                                    Triple(DiscoverCategory.RECOMMENDED_FOR_YOU, "Recommended For You", "nav_discover_tv_recommended"),
-                                    Triple(DiscoverCategory.NEWLY_AVAILABLE, "Newly Available", "nav_discover_tv_newly_available"),
-                                    Triple(DiscoverCategory.POPULAR, "Popular TV Shows", "nav_discover_tv_popular"),
-                                    Triple(DiscoverCategory.COMING_SOON, "Coming Soon", "nav_discover_tv_coming_soon")
-                                )
-                                tvItems.forEach { (cat, label, tag) ->
-                                    SidebarTreeLeafItem(
-                                        label = label,
-                                        selected = current == EmberScreen.Discover &&
-                                            discoverMediaType == "show" &&
-                                            discoverCategory == cat,
-                                        testTag = tag,
-                                        onClick = { onSelectDiscover("show", cat) }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Movies
-                        SidebarTreeChildItem(
-                            label = "Movies",
-                            icon = Icons.Default.Movie,
-                            selected = current == EmberScreen.Discover && discoverMediaType == "movie",
-                            expandable = true,
-                            isExpanded = isDiscoverMoviesExpanded,
-                            testTag = "nav_discover_movies",
-                            onClick = { isDiscoverMoviesExpanded = !isDiscoverMoviesExpanded }
-                        )
-                        if (isDiscoverMoviesExpanded) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 6.dp)
-                                    .testTag("sidebar_discover_movie_items")
-                            ) {
-                                val movieItems = listOf(
-                                    Triple(DiscoverCategory.RECOMMENDED_FOR_YOU, "Recommended For You", "nav_discover_movie_recommended"),
-                                    Triple(DiscoverCategory.NEWLY_AVAILABLE, "Newly Available", "nav_discover_movie_newly_available"),
-                                    Triple(DiscoverCategory.POPULAR, "Popular Movies", "nav_discover_movie_popular"),
-                                    Triple(DiscoverCategory.COMING_SOON, "Coming Soon", "nav_discover_movie_coming_soon"),
-                                    Triple(DiscoverCategory.IN_THEATRES_NOW, "In Theatres Now (Theatre Guide)", "nav_discover_movie_in_theatres")
-                                )
-                                movieItems.forEach { (cat, label, tag) ->
-                                    SidebarTreeLeafItem(
-                                        label = label,
-                                        selected = current == EmberScreen.Discover &&
-                                            discoverMediaType == "movie" &&
-                                            discoverCategory == cat,
-                                        testTag = tag,
-                                        onClick = { onSelectDiscover("movie", cat) }
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -1404,53 +1346,6 @@ private fun SidebarTreeLeafItem(
     }
 }
 
-@Composable
-private fun EmberHintBar(current: EmberScreen) {
-    val hints = when (current) {
-        EmberScreen.Home -> listOf("◀▶▲▼" to "Navigate", "OK" to "Open Title", "HOLD OK" to "Quick Actions")
-        EmberScreen.Lists -> listOf("◀▶▲▼" to "Browse Lists & Calendar", "OK" to "Open / Toggle", "BACK" to "Home")
-        EmberScreen.Discover -> listOf("◀▶▲▼" to "Browse Discover", "OK" to "Details / Watchlist / Trailer", "BACK" to "Home")
-        EmberScreen.Trakt -> listOf("◀▶▲▼" to "Browse Trakt", "OK" to "Open / Mark Watched", "BACK" to "Home")
-        EmberScreen.Watchlists -> listOf("◀▶▲▼" to "Navigate Lists", "OK" to "Open Title", "BACK" to "Home")
-        EmberScreen.Live -> listOf("◀▶▲▼" to "Channels", "OK" to "Tune Channel", "HOLD OK" to "Star", "BACK" to "Home")
-        EmberScreen.Settings -> listOf("▲▼" to "Navigate", "OK" to "Toggle / Configure", "BACK" to "Home")
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(38.dp)
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
-            .padding(horizontal = 24.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        hints.forEach { (key, action) ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(5.dp)
-                ) {
-                    Text(
-                        text = key,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                Text(
-                    text = action,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        Spacer(Modifier.weight(1f))
-    }
-}
 
 @Composable
 private fun TraktPairingDialog(
@@ -1678,22 +1573,26 @@ fun NaboClockDateOverlay(
         ) {
             Text(
                 text = dateText,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                modifier = Modifier.testTag("nabo_header_date")
             )
             Text(
                 text = "•",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1
             )
             Text(
                 text = timeText,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
+                maxLines = 1,
+                modifier = Modifier.testTag("nabo_header_clock")
             )
         }
     }
@@ -1796,6 +1695,7 @@ private fun GoogleDeviceQrDialog(
 private fun screenIcon(screen: EmberScreen): ImageVector = when (screen) {
     EmberScreen.Home -> Icons.Default.Home
     EmberScreen.Lists -> Icons.Default.Bookmarks
+    EmberScreen.Calendar -> Icons.Default.CalendarMonth
     EmberScreen.Discover -> Icons.Default.Explore
     EmberScreen.Trakt -> Icons.Default.Sync
     EmberScreen.Watchlists -> Icons.Default.Bookmarks

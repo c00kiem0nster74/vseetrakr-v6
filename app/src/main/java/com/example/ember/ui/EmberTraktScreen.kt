@@ -101,6 +101,7 @@ fun EmberTraktScreen(
     onCalendarMediaTypeChange: ((String) -> Unit)? = null,
     onCalendarShowWatchedChange: ((Boolean) -> Unit)? = null,
     onCalendarPremieresFinalesChange: ((Boolean) -> Unit)? = null,
+    onLongPressCard: (EmberCard) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -307,7 +308,8 @@ fun EmberTraktScreen(
                     onViewModeChange = onCalendarViewModeChange,
                     onMediaTypeChange = onCalendarMediaTypeChange,
                     onShowWatchedChange = onCalendarShowWatchedChange,
-                    onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange
+                    onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange,
+                    onLongPressCard = onLongPressCard
                 )
             }
             state.selectedTraktTab == "watchlist" -> {
@@ -347,7 +349,8 @@ fun EmberTraktScreen(
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                 isWatched = state.isCardWatched(item.emberCard),
-                                onClick = { onOpenCard(item.emberCard, item.media.traktId) }
+                                onClick = { onOpenCard(item.emberCard, item.media.traktId) },
+                                onLongPress = { onLongPressCard(item.emberCard) }
                             )
                         }
                     }
@@ -391,7 +394,8 @@ fun EmberTraktScreen(
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                 isWatched = state.isCardWatched(item.emberCard),
-                                onClick = { onOpenCard(item.emberCard, item.media.traktId) }
+                                onClick = { onOpenCard(item.emberCard, item.media.traktId) },
+                                onLongPress = { onLongPressCard(item.emberCard) }
                             )
                         }
                     }

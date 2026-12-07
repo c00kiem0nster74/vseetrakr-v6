@@ -4,13 +4,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,10 +34,8 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
@@ -54,7 +52,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,16 +61,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.data.repository.CamVideoDetector
+import com.example.ember.EmberCard
 import com.example.ember.EmberUiState
 import com.example.model.CalendarEntry
 import com.example.model.MediaType
@@ -224,13 +219,25 @@ object CalendarWeekEngine {
     }
 }
 
+private fun CalendarEntry.toQuickActionEmberCard(): EmberCard {
+    val typeStr = if (mediaType == MediaType.SHOW) "show" else "movie"
+    val idPart = if (tmdbId > 0) tmdbId.toString() else id
+    return EmberCard(
+        key = "$typeStr/$idPart",
+        type = typeStr,
+        title = title,
+        poster = posterUrl,
+        runtime = runtimeMinutes.takeIf { it > 0 },
+        imdb = imdbRating.takeIf { it > 0.0 }
+    )
+}
+
 /**
  * Full Android TV Trakt.tv Calendar screen featuring:
- * - Calendar Control Top Bar (Previous Week / Today / Next Week, Active Range, 7-Column Grid vs
- *   Day-Grouped Agenda, All/Shows/Movies segmented control, Show/Hide Watched, Premieres/Finales Only,
- *   and automatic global CAM filtering)
- * - Real-time TV D-pad Preview Panel updating immediately as focus moves across calendar cards
- * - 7-Column Weekly Grid (Mon–Sun) and wide-card Day-Grouped Agenda with high-res fanart/backdrops
+ * - Single compact top filter/control row (All / Shows / Movies, week navigation, Grid vs Agenda,
+ *   Show/Hide Watched, Premieres/Finales Only, Filters, and Refresh)
+ * - Clean text-only 7-Column Weekly Grid (Mon–Sun) and Day-Grouped Agenda extending near the
+ *   bottom of the screen with minimal padding and long-press OK watchlist quick actions
  */
 @Composable
 internal fun EmberCalendarSection(
@@ -240,6 +247,7 @@ internal fun EmberCalendarSection(
     onOpenSettings: () -> Unit = {},
     onRefreshTrakt: () -> Unit,
     onOpenCalendarEntry: (CalendarEntry) -> Unit = {},
+    onLongPressCard: (EmberCard) -> Unit = {},
     onPreviousWeek: (() -> Unit)? = null,
     onToday: (() -> Unit)? = null,
     onNextWeek: (() -> Unit)? = null,
@@ -307,19 +315,12 @@ internal fun EmberCalendarSection(
         filteredEntries.groupBy { it.airDate.take(10) }
     }
 
-    var focusedEntry by remember { mutableStateOf<CalendarEntry?>(null) }
-    LaunchedEffect(filteredEntries) {
-        if (focusedEntry == null || filteredEntries.none { it.id == focusedEntry?.id }) {
-            focusedEntry = filteredEntries.firstOrNull()
-        }
-    }
-
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 4.dp)
             .testTag("ember_calendar_section"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (!state.isTraktConnected) {
             Row(
@@ -400,23 +401,7 @@ internal fun EmberCalendarSection(
             )
         }
 
-        // 2. REAL-TIME TV D-PAD PREVIEW PANEL
-        focusedEntry?.let { previewEntry ->
-            val previewWatched = CalendarWeekEngine.isEntryWatched(
-                previewEntry,
-                state.watchedEpisodeKeys,
-                state.movieWatchedMap
-            )
-            CalendarLivePreviewPanel(
-                entry = previewEntry,
-                isWatched = previewWatched,
-                showWatchedOverlay = showWatched,
-                today = today,
-                onOpen = { onOpenCalendarEntry(previewEntry) }
-            )
-        }
-
-        // 3. VIEW MODES: 7-Column Weekly Grid vs Day-Grouped Agenda
+        // 2. VIEW MODES: Full-Height Text-Only 7-Column Weekly Grid vs Day-Grouped Agenda
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (filteredEntries.isEmpty() && !state.isTraktSyncing && !state.isCalendarLoading) {
                 CalendarEmptyState(
@@ -433,8 +418,9 @@ internal fun EmberCalendarSection(
                     showWatched = showWatched,
                     watchedEpisodeKeys = state.watchedEpisodeKeys,
                     movieWatchedMap = state.movieWatchedMap,
-                    onFocusEntry = { focusedEntry = it },
-                    onOpenEntry = onOpenCalendarEntry
+                    onFocusEntry = {},
+                    onOpenEntry = onOpenCalendarEntry,
+                    onLongPressEntry = { onLongPressCard(it.toQuickActionEmberCard()) }
                 )
             } else {
                 WeeklyCalendarGridView(
@@ -444,15 +430,15 @@ internal fun EmberCalendarSection(
                     showWatched = showWatched,
                     watchedEpisodeKeys = state.watchedEpisodeKeys,
                     movieWatchedMap = state.movieWatchedMap,
-                    onFocusEntry = { focusedEntry = it },
-                    onOpenEntry = onOpenCalendarEntry
+                    onFocusEntry = {},
+                    onOpenEntry = onOpenCalendarEntry,
+                    onLongPressEntry = { onLongPressCard(it.toQuickActionEmberCard()) }
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CalendarControlTopBar(
     activeRangeLabel: String,
@@ -478,16 +464,18 @@ private fun CalendarControlTopBar(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
         modifier = Modifier
             .fillMaxWidth()
+            .padding(end = 172.dp)
             .testTag("calendar_control_top_bar")
     ) {
-        // Single Compact Bar: Week Nav + View Toggle + Media/Premiere pills + Unified Filters + Refresh
-        FlowRow(
+        // Strict single top filter/control row (leaves room for top-right bold Date & Time)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 5.dp)
                 .focusGroup(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             // 1. Compact Week Navigation (<, Today, >) + Active Range badge
             OutlinedButton(
@@ -781,264 +769,8 @@ private fun CalendarSegmentChip(
     )
 }
 
-@Composable
-private fun CalendarLivePreviewPanel(
-    entry: CalendarEntry,
-    isWatched: Boolean,
-    showWatchedOverlay: Boolean,
-    today: LocalDate,
-    onOpen: () -> Unit
-) {
-    val airDateParsed = remember(entry.airDate) { CalendarWeekEngine.parseAirDate(entry.airDate) }
-    val datePretty = remember(airDateParsed, today) {
-        airDateParsed?.let { CalendarWeekEngine.formatAgendaDayHeader(it, today) } ?: entry.airDate
-    }
-    val rating = entry.imdbRating.takeIf { it > 0.0 } ?: entry.tmdbRating.takeIf { it > 0.0 }
-
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(106.dp)
-            .testTag("calendar_live_preview_panel")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // High-resolution fanart/backdrop thumbnail
-            Box(
-                modifier = Modifier
-                    .width(168.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-            ) {
-                val artUrl = entry.fanartUrl
-                if (!artUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = artUrl,
-                        contentDescription = "${entry.title} artwork",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(if (isWatched && showWatchedOverlay) 0.48f else 1f)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    )
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (entry.mediaType == MediaType.SHOW) Icons.Default.Tv else Icons.Default.Movie,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.65f),
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
-                            )
-                        )
-                )
-                entry.codeLabel?.let { code ->
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.78f),
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(6.dp)
-                    ) {
-                        Text(
-                            text = code,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                if (isWatched && showWatchedOverlay) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.75f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = "Watched",
-                            tint = WatchedGreen,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            // Preview metadata
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = entry.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .testTag("calendar_preview_title")
-                    )
-                    if (entry.network.isNotBlank()) {
-                        CalendarBadgePill(
-                            text = entry.network,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                    entry.premiereOrFinaleLabel?.let { flag ->
-                        CalendarBadgePill(
-                            text = flag,
-                            color = if (entry.isFinale) FinaleMagenta else PremiereGold
-                        )
-                    }
-                }
-
-                val subLine = buildString {
-                    entry.codeLabel?.let { append(it) }
-                    if (entry.episodeTitle.isNotBlank()) {
-                        if (isNotEmpty()) append(" • ")
-                        append(entry.episodeTitle)
-                    }
-                    if (datePretty.isNotBlank()) {
-                        if (isNotEmpty()) append("  |  ")
-                        append(datePretty)
-                    }
-                    if (entry.airTimeLabel.isNotBlank()) {
-                        append(" • ${entry.airTimeLabel}")
-                    }
-                    if (entry.runtimeMinutes > 0) {
-                        append(" • ${entry.runtimeMinutes}m")
-                    }
-                }
-                Text(
-                    text = subLine,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("calendar_preview_meta")
-                )
-
-                Text(
-                    text = entry.overview.ifBlank {
-                        if (entry.mediaType == MediaType.SHOW) {
-                            "Press OK on this episode to inspect season details, watch progress, or launch playback on vSeeBox."
-                        } else {
-                            "Press OK on this movie release to inspect ratings, trailers, or launch playback on vSeeBox."
-                        }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Availability Badges & Open action
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.width(156.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (rating != null && rating > 0.0) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = null,
-                                tint = Color(0xFFF5C518),
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%.1f", rating),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                    AvailabilityBadgeRow(entry = entry, tagPrefix = "calendar_preview")
-                }
-
-                Surface(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
-                    modifier = Modifier
-                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpen)
-                        .testTag("calendar_preview_open_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "OK • Open Title",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 /**
- * 7-Column Weekly Grid (Monday through Sunday) designed for TV D-pad scanning.
+ * 7-Column Weekly Grid (Monday through Sunday) designed for clean text-only TV D-pad scanning.
  */
 @Composable
 private fun WeeklyCalendarGridView(
@@ -1049,7 +781,8 @@ private fun WeeklyCalendarGridView(
     watchedEpisodeKeys: Set<String>,
     movieWatchedMap: Map<String, Boolean>,
     onFocusEntry: (CalendarEntry) -> Unit,
-    onOpenEntry: (CalendarEntry) -> Unit
+    onOpenEntry: (CalendarEntry) -> Unit,
+    onLongPressEntry: (CalendarEntry) -> Unit = {}
 ) {
     Row(
         modifier = Modifier
@@ -1139,8 +872,8 @@ private fun WeeklyCalendarGridView(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        contentPadding = PaddingValues(bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         items(dayEntries, key = { it.id }) { entry ->
                             val isWatched = CalendarWeekEngine.isEntryWatched(
@@ -1153,7 +886,8 @@ private fun WeeklyCalendarGridView(
                                 isWatched = isWatched,
                                 showWatchedOverlay = showWatched,
                                 onFocused = { onFocusEntry(entry) },
-                                onClick = { onOpenEntry(entry) }
+                                onClick = { onOpenEntry(entry) },
+                                onLongPress = { onLongPressEntry(entry) }
                             )
                         }
                     }
@@ -1169,7 +903,8 @@ private fun WeeklyGridCellCard(
     isWatched: Boolean,
     showWatchedOverlay: Boolean,
     onFocused: () -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongPress: () -> Unit = {}
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
@@ -1191,6 +926,7 @@ private fun WeeklyGridCellCard(
             .fillMaxWidth()
             .onFocusChanged { if (it.isFocused) onFocused() }
             .tvSelectionOutline(shape = shape)
+            .tvLongPressOk(onLongPress = onLongPress)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag("trakt_calendar_${entry.id}")
     ) {
@@ -1324,7 +1060,7 @@ private fun WeeklyGridCellCard(
 }
 
 /**
- * Day-Grouped Agenda: vertical list grouped by day headers with wide fanart/backdrop cards.
+ * Day-Grouped Agenda: vertical list grouped by day headers with clean text-only metallic cards.
  */
 @Composable
 private fun DayGroupedAgendaView(
@@ -1335,7 +1071,8 @@ private fun DayGroupedAgendaView(
     watchedEpisodeKeys: Set<String>,
     movieWatchedMap: Map<String, Boolean>,
     onFocusEntry: (CalendarEntry) -> Unit,
-    onOpenEntry: (CalendarEntry) -> Unit
+    onOpenEntry: (CalendarEntry) -> Unit,
+    onLongPressEntry: (CalendarEntry) -> Unit = {}
 ) {
     val activeDays = remember(weekDays, entriesByDate) {
         weekDays.filter { !entriesByDate[it.toString()].isNullOrEmpty() }
@@ -1345,8 +1082,8 @@ private fun DayGroupedAgendaView(
         modifier = Modifier
             .fillMaxSize()
             .testTag("calendar_agenda_list"),
-        contentPadding = PaddingValues(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        contentPadding = PaddingValues(bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         activeDays.forEach { day ->
             val iso = day.toString()
@@ -1357,7 +1094,7 @@ private fun DayGroupedAgendaView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp)
+                        .padding(top = 2.dp)
                         .testTag("calendar_agenda_header_$iso"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1394,12 +1131,13 @@ private fun DayGroupedAgendaView(
                     watchedEpisodeKeys,
                     movieWatchedMap
                 )
-                AgendaWideBackdropCard(
+                AgendaTextOnlyCard(
                     entry = entry,
                     isWatched = isWatched,
                     showWatchedOverlay = showWatched,
                     onFocused = { onFocusEntry(entry) },
-                    onClick = { onOpenEntry(entry) }
+                    onClick = { onOpenEntry(entry) },
+                    onLongPress = { onLongPressEntry(entry) }
                 )
             }
         }
@@ -1407,17 +1145,18 @@ private fun DayGroupedAgendaView(
 }
 
 @Composable
-private fun AgendaWideBackdropCard(
+private fun AgendaTextOnlyCard(
     entry: CalendarEntry,
     isWatched: Boolean,
     showWatchedOverlay: Boolean,
     onFocused: () -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongPress: () -> Unit = {}
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     val dimForWatched = isWatched && showWatchedOverlay
-    val shape = RoundedCornerShape(14.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     Surface(
         color = if (focused) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
@@ -1428,109 +1167,20 @@ private fun AgendaWideBackdropCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .height(114.dp)
             .onFocusChanged { if (it.isFocused) onFocused() }
             .tvSelectionOutline(shape = shape)
+            .tvLongPressOk(onLongPress = onLongPress)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag("trakt_calendar_${entry.id}")
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(8.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // High-Resolution 16:9 Fanart/Backdrop Thumbnail
-            Box(
-                modifier = Modifier
-                    .width(184.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .testTag("calendar_agenda_backdrop_${entry.id}")
-            ) {
-                val artUrl = entry.fanartUrl
-                if (!artUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = artUrl,
-                        contentDescription = "${entry.title} backdrop",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(if (dimForWatched) 0.45f else 1f)
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .alpha(if (dimForWatched) 0.45f else 1f)
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
-                                        MaterialTheme.colorScheme.surface
-                                    )
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (entry.mediaType == MediaType.SHOW) Icons.Default.Tv else Icons.Default.Movie,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.65f),
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
-                            )
-                        )
-                )
-                entry.codeLabel?.let { code ->
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.78f),
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(6.dp)
-                    ) {
-                        Text(
-                            text = code,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                if (dimForWatched) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.80f))
-                            .testTag("calendar_watched_badge_${entry.id}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = "Watched",
-                            tint = WatchedGreen,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            // Wide Card Details
+            // Text-Only Card Details (no poster/backdrop image)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -1597,7 +1247,7 @@ private fun AgendaWideBackdropCard(
                 }
 
                 Text(
-                    text = entry.overview.ifBlank { "Synced from your Trakt.tv calendar • Press OK to view details or launch." },
+                    text = entry.overview.ifBlank { "Synced from your Trakt.tv calendar • Press OK to open or hold OK for watchlist." },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -1608,7 +1258,7 @@ private fun AgendaWideBackdropCard(
             // Availability Status & Runtime Stack
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier.width(146.dp)
             ) {
                 AvailabilityBadgeRow(entry = entry)
@@ -1619,13 +1269,25 @@ private fun AgendaWideBackdropCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (isWatched && showWatchedOverlay) {
-                    Text(
-                        text = "Watched",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = WatchedGreen
-                    )
+                if (dimForWatched) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.testTag("calendar_watched_badge_${entry.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = "Watched",
+                            tint = WatchedGreen,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Watched",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = WatchedGreen
+                        )
+                    }
                 }
             }
         }

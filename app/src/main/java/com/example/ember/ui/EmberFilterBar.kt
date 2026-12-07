@@ -53,8 +53,8 @@ import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 
 /**
- * Reusable 36.dp-aligned [Shows | Movies | Media] segmented interactive pill group.
- * Styled with Charcoal Interactive Pill (#222630), 1.dp 8% white border, and Trakt Violet active pill.
+ * Reusable 36.dp-aligned [All | Shows | Movies] segmented interactive pill group.
+ * Styled with Metallic Silver Pill, brushed silver border, and Trakt Violet active pill.
  */
 @Composable
 fun MediaTypeSegmentedPills(
@@ -76,6 +76,12 @@ fun MediaTypeSegmentedPills(
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             BasicFilterSegmentPill(
+                label = "All",
+                selected = selectedType == null,
+                onClick = { onSelectType(null) },
+                testTag = "filter_pill_all"
+            )
+            BasicFilterSegmentPill(
                 label = "Shows",
                 selected = selectedType == "show",
                 onClick = { onSelectType("show") },
@@ -87,18 +93,12 @@ fun MediaTypeSegmentedPills(
                 onClick = { onSelectType("movie") },
                 testTag = "filter_pill_movies"
             )
-            BasicFilterSegmentPill(
-                label = "Media",
-                selected = selectedType == null,
-                onClick = { onSelectType(null) },
-                testTag = "filter_pill_media"
-            )
         }
     }
 }
 
 /**
- * Shared Basic Filter segmented pills (`Shows`, `Movies`, `Media`) paired with a consistent
+ * Shared Basic Filter segmented pills (`All`, `Shows`, `Movies`) paired with a consistent
  * white-tinted Filter Slider icon button right beside the pills, plus an expandable
  * Advanced Filters bar (Genre, Year, Rating, Sort Order, Availability, CAM Releases).
  */

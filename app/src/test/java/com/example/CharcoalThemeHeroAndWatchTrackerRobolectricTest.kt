@@ -58,13 +58,13 @@ class CharcoalThemeHeroAndWatchTrackerRobolectricTest {
 
     @Test
     fun charcoalPaletteAndTypographyMatchStrictThreeTierSpec() {
-        assertEquals(Color(0xFF0E1014), CharcoalCanvas)
-        assertEquals(Color(0xFF171A21), CharcoalElevatedSurface)
-        assertEquals(Color(0xFF222630), CharcoalInteractivePill)
-        assertEquals(Color(0x14FFFFFF), CharcoalPillBorder)
+        assertEquals(Color(0xFF10131A), CharcoalCanvas)
+        assertEquals(Color(0xFF1B202B), CharcoalElevatedSurface)
+        assertEquals(Color(0xFF272E3B), CharcoalInteractivePill)
+        assertEquals(Color(0x2ECBD5E1), CharcoalPillBorder)
         assertEquals(Color(0xFF8B5CF6), TraktViolet)
-        assertEquals(Color(0xFFF3F4F6), TextPrimaryDark)
-        assertEquals(Color(0xFF9CA3AF), TextSecondaryDark)
+        assertEquals(Color(0xFFF4F6FA), TextPrimaryDark)
+        assertEquals(Color(0xFFA8B3C4), TextSecondaryDark)
 
         assertEquals(CharcoalCanvas, VSeeDarkColorScheme.background)
         assertEquals(CharcoalElevatedSurface, VSeeDarkColorScheme.surface)

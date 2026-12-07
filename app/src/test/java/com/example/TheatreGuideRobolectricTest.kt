@@ -367,37 +367,32 @@ class TheatreGuideRobolectricTest {
     }
 
     @Test
-    fun `Discover sidebar exposes Theatre Guide under Movies In Theatres Now`() {
+    fun `Discover top chips expose Full Catalog first and In Theatres Now Theatre Guide`() {
         var selectedDiscover: Pair<String, DiscoverCategory>? = null
         composeRule.setContent {
             VSeeTrakrTheme(darkTheme = true) {
-                EmberSidebar(
-                    screens = listOf(EmberScreen.Home, EmberScreen.Lists, EmberScreen.Discover),
-                    current = EmberScreen.Home,
-                    isExpanded = true,
-                    onToggleExpanded = {},
-                    googleUser = null,
-                    traktUsername = null,
-                    vseeEmail = null,
-                    onSelect = {},
-                    onOpenSettings = {},
-                    selectedListsSection = "calendar",
-                    discoverMediaType = "movie",
-                    discoverCategory = DiscoverCategory.RECOMMENDED_FOR_YOU,
-                    showTraktHub = false,
-                    onSelectListsSection = {},
-                    onSelectDiscover = { type, cat -> selectedDiscover = type to cat }
+                com.example.ember.ui.EmberDiscoverScreen(
+                    state = EmberUiState(
+                        discoverMediaType = "movie",
+                        discoverCategory = DiscoverCategory.FULL_CATALOG
+                    ),
+                    onSelectCategory = { type, cat -> selectedDiscover = type to cat },
+                    onQueryChange = {},
+                    onUpdateFilters = {},
+                    onResetFilters = {},
+                    onRefresh = {},
+                    onOpenTitle = {},
+                    onItemFocused = {},
+                    onQuickToggleWatchlist = {},
+                    onPlayTrailer = {},
+                    onShowMessage = {}
                 )
             }
         }
 
-        composeRule.onNodeWithTag("nav_discover").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_discover_movies").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_discover_movie_in_theatres").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("In Theatres Now (Theatre Guide)", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_discover_movie_in_theatres").performClick()
+        composeRule.onNodeWithTag("discover_category_chips_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("discover_category_chip_full_catalog").assertIsDisplayed()
+        composeRule.onNodeWithTag("discover_category_chip_in_theatres_now").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals("movie" to DiscoverCategory.IN_THEATRES_NOW, selectedDiscover)
     }

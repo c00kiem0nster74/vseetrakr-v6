@@ -862,9 +862,8 @@ class WatchProgressAndSyncRobolectricTest {
             }
         }
 
-        // Top shows only vSeeTrakr text; nav has Home & Lists only (no Settings in main list)
-        composeRule.onNodeWithTag("sidebar_brand_title").assertIsDisplayed()
-        composeRule.onNodeWithText("vSeeTrakr").assertIsDisplayed()
+        // Collapsed sidebar shows single monochrome emblem; nav has Home & Lists (no Settings in main list)
+        composeRule.onNodeWithTag("sidebar_brand_emblem").assertIsDisplayed()
         composeRule.onNodeWithTag("sidebar_toggle_button").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_home").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_lists").assertIsDisplayed()
@@ -873,10 +872,12 @@ class WatchProgressAndSyncRobolectricTest {
         composeRule.onNodeWithTag("nav_watchlists").assertDoesNotExist()
         composeRule.onNodeWithTag("sidebar_user_settings_chip").assertIsDisplayed()
 
-        // Expand sidebar and verify compact labels & username chip text appear
+        // Expand sidebar and verify vSeeTrakr brand header, compact labels & username chip text appear
         composeRule.onNodeWithTag("sidebar_toggle_button").performClick()
         composeRule.waitForIdle()
         assertTrue(expanded)
+        composeRule.onNodeWithTag("sidebar_brand_title").assertIsDisplayed()
+        composeRule.onNodeWithText("vSeeTrakr").assertIsDisplayed()
         composeRule.onNodeWithText("Lists", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("@cinephile", useUnmergedTree = true).assertIsDisplayed()
 
@@ -913,11 +914,11 @@ class WatchProgressAndSyncRobolectricTest {
             }
         }
 
-        // Basic filter pills in order + Filter Slider button + Voice & Refresh icons
+        // Basic filter pills in strict order: All | Shows | Movies + Filter Slider + Voice & Refresh
         composeRule.onNodeWithTag("basic_filter_pills").assertIsDisplayed()
+        composeRule.onNodeWithTag("filter_pill_all").assertIsDisplayed()
         composeRule.onNodeWithTag("filter_pill_shows").assertIsDisplayed()
         composeRule.onNodeWithTag("filter_pill_movies").assertIsDisplayed()
-        composeRule.onNodeWithTag("filter_pill_media").assertIsDisplayed()
         composeRule.onNodeWithTag("filter_slider_toggle_button").assertIsDisplayed()
         composeRule.onNodeWithTag("ember_voice_search_button").assertIsDisplayed()
         composeRule.onNodeWithTag("ember_refresh_button").assertIsDisplayed()
@@ -932,7 +933,7 @@ class WatchProgressAndSyncRobolectricTest {
         composeRule.onNodeWithTag("filter_pill_movies").performClick()
         composeRule.waitForIdle()
         assertEquals("movie", uiState.filters.type)
-        composeRule.onNodeWithTag("filter_pill_media").performClick()
+        composeRule.onNodeWithTag("filter_pill_all").performClick()
         composeRule.waitForIdle()
         assertNull(uiState.filters.type)
 
@@ -943,7 +944,7 @@ class WatchProgressAndSyncRobolectricTest {
     }
 
     @Test
-    fun `EmberListsScreen unifies Watchlists, Trakt, and Home Rails tabs under Lists`() {
+    fun `EmberListsScreen unifies Watchlists and Smart Lists under Lists while Calendar and Home Watchlists live outside`() {
         var section by mutableStateOf("watchlists")
 
         composeRule.setContent {
@@ -979,17 +980,13 @@ class WatchProgressAndSyncRobolectricTest {
 
         composeRule.onNodeWithTag("ember_lists_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("lists_section_watchlists").assertIsDisplayed()
-        composeRule.onNodeWithTag("lists_section_calendar").assertIsDisplayed()
-        composeRule.onNodeWithTag("lists_section_home_rails").assertIsDisplayed()
+        composeRule.onNodeWithTag("lists_section_smart_lists").assertIsDisplayed()
+        composeRule.onNodeWithTag("lists_section_calendar").assertDoesNotExist()
+        composeRule.onNodeWithTag("lists_section_home_rails").assertDoesNotExist()
         composeRule.onNodeWithTag("lists_section_discover").assertDoesNotExist()
         composeRule.onNodeWithTag("lists_section_trakt").assertDoesNotExist()
         // Consistent Filter Slider is also available on Watchlists
         composeRule.onNodeWithTag("filter_slider_toggle_button").assertIsDisplayed()
-
-        // Switch to Home Rails section
-        composeRule.onNodeWithTag("lists_section_home_rails").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("lists_home_rails_section").assertIsDisplayed()
     }
 
     @Test
@@ -1239,31 +1236,13 @@ class WatchProgressAndSyncRobolectricTest {
 
         composeRule.setContent {
             VSeeTrakrTheme(darkTheme = true) {
-                EmberListsScreen(
+                com.example.ember.ui.EmberHomeRailsManagerSection(
                     state = EmberUiState(homeRailConfigs = configs),
-                    selectedSection = "home_rails",
-                    onSelectSection = {},
-                    onConnectTrakt = {},
-                    onCancelPairing = {},
-                    onOpenSettings = {},
-                    onRefreshTrakt = {},
-                    onSelectTraktTab = {},
-                    onOpenUpNext = {},
-                    onMarkUpNextWatched = {},
-                    onOpenCalendarEntry = {},
-                    onOpenTraktCard = { _, _ -> },
-                    onOpenVseeSignIn = {},
-                    onSelectVseeList = {},
-                    onCreateVseeList = {},
-                    onRefreshVsee = {},
-                    onOpenTitle = {},
-                    onSelectSyncedList = {},
-                    onCreateLocalList = {},
                     onToggleWatchlistOnHome = { id, enabled -> toggledEvents.add(id to enabled) },
                     onMoveHomeWatchlistRail = { id, moveUp -> moveEvents.add(id to moveUp) },
-                    onOpenImportOverlay = {},
-                    onSignInGoogle = {},
-                    onSyncCloudNow = {}
+                    onOpenManageLists = {},
+                    onOpenBuiltinRail = {},
+                    onResetHomeRails = {}
                 )
             }
         }

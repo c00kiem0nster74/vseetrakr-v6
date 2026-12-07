@@ -260,6 +260,7 @@ fun CastCrewProfileOverlay(
     onClose: () -> Unit,
     onOpenTitle: (EmberCard) -> Unit,
     onToggleWatchlist: (String, EmberCard) -> Unit,
+    onLongPressCard: (EmberCard) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onClose)
@@ -510,7 +511,8 @@ fun CastCrewProfileOverlay(
                     credit = credit,
                     inWatchlistCount = inWatchlistCount,
                     onOpenTitle = { onOpenTitle(creditCard) },
-                    onOpenWatchlistSelector = { watchlistModalCard = creditCard }
+                    onOpenWatchlistSelector = { watchlistModalCard = creditCard },
+                    onLongPress = { onLongPressCard(creditCard) }
                 )
             }
         }
@@ -548,7 +550,8 @@ private fun FilmographyCreditRow(
     credit: PersonFilmographyCredit,
     inWatchlistCount: Int,
     onOpenTitle: () -> Unit,
-    onOpenWatchlistSelector: () -> Unit
+    onOpenWatchlistSelector: () -> Unit,
+    onLongPress: () -> Unit = onOpenWatchlistSelector
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -556,6 +559,7 @@ private fun FilmographyCreditRow(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
         modifier = Modifier
             .fillMaxWidth()
+            .tvLongPressOk(onLongPress = onLongPress)
             .testTag("filmography_card_${credit.mediaType}_${credit.tmdbId}")
     ) {
         Row(

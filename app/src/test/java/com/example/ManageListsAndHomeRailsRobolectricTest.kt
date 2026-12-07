@@ -342,26 +342,8 @@ class ManageListsAndHomeRailsRobolectricTest {
 
         composeRule.setContent {
             VSeeTrakrTheme(darkTheme = true) {
-                EmberListsScreen(
+                com.example.ember.ui.EmberHomeRailsManagerSection(
                     state = EmberUiState(homeRailConfigs = rails),
-                    selectedSection = "home_rails",
-                    onSelectSection = {},
-                    onConnectTrakt = {},
-                    onCancelPairing = {},
-                    onOpenSettings = {},
-                    onRefreshTrakt = {},
-                    onSelectTraktTab = {},
-                    onOpenUpNext = {},
-                    onMarkUpNextWatched = {},
-                    onOpenCalendarEntry = {},
-                    onOpenTraktCard = { _, _ -> },
-                    onOpenVseeSignIn = {},
-                    onSelectVseeList = {},
-                    onCreateVseeList = {},
-                    onRefreshVsee = {},
-                    onOpenTitle = {},
-                    onSelectSyncedList = {},
-                    onCreateLocalList = {},
                     onToggleWatchlistOnHome = { _, _ -> },
                     onMoveHomeWatchlistRail = { id, moveUp ->
                         val mutable = rails.toMutableList()
@@ -373,11 +355,8 @@ class ManageListsAndHomeRailsRobolectricTest {
                             rails = mutable.mapIndexed { i, r -> r.copy(sortOrder = i) }
                         }
                     },
-                    onOpenImportOverlay = {},
                     onOpenManageLists = { manageOpened = true },
-                    onOpenBuiltinRail = { openedBuiltinId = it },
-                    onSignInGoogle = {},
-                    onSyncCloudNow = {}
+                    onOpenBuiltinRail = { openedBuiltinId = it }
                 )
             }
         }
@@ -443,26 +422,8 @@ class ManageListsAndHomeRailsRobolectricTest {
 
         composeRule.setContent {
             VSeeTrakrTheme(darkTheme = true) {
-                EmberListsScreen(
+                com.example.ember.ui.EmberHomeRailsManagerSection(
                     state = EmberUiState(homeRailConfigs = rails),
-                    selectedSection = "home_rails",
-                    onSelectSection = {},
-                    onConnectTrakt = {},
-                    onCancelPairing = {},
-                    onOpenSettings = {},
-                    onRefreshTrakt = {},
-                    onSelectTraktTab = {},
-                    onOpenUpNext = {},
-                    onMarkUpNextWatched = {},
-                    onOpenCalendarEntry = {},
-                    onOpenTraktCard = { _, _ -> },
-                    onOpenVseeSignIn = {},
-                    onSelectVseeList = {},
-                    onCreateVseeList = {},
-                    onRefreshVsee = {},
-                    onOpenTitle = {},
-                    onSelectSyncedList = {},
-                    onCreateLocalList = {},
                     onToggleWatchlistOnHome = { id, enabled ->
                         val updatedEnabled = rails.filter { it.isEnabled }.toMutableList()
                         val updatedDisabled = rails.filter { !it.isEnabled }.toMutableList()
@@ -492,11 +453,8 @@ class ManageListsAndHomeRailsRobolectricTest {
                             rails = (enabledList + disabledList).mapIndexed { i, r -> r.copy(sortOrder = i) }
                         }
                     },
-                    onOpenImportOverlay = {},
                     onOpenManageLists = {},
-                    onOpenBuiltinRail = {},
-                    onSignInGoogle = {},
-                    onSyncCloudNow = {}
+                    onOpenBuiltinRail = {}
                 )
             }
         }

@@ -15,12 +15,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
@@ -44,17 +44,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.WatchlistNameSanitizer
+import com.example.ember.ContinueWatchingRailItem
 import com.example.ember.EmberCard
 import com.example.ember.EmberFilters
 import com.example.ember.EmberUiState
+import com.example.ember.HomeRailConfigItem
 import com.example.ember.UnifiedWatchlistSummary
 import com.example.ui.components.tvSelectionOutline
 import java.util.Locale
 
+private data class CuratedWatchlistChip(
+    val id: String,
+    val label: String,
+    val count: Int,
+    val isContinueWatching: Boolean = false
+)
+
 /**
- * Unified Watchlists screen merging My Watchlists (Room/Trakt/Imported/Local) and Watch on vSeeBox lists
- * into a single top-level list collection with clean stripped list names, compact Home-aligned filter chips
- * and 2:3 poster cards, and side-by-side "Manage Lists" and "Sync Now" top actions.
+ * Unified Watchlists screen displaying:
+ * - Row 1: Personal watchlists enabled as Home Watchlists
+ * - Row 2 (on a new line below): Curated watchlists enabled as Home Watchlists,
+ *   with Continue Watching selected as the default curated watchlist chip.
  */
 @Composable
 fun EmberWatchlistsScreen(
@@ -73,9 +83,10 @@ fun EmberWatchlistsScreen(
     onSyncCloudNow: () -> Unit = {},
     onOpenTraktFilters: (() -> Unit)? = null,
     hasParentFiltersButton: Boolean = false,
+    onLongPressCard: (EmberCard) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val unifiedLists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
+    val allUnifiedLists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
         if (state.unifiedWatchlists.isNotEmpty()) {
             state.unifiedWatchlists
         } else {
@@ -110,32 +121,158 @@ fun EmberWatchlistsScreen(
         }
     }
 
-    val selectedListId = remember(state.selectedUnifiedWatchlistId, state.selectedSyncedWatchlistId, unifiedLists) {
-        state.selectedUnifiedWatchlistId?.takeIf { id -> unifiedLists.any { it.id == id } }
-            ?: state.selectedSyncedWatchlistId?.takeIf { id -> unifiedLists.any { it.id == id } }
-            ?: unifiedLists.firstOrNull()?.id
-    }
-    val selectedList = remember(unifiedLists, selectedListId) {
-        unifiedLists.firstOrNull { it.id == selectedListId }
-    }
-
-    val rawSelectedCards = remember(
-        selectedListId,
-        selectedList,
-        state.selectedUnifiedWatchlistCards,
-        state.selectedSyncedWatchlistCards,
-        state.vseeListCards
-    ) {
-        when {
-            state.selectedUnifiedWatchlistId == selectedListId && state.selectedUnifiedWatchlistCards.isNotEmpty() ->
-                state.selectedUnifiedWatchlistCards
-            selectedList?.isVseeBoxList == true -> state.vseeListCards
-            else -> state.selectedSyncedWatchlistCards
+    // Row 1: Personal watchlists enabled as rails (falling back to all personal watchlists if no rail config exists yet)
+    val enabledPersonalLists = remember(allUnifiedLists, state.homeRailConfigs) {
+        val personalConfigs = state.homeRailConfigs.filter { !it.isBuiltinCurated && !HomeRailConfigItem.isBuiltinRailId(it.railId) }
+        if (personalConfigs.isEmpty()) {
+            allUnifiedLists
+        } else {
+            val enabledIds = personalConfigs.filter { it.isEnabled }.map { it.railId }.toSet()
+            val byId = allUnifiedLists.associateBy { it.id }
+            val ordered = personalConfigs.filter { it.isEnabled }.mapNotNull { cfg ->
+                byId[cfg.railId] ?: UnifiedWatchlistSummary(
+                    id = cfg.railId,
+                    cleanName = WatchlistNameSanitizer.clean(cfg.name),
+                    rawName = cfg.name,
+                    itemCount = cfg.itemCount,
+                    source = cfg.source,
+                    isVseeBoxList = cfg.source.equals("vseebox", ignoreCase = true)
+                )
+            }
+            if (ordered.isNotEmpty()) ordered
+            else allUnifiedLists.filter { it.id in enabledIds }
         }
     }
 
-    // Home-aligned compact filters (Shows / Movies / Media + Advanced Filters including Hide CAM)
-    // Default to Media (type = null) so mixed Movie/Show watchlists display all items immediately.
+    // Row 2: Curated watchlists enabled as rails, with Continue Watching first & default selected
+    val enabledCuratedChips = remember(state.homeRailConfigs, state.homeWatchlistRails, state.continueWatchingItems) {
+        buildList {
+            add(
+                CuratedWatchlistChip(
+                    id = "continue_watching",
+                    label = "Continue Watching",
+                    count = state.continueWatchingItems.size,
+                    isContinueWatching = true
+                )
+            )
+            val railItemsById = state.homeWatchlistRails.associateBy { it.watchlistId }
+            val curatedConfigs = state.homeRailConfigs.filter {
+                (it.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(it.railId)) && it.isEnabled
+            }
+            if (curatedConfigs.isNotEmpty()) {
+                curatedConfigs.forEach { cfg ->
+                    val railItems = railItemsById[cfg.railId]?.items.orEmpty()
+                    add(
+                        CuratedWatchlistChip(
+                            id = cfg.railId,
+                            label = cfg.name,
+                            count = if (railItems.isNotEmpty()) railItems.size else cfg.itemCount
+                        )
+                    )
+                }
+            } else {
+                val builtinRails = state.homeWatchlistRails.filter {
+                    it.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(it.watchlistId)
+                }
+                if (builtinRails.isNotEmpty()) {
+                    builtinRails.forEach { rail ->
+                        add(
+                            CuratedWatchlistChip(
+                                id = rail.watchlistId,
+                                label = rail.name,
+                                count = rail.items.size
+                            )
+                        )
+                    }
+                } else {
+                    HomeRailConfigItem.ALL_BUILTIN_SPECS
+                        .filter { it.isDefaultEnabled }
+                        .forEach { spec ->
+                            add(
+                                CuratedWatchlistChip(
+                                    id = spec.railId,
+                                    label = spec.title,
+                                    count = 0
+                                )
+                            )
+                        }
+                }
+            }
+        }
+    }
+
+    // Default curated chip: Continue Watching (display personal cards if Continue Watching is empty and personal cards are already loaded)
+    var activeSelectionMode by remember {
+        mutableStateOf(
+            if (state.continueWatchingItems.isEmpty() && state.selectedUnifiedWatchlistCards.isNotEmpty()) {
+                "personal"
+            } else {
+                "curated"
+            }
+        )
+    }
+    var selectedCuratedId by remember { mutableStateOf("continue_watching") }
+
+    val selectedPersonalId = remember(state.selectedUnifiedWatchlistId, state.selectedSyncedWatchlistId, enabledPersonalLists, allUnifiedLists) {
+        state.selectedUnifiedWatchlistId?.takeIf { id -> allUnifiedLists.any { it.id == id } }
+            ?: state.selectedSyncedWatchlistId?.takeIf { id -> allUnifiedLists.any { it.id == id } }
+            ?: enabledPersonalLists.firstOrNull()?.id
+            ?: allUnifiedLists.firstOrNull()?.id
+    }
+    val selectedPersonalList = remember(allUnifiedLists, selectedPersonalId) {
+        allUnifiedLists.firstOrNull { it.id == selectedPersonalId }
+    }
+    val selectedCuratedChip = remember(enabledCuratedChips, selectedCuratedId) {
+        enabledCuratedChips.firstOrNull { it.id == selectedCuratedId } ?: enabledCuratedChips.first()
+    }
+
+    val continueWatchingByKey = remember(state.continueWatchingItems) {
+        state.continueWatchingItems.associateBy { it.card.key }
+    }
+
+    val rawSelectedPersonalCards = remember(
+        selectedPersonalId,
+        selectedPersonalList,
+        state.selectedUnifiedWatchlistId,
+        state.selectedUnifiedWatchlistCards,
+        state.selectedSyncedWatchlistCards,
+        state.vseeListCards,
+        state.homeWatchlistRails
+    ) {
+        when {
+            state.selectedUnifiedWatchlistId == selectedPersonalId && state.selectedUnifiedWatchlistCards.isNotEmpty() ->
+                state.selectedUnifiedWatchlistCards
+            selectedPersonalList?.isVseeBoxList == true -> state.vseeListCards
+            state.selectedSyncedWatchlistCards.isNotEmpty() -> state.selectedSyncedWatchlistCards
+            else -> state.homeWatchlistRails.firstOrNull { it.watchlistId == selectedPersonalId }?.items.orEmpty()
+        }
+    }
+
+    val rawSelectedCards = remember(
+        activeSelectionMode,
+        selectedCuratedChip,
+        state.continueWatchingItems,
+        state.homeWatchlistRails,
+        rawSelectedPersonalCards
+    ) {
+        if (activeSelectionMode == "curated") {
+            if (selectedCuratedChip.isContinueWatching) {
+                state.continueWatchingItems.map { it.card }
+            } else {
+                state.homeWatchlistRails.firstOrNull { it.watchlistId == selectedCuratedChip.id }?.items.orEmpty()
+            }
+        } else {
+            rawSelectedPersonalCards
+        }
+    }
+
+    val activeWatchlistLabel = if (activeSelectionMode == "curated") {
+        selectedCuratedChip.label
+    } else {
+        selectedPersonalList?.cleanName ?: "Watchlist"
+    }
+
+    // Home-aligned compact filters (All | Shows | Movies + Advanced Filters including Hide CAM)
     var localFilters by remember { mutableStateOf(EmberFilters(type = null, hideCam = state.filters.hideCam)) }
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
 
@@ -146,14 +283,19 @@ fun EmberWatchlistsScreen(
         state.traktWatchedShowKeys
     ) { state.watchedMediaKeys() }
 
-    val filteredCards = remember(rawSelectedCards, localFilters, state.filters.effectiveWatchedFilter, watchedKeys) {
+    val filteredCards = remember(rawSelectedCards, localFilters, state.filters.effectiveWatchedFilter, watchedKeys, activeSelectionMode, selectedCuratedChip) {
+        val skipWatchedHide = activeSelectionMode == "curated" && selectedCuratedChip.isContinueWatching
         val base = rawSelectedCards.filter { card ->
             val mediaKey = card.toProgressMediaKey()
             val isWatched = mediaKey in watchedKeys || card.key in watchedKeys
-            val matchesWatched = when (state.filters.effectiveWatchedFilter) {
-                com.example.ember.WatchedFilterMode.HIDE_WATCHED -> !isWatched
-                com.example.ember.WatchedFilterMode.SHOW_ONLY_WATCHED -> isWatched
-                com.example.ember.WatchedFilterMode.SHOW_WATCHED -> true
+            val matchesWatched = if (skipWatchedHide) {
+                true
+            } else {
+                when (state.filters.effectiveWatchedFilter) {
+                    com.example.ember.WatchedFilterMode.HIDE_WATCHED -> !isWatched
+                    com.example.ember.WatchedFilterMode.SHOW_ONLY_WATCHED -> isWatched
+                    com.example.ember.WatchedFilterMode.SHOW_WATCHED -> true
+                }
             }
             val matchesType = when (localFilters.type) {
                 "show" -> card.isShow
@@ -247,19 +389,21 @@ fun EmberWatchlistsScreen(
             }
         }
 
-        // 2. Single Unified Watchlist Selector Strip (clean names only, no source switcher, no Pin to Home chip)
-        if (unifiedLists.isNotEmpty()) {
+        // 2. Row 1: Personal Watchlists Enabled as Watchlist Rows
+        if (enabledPersonalLists.isNotEmpty()) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusGroup()
-                    .testTag("unified_watchlists_strip")
+                    .testTag("personal_watchlists_chip_row")
             ) {
-                items(unifiedLists, key = { it.id }) { wl ->
+                items(enabledPersonalLists, key = { "personal_${it.id}" }) { wl ->
+                    val isSelected = activeSelectionMode == "personal" && wl.id == selectedPersonalId
                     FilterChip(
-                        selected = wl.id == selectedListId,
+                        selected = isSelected,
                         onClick = {
+                            activeSelectionMode = "personal"
                             onSelectSyncedList(wl.id)
                             if (wl.vseeListId != null) {
                                 onSelectList(wl.vseeListId)
@@ -282,7 +426,50 @@ fun EmberWatchlistsScreen(
             }
         }
 
-        // 3. Compact Media Filter Bar (no duplicate Filters button when parent Lists header already exposes Filters)
+        // 3. Row 2 (New line below): Curated Watchlists Enabled as Watchlist Rows (Continue Watching default selected)
+        if (enabledCuratedChips.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusGroup()
+                    .testTag("curated_watchlists_chip_row")
+            ) {
+                items(enabledCuratedChips, key = { "curated_${it.id}" }) { curated ->
+                    val isSelected = activeSelectionMode == "curated" && selectedCuratedChip.id == curated.id
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = {
+                            activeSelectionMode = "curated"
+                            selectedCuratedId = curated.id
+                        },
+                        leadingIcon = if (curated.isContinueWatching) {
+                            {
+                                Icon(
+                                    imageVector = Icons.Default.PlayCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        } else null,
+                        label = {
+                            Text(
+                                text = if (curated.count > 0) "${curated.label} (${curated.count})" else curated.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 32.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
+                            .testTag("watchlist_curated_chip_${curated.id}")
+                    )
+                }
+            }
+        }
+
+        // 4. Compact Media Filter Bar (All | Shows | Movies)
         EmberBasicAndAdvancedFilterBar(
             filters = localFilters,
             facets = state.facets,
@@ -296,9 +483,9 @@ fun EmberWatchlistsScreen(
             showSliderButton = !hasParentFiltersButton
         )
 
-        // 4. Unified 20%-smaller 2:3 Poster Grid (matching Home screen density)
+        // 5. Watchlist Poster Grid
         when {
-            unifiedLists.isEmpty() -> {
+            activeSelectionMode == "personal" && enabledPersonalLists.isEmpty() && allUnifiedLists.isEmpty() -> {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                     shape = RoundedCornerShape(12.dp),
@@ -309,7 +496,7 @@ fun EmberWatchlistsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "No watchlists yet",
+                            text = "No personal watchlists yet",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -342,9 +529,9 @@ fun EmberWatchlistsScreen(
                 ) {
                     Text(
                         text = if (rawSelectedCards.isEmpty()) {
-                            "\"${selectedList?.cleanName ?: "Watchlist"}\" has no titles yet. Open any show or movie to add it here."
+                            "\"$activeWatchlistLabel\" has no titles yet. Long-press OK on any show or movie to add it to a watchlist."
                         } else {
-                            "No titles in \"${selectedList?.cleanName ?: "Watchlist"}\" match the active filters."
+                            "No titles in \"$activeWatchlistLabel\" match the active filters."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -354,6 +541,7 @@ fun EmberWatchlistsScreen(
 
             else -> {
                 val posterScale = LocalPosterScale.current
+                val isContinueWatchingActive = activeSelectionMode == "curated" && selectedCuratedChip.isContinueWatching
                 LazyVerticalGrid(
                     columns = UiScalingConfig.cappedPosterGridCells(
                         legacyBaseDp = 72.dp,
@@ -370,13 +558,22 @@ fun EmberWatchlistsScreen(
                 ) {
                     items(filteredCards, key = { it.key }) { card ->
                         val mediaKey = card.toProgressMediaKey()
+                        val cwItem: ContinueWatchingRailItem? = if (isContinueWatchingActive) {
+                            continueWatchingByKey[card.key]
+                        } else null
                         EmberPosterCard(
                             card = card,
-                            unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
-                            progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
-                            isWatched = state.isCardWatched(card),
+                            badgeText = cwItem?.badgeText,
+                            subtitleOverride = cwItem?.subtitle,
+                            unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: (cwItem?.unwatchedCount ?: 0),
+                            progressFraction = maxOf(
+                                cwItem?.progressFraction ?: 0f,
+                                state.movieProgressMap[mediaKey] ?: 0f
+                            ),
+                            isWatched = !isContinueWatchingActive && state.isCardWatched(card),
                             compact = true,
-                            onClick = { onOpenTitle(card) }
+                            onClick = { onOpenTitle(card) },
+                            onLongPress = { onLongPressCard(card) }
                         )
                     }
                 }

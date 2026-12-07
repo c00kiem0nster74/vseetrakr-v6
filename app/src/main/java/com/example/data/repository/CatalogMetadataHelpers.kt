@@ -245,6 +245,7 @@ enum class SeasonalHoliday(
  * Curated Discover categories supported for TV Shows and Movies.
  */
 enum class DiscoverCategory(val key: String, val label: String) {
+    FULL_CATALOG("full_catalog", "Full Catalog"),
     RECOMMENDED_FOR_YOU("recommended_for_you", "Recommended For You"),
     NEWLY_AVAILABLE("newly_available", "Newly Available"),
     POPULAR("popular", "Popular"),
@@ -261,11 +262,40 @@ enum class DiscoverCategory(val key: String, val label: String) {
         else -> label
     }
 
+    fun displayLabelForMediaType(mediaType: String): String = when {
+        this == POPULAR && mediaType.equals("all", ignoreCase = true) -> "Popular"
+        this == POPULAR && mediaType.equals("show", ignoreCase = true) -> "Popular TV Shows"
+        this == POPULAR && mediaType.equals("movie", ignoreCase = true) -> "Popular Movies"
+        else -> label
+    }
+
     companion object {
         fun categoriesFor(isShow: Boolean): List<DiscoverCategory> = if (isShow) {
-            listOf(RECOMMENDED_FOR_YOU, NEWLY_AVAILABLE, POPULAR, COMING_SOON)
+            listOf(FULL_CATALOG, RECOMMENDED_FOR_YOU, NEWLY_AVAILABLE, POPULAR, COMING_SOON)
         } else {
-            listOf(RECOMMENDED_FOR_YOU, NEWLY_AVAILABLE, POPULAR, COMING_SOON, IN_THEATRES_NOW)
+            listOf(FULL_CATALOG, RECOMMENDED_FOR_YOU, NEWLY_AVAILABLE, POPULAR, COMING_SOON, IN_THEATRES_NOW)
+        }
+
+        fun topBarCategories(mediaType: String): List<DiscoverCategory> = when {
+            mediaType.equals("show", ignoreCase = true) -> listOf(
+                FULL_CATALOG,
+                RECOMMENDED_FOR_YOU,
+                NEWLY_AVAILABLE,
+                POPULAR,
+                COMING_SOON,
+                SEASONAL_PICKS,
+                HALLMARK
+            )
+            else -> listOf(
+                FULL_CATALOG,
+                RECOMMENDED_FOR_YOU,
+                NEWLY_AVAILABLE,
+                POPULAR,
+                COMING_SOON,
+                IN_THEATRES_NOW,
+                SEASONAL_PICKS,
+                HALLMARK
+            )
         }
     }
 }

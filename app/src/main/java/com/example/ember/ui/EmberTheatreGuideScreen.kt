@@ -124,6 +124,7 @@ fun EmberTheatreGuideScreen(
     onCloseInlineTrailer: () -> Unit,
     onPlayExternalTrailer: (CuratedDiscoverItem) -> Unit,
     onOpenTraktFilters: (() -> Unit)? = null,
+    onLongPressCard: (EmberCard) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showSearchBar by remember { mutableStateOf(state.discoverQuery.isNotBlank()) }
@@ -345,7 +346,8 @@ fun EmberTheatreGuideScreen(
                                 isSelected = activeFocused?.card?.key == item.card.key,
                                 isReminderSet = item.card.tmdbId in state.theatreReminderTmdbIds,
                                 onFocused = { onItemFocused(item) },
-                                onClick = { onOpenTitle(item.card) }
+                                onClick = { onOpenTitle(item.card) },
+                                onLongPress = { onLongPressCard(item.card) }
                             )
                         }
                     }
@@ -1104,7 +1106,8 @@ private fun TheatreGuidePosterCard(
     isSelected: Boolean,
     isReminderSet: Boolean,
     onFocused: () -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongPress: () -> Unit = {}
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
@@ -1127,6 +1130,7 @@ private fun TheatreGuidePosterCard(
             .fillMaxWidth()
             .aspectRatio(2f / 3.05f)
             .onFocusChanged { if (it.isFocused) onFocused() }
+            .tvLongPressOk(onLongPress = onLongPress)
             .tvFocusBorderOverlay(focused = isFocused, selected = isSelected, shape = RoundedCornerShape(14.dp))
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag("poster_card_${card.key}")

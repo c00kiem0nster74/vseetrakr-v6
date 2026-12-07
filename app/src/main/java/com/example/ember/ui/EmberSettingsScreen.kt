@@ -53,13 +53,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.Image
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.R
 import com.example.ember.EmberUiState
 import com.example.ui.components.tvSelectionOutline
 import kotlin.math.abs
@@ -104,11 +109,21 @@ fun EmberSettingsScreen(
     onSetPosterScale: (Float) -> Unit = {},
     onSetFontScale: (Float) -> Unit = {},
     onResetDisplayScaling: () -> Unit = {},
-    onCheckForUpdates: () -> Unit = {}
+    onCheckForUpdates: () -> Unit = {},
+    onToggleWatchlistOnHome: (String, Boolean) -> Unit = { _, _ -> },
+    onMoveHomeWatchlistRail: (String, Boolean) -> Unit = { _, _ -> },
+    onResetHomeRails: () -> Unit = {},
+    onOpenBuiltinRail: (String) -> Unit = {},
+    onOpenManageLists: () -> Unit = onOpenImportOverlay
 ) {
     val context = LocalContext.current
     var showCreateProfileDialog by remember { mutableStateOf(false) }
     var editingSettingsProfile by remember { mutableStateOf<com.example.data.local.UserProfileEntity?>(null) }
+    var isHomeWatchlistsExpanded by remember { mutableStateOf(false) }
+    val enabledHomeWatchlistsCount = remember(state.homeRailConfigs, state.homeWatchlistRails) {
+        if (state.homeRailConfigs.isNotEmpty()) state.homeRailConfigs.count { it.isEnabled }
+        else state.homeWatchlistRails.size
+    }
     LaunchedEffect(Unit) {
         onRefreshStatus()
     }
@@ -125,16 +140,25 @@ fun EmberSettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = 152.dp),
+                    .padding(end = 176.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_emblem_slate_silver),
+                        contentDescription = "vSeeTrakr emblem",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                }
                 Column {
                     Text(
                         text = "Settings",
@@ -142,9 +166,61 @@ fun EmberSettingsScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "vSeeTrakr v${BuildConfig.VERSION_NAME} • Google Cloud Sync, Trakt.tv, Watch Threshold, Importer, and vSeeBox Autopilot",
+                        text = "vSeeTrakr v${BuildConfig.VERSION_NAME} • Home Watchlists, Cloud Sync, Trakt.tv, Importer & Autopilot",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Home Screen Watchlists Configuration (strictly managed in Settings)
+        item {
+            SettingsCard(
+                title = "Home Screen Watchlists",
+                modifier = Modifier.testTag("settings_home_watchlists_card")
+            ) {
+                Text(
+                    text = "Continue Watching is always shown first, followed by $enabledHomeWatchlistsCount enabled curated and personal watchlists.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.focusGroup()
+                ) {
+                    Button(
+                        onClick = { isHomeWatchlistsExpanded = !isHomeWatchlistsExpanded },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("settings_configure_home_watchlists_button")
+                    ) {
+                        Text(
+                            if (isHomeWatchlistsExpanded) "Hide Home Watchlist Order"
+                            else "Configure Home Screen Watchlists ($enabledHomeWatchlistsCount)"
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onResetHomeRails,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("settings_reset_home_watchlists_button")
+                    ) {
+                        Text("Reset Defaults")
+                    }
+                }
+                if (isHomeWatchlistsExpanded) {
+                    EmberHomeRailsManagerSection(
+                        state = state,
+                        onToggleWatchlistOnHome = onToggleWatchlistOnHome,
+                        onMoveHomeWatchlistRail = onMoveHomeWatchlistRail,
+                        onOpenManageLists = onOpenManageLists,
+                        onOpenBuiltinRail = onOpenBuiltinRail,
+                        onResetHomeRails = onResetHomeRails,
+                        embeddedInSettings = true
                     )
                 }
             }
@@ -158,7 +234,7 @@ fun EmberSettingsScreen(
                     text = if (gUser != null) {
                         "Signed in as ${gUser.displayName} (${gUser.email})"
                     } else {
-                        "Browse offline first, or sign in with your Google account (uses built-in Firebase Sign-In — no Google Cloud OAuth setup needed) to sync watchlists, Home rails, and watch progress across devices."
+                        "Browse offline first, or sign in with your Google account (uses built-in Firebase Sign-In — no Google Cloud OAuth setup needed) to sync watchlists, Home watchlists, and watch progress across devices."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (gUser != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -321,7 +397,7 @@ fun EmberSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Optional — Calendar is always available under Lists → Calendar even when this is off",
+                            text = "Optional — Calendar is always available in the main sidebar even when this is off",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1082,13 +1158,14 @@ fun EmberSettingsScreen(
 @Composable
 private fun SettingsCard(
     title: String,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier

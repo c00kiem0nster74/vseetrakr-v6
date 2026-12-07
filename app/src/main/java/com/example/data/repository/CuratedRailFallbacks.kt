@@ -188,6 +188,14 @@ object ResilientCuratedFallbackCatalog {
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         limit: Int = 20
     ): List<CuratedDiscoverItem> = when (category) {
+        DiscoverCategory.FULL_CATALOG ->
+            filterAndCap(
+                (newlyAvailable(todayIso) + popularMovies() + popularTvShows() + recommendedForYou() + seasonalPicks(todayIso, null))
+                    .distinctBy { it.card.key },
+                mediaType,
+                hideCam,
+                limit.coerceAtLeast(40)
+            )
         DiscoverCategory.RECOMMENDED_FOR_YOU ->
             filterAndCap(recommendedForYou(), mediaType, hideCam, limit)
         DiscoverCategory.NEWLY_AVAILABLE ->

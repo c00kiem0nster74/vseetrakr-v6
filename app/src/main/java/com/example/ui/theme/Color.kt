@@ -2,26 +2,33 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Unified 3-Tier Charcoal Dark Palette + Single Trakt Violet Accent
-val CharcoalCanvas = Color(0xFF0E1014)
-val CharcoalElevatedSurface = Color(0xFF171A21)
-val CharcoalInteractivePill = Color(0xFF222630)
-val CharcoalPillBorder = Color(0x14FFFFFF) // 8% white border
+// Metallic Slate, Gunmetal Grey & Brushed Silver Dark Palette + Trakt Violet (#8B5CF6) Accent
+val MetallicSlateCanvas = Color(0xFF10131A)
+val MetallicSlateSurface = Color(0xFF1B202B)
+val MetallicSilverPill = Color(0xFF272E3B)
+val MetallicSilverBorder = Color(0x2ECBD5E1) // 18% brushed silver hairline border
+val MetallicSilverAccent = Color(0xFFC8D2E0)
 val TraktViolet = Color(0xFF8B5CF6)
 val TraktVioletDeep = Color(0xFF6D28D9)
+val TraktVioletContainer = Color(0xFF312264)
+
+val CharcoalCanvas = MetallicSlateCanvas
+val CharcoalElevatedSurface = MetallicSlateSurface
+val CharcoalInteractivePill = MetallicSilverPill
+val CharcoalPillBorder = MetallicSilverBorder
 
 val AmberGold = Color(0xFFFFB300)
 val EmeraldWatched = Color(0xFF34D399)
 val CoralError = Color(0xFFFB7185)
-val TextPrimaryDark = Color(0xFFF3F4F6)
-val TextSecondaryDark = Color(0xFF9CA3AF)
-val BorderSubtleDark = CharcoalPillBorder
+val TextPrimaryDark = Color(0xFFF4F6FA)
+val TextSecondaryDark = Color(0xFFA8B3C4)
+val BorderSubtleDark = MetallicSilverBorder
 
-// Backward-compatible semantic aliases mapped to the 3-Tier Charcoal palette
-val ObsidianBg = CharcoalCanvas
-val ObsidianSurface = CharcoalElevatedSurface
-val ObsidianSurfaceVariant = CharcoalInteractivePill
-val ObsidianCardElevated = Color(0xFF2A2F3C)
+// Backward-compatible semantic aliases mapped to the Metallic Slate & Silver palette
+val ObsidianBg = MetallicSlateCanvas
+val ObsidianSurface = MetallicSlateSurface
+val ObsidianSurfaceVariant = MetallicSilverPill
+val ObsidianCardElevated = Color(0xFF313949)
 val ElectricCyan = TraktViolet
 val DeepCyan = TraktVioletDeep
 

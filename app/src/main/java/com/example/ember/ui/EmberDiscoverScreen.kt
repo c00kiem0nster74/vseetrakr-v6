@@ -10,8 +10,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -118,39 +120,74 @@ fun EmberDiscoverScreen(
     onToggleReleaseReminder: (CuratedDiscoverItem) -> Unit = {},
     onOpenInlineTrailer: (CuratedDiscoverItem) -> Unit = onPlayTrailer,
     onCloseInlineTrailer: () -> Unit = {},
+    onLongPressCard: (EmberCard) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val isBuiltinCollection = state.discoverCategory.isBuiltinCollection
-    val isShowMode = !state.discoverMediaType.equals("movie", ignoreCase = true)
-
-    // Render dedicated Nabo-style Theatre Guide for Discover -> Movies -> In Theatres Now
-    if (state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW && !isShowMode) {
-        EmberTheatreGuideScreen(
-            state = state,
-            onSelectFilter = onSelectTheatreFilter,
-            onQueryChange = onQueryChange,
-            onRefresh = onRefresh,
-            onOpenTitle = onOpenTitle,
-            onItemFocused = onItemFocused,
-            onQuickToggleWatchlist = onQuickToggleWatchlist,
-            onToggleReleaseReminder = onToggleReleaseReminder,
-            onOpenInlineTrailer = onOpenInlineTrailer,
-            onCloseInlineTrailer = onCloseInlineTrailer,
-            onPlayExternalTrailer = onPlayTrailer,
-            onOpenTraktFilters = onOpenTraktFilters,
-            modifier = modifier
-        )
-        return
+    val activeMediaType = state.discoverMediaType.lowercase(Locale.US)
+    val selectedMediaPillType: String? = when (activeMediaType) {
+        "show" -> "show"
+        "movie" -> "movie"
+        else -> null
     }
-
+    val availableCategories = remember(activeMediaType) {
+        DiscoverCategory.topBarCategories(activeMediaType)
+    }
     val isComingSoonOrInTheatres = state.discoverCategory == DiscoverCategory.COMING_SOON ||
         state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW
-    val availableCategories = remember(isShowMode, isBuiltinCollection) {
-        if (isBuiltinCollection) {
-            listOf(DiscoverCategory.SEASONAL_PICKS, DiscoverCategory.HALLMARK)
-        } else {
-            DiscoverCategory.categoriesFor(isShowMode)
+
+    // Render dedicated Theatre Guide below the Discover top chips so user can always switch back to Full Catalog or other categories
+    if (state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW && !activeMediaType.equals("show", ignoreCase = true)) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .testTag("ember_discover_screen")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 176.dp, top = 6.dp, bottom = 2.dp)
+                    .focusGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MediaTypeSegmentedPills(
+                    selectedType = selectedMediaPillType,
+                    onSelectType = { chosen ->
+                        val nextMedia = chosen ?: "all"
+                        val nextCat = if (nextMedia == "show" && state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
+                            DiscoverCategory.FULL_CATALOG
+                        } else {
+                            state.discoverCategory
+                        }
+                        onSelectCategory(nextMedia, nextCat)
+                    }
+                )
+            }
+            DiscoverCategoryChipsRow(
+                categories = availableCategories,
+                selectedCategory = state.discoverCategory,
+                mediaType = activeMediaType,
+                onSelectCategory = { cat -> onSelectCategory(activeMediaType, cat) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+            EmberTheatreGuideScreen(
+                state = state,
+                onSelectFilter = onSelectTheatreFilter,
+                onQueryChange = onQueryChange,
+                onRefresh = onRefresh,
+                onOpenTitle = onOpenTitle,
+                onItemFocused = onItemFocused,
+                onQuickToggleWatchlist = onQuickToggleWatchlist,
+                onToggleReleaseReminder = onToggleReleaseReminder,
+                onOpenInlineTrailer = onOpenInlineTrailer,
+                onCloseInlineTrailer = onCloseInlineTrailer,
+                onPlayExternalTrailer = onPlayTrailer,
+                onOpenTraktFilters = onOpenTraktFilters,
+                onLongPressCard = onLongPressCard,
+                modifier = Modifier.weight(1f)
+            )
         }
+        return
     }
 
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -261,44 +298,28 @@ fun EmberDiscoverScreen(
             .testTag("ember_discover_screen"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // 1. Compact Header + Full Search Bar + Voice Search + Refresh (padded end=152.dp for Clock/Date)
+        // 1. Home-aligned Top Bar: [All | Shows | Movies] left, Search + Voice + Refresh + Filters (padded end=176.dp for Clock/Date)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 152.dp)
-                .focusGroup(),
+                .padding(end = 176.dp)
+                .focusGroup()
+                .testTag("discover_top_bar"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(9.dp),
-                modifier = Modifier.testTag("discover_header_badge")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Explore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = if (isBuiltinCollection) {
-                            state.discoverCategory.label
-                        } else {
-                            "${if (isShowMode) "TV Shows" else "Movies"} • ${state.discoverCategory.displayLabel(isShowMode)}"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1
-                    )
+            MediaTypeSegmentedPills(
+                selectedType = selectedMediaPillType,
+                onSelectType = { chosen ->
+                    val nextMedia = chosen ?: "all"
+                    val nextCat = if (nextMedia == "show" && state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
+                        DiscoverCategory.FULL_CATALOG
+                    } else {
+                        state.discoverCategory
+                    }
+                    onSelectCategory(nextMedia, nextCat)
                 }
-            }
+            )
 
             if (isSearchEditing) {
                 OutlinedTextField(
@@ -513,59 +534,86 @@ fun EmberDiscoverScreen(
                         color = Color.White
                     )
                 }
-            }
-        }
-
-        // 2. Discover Category Chips + inline Filters fallback (no redundant media pills or duplicate Filters button)
-        EmberBasicAndAdvancedFilterBar(
-            filters = state.discoverFilters,
-            facets = state.facets,
-            isAdvancedExpanded = isAdvancedFiltersExpanded,
-            onToggleAdvanced = {
-                if (onOpenTraktFilters != null) onOpenTraktFilters()
-                else isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded
-            },
-            onUpdateFilters = onUpdateFilters,
-            onResetFilters = onResetFilters,
-            showResetAction = state.discoverQuery.isNotBlank() || state.discoverFilters.advancedFilterCount > 0,
-            showMediaPills = isBuiltinCollection,
-            showSliderButton = onOpenTraktFilters == null,
-            trailingActions = {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.weight(1f, fill = false)
+            } else {
+                val sliderInteraction = remember { MutableInteractionSource() }
+                val sliderFocused by sliderInteraction.collectIsFocusedAsState()
+                val sliderActive = isAdvancedFiltersExpanded || state.discoverFilters.advancedFilterCount > 0
+                Surface(
+                    onClick = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+                    interactionSource = sliderInteraction,
+                    shape = RoundedCornerShape(50),
+                    color = if (sliderActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (sliderActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 32.dp)
+                        .tvFocusBorderOverlay(focused = sliderFocused, shape = RoundedCornerShape(50))
+                        .testTag("filter_slider_toggle_button")
                 ) {
-                    items(availableCategories, key = { it.key }) { cat ->
-                        val selected = state.discoverCategory == cat
-                        val catInteraction = remember { MutableInteractionSource() }
-                        val catFocused by catInteraction.collectIsFocusedAsState()
-                        val chipShape = RoundedCornerShape(14.dp)
-                        Surface(
-                            onClick = { onSelectCategory(state.discoverMediaType, cat) },
-                            interactionSource = catInteraction,
-                            shape = chipShape,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 28.dp)
-                                .tvFocusBorderOverlay(focused = catFocused, shape = chipShape)
-                                .testTag("discover_category_chip_${cat.key}")
-                        ) {
-                            Text(
-                                text = cat.displayLabel(isShowMode),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = if (isAdvancedFiltersExpanded) "Hide filters" else "Show filters",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
                     }
                 }
             }
-        )
+        }
+
+        if (isAdvancedFiltersExpanded) {
+            EmberBasicAndAdvancedFilterBar(
+                filters = state.discoverFilters,
+                facets = state.facets,
+                isAdvancedExpanded = true,
+                onToggleAdvanced = { isAdvancedFiltersExpanded = false },
+                onUpdateFilters = onUpdateFilters,
+                onResetFilters = onResetFilters,
+                showMediaPills = false,
+                showSliderButton = false,
+                showResetAction = false
+            )
+        }
+
+        // 2. Discover Top Category Chips Row (Full Catalog first, followed by curated Discover categories)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusGroup(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DiscoverCategoryChipsRow(
+                categories = availableCategories,
+                selectedCategory = state.discoverCategory,
+                mediaType = activeMediaType,
+                onSelectCategory = { cat -> onSelectCategory(activeMediaType, cat) },
+                modifier = Modifier.weight(1f)
+            )
+            if (state.discoverQuery.isNotBlank() || state.discoverFilters.advancedFilterCount > 0) {
+                OutlinedButton(
+                    onClick = onResetFilters,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
+                    modifier = Modifier
+                        .heightIn(min = 30.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(16.dp))
+                        .testTag("discover_reset_filters_button")
+                ) {
+                    Text(
+                        text = "Reset",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+        }
 
         // 3. Permanent Top Focused-Item Info Banner (reusing NaboFocusedHeroBanner)
         NaboFocusedHeroBanner(
@@ -782,7 +830,7 @@ fun EmberDiscoverScreen(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(32.dp))
                             Text(
-                                text = "Loading ${state.discoverCategory.displayLabel(isShowMode)}…",
+                                text = "Loading ${state.discoverCategory.displayLabelForMediaType(activeMediaType)}…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -853,7 +901,8 @@ fun EmberDiscoverScreen(
                                     milestoneBadgeText = milestoneLabel,
                                     subtitleOverride = subtitleOverride,
                                     onFocused = { onItemFocused(item) },
-                                    onClick = { onOpenTitle(item.card) }
+                                    onClick = { onOpenTitle(item.card) },
+                                    onLongPress = { onLongPressCard(item.card) }
                                 )
 
                                 // Quick per-item "+ Watchlist" / "Saved" action (plus Trailer icon on Coming Soon / In Theatres)
@@ -945,3 +994,67 @@ fun EmberDiscoverScreen(
         }
     }
 }
+
+@Composable
+private fun DiscoverCategoryChipsRow(
+    categories: List<DiscoverCategory>,
+    selectedCategory: DiscoverCategory,
+    mediaType: String,
+    onSelectCategory: (DiscoverCategory) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .focusGroup()
+            .testTag("discover_category_chips_row"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        categories.forEach { category ->
+            val selected = category == selectedCategory
+            val interaction = remember { MutableInteractionSource() }
+            val focused by interaction.collectIsFocusedAsState()
+            val chipShape = RoundedCornerShape(20.dp)
+            val label = category.displayLabelForMediaType(mediaType)
+            Surface(
+                onClick = { onSelectCategory(category) },
+                interactionSource = interaction,
+                shape = chipShape,
+                color = when {
+                    selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
+                    focused -> MaterialTheme.colorScheme.surfaceVariant
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.60f)
+                },
+                border = BorderStroke(
+                    width = if (focused || selected) 1.5.dp else 1.dp,
+                    color = when {
+                        focused -> Color.White
+                        selected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+                    }
+                ),
+                modifier = Modifier
+                    .heightIn(min = 34.dp)
+                    .tvFocusBorderOverlay(focused = focused, shape = chipShape)
+                    .testTag("discover_category_chip_${category.key}")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                        color = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+

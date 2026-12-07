@@ -76,17 +76,18 @@ class SidebarAndDiscoverRobolectricTest {
         var selectedListsSection by mutableStateOf("watchlists")
         var selectedDiscover: Pair<String, DiscoverCategory>? = null
 
+        var selectedScreen by mutableStateOf(EmberScreen.Lists)
         composeRule.setContent {
             VSeeTrakrTheme(darkTheme = true) {
                 EmberSidebar(
-                    screens = listOf(EmberScreen.Home, EmberScreen.Lists, EmberScreen.Discover),
-                    current = EmberScreen.Lists,
+                    screens = listOf(EmberScreen.Home, EmberScreen.Lists, EmberScreen.Calendar, EmberScreen.Discover),
+                    current = selectedScreen,
                     isExpanded = expanded,
                     onToggleExpanded = { expanded = !expanded },
                     googleUser = null,
                     traktUsername = "tvfan",
                     vseeEmail = null,
-                    onSelect = {},
+                    onSelect = { selectedScreen = it },
                     onOpenSettings = {},
                     selectedListsSection = selectedListsSection,
                     showTraktHub = showTraktHub,
@@ -96,60 +97,40 @@ class SidebarAndDiscoverRobolectricTest {
             }
         }
 
-        // Top-level main sections: Home, Lists, Discover
+        // Top-level main sections in exact order: Home -> Lists -> Calendar -> Discover
         composeRule.onNodeWithTag("nav_home").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_lists").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_calendar").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_discover").assertIsDisplayed()
 
-        // Direct children under Lists (Discover is no longer nested inside Lists)
+        // Direct children under Lists (Watchlists & Smart Lists only; Calendar promoted, Home Watchlists in Settings)
         composeRule.onNodeWithTag("nav_lists_watchlists").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_lists_calendar").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_lists_home_rails").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_lists_smart_lists").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_lists_calendar").assertDoesNotExist()
+        composeRule.onNodeWithTag("nav_lists_home_rails").assertDoesNotExist()
         composeRule.onNodeWithTag("nav_lists_discover").assertDoesNotExist()
         // Optional Trakt.tv Hub is hidden by default
         composeRule.onNodeWithTag("nav_lists_trakt_hub").assertDoesNotExist()
 
-        // Selecting Calendar works directly under Lists
-        composeRule.onNodeWithTag("nav_lists_calendar").performClick()
+        // Selecting top-level Calendar switches screen to Calendar
+        composeRule.onNodeWithTag("nav_calendar").performClick()
         composeRule.waitForIdle()
-        assertEquals("calendar", selectedListsSection)
+        assertEquals(EmberScreen.Calendar, selectedScreen)
 
-        // Expand top-level Discover -> Level 1: TV Shows & Movies
+        // Discover is completely flat on the sidebar (no nested TV/Movies/Category sub-items)
         composeRule.onNodeWithTag("nav_discover").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_discover_tv").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_discover_movies").performScrollTo().assertIsDisplayed()
+        assertEquals(EmberScreen.Discover, selectedScreen)
+        composeRule.onNodeWithTag("nav_discover_tv").assertDoesNotExist()
+        composeRule.onNodeWithTag("nav_discover_movies").assertDoesNotExist()
+        composeRule.onNodeWithTag("nav_discover_tv_popular").assertDoesNotExist()
+        composeRule.onNodeWithTag("nav_discover_movie_in_theatres").assertDoesNotExist()
 
-        // Expand TV Shows -> 4 categories
-        composeRule.onNodeWithTag("nav_discover_tv").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_discover_tv_recommended").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_discover_tv_newly_available").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_discover_tv_popular").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_discover_tv_coming_soon").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithTag("nav_discover_tv_popular").performClick()
-        composeRule.waitForIdle()
-        assertEquals("show" to DiscoverCategory.POPULAR, selectedDiscover)
-
-        // Expand Movies -> 5 categories
-        composeRule.onNodeWithTag("nav_discover_movies").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_discover_movie_recommended").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_discover_movie_newly_available").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_discover_movie_popular").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_discover_movie_coming_soon").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_discover_movie_in_theatres").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithTag("nav_discover_movie_in_theatres").performClick()
-        composeRule.waitForIdle()
-        assertEquals("movie" to DiscoverCategory.IN_THEATRES_NOW, selectedDiscover)
-
-        // Turning on Optional Trakt.tv Hub reveals Trakt.tv Hub while keeping Calendar visible
+        // Turning on Optional Trakt.tv Hub reveals Trakt.tv Hub under Lists
+        selectedScreen = EmberScreen.Lists
         showTraktHub = true
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_lists_trakt_hub").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_lists_calendar").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -257,9 +238,8 @@ class SidebarAndDiscoverRobolectricTest {
             }
         }
 
-        composeRule.onNodeWithTag("lists_section_calendar").assertIsDisplayed()
-        composeRule.onNodeWithTag("ember_calendar_section").assertIsDisplayed()
-        composeRule.onNodeWithTag("trakt_calendar_cal_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("lists_section_watchlists").assertIsDisplayed()
+        composeRule.onNodeWithTag("lists_section_calendar").assertDoesNotExist()
         composeRule.onNodeWithTag("lists_section_trakt").assertDoesNotExist()
 
         showTraktHub = true

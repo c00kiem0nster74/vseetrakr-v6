@@ -153,14 +153,14 @@ fun EmberHomeScreen(
     onQuickMarkWatched: (EmberCard) -> Unit = {},
     onQuickToggleWatchlist: (EmberCard) -> Unit = {},
     onQuickWatchHeatVod: (EmberCard) -> Unit = {},
-    onQuickWatchVodUltra: (EmberCard) -> Unit = {}
+    onQuickWatchVodUltra: (EmberCard) -> Unit = {},
+    onLongPressCard: ((EmberCard) -> Unit)? = null
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val hostView = LocalView.current
     var isSearchEditing by remember { mutableStateOf(false) }
     var hasSearchFieldFocusedOnce by remember { mutableStateOf(false) }
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
-    var showCustomizeRailsDialog by remember { mutableStateOf(false) }
     var quickMenuCard by remember { mutableStateOf<EmberCard?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
 
@@ -208,14 +208,21 @@ fun EmberHomeScreen(
         }
     }
 
+    val firstHomeWatchlistCard = remember(state.homeWatchlistRails, state.selectedUnifiedWatchlistCards) {
+        state.homeWatchlistRails.firstNotNullOfOrNull { it.items.firstOrNull() }
+            ?: state.selectedUnifiedWatchlistCards.firstOrNull()
+    }
+
     // Auto-trigger TMDB overview fetch if the Home screen opens with items before any card has received D-pad focus
     val initialAutoFocusKey = remember(
         state.focusedHomeHero?.focusKey,
         filteredContinueWatching.firstOrNull()?.card?.key,
+        firstHomeWatchlistCard?.key,
         state.cards.firstOrNull()?.key
     ) {
         if (state.focusedHomeHero != null) null
         else filteredContinueWatching.firstOrNull()?.let { "cw:${it.card.key}" }
+            ?: firstHomeWatchlistCard?.let { "wl:${it.key}" }
             ?: state.cards.firstOrNull()?.let { "card:${it.key}" }
     }
     LaunchedEffect(initialAutoFocusKey) {
@@ -224,17 +231,18 @@ fun EmberHomeScreen(
             if (firstCw != null) {
                 onContinueWatchingFocused(firstCw)
             } else {
-                state.cards.firstOrNull()?.let { onCardFocused(it) }
+                (firstHomeWatchlistCard ?: state.cards.firstOrNull())?.let { onCardFocused(it) }
             }
         }
     }
 
-    // Resolve the permanent top Hero Banner model (falling back cleanly to first Continue Watching or catalog card)
+    // Resolve the permanent top Hero Banner model (falling back cleanly to first Continue Watching or watchlist card)
     val resolvedHero: FocusedMediaHeroUiModel? = remember(
         state.focusedHomeHero,
         state.focusedHomeCard,
         state.focusedHomeWatchSummary,
         filteredContinueWatching,
+        firstHomeWatchlistCard,
         state.cards,
         state.movieProgressMap,
         state.movieWatchedMap
@@ -242,7 +250,7 @@ fun EmberHomeScreen(
         state.focusedHomeHero ?: run {
             val focusedCard = state.focusedHomeCard
             val firstCw = filteredContinueWatching.firstOrNull()
-            val fallbackCard = focusedCard ?: firstCw?.card ?: state.cards.firstOrNull()
+            val fallbackCard = focusedCard ?: firstCw?.card ?: firstHomeWatchlistCard ?: state.cards.firstOrNull()
             fallbackCard?.let { card ->
                 val isCwEpisodeFallback = focusedCard == null &&
                     firstCw != null &&
@@ -355,6 +363,37 @@ fun EmberHomeScreen(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White
+                        )
+                    }
+                }
+            } else {
+                val sliderInteraction = remember { MutableInteractionSource() }
+                val sliderFocused by sliderInteraction.collectIsFocusedAsState()
+                val sliderActive = isAdvancedFiltersExpanded || state.filters.advancedFilterCount > 0
+                Surface(
+                    onClick = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+                    interactionSource = sliderInteraction,
+                    shape = RoundedCornerShape(50),
+                    color = if (sliderActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (sliderActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier
+                        .height(34.dp)
+                        .tvFocusBorderOverlay(focused = sliderFocused, shape = RoundedCornerShape(50))
+                        .testTag("filter_slider_toggle_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = if (isAdvancedFiltersExpanded) "Hide filters" else "Show filters",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -544,31 +583,6 @@ fun EmberHomeScreen(
                 }
             }
 
-            if (state.homeRailConfigs.isNotEmpty() || state.syncedWatchlists.isNotEmpty()) {
-                val railsInteraction = remember { MutableInteractionSource() }
-                val railsFocused by railsInteraction.collectIsFocusedAsState()
-                Surface(
-                    onClick = { showCustomizeRailsDialog = true },
-                    interactionSource = railsInteraction,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .size(34.dp)
-                        .tvFocusBorderOverlay(focused = railsFocused, shape = CircleShape)
-                        .testTag("customize_home_rails_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.DashboardCustomize,
-                            contentDescription = "Home Rails",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
             if (state.query.isNotBlank() || state.filters.advancedFilterCount > 0) {
                 TextButton(
                     onClick = onResetFilters,
@@ -585,6 +599,20 @@ fun EmberHomeScreen(
                     )
                 }
             }
+        }
+
+        if (isAdvancedFiltersExpanded) {
+            EmberBasicAndAdvancedFilterBar(
+                filters = state.filters,
+                facets = state.facets,
+                isAdvancedExpanded = true,
+                onToggleAdvanced = { isAdvancedFiltersExpanded = false },
+                onUpdateFilters = onUpdateFilters,
+                onResetFilters = onResetFilters,
+                showMediaPills = false,
+                showSliderButton = false,
+                showResetAction = false
+            )
         }
 
         // Borderless Ambient Hero Zone (~32% height) fading seamlessly into #0E1014 canvas
@@ -604,7 +632,7 @@ fun EmberHomeScreen(
             )
         }
 
-        // Lower ~75% scrollable area: Continue Watching (mandatory #1 rail) -> Customizable Watchlist Rails -> Catalog Grid
+        // Lower ~75% scrollable area: Continue Watching (#1) -> Enabled Watchlists (Home shows Watchlists data; Full Catalog lives on Discover)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -614,7 +642,7 @@ fun EmberHomeScreen(
             val activeFilterLabel = when (state.filters.type) {
                 "show" -> "Shows"
                 "movie" -> "Movies"
-                else -> "All Media"
+                else -> "All"
             }
             val watchedKeys = remember(
                 state.movieWatchedMap,
@@ -622,14 +650,39 @@ fun EmberHomeScreen(
                 state.traktWatchedMovieKeys,
                 state.traktWatchedShowKeys
             ) { state.watchedMediaKeys() }
-            val visibleCustomRails = remember(
+            val resolvedHomeWatchlistRails = remember(
                 state.homeWatchlistRails,
+                state.unifiedWatchlists,
+                state.selectedUnifiedWatchlistId,
+                state.selectedUnifiedWatchlistCards
+            ) {
+                if (state.homeWatchlistRails.isNotEmpty()) {
+                    state.homeWatchlistRails
+                } else if (state.selectedUnifiedWatchlistCards.isNotEmpty()) {
+                    val activeWl = state.unifiedWatchlists.firstOrNull { it.id == state.selectedUnifiedWatchlistId }
+                        ?: state.unifiedWatchlists.firstOrNull()
+                    listOf(
+                        com.example.ember.EmberHomeWatchlistRail(
+                            watchlistId = activeWl?.id ?: "watchlist_default",
+                            name = activeWl?.cleanName ?: "Watchlist",
+                            source = activeWl?.source ?: "local",
+                            items = state.selectedUnifiedWatchlistCards,
+                            isBuiltinCurated = false
+                        )
+                    )
+                } else {
+                    emptyList()
+                }
+            }
+            val visibleCustomRails = remember(
+                resolvedHomeWatchlistRails,
                 state.query,
                 state.filters,
                 watchedKeys,
-                state.watchlistMediaKeys
+                state.watchlistMediaKeys,
+                isDefaultBrowseMode
             ) {
-                state.homeWatchlistRails.mapNotNull { rail ->
+                resolvedHomeWatchlistRails.mapNotNull { rail ->
                     val filteredItems = EmberCardFilterEngine.filterAndSort(
                         cards = rail.items,
                         query = state.query,
@@ -641,13 +694,15 @@ fun EmberHomeScreen(
                         if (filteredItems.isEmpty() && !rail.isBuiltinCurated) null
                         else rail.copy(items = filteredItems)
                     } else {
-                        // During active Search or Advanced Filters, keep curated/watchlist rails that have hits!
+                        // During active Search or Advanced Filters, keep curated/watchlist rows that have hits!
                         if (filteredItems.isEmpty()) null else rail.copy(items = filteredItems)
                     }
                 }
             }
-            val visibleCatalogCards = remember(state.cards, state.filters, watchedKeys, state.watchlistMediaKeys) {
-                EmberCardFilterEngine.filterAndSort(
+            val showCatalogGrid = !isDefaultBrowseMode
+            val visibleCatalogCards = remember(state.cards, state.filters, watchedKeys, state.watchlistMediaKeys, showCatalogGrid) {
+                if (!showCatalogGrid) emptyList()
+                else EmberCardFilterEngine.filterAndSort(
                     cards = state.cards,
                     query = "", // API already filtered catalog cards by state.query
                     filters = state.filters,
@@ -656,7 +711,7 @@ fun EmberHomeScreen(
                 )
             }
 
-            // Strict TV D-Pad Vertical & Horizontal Rail Focus Lock + Pinned Active Rail Header Tracking
+            // Strict TV D-Pad Vertical & Horizontal Watchlist Focus Lock + Pinned Active Watchlist Header Tracking
             val railFocusScope = rememberCoroutineScope()
             val railCardRequesters = remember { mutableMapOf<String, FocusRequester>() }
             val railRowStates = remember { mutableMapOf<String, LazyListState>() }
@@ -666,6 +721,7 @@ fun EmberHomeScreen(
 
             val railHeaderDescriptors = remember(
                 isDefaultBrowseMode,
+                showCatalogGrid,
                 activeFilterLabel,
                 filteredContinueWatching.size,
                 visibleCustomRails,
@@ -704,12 +760,8 @@ fun EmberHomeScreen(
                         )
                         gridIdx += 1
                     }
-                    if (visibleCatalogCards.isNotEmpty() || state.catalogError != null) {
-                        val catalogTitle = when {
-                            state.query.isNotBlank() -> "Search Results"
-                            !isDefaultBrowseMode -> "Catalog Results"
-                            else -> "Watch on vSeeBox Catalog"
-                        }
+                    if (showCatalogGrid && (visibleCatalogCards.isNotEmpty() || state.catalogError != null)) {
+                        val catalogTitle = if (state.query.isNotBlank()) "Search Results" else "Filtered Results"
                         add(
                             HomeRailHeaderMeta(
                                 railKey = "catalog_grid",
@@ -1031,7 +1083,10 @@ fun EmberHomeScreen(
                                                         landscapeImageUrl = item.episodeStillUrl.ifBlank { null },
                                                         onFocused = { onContinueWatchingFocused(item) },
                                                         onClick = { onOpenTitle(item.card) },
-                                                        onLongPress = { quickMenuCard = item.card },
+                                                        onLongPress = {
+                                                            if (onLongPressCard != null) onLongPressCard(item.card)
+                                                            else quickMenuCard = item.card
+                                                        },
                                                         modifier = Modifier
                                                             .width(continueWatchingLandscapeWidth)
                                                             .then(
@@ -1161,7 +1216,10 @@ fun EmberHomeScreen(
                                                     compact = true,
                                                     onFocused = { onCardFocused(railCard) },
                                                     onClick = { onOpenTitle(railCard) },
-                                                    onLongPress = { quickMenuCard = railCard },
+                                                    onLongPress = {
+                                                        if (onLongPressCard != null) onLongPressCard(railCard)
+                                                        else quickMenuCard = railCard
+                                                    },
                                                     modifier = Modifier
                                                         .width(railPosterWidth)
                                                         .then(
@@ -1192,101 +1250,106 @@ fun EmberHomeScreen(
                             }
                         }
 
-                        if ((isDefaultBrowseMode || visibleCustomRails.isNotEmpty()) && resolvedActiveRail?.railKey != "catalog_grid") {
-                            item(
-                                key = "catalog_divider_header",
-                                span = { GridItemSpan(maxLineSpan) }
-                            ) {
-                                Text(
-                                    text = if (isDefaultBrowseMode) "Watch on vSeeBox Catalog" else "Catalog Results",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                            }
-                        }
-
-                        if (state.catalogError != null && visibleCatalogCards.isEmpty()) {
-                            item(
-                                key = "catalog_error_inline",
-                                span = { GridItemSpan(maxLineSpan) }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        if (showCatalogGrid) {
+                            if (visibleCustomRails.isNotEmpty() && resolvedActiveRail?.railKey != "catalog_grid") {
+                                item(
+                                    key = "catalog_divider_header",
+                                    span = { GridItemSpan(maxLineSpan) }
                                 ) {
                                     Text(
-                                        text = state.catalogError,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f)
+                                        text = if (state.query.isNotBlank()) "Search Results" else "Filtered Results",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.padding(top = 4.dp)
                                     )
-                                    Button(
-                                        onClick = onRefresh,
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                    ) {
-                                        Text("Try Again")
-                                    }
                                 }
                             }
-                        } else {
-                            itemsIndexed(visibleCatalogCards, key = { _, it -> it.key }) { idx, card ->
-                                val mediaKey = card.toProgressMediaKey()
-                                EmberPosterCard(
-                                    card = card,
-                                    unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
-                                    progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
-                                    isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
-                                    compact = true,
-                                    onFocused = {
-                                        activeRailKey = "catalog_grid"
-                                        onCardFocused(card)
-                                    },
-                                    onClick = { onOpenTitle(card) },
-                                    onLongPress = { quickMenuCard = card },
-                                    modifier = if (idx == 0) {
-                                        Modifier
-                                            .focusRequester(firstCatalogCardRequester)
-                                            .onPreviewKeyEvent { ev ->
-                                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp && orderedRails.isNotEmpty()) {
-                                                    val lastRail = orderedRails.last()
-                                                    val targetCol = railLastFocusedIndex[lastRail.first]?.coerceIn(0, lastRail.second - 1) ?: 0
-                                                    moveFocusToRail(lastRail.first, targetCol, lastRail.third, lastRail.second)
-                                                    true
-                                                } else false
-                                            }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                            }
-                        }
 
-                        if (state.hasMore) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
+                            if (state.catalogError != null && visibleCatalogCards.isEmpty()) {
+                                item(
+                                    key = "catalog_error_inline",
+                                    span = { GridItemSpan(maxLineSpan) }
                                 ) {
-                                    if (state.isCatalogLoading) {
-                                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                                    } else {
-                                        OutlinedButton(
-                                            onClick = onLoadMore,
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(
+                                            text = state.catalogError,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Button(
+                                            onClick = onRefresh,
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)
                                                 .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                                .testTag("load_more_button")
                                         ) {
-                                            Text("Load More (${state.cards.size} of ${state.totalResults})")
+                                            Text("Try Again")
+                                        }
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(visibleCatalogCards, key = { _, it -> it.key }) { idx, card ->
+                                    val mediaKey = card.toProgressMediaKey()
+                                    EmberPosterCard(
+                                        card = card,
+                                        unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
+                                        progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
+                                        isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
+                                        compact = true,
+                                        onFocused = {
+                                            activeRailKey = "catalog_grid"
+                                            onCardFocused(card)
+                                        },
+                                        onClick = { onOpenTitle(card) },
+                                        onLongPress = {
+                                            if (onLongPressCard != null) onLongPressCard(card)
+                                            else quickMenuCard = card
+                                        },
+                                        modifier = if (idx == 0) {
+                                            Modifier
+                                                .focusRequester(firstCatalogCardRequester)
+                                                .onPreviewKeyEvent { ev ->
+                                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp && orderedRails.isNotEmpty()) {
+                                                        val lastRail = orderedRails.last()
+                                                        val targetCol = railLastFocusedIndex[lastRail.first]?.coerceIn(0, lastRail.second - 1) ?: 0
+                                                        moveFocusToRail(lastRail.first, targetCol, lastRail.third, lastRail.second)
+                                                        true
+                                                    } else false
+                                                }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (state.hasMore) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (state.isCatalogLoading) {
+                                            CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = onLoadMore,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("load_more_button")
+                                            ) {
+                                                Text("Load More (${state.cards.size} of ${state.totalResults})")
+                                            }
                                         }
                                     }
                                 }
@@ -1299,15 +1362,6 @@ fun EmberHomeScreen(
         }
     }
 
-    if (showCustomizeRailsDialog) {
-        CustomizeHomeRailsOverlayDialog(
-            configs = state.homeRailConfigs,
-            onMoveRail = onMoveHomeWatchlistRail,
-            onToggleRail = onToggleWatchlistOnHome,
-            onResetDefaults = onResetHomeRails,
-            onDismiss = { showCustomizeRailsDialog = false }
-        )
-    }
 
     quickMenuCard?.let { selectedCard ->
         val watchedKeys = state.watchedMediaKeys()
@@ -1471,355 +1525,6 @@ private fun QuickActionMenuRow(
     }
 }
 
-/**
- * Focus-locked Home Rails Manager Overlay Dialog:
- * - Lists all 11 Nabo-style curated rails + user watchlists with ON/OFF Switches and Up/Down reorder buttons.
- * - Keeps Move Up / Move Down buttons ALWAYS focusable (muted when at boundary) and strictly locks D-pad
- *   focus onto the active button across list reorders and Up/Down navigation so focus never jumps randomly.
- */
-@Composable
-private fun CustomizeHomeRailsOverlayDialog(
-    configs: List<com.example.ember.HomeRailConfigItem>,
-    onMoveRail: (String, Boolean) -> Unit,
-    onToggleRail: (String, Boolean) -> Unit,
-    onResetDefaults: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val enabledConfigs = remember(configs) { configs.filter { it.isEnabled } }
-    val disabledConfigs = remember(configs) { configs.filter { !it.isEnabled } }
-    val listState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
-    val requesters = remember { mutableMapOf<String, FocusRequester>() }
-    val doneButtonRequester = remember { FocusRequester() }
-    var pendingFocusKey by remember { mutableStateOf<String?>(null) }
-    var pendingRailId by remember { mutableStateOf<String?>(null) }
-    var pendingScrollToTop by remember { mutableStateOf(false) }
-    var pendingBeforeSig by remember { mutableStateOf<String?>(null) }
-    var pendingTick by remember { mutableIntStateOf(0) }
-    val enabledSig = remember(enabledConfigs) { enabledConfigs.joinToString(",") { it.railId } }
-    val disabledSig = remember(disabledConfigs) { disabledConfigs.joinToString(",") { it.railId } }
-    val combinedSig = "$enabledSig|$disabledSig"
-
-    fun isDialogIndexVisible(index: Int): Boolean {
-        val layoutInfo = listState.layoutInfo
-        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return false
-        return itemInfo.offset >= layoutInfo.viewportStartOffset &&
-            (itemInfo.offset + itemInfo.size) <= layoutInfo.viewportEndOffset
-    }
-
-    LaunchedEffect(combinedSig, pendingTick) {
-        val targetKey = pendingFocusKey ?: return@LaunchedEffect
-        val beforeSig = pendingBeforeSig
-        if (beforeSig != null && combinedSig == beforeSig) {
-            return@LaunchedEffect
-        }
-        val railId = pendingRailId
-        if (pendingScrollToTop) {
-            if (!isDialogIndexVisible(0)) {
-                runCatching { listState.scrollToItem(0) }
-            }
-        } else if (railId != null) {
-            val newIdx = enabledConfigs.indexOfFirst { it.railId == railId }
-            if (newIdx >= 0 && !isDialogIndexVisible(newIdx)) {
-                runCatching { listState.scrollToItem(maxOf(0, newIdx - 1)) }
-            }
-        }
-        withFrameNanos { }
-        val focused = runCatching {
-            requesters[targetKey]?.requestFocus()
-            true
-        }.getOrDefault(false)
-        if (!focused) {
-            withFrameNanos { }
-            runCatching { requesters[targetKey]?.requestFocus() }
-        }
-        pendingFocusKey = null
-        pendingRailId = null
-        pendingScrollToTop = false
-        pendingBeforeSig = null
-    }
-
-    fun navigateToDialogRow(targetKey: String, targetIndex: Int) {
-        scope.launch {
-            if (!isDialogIndexVisible(targetIndex)) {
-                runCatching { listState.scrollToItem(maxOf(0, targetIndex - 1)) }
-                withFrameNanos { }
-            }
-            runCatching { requesters[targetKey]?.requestFocus() }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Home Screen Rails") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp)
-                    .testTag("customize_home_rails_dialog"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Continue Watching is always Rail #1. Toggle all 11 curated rails & watchlists ON/OFF and reorder via D-pad.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .focusGroup(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    itemsIndexed(enabledConfigs, key = { _, r -> "dlg_on_${r.railId}" }) { idx, rail ->
-                        val upKey = "dlg_up_${rail.railId}"
-                        val downKey = "dlg_down_${rail.railId}"
-                        val swKey = "dlg_sw_${rail.railId}"
-                        val upReq = remember(upKey) { requesters.getOrPut(upKey) { FocusRequester() } }
-                        val downReq = remember(downKey) { requesters.getOrPut(downKey) { FocusRequester() } }
-                        val swReq = remember(swKey) { requesters.getOrPut(swKey) { FocusRequester() } }
-                        val canMoveUp = idx > 0
-                        val canMoveDown = idx < enabledConfigs.lastIndex
-
-                        fun colNav(prefix: String): Modifier = Modifier.onPreviewKeyEvent { ev ->
-                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (ev.key) {
-                                Key.DirectionUp -> {
-                                    val prev = enabledConfigs.getOrNull(idx - 1)
-                                    if (prev != null) {
-                                        navigateToDialogRow("${prefix}_${prev.railId}", idx - 1)
-                                    }
-                                    true // Strictly locked inside dialog at row 0
-                                }
-                                Key.DirectionDown -> {
-                                    val next = enabledConfigs.getOrNull(idx + 1)
-                                    val firstOff = disabledConfigs.firstOrNull()
-                                    when {
-                                        next != null -> navigateToDialogRow("${prefix}_${next.railId}", idx + 1)
-                                        firstOff != null -> navigateToDialogRow("dlg_sw_${firstOff.railId}", enabledConfigs.size)
-                                        else -> runCatching { doneButtonRequester.requestFocus() }
-                                    }
-                                    true
-                                }
-                                else -> false
-                            }
-                        }
-
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("dlg_rail_row_${rail.railId}")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    .focusGroup(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "#${idx + 2}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = rail.name,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${rail.itemCount} titles • ${rail.sourceLabel}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (canMoveUp) {
-                                            pendingFocusKey = upKey
-                                            pendingRailId = rail.railId
-                                            pendingScrollToTop = false
-                                            pendingBeforeSig = combinedSig
-                                            pendingTick++
-                                            onMoveRail(rail.railId, true)
-                                        }
-                                    },
-                                    enabled = true,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .focusRequester(upReq)
-                                        .then(colNav("dlg_up"))
-                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                        .testTag("dlg_rail_up_${rail.railId}")
-                                ) {
-                                    Icon(
-                                        Icons.Default.ArrowUpward,
-                                        contentDescription = "Move ${rail.name} up",
-                                        tint = if (canMoveUp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (canMoveDown) {
-                                            pendingFocusKey = downKey
-                                            pendingRailId = rail.railId
-                                            pendingScrollToTop = false
-                                            pendingBeforeSig = combinedSig
-                                            pendingTick++
-                                            onMoveRail(rail.railId, false)
-                                        }
-                                    },
-                                    enabled = true,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .focusRequester(downReq)
-                                        .then(colNav("dlg_down"))
-                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                        .testTag("dlg_rail_down_${rail.railId}")
-                                ) {
-                                    Icon(
-                                        Icons.Default.ArrowDownward,
-                                        contentDescription = "Move ${rail.name} down",
-                                        tint = if (canMoveDown) Color.White else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-                                    )
-                                }
-                                Switch(
-                                    checked = true,
-                                    onCheckedChange = { enabled ->
-                                        if (!enabled) {
-                                            val firstRemaining = enabledConfigs.firstOrNull { it.railId != rail.railId }
-                                            if (firstRemaining != null) {
-                                                pendingFocusKey = "dlg_sw_${firstRemaining.railId}"
-                                                pendingRailId = firstRemaining.railId
-                                                pendingScrollToTop = true
-                                            } else {
-                                                pendingFocusKey = swKey
-                                                pendingRailId = rail.railId
-                                                pendingScrollToTop = false
-                                            }
-                                        } else {
-                                            pendingFocusKey = swKey
-                                            pendingRailId = rail.railId
-                                            pendingScrollToTop = false
-                                        }
-                                        pendingBeforeSig = combinedSig
-                                        pendingTick++
-                                        onToggleRail(rail.railId, enabled)
-                                    },
-                                    modifier = Modifier
-                                        .focusRequester(swReq)
-                                        .then(colNav("dlg_sw"))
-                                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                                        .testTag("dlg_rail_toggle_${rail.railId}")
-                                )
-                            }
-                        }
-                    }
-                    itemsIndexed(disabledConfigs, key = { _, r -> "dlg_off_${r.railId}" }) { offIdx, rail ->
-                        val swKey = "dlg_sw_${rail.railId}"
-                        val swReq = remember(swKey) { requesters.getOrPut(swKey) { FocusRequester() } }
-                        val absIndex = enabledConfigs.size + offIdx
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("dlg_rail_row_${rail.railId}")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                                    .focusGroup(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = rail.name,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${rail.itemCount} titles • ${rail.sourceLabel}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = false,
-                                    onCheckedChange = {
-                                        pendingFocusKey = swKey
-                                        pendingRailId = rail.railId
-                                        pendingScrollToTop = false
-                                        pendingBeforeSig = combinedSig
-                                        pendingTick++
-                                        onToggleRail(rail.railId, it)
-                                    },
-                                    modifier = Modifier
-                                        .focusRequester(swReq)
-                                        .onPreviewKeyEvent { ev ->
-                                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                            when (ev.key) {
-                                                Key.DirectionUp -> {
-                                                    val prevOff = disabledConfigs.getOrNull(offIdx - 1)
-                                                    val lastOn = enabledConfigs.lastOrNull()
-                                                    when {
-                                                        prevOff != null -> navigateToDialogRow("dlg_sw_${prevOff.railId}", absIndex - 1)
-                                                        lastOn != null -> navigateToDialogRow("dlg_sw_${lastOn.railId}", enabledConfigs.lastIndex)
-                                                    }
-                                                    true
-                                                }
-                                                Key.DirectionDown -> {
-                                                    val nextOff = disabledConfigs.getOrNull(offIdx + 1)
-                                                    if (nextOff != null) {
-                                                        navigateToDialogRow("dlg_sw_${nextOff.railId}", absIndex + 1)
-                                                    } else {
-                                                        runCatching { doneButtonRequester.requestFocus() }
-                                                    }
-                                                    true
-                                                }
-                                                else -> false
-                                            }
-                                        }
-                                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                                        .testTag("dlg_rail_toggle_${rail.railId}")
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onResetDefaults,
-                modifier = Modifier
-                    .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
-                    .testTag("dlg_reset_11_rails_button")
-            ) { Text("Reset 11 Rails") }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .focusRequester(doneButtonRequester)
-                    .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
-                    .testTag("dlg_done_rails_button")
-            ) { Text("Done") }
-        }
-    )
-}
 
 /**
  * Borderless Ambient Hero Zone (~32% height):

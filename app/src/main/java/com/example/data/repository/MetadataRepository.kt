@@ -1507,6 +1507,42 @@ class MetadataRepository(
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         limit: Int = DEFAULT_DISCOVER_LIMIT
     ): List<CuratedDiscoverItem> = when (category) {
+        DiscoverCategory.FULL_CATALOG -> {
+            val baseCards = (catalogFallbackCards + catalogNewCards)
+                .distinctBy { it.key }
+                .filter { card ->
+                    val matchesType = when (mediaType?.lowercase(Locale.US)) {
+                        "show" -> card.isShow
+                        "movie" -> !card.isShow
+                        else -> true
+                    }
+                    matchesType && (!hideCam || !card.isCamRelease)
+                }
+            if (baseCards.isNotEmpty()) {
+                baseCards.map { card ->
+                    CuratedDiscoverItem(
+                        card = card,
+                        releaseDate = card.releaseDate.orEmpty(),
+                        expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(card.releaseDate),
+                        imdbId = card.imdbId.orEmpty(),
+                        imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
+                        youtubeTrailerKey = card.trailerKey,
+                        categoryTag = DiscoverCategory.FULL_CATALOG.label,
+                        isCam = card.isCamRelease,
+                        sourceReason = "Full Catalog",
+                        runtimeMinutes = card.runtime ?: 0
+                    )
+                }
+            } else {
+                ResilientCuratedFallbackCatalog.forDiscoverCategory(
+                    category = DiscoverCategory.FULL_CATALOG,
+                    mediaType = mediaType,
+                    hideCam = hideCam,
+                    todayIso = todayIso,
+                    limit = limit.coerceAtLeast(40)
+                )
+            }
+        }
         DiscoverCategory.RECOMMENDED_FOR_YOU -> fetchRecommendedForYou(
             watchHistory = watchHistory,
             mediaType = mediaType,

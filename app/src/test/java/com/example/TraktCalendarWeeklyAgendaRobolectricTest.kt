@@ -360,12 +360,8 @@ class TraktCalendarWeeklyAgendaRobolectricTest {
         composeRule.onNodeWithTag("trakt_calendar_mov_fri").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("trakt_calendar_mov_cam_sat").fetchSemanticsNodes().size)
 
-        // 3. Moving TV D-pad focus updates live preview panel; clicking opens EmberTitleOverlay
-        composeRule.onNodeWithTag("calendar_live_preview_panel").assertIsDisplayed()
-        composeRule.onNodeWithTag("trakt_calendar_mov_fri").requestFocus()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("calendar_preview_title", useUnmergedTree = true).assertTextContains("Smile 2")
-
+        // 3. No preview banner/images; grid extends cleanly to bottom and clicking opens EmberTitleOverlay
+        composeRule.onNodeWithTag("calendar_live_preview_panel").assertDoesNotExist()
         composeRule.onNodeWithTag("trakt_calendar_mov_fri").performClick()
         composeRule.waitForIdle()
         assertEquals("mov_fri", openedEntry?.id)
@@ -381,16 +377,18 @@ class TraktCalendarWeeklyAgendaRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("trakt_calendar_ep_mon").assertIsDisplayed()
 
-        // 5. Switch to Day-Grouped Agenda -> day headers and wide fanart/backdrop thumbnails appear
+        // 5. Switch to Day-Grouped Agenda -> text-only cards without backdrop images appear
         composeRule.onNodeWithTag("calendar_view_agenda").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("calendar_agenda_list").assertIsDisplayed()
         composeRule.onNodeWithTag("calendar_agenda_header_2024-10-14").assertIsDisplayed()
-        composeRule.onNodeWithTag("calendar_agenda_backdrop_ep_mon", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_calendar_ep_mon").assertIsDisplayed()
+        composeRule.onNodeWithTag("calendar_agenda_backdrop_ep_mon", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("calendar_agenda_list")
             .performScrollToNode(hasTestTag("trakt_calendar_mov_fri"))
         composeRule.onNodeWithTag("calendar_agenda_header_2024-10-18").assertIsDisplayed()
-        composeRule.onNodeWithTag("calendar_agenda_backdrop_mov_fri", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_calendar_mov_fri").assertIsDisplayed()
+        composeRule.onNodeWithTag("calendar_agenda_backdrop_mov_fri", useUnmergedTree = true).assertDoesNotExist()
 
         // 6. Toggle Premieres/Finales Only -> keeps Severance premiere, hides regular movie
         composeRule.onNodeWithTag("calendar_toggle_premieres_finales").performClick()

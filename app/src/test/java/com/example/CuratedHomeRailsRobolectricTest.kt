@@ -427,52 +427,31 @@ class CuratedHomeRailsRobolectricTest {
                 .fetchSemanticsNodes().isEmpty()
         )
 
-        // Open Customize Home Rails overlay and verify Reset 11 Rails + always-enabled Up/Down controls
-        composeRule.onNodeWithTag("customize_home_rails_button").performClick()
-        composeRule.onNodeWithTag("customize_home_rails_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("dlg_reset_11_rails_button").assertIsDisplayed().performClick()
-        assertTrue(resetClicked)
-        // Top rail's Move Up button stays enabled so D-pad focus never ejects at boundary
-        composeRule.onNodeWithTag("dlg_rail_up_${HomeRailConfigItem.BUILTIN_SEASONAL_PICKS}")
-            .assertIsEnabled()
+        // Home Screen Watchlist configuration is strictly restricted to Settings (never shown on Home)
+        composeRule.onNodeWithTag("customize_home_rails_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("customize_home_rails_dialog").assertDoesNotExist()
     }
 
     @Test
     fun `EmberHomeRailsManagerSection renders all 11 curated rails and keeps boundary arrows enabled for focus lock`() {
         var movedRail: Pair<String, Boolean>? = null
+        var resetClicked = false
         composeRule.setContent {
             VSeeTrakrTheme(darkTheme = true) {
-                EmberListsScreen(
+                com.example.ember.ui.EmberHomeRailsManagerSection(
                     state = EmberUiState(),
-                    selectedSection = "home_rails",
-                    onSelectSection = {},
-                    onConnectTrakt = {},
-                    onCancelPairing = {},
-                    onOpenSettings = {},
-                    onRefreshTrakt = {},
-                    onSelectTraktTab = {},
-                    onOpenUpNext = {},
-                    onMarkUpNextWatched = {},
-                    onOpenCalendarEntry = {},
-                    onOpenTraktCard = { _, _ -> },
-                    onOpenVseeSignIn = {},
-                    onSelectVseeList = {},
-                    onCreateVseeList = {},
-                    onRefreshVsee = {},
-                    onOpenTitle = {},
-                    onSelectSyncedList = {},
-                    onCreateLocalList = {},
                     onToggleWatchlistOnHome = { _, _ -> },
                     onMoveHomeWatchlistRail = { id, up -> movedRail = id to up },
-                    onOpenImportOverlay = {},
-                    onSignInGoogle = {},
-                    onSyncCloudNow = {}
+                    onOpenManageLists = {},
+                    onOpenBuiltinRail = {},
+                    onResetHomeRails = { resetClicked = true }
                 )
             }
         }
 
         composeRule.onNodeWithTag("lists_home_rails_section").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_rails_reset_defaults_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_rails_reset_defaults_button").assertIsDisplayed().performClick()
+        assertTrue(resetClicked)
         // First enabled rail's Up button stays enabled (no Compose focus ejection at index 0)
         composeRule.onNodeWithTag("rail_move_up_${HomeRailConfigItem.BUILTIN_SEASONAL_PICKS}")
             .assertIsEnabled()

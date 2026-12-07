@@ -99,6 +99,7 @@ import kotlin.math.roundToInt
 enum class EmberScreen(val label: String) {
     Home("Home"),
     Lists("Lists"),
+    Calendar("Calendar"),
     Discover("Discover"),
     Trakt("Trakt"),
     Watchlists("Watchlists"),
@@ -292,12 +293,12 @@ data class EmberUiState(
     // Optional Trakt.tv Hub toggle (default false — Calendar stays always available under Lists)
     val showTraktHub: Boolean = false,
 
-    // Discover experience (TV Shows & Movies sub-categories)
-    val discoverMediaType: String = "show",
-    val discoverCategory: DiscoverCategory = DiscoverCategory.RECOMMENDED_FOR_YOU,
+    // Discover experience (All / Shows / Movies + top category chips starting with Full Catalog)
+    val discoverMediaType: String = "all",
+    val discoverCategory: DiscoverCategory = DiscoverCategory.FULL_CATALOG,
     val discoverItems: List<CuratedDiscoverItem> = emptyList(),
     val discoverQuery: String = "",
-    val discoverFilters: EmberFilters = EmberFilters(type = "show"),
+    val discoverFilters: EmberFilters = EmberFilters(type = null),
     val isDiscoverLoading: Boolean = false,
     val discoverError: String? = null,
     val focusedDiscoverItem: CuratedDiscoverItem? = null,
@@ -823,8 +824,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         when (screen) {
             EmberScreen.Lists -> {
-                _uiState.update { it.copy(currentScreen = EmberScreen.Lists) }
-                refreshActiveListsSection(_uiState.value.selectedListsSection)
+                val safeSection = if (_uiState.value.selectedListsSection in setOf("calendar", "home_rails")) {
+                    "watchlists"
+                } else {
+                    _uiState.value.selectedListsSection
+                }
+                _uiState.update { it.copy(currentScreen = EmberScreen.Lists, selectedListsSection = safeSection) }
+                refreshActiveListsSection(safeSection)
+            }
+            EmberScreen.Calendar -> {
+                _uiState.update { it.copy(currentScreen = EmberScreen.Calendar) }
+                refreshActiveListsSection("calendar")
             }
             EmberScreen.Discover -> {
                 _uiState.update { it.copy(currentScreen = EmberScreen.Discover) }
@@ -833,14 +843,18 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             EmberScreen.Trakt -> {
-                val targetSection = if (_uiState.value.showTraktHub) "trakt" else "calendar"
-                _uiState.update {
-                    it.copy(
-                        currentScreen = EmberScreen.Lists,
-                        selectedListsSection = targetSection
-                    )
+                if (_uiState.value.showTraktHub) {
+                    _uiState.update {
+                        it.copy(
+                            currentScreen = EmberScreen.Lists,
+                            selectedListsSection = "trakt"
+                        )
+                    }
+                    refreshActiveListsSection("trakt")
+                } else {
+                    _uiState.update { it.copy(currentScreen = EmberScreen.Calendar) }
+                    refreshActiveListsSection("calendar")
                 }
-                refreshActiveListsSection(targetSection)
             }
             EmberScreen.Watchlists -> {
                 _uiState.update {
@@ -868,7 +882,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectListsSection(section: String) {
-        val resolved = if (section == "trakt" && !_uiState.value.showTraktHub) "calendar" else section
+        when (section) {
+            "calendar" -> {
+                navigateTo(EmberScreen.Calendar)
+                return
+            }
+            "home_rails" -> {
+                navigateTo(EmberScreen.Settings)
+                return
+            }
+        }
+        val resolved = if (section == "trakt" && !_uiState.value.showTraktHub) "watchlists" else section
         _uiState.update {
             it.copy(
                 currentScreen = EmberScreen.Lists,
@@ -883,7 +907,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             prefs.setShowTraktHub(show)
             showMessage(
                 if (show) "Full Trakt.tv Hub enabled in navigation."
-                else "Full Trakt.tv Hub hidden (Calendar remains under Lists)."
+                else "Full Trakt.tv Hub hidden (Calendar remains in the main navigation)."
             )
         }
     }
@@ -5973,15 +5997,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     // ---- Discover Screen Navigation, Filtering, Hero Focus & Quick Watchlist ----
 
     private fun supportsMixedMediaDiscover(category: DiscoverCategory): Boolean =
-        category.isBuiltinCollection ||
-            category == DiscoverCategory.RECOMMENDED_FOR_YOU ||
-            category == DiscoverCategory.NEWLY_AVAILABLE
+        category != DiscoverCategory.IN_THEATRES_NOW || true
 
     fun openDiscover(mediaType: String, category: DiscoverCategory) {
         val normalizedType = when {
-            supportsMixedMediaDiscover(category) && mediaType.equals("all", true) -> "all"
             mediaType.equals("movie", true) -> "movie"
-            else -> "show"
+            mediaType.equals("show", true) -> "show"
+            else -> "all"
         }
         val resolvedCategory = if (normalizedType == "show" && category == DiscoverCategory.IN_THEATRES_NOW) {
             DiscoverCategory.COMING_SOON
@@ -6125,8 +6147,47 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     emptyList()
                 }
-                val isTheatreGuide = category == DiscoverCategory.IN_THEATRES_NOW && mediaType == "movie"
-                val rawItems = if (isTheatreGuide) {
+                val isTheatreGuide = category == DiscoverCategory.IN_THEATRES_NOW && mediaType != "show"
+                val rawItems = if (category == DiscoverCategory.FULL_CATALOG) {
+                    val includeTv = queryMediaType == null || queryMediaType.equals("show", true)
+                    val includeMovies = queryMediaType == null || queryMediaType.equals("movie", true)
+                    val merged = LinkedHashMap<String, CuratedDiscoverItem>()
+                    val combinedCards = buildList {
+                        addAll(catalogPool)
+                        builtinRailCardsFlow.value.values.forEach { addAll(it) }
+                    }.distinctBy { it.key }
+                    combinedCards.forEach { card ->
+                        val matchesType = (card.isShow && includeTv) || (!card.isShow && includeMovies)
+                        if (matchesType && (!hideCam || !card.isCamRelease)) {
+                            merged.putIfAbsent(
+                                card.key,
+                                CuratedDiscoverItem(
+                                    card = card,
+                                    releaseDate = card.releaseDate.orEmpty(),
+                                    expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(card.releaseDate),
+                                    imdbId = card.imdbId.orEmpty(),
+                                    imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
+                                    youtubeTrailerKey = card.trailerKey,
+                                    categoryTag = DiscoverCategory.FULL_CATALOG.label,
+                                    isCam = card.isCamRelease,
+                                    sourceReason = "Full Catalog",
+                                    runtimeMinutes = card.runtime ?: 0
+                                )
+                            )
+                        }
+                    }
+                    if (merged.isEmpty()) {
+                        metadataRepo.fetchDiscoverCategory(
+                            category = DiscoverCategory.FULL_CATALOG,
+                            mediaType = queryMediaType,
+                            hideCam = hideCam,
+                            catalogFallbackCards = catalogPool,
+                            limit = 80
+                        )
+                    } else {
+                        merged.values.toList()
+                    }
+                } else if (isTheatreGuide) {
                     val theatrical = metadataRepo.fetchTheatreGuideMovies(
                         region = "US",
                         pages = 1..2,

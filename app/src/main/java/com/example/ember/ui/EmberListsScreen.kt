@@ -122,12 +122,9 @@ fun EmberListsScreen(
     onCalendarViewModeChange: ((String) -> Unit)? = null,
     onCalendarMediaTypeChange: ((String) -> Unit)? = null,
     onCalendarShowWatchedChange: ((Boolean) -> Unit)? = null,
-    onCalendarPremieresFinalesChange: ((Boolean) -> Unit)? = null
+    onCalendarPremieresFinalesChange: ((Boolean) -> Unit)? = null,
+    onLongPressCard: (EmberCard) -> Unit = {}
 ) {
-    val enabledRailCount = remember(state.homeRailConfigs, state.homeWatchlistRails) {
-        if (state.homeRailConfigs.isNotEmpty()) state.homeRailConfigs.count { it.isEnabled }
-        else state.homeWatchlistRails.size
-    }
     val unifiedWatchlistCount = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
         if (state.unifiedWatchlists.isNotEmpty()) state.unifiedWatchlists.size
         else state.syncedWatchlists.size + state.vseeLists.size
@@ -167,49 +164,6 @@ fun EmberListsScreen(
                     .heightIn(min = 34.dp)
                     .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
                     .testTag("lists_section_watchlists")
-            )
-            FilterChip(
-                selected = selectedSection == "calendar",
-                onClick = { onSelectSection("calendar") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.CalendarMonth,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        if (state.traktCalendar.isNotEmpty()) "Calendar (${state.traktCalendar.size})"
-                        else "Calendar",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                modifier = Modifier
-                    .heightIn(min = 34.dp)
-                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                    .testTag("lists_section_calendar")
-            )
-            FilterChip(
-                selected = selectedSection == "home_rails",
-                onClick = { onSelectSection("home_rails") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Default.DashboardCustomize,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp)
-                    )
-                },
-                label = {
-                    Text(
-                        "Home Rails ($enabledRailCount)",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                modifier = Modifier
-                    .heightIn(min = 34.dp)
-                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                    .testTag("lists_section_home_rails")
             )
             FilterChip(
                 selected = selectedSection == "smart_lists",
@@ -286,22 +240,6 @@ fun EmberListsScreen(
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (selectedSection) {
-                "calendar" -> EmberCalendarSection(
-                    state = state,
-                    onConnectTrakt = onConnectTrakt,
-                    onCancelPairing = onCancelPairing,
-                    onOpenSettings = onOpenSettings,
-                    onRefreshTrakt = onRefreshCalendarWeek ?: onRefreshTrakt,
-                    onOpenCalendarEntry = onOpenCalendarEntry,
-                    onPreviousWeek = onPreviousCalendarWeek,
-                    onToday = onTodayCalendarWeek,
-                    onNextWeek = onNextCalendarWeek,
-                    onViewModeChange = onCalendarViewModeChange,
-                    onMediaTypeChange = onCalendarMediaTypeChange,
-                    onShowWatchedChange = onCalendarShowWatchedChange,
-                    onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange,
-                    onOpenTraktFilters = onOpenTraktFilters
-                )
                 "trakt" -> if (state.showTraktHub) {
                     EmberTraktScreen(
                         state = state,
@@ -320,34 +258,29 @@ fun EmberListsScreen(
                         onCalendarViewModeChange = onCalendarViewModeChange,
                         onCalendarMediaTypeChange = onCalendarMediaTypeChange,
                         onCalendarShowWatchedChange = onCalendarShowWatchedChange,
-                        onCalendarPremieresFinalesChange = onCalendarPremieresFinalesChange
+                        onCalendarPremieresFinalesChange = onCalendarPremieresFinalesChange,
+                        onLongPressCard = onLongPressCard
                     )
                 } else {
-                    EmberCalendarSection(
+                    EmberWatchlistsScreen(
                         state = state,
-                        onConnectTrakt = onConnectTrakt,
-                        onCancelPairing = onCancelPairing,
-                        onOpenSettings = onOpenSettings,
-                        onRefreshTrakt = onRefreshCalendarWeek ?: onRefreshTrakt,
-                        onOpenCalendarEntry = onOpenCalendarEntry,
-                        onPreviousWeek = onPreviousCalendarWeek,
-                        onToday = onTodayCalendarWeek,
-                        onNextWeek = onNextCalendarWeek,
-                        onViewModeChange = onCalendarViewModeChange,
-                        onMediaTypeChange = onCalendarMediaTypeChange,
-                        onShowWatchedChange = onCalendarShowWatchedChange,
-                        onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange,
-                        onOpenTraktFilters = onOpenTraktFilters
+                        onOpenVseeSignIn = onOpenVseeSignIn,
+                        onSelectList = onSelectVseeList,
+                        onCreateList = onCreateVseeList,
+                        onRefresh = onRefreshVsee,
+                        onOpenTitle = onOpenTitle,
+                        onSelectSyncedList = onSelectSyncedList,
+                        onCreateLocalList = onCreateLocalList,
+                        onToggleWatchlistOnHome = onToggleWatchlistOnHome,
+                        onOpenImportOverlay = onOpenImportOverlay,
+                        onOpenManageLists = onOpenManageLists,
+                        onSignInGoogle = onSignInGoogle,
+                        onSyncCloudNow = onSyncCloudNow,
+                        onOpenTraktFilters = onOpenTraktFilters,
+                        hasParentFiltersButton = onOpenTraktFilters != null,
+                        onLongPressCard = onLongPressCard
                     )
                 }
-                "home_rails" -> EmberHomeRailsManagerSection(
-                    state = state,
-                    onToggleWatchlistOnHome = onToggleWatchlistOnHome,
-                    onMoveHomeWatchlistRail = onMoveHomeWatchlistRail,
-                    onOpenManageLists = onOpenManageLists,
-                    onOpenBuiltinRail = onOpenBuiltinRail,
-                    onResetHomeRails = onResetHomeRails
-                )
                 "smart_lists" -> EmberSmartListsSection(
                     state = state,
                     onSelectSmartList = onSelectSmartList,
@@ -355,7 +288,8 @@ fun EmberListsScreen(
                     onEditSmartList = onEditSmartList,
                     onDeleteSmartList = onDeleteSmartList,
                     onOpenTraktFilters = { onOpenTraktFilters?.invoke() },
-                    onOpenTitle = onOpenTitle
+                    onOpenTitle = onOpenTitle,
+                    onLongPressCard = onLongPressCard
                 )
                 else -> EmberWatchlistsScreen(
                     state = state,
@@ -372,7 +306,8 @@ fun EmberListsScreen(
                     onSignInGoogle = onSignInGoogle,
                     onSyncCloudNow = onSyncCloudNow,
                     onOpenTraktFilters = onOpenTraktFilters,
-                    hasParentFiltersButton = onOpenTraktFilters != null
+                    hasParentFiltersButton = onOpenTraktFilters != null,
+                    onLongPressCard = onLongPressCard
                 )
             }
         }
@@ -380,13 +315,14 @@ fun EmberListsScreen(
 }
 
 @Composable
-private fun EmberHomeRailsManagerSection(
+internal fun EmberHomeRailsManagerSection(
     state: EmberUiState,
     onToggleWatchlistOnHome: (String, Boolean) -> Unit,
     onMoveHomeWatchlistRail: (String, Boolean) -> Unit,
     onOpenManageLists: () -> Unit,
     onOpenBuiltinRail: (String) -> Unit,
-    onResetHomeRails: () -> Unit = {}
+    onResetHomeRails: () -> Unit = {},
+    embeddedInSettings: Boolean = false
 ) {
     val resolvedConfigs = remember(state.homeRailConfigs, state.syncedWatchlists) {
         if (state.homeRailConfigs.isNotEmpty()) {
@@ -510,8 +446,8 @@ private fun EmberHomeRailsManagerSection(
 
     Column(
         modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .then(if (embeddedInSettings) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
+            .padding(horizontal = if (embeddedInSettings) 0.dp else 20.dp, vertical = if (embeddedInSettings) 4.dp else 10.dp)
             .testTag("lists_home_rails_section"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -522,13 +458,13 @@ private fun EmberHomeRailsManagerSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Home Screen Rails",
+                    text = "Home Screen Watchlists",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Toggle all 11 curated rails and watchlists ON/OFF and reorder them below Continue Watching.",
+                    text = "Toggle curated and personal watchlists ON/OFF and reorder them below Continue Watching.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -546,7 +482,7 @@ private fun EmberHomeRailsManagerSection(
                         .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
                         .testTag("home_rails_reset_defaults_button")
                 ) {
-                    Text("Reset 11 Rails")
+                    Text("Reset Watchlists")
                 }
                 Button(
                     onClick = onOpenManageLists,
@@ -561,6 +497,111 @@ private fun EmberHomeRailsManagerSection(
                     Text("Manage Lists")
                 }
             }
+        }
+
+        if (embeddedInSettings) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_rail_pinned_continue_watching")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "#1",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.PlayCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Continue Watching",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Always pinned first below the focused hero banner • Respects active All / Shows / Movies filter",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Enabled on Home Screen (${enabledRails.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+                enabledRails.forEachIndexed { idx, rail ->
+                    HomeRailConfigRow(
+                        rail = rail,
+                        rankNumber = idx + 2,
+                        canMoveUp = idx > 0,
+                        canMoveDown = idx < enabledRails.lastIndex,
+                        upFocusRequester = null,
+                        downFocusRequester = null,
+                        onMoveUp = { if (idx > 0) onMoveHomeWatchlistRail(rail.railId, true) },
+                        onMoveDown = { if (idx < enabledRails.lastIndex) onMoveHomeWatchlistRail(rail.railId, false) },
+                        onToggle = { enabled -> onToggleWatchlistOnHome(rail.railId, enabled) },
+                        onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
+                            { onOpenBuiltinRail(rail.railId) }
+                        } else null
+                    )
+                }
+                if (availableRails.isNotEmpty()) {
+                    Text(
+                        text = "Available Watchlists (${availableRails.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                    availableRails.forEach { rail ->
+                        HomeRailConfigRow(
+                            rail = rail,
+                            rankNumber = null,
+                            canMoveUp = false,
+                            canMoveDown = false,
+                            upFocusRequester = null,
+                            downFocusRequester = null,
+                            onMoveUp = {},
+                            onMoveDown = {},
+                            onToggle = { enabled -> onToggleWatchlistOnHome(rail.railId, enabled) },
+                            onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
+                                { onOpenBuiltinRail(rail.railId) }
+                            } else null
+                        )
+                    }
+                }
+            }
+            return
         }
 
         LazyColumn(
@@ -770,11 +811,11 @@ private fun EmberHomeRailsManagerSection(
                 }
             }
 
-            // Available (Disabled) Lists & Curated Rails Section
+            // Available (Disabled) Watchlists Section
             if (availableRails.isNotEmpty()) {
                 item(key = "header_available_rails") {
                     Text(
-                        text = "Available Lists & Curated Rails (${availableRails.size})",
+                        text = "Available Watchlists (${availableRails.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,

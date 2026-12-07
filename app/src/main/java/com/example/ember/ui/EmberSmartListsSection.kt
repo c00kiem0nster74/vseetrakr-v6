@@ -64,6 +64,7 @@ fun EmberSmartListsSection(
     onDeleteSmartList: (String) -> Unit,
     onOpenTraktFilters: () -> Unit,
     onOpenTitle: (EmberCard) -> Unit,
+    onLongPressCard: (EmberCard) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val smartLists = state.smartLists
@@ -360,7 +361,8 @@ fun EmberSmartListsSection(
                             EmberPosterCard(
                                 card = card,
                                 compact = true,
-                                onClick = { onOpenTitle(card) }
+                                onClick = { onOpenTitle(card) },
+                                onLongPress = { onLongPressCard(card) }
                             )
                         }
                     }
