@@ -273,14 +273,14 @@ fun EmberAppRoot(
         } else {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 720.dp
-                // Main sidebar navigation: Home -> Lists -> Calendar -> Discover -> optional Live TV.
-                // Settings is accessed via the bottom-left settings chip.
+                // Main icon-only sidebar navigation: Home -> Discover (sparkles) -> Calendar -> Lists -> optional Live TV.
+                // Profile badge and Settings gear sit at the bottom of the rail.
                 val sidebarScreens = remember(state.isLiveTvEnabled) {
                     buildList {
                         add(EmberScreen.Home)
-                        add(EmberScreen.Lists)
-                        add(EmberScreen.Calendar)
                         add(EmberScreen.Discover)
+                        add(EmberScreen.Calendar)
+                        add(EmberScreen.Lists)
                         if (state.isLiveTvEnabled) add(EmberScreen.Live)
                     }
                 }
@@ -290,10 +290,10 @@ fun EmberAppRoot(
                         EmberSidebar(
                             screens = sidebarScreens,
                             current = state.currentScreen,
-                            isExpanded = isSidebarExpanded,
-                            onToggleExpanded = { isSidebarExpanded = !isSidebarExpanded },
-                            onAutoExpand = { isSidebarExpanded = true },
-                            onAutoCollapse = { isSidebarExpanded = false },
+                            isExpanded = false,
+                            onToggleExpanded = {},
+                            onAutoExpand = {},
+                            onAutoCollapse = {},
                             googleUser = state.googleUser,
                             traktUsername = state.traktUsername,
                             vseeEmail = state.vseeEmail,
@@ -593,6 +593,12 @@ private fun EmberScreenHost(
             onOpenBuiltinRail = viewModel::openBuiltinRail,
             onResetHomeRails = viewModel::resetHomeRailsToDefaults,
             onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
+            onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
+            onSyncNow = {
+                viewModel.syncAllSyncedDataOnAppOpen(force = true)
+                viewModel.syncAllCloudAndTraktNow()
+                viewModel.loadCatalog(reset = true)
+            },
             onQuickMarkWatched = viewModel::toggleCardWatchedFromQuickMenu,
             onQuickToggleWatchlist = viewModel::toggleCardWatchlistFromQuickMenu,
             onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
@@ -719,6 +725,12 @@ private fun EmberScreenHost(
                 onOpenBuiltinRail = viewModel::openBuiltinRail,
                 onResetHomeRails = viewModel::resetHomeRailsToDefaults,
                 onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
+                onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
+                onSyncNow = {
+                    viewModel.syncAllSyncedDataOnAppOpen(force = true)
+                    viewModel.syncAllCloudAndTraktNow()
+                    viewModel.loadCatalog(reset = true)
+                },
                 onQuickMarkWatched = viewModel::toggleCardWatchedFromQuickMenu,
                 onQuickToggleWatchlist = viewModel::toggleCardWatchlistFromQuickMenu,
                 onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
@@ -791,185 +803,48 @@ internal fun EmberSidebar(
     onAutoExpand: () -> Unit = {},
     onAutoCollapse: () -> Unit = {}
 ) {
-    val sidebarWidth by animateDpAsState(
-        targetValue = if (isExpanded) {
-            UiScalingConfig.SIDEBAR_EXPANDED_WIDTH_DP
-        } else {
-            UiScalingConfig.SIDEBAR_COLLAPSED_WIDTH_DP
-        },
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "sidebar_width"
-    )
-    val horizontalPad = if (isExpanded) 6.dp else 4.dp
-
-    var isListsTreeExpanded by rememberSaveable { mutableStateOf(true) }
-    var hadFocusInSidebar by remember { mutableStateOf(false) }
-    var suppressAutoExpandUntilBlur by remember { mutableStateOf(false) }
-
-    LaunchedEffect(current) {
-        if (current == EmberScreen.Lists) {
-            isListsTreeExpanded = true
-        }
-    }
-
-    val displayUsername = remember(googleUser, traktUsername, vseeEmail) {
-        googleUser?.displayName?.takeIf { it.isNotBlank() }
-            ?: traktUsername?.takeIf { it.isNotBlank() }?.let { "@$it" }
-            ?: vseeEmail?.takeIf { it.isNotBlank() }?.substringBefore("@")
-            ?: "Settings"
-    }
+    // Icon-only fixed-width left navigation rail matching the Home Screen design:
+    // Glossy V emblem at top -> Home, Discover (sparkles), Calendar, Lists -> Profile badge & Settings gear at bottom.
+    val sidebarWidth = UiScalingConfig.SIDEBAR_COLLAPSED_WIDTH_DP
 
     Column(
         modifier = modifier
             .fillMaxHeight()
             .width(sidebarWidth)
             .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = horizontalPad, vertical = 10.dp)
-            .onFocusChanged { focusState ->
-                val focusedInside = focusState.hasFocus
-                if (focusedInside) {
-                    hadFocusInSidebar = true
-                    if (!isExpanded && !suppressAutoExpandUntilBlur) {
-                        onAutoExpand()
-                    }
-                } else if (hadFocusInSidebar) {
-                    hadFocusInSidebar = false
-                    suppressAutoExpandUntilBlur = false
-                    if (isExpanded) {
-                        onAutoCollapse()
-                    }
-                }
-            }
+            .padding(horizontal = 6.dp, vertical = 10.dp)
             .focusGroup()
             .testTag("ember_collapsible_sidebar"),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        horizontalAlignment = if (isExpanded) Alignment.Start else Alignment.CenterHorizontally
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Header: Crisp Monochrome Emblem (#1) when collapsed; Glossy Slate & Silver emblem + brand title when expanded
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = if (isExpanded) Arrangement.spacedBy(8.dp) else Arrangement.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = if (isExpanded) 4.dp else 0.dp)
-        ) {
-            if (!isExpanded) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("sidebar_brand_emblem")
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_emblem_monochrome),
-                        contentDescription = "vSeeTrakr",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(10.dp))
-                    )
-                }
-            } else {
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(9.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .size(30.dp)
-                        .testTag("sidebar_brand_emblem")
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_emblem_slate_silver),
-                        contentDescription = "vSeeTrakr emblem",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(9.dp))
-                    )
-                }
-                Text(
-                    text = "vSeeTrakr",
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = UiScalingConfig.SIDEBAR_BRAND_EXPANDED_SP,
-                        lineHeight = 24.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Start,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("sidebar_brand_title")
-                )
-            }
-        }
-
-        // D-pad-focusable compact expand/collapse toggle button
-        val toggleInteraction = remember { MutableInteractionSource() }
-        val toggleFocused by toggleInteraction.collectIsFocusedAsState()
-        val toggleShape = RoundedCornerShape(8.dp)
+        // Top Brand Mark: Glossy Slate & Silver V Emblem
         Surface(
-            onClick = {
-                suppressAutoExpandUntilBlur = isExpanded
-                onToggleExpanded()
-            },
-            interactionSource = toggleInteraction,
-            shape = toggleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            color = Color.Transparent,
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 34.dp)
-                .tvFocusBorderOverlay(focused = toggleFocused, shape = toggleShape)
-                .testTag("sidebar_toggle_button")
+                .size(38.dp)
+                .testTag("sidebar_brand_emblem")
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = if (isExpanded) 8.dp else 0.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (isExpanded) Arrangement.spacedBy(7.dp) else Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = if (isExpanded) {
-                        Icons.AutoMirrored.Filled.KeyboardArrowLeft
-                    } else {
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight
-                    },
-                    contentDescription = if (isExpanded) "Collapse sidebar" else "Expand sidebar",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-                if (isExpanded) {
-                    Text(
-                        text = "Collapse",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = UiScalingConfig.SIDEBAR_TOP_NAV_SP,
-                            lineHeight = 20.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        softWrap = true,
-                        overflow = TextOverflow.Visible
-                    )
-                }
-            }
+            Image(
+                painter = painterResource(id = R.drawable.img_emblem_slate_silver),
+                contentDescription = "vSeeTrakr",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(10.dp))
+            )
         }
 
-        // Scrollable Main Navigation Tree:
-        // Home -> Lists (Watchlists, Smart Lists, optional Trakt.tv Hub) -> Calendar -> Discover (flat top-level) -> optional Live TV
+        Spacer(modifier = Modifier.weight(0.65f))
+
+        // Main Icon-Only Navigation Stack: Home -> Discover (sparkles) -> Calendar -> Lists (-> optional Live TV)
         Column(
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth()
         ) {
             screens.forEach { screen ->
-                val isListsParent = screen == EmberScreen.Lists
-                val isExpandableParent = isListsParent
                 val selected = when (screen) {
                     EmberScreen.Lists -> current == EmberScreen.Lists ||
                         current == EmberScreen.Trakt ||
@@ -980,213 +855,74 @@ internal fun EmberSidebar(
                 }
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
-                val shape = RoundedCornerShape(8.dp)
+                val shape = RoundedCornerShape(12.dp)
                 Surface(
-                    onClick = {
-                        when {
-                            isListsParent -> {
-                                if (!isExpanded) {
-                                    onToggleExpanded()
-                                    isListsTreeExpanded = true
-                                    onSelect(EmberScreen.Lists)
-                                } else {
-                                    isListsTreeExpanded = !isListsTreeExpanded
-                                    onSelect(EmberScreen.Lists)
-                                }
-                            }
-                            else -> onSelect(screen)
-                        }
-                    },
+                    onClick = { onSelect(screen) },
                     interactionSource = interaction,
                     shape = shape,
-                    color = if (selected && !isExpandableParent) {
+                    color = if (selected) {
                         MaterialTheme.colorScheme.primaryContainer
-                    } else if (selected && isExpandableParent && !isExpanded) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else if (selected && isExpandableParent) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    } else if (focused) {
+                        MaterialTheme.colorScheme.surfaceVariant
                     } else {
                         Color.Transparent
                     },
+                    border = if (selected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+                    } else {
+                        null
+                    },
                     contentColor = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 40.dp)
+                        .size(42.dp)
                         .tvFocusBorderOverlay(focused = focused, shape = shape)
                         .testTag("nav_${screen.name.lowercase()}")
                 ) {
-                    Row(
-                        modifier = Modifier.padding(
-                            horizontal = if (isExpanded) 6.dp else 0.dp,
-                            vertical = 6.dp
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = if (isExpanded) Arrangement.spacedBy(6.dp) else Arrangement.Center
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = screenIcon(screen),
                             contentDescription = screen.label,
-                            tint = if (selected || focused) Color.White else Color.White.copy(alpha = 0.82f),
-                            modifier = Modifier.size(20.dp)
+                            tint = if (selected || focused) Color.White else Color.White.copy(alpha = 0.78f),
+                            modifier = Modifier.size(22.dp)
                         )
-                        if (isExpanded) {
-                            Text(
-                                text = screen.label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = UiScalingConfig.SIDEBAR_TOP_NAV_SP,
-                                    lineHeight = 20.sp
-                                ),
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                softWrap = true,
-                                overflow = TextOverflow.Visible,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isListsParent) {
-                                Icon(
-                                    imageVector = if (isListsTreeExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = if (isListsTreeExpanded) "Collapse Lists" else "Expand Lists",
-                                    tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Lists expandable children: Watchlists, Smart Lists, optional Trakt.tv Hub
-                // (Calendar is now top-level after Lists; Home Screen Watchlists config lives strictly in Settings)
-                if (isListsParent && isExpanded && isListsTreeExpanded) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 6.dp)
-                            .testTag("sidebar_lists_children")
-                    ) {
-                        SidebarTreeChildItem(
-                            label = "Watchlists",
-                            icon = Icons.Default.Bookmarks,
-                            selected = current == EmberScreen.Lists && selectedListsSection == "watchlists",
-                            testTag = "nav_lists_watchlists",
-                            onClick = { onSelectListsSection("watchlists") }
-                        )
-
-                        // Smart Lists hub + automatically exposed saved Smart Lists directly under Lists
-                        SidebarTreeChildItem(
-                            label = if (smartLists.isNotEmpty()) "Smart Lists (${smartLists.size})" else "Smart Lists",
-                            icon = Icons.Default.AutoAwesome,
-                            selected = current == EmberScreen.Lists && selectedListsSection == "smart_lists",
-                            testTag = "nav_lists_smart_lists",
-                            onClick = { onSelectListsSection("smart_lists") }
-                        )
-                        smartLists.forEach { smartList ->
-                            SidebarTreeChildItem(
-                                label = smartList.name,
-                                icon = Icons.Default.AutoAwesome,
-                                selected = current == EmberScreen.Lists &&
-                                    selectedListsSection == "smart_lists" &&
-                                    selectedSmartListId == smartList.id,
-                                testTag = "nav_smart_list_${smartList.id}",
-                                onClick = { onSelectSmartList(smartList.id) }
-                            )
-                        }
-
-                        // Optional full Trakt.tv Hub (off by default via showTraktHubFlow in Settings)
-                        if (showTraktHub) {
-                            SidebarTreeChildItem(
-                                label = "Trakt.tv Hub",
-                                icon = Icons.Default.Sync,
-                                selected = (current == EmberScreen.Lists && selectedListsSection == "trakt") ||
-                                    current == EmberScreen.Trakt,
-                                testTag = "nav_lists_trakt_hub",
-                                onClick = { onSelectListsSection("trakt") }
-                            )
-                        }
                     }
                 }
             }
         }
 
-        // Bottom-left Active Profile circular ring alongside Settings
+        Spacer(modifier = Modifier.weight(1f))
+
+        // Bottom-left Active Profile Circular Badge ("P")
         val profilePillInteraction = remember { MutableInteractionSource() }
         val profilePillFocused by profilePillInteraction.collectIsFocusedAsState()
-        val profileAccent = parseProfileColor(activeProfile.avatarColorHex)
-        val profileAnchorShape = if (isExpanded) RoundedCornerShape(24.dp) else CircleShape
         Surface(
             onClick = onOpenProfilePicker,
             interactionSource = profilePillInteraction,
-            shape = profileAnchorShape,
-            color = if (isExpanded) {
-                if (profilePillFocused) profileAccent.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant
-            } else {
-                Color.Transparent
-            },
-            border = if (isExpanded) {
-                BorderStroke(
-                    width = 1.dp,
-                    color = profileAccent.copy(alpha = 0.55f)
-                )
-            } else {
-                null
-            },
+            shape = CircleShape,
+            color = Color.Transparent,
             modifier = Modifier
-                .then(
-                    if (isExpanded) {
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 44.dp)
-                    } else {
-                        Modifier.size(44.dp)
-                    }
-                )
-                .tvFocusBorderOverlay(focused = profilePillFocused, shape = profileAnchorShape)
+                .size(42.dp)
+                .tvFocusBorderOverlay(focused = profilePillFocused, shape = CircleShape)
                 .testTag("sidebar_active_profile_pill")
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isExpanded) 8.dp else 0.dp, vertical = if (isExpanded) 5.dp else 0.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (isExpanded) Arrangement.spacedBy(8.dp) else Arrangement.Center
-            ) {
+            Box(contentAlignment = Alignment.Center) {
                 ProfileAvatarBadge(
                     initials = activeProfile.avatarInitials,
                     colorHex = activeProfile.avatarColorHex,
-                    size = if (isExpanded) 32.dp else 36.dp,
+                    size = 36.dp,
                     isKidsProfile = activeProfile.isKidsProfile,
                     isPinProtected = activeProfile.isPinProtected,
                     isFocused = profilePillFocused,
                     ringWidth = 2.2.dp
                 )
-                if (isExpanded) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = activeProfile.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (activeProfile.isKidsProfile) "Kids • PG" else "Who's Watching?",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
             }
         }
 
-        // Bottom-left Settings chip — clickable & D-pad-focusable to open Settings
+        // Bottom-left Settings Gear Icon Button
         val settingsSelected = current == EmberScreen.Settings
         val userInteraction = remember { MutableInteractionSource() }
         val userFocused by userInteraction.collectIsFocusedAsState()
-        val userShape = RoundedCornerShape(9.dp)
+        val userShape = RoundedCornerShape(10.dp)
         Surface(
             onClick = onOpenSettings,
             interactionSource = userInteraction,
@@ -1205,43 +941,17 @@ internal fun EmberSidebar(
                 }
             ),
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 38.dp)
+                .size(42.dp)
                 .tvFocusBorderOverlay(focused = userFocused, shape = userShape)
                 .testTag("sidebar_user_settings_chip")
         ) {
-            Row(
-                modifier = Modifier.padding(
-                    horizontal = if (isExpanded) 8.dp else 0.dp,
-                    vertical = 6.dp
-                ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (isExpanded) Arrangement.spacedBy(8.dp) else Arrangement.Center
-            ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Default.Settings,
                     contentDescription = "Settings",
                     tint = Color.White,
                     modifier = Modifier.size(20.dp)
                 )
-                if (isExpanded) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = displayUsername,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Settings",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
-                    }
-                }
             }
         }
     }
@@ -1694,9 +1404,9 @@ private fun GoogleDeviceQrDialog(
 
 private fun screenIcon(screen: EmberScreen): ImageVector = when (screen) {
     EmberScreen.Home -> Icons.Default.Home
-    EmberScreen.Lists -> Icons.Default.Bookmarks
+    EmberScreen.Discover -> Icons.Default.AutoAwesome
     EmberScreen.Calendar -> Icons.Default.CalendarMonth
-    EmberScreen.Discover -> Icons.Default.Explore
+    EmberScreen.Lists -> Icons.Default.Bookmarks
     EmberScreen.Trakt -> Icons.Default.Sync
     EmberScreen.Watchlists -> Icons.Default.Bookmarks
     EmberScreen.Live -> Icons.Default.LiveTv
