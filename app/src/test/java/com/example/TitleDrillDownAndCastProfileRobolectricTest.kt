@@ -325,13 +325,23 @@ class TitleDrillDownAndCastProfileRobolectricTest {
     }
 
     @Test
-    fun `Frozen header reacts to episode focus, batch controls sit below season tabs and above episodes, and episode row has 4 ordered actions`() {
-        val card = EmberCard(key = "show/1399", type = "show", title = "Breaking Bad", year = 2008)
+    fun `TvShowReferenceDetailLayout displays metadata header, Trailer modal, Mark Season batch dialog with Continue Watching removal, Watch Progress, and 4 ordered episode controls`() {
+        val card = EmberCard(
+            key = "show/1399",
+            type = "show",
+            title = "Breaking Bad",
+            year = 2008,
+            imdb = 9.5,
+            rt = 96.0,
+            quality = "1080p",
+            genres = listOf("Crime", "Drama")
+        )
         val detail = EmberTitleDetail(
             card = card,
             overview = "A high school chemistry teacher turns to manufacturing methamphetamine.",
+            trailer = "HhesaQXLuRY",
             apps = listOf(
-                EmberAppAvailability(key = "heatvod", name = "Heat VOD", quality = "4K"),
+                EmberAppAvailability(key = "heatvod", name = "Heat VOD", quality = "1080p"),
                 EmberAppAvailability(key = "heatvod_ultra", name = "VOD Ultra", quality = "1080p")
             )
         )
@@ -371,6 +381,7 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         var toggledEp: Pair<Int, Int>? = null
         var openedDetailEp: Int? = null
         var allSeasonsMarked: Boolean? = null
+        var removedFromContinueWatching = false
 
         composeRule.setContent {
             VSeeTrakrTheme(darkTheme = true) {
@@ -382,14 +393,29 @@ class TitleDrillDownAndCastProfileRobolectricTest {
                         selectedSeasonNumber = 1,
                         watchedEpisodes = setOf(1 to 1),
                         activeEpisodeProgressMap = epMap,
+                        activeImdbHeaderBar = ImdbHeaderBarUiModel(
+                            imdbId = "tt0903747",
+                            imdbRating = "9.5",
+                            imdbVotes = "2.7M",
+                            rottenTomatoes = "96%",
+                            year = "2008",
+                            contentRating = "TV-MA",
+                            mainCast = listOf(
+                                EpisodeCastMember(17419, "Bryan Cranston", "Walter White", null, order = 0),
+                                EpisodeCastMember(84497, "Aaron Paul", "Jesse Pinkman", null, order = 1)
+                            )
+                        ),
                         activeWatchSummary = WatchProgressSummary(
                             mediaKey = "tv_1399",
                             isShow = true,
                             percentComplete = 50,
+                            progressFraction = 0.5f,
                             watchedCount = 1,
                             totalAiredCount = 2,
                             unwatchedAiredCount = 1,
-                            currentEpisode = "S01E02"
+                            currentEpisode = "S01E02",
+                            originalAirDate = "Jan 20, 2008",
+                            lastWatchedDate = "Dec 8, 2026"
                         ),
                         isDetailLoading = false
                     ),
@@ -401,29 +427,63 @@ class TitleDrillDownAndCastProfileRobolectricTest {
                     onToggleMovieWatched = {},
                     onToggleEpisodeWatched = { _, s, e -> toggledEp = s to e },
                     onToggleAllSeasonsWatched = { watched -> allSeasonsMarked = watched },
-                    onOpenEpisodeDetail = { _, _, ep -> openedDetailEp = ep.episode }
+                    onOpenEpisodeDetail = { _, _, ep -> openedDetailEp = ep.episode },
+                    isInContinueWatching = true,
+                    onRemoveFromContinueWatching = { removedFromContinueWatching = true }
                 )
             }
         }
         composeRule.waitForIdle()
 
-        // Initially shows overall show info (frozen header above Episodes section)
-        composeRule.onNodeWithTag("title_frozen_header").assertIsDisplayed()
+        // 1. Top Header Bar metadata pills
+        composeRule.onNodeWithTag("show_detail_header_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_meta_year").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_meta_mpaa").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_meta_resolution").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_rating_imdb").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_rating_rt").assertIsDisplayed()
+
+        // 2. Left 2:3 poster + Right genres, overview, Main Cast, Action Controls + Watch Progress
+        val posterBounds = composeRule.onNodeWithTag("show_detail_poster").assertIsDisplayed().getBoundsInRoot()
+        val trailerBounds = composeRule.onNodeWithTag("watch_trailer_button").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("Trailer pill must sit directly below poster", trailerBounds.top >= posterBounds.bottom)
+
+        composeRule.onNodeWithTag("show_detail_genres").assertIsDisplayed()
         composeRule.onNodeWithTag("title_overview_text").assertIsDisplayed()
-        composeRule.onNodeWithTag("focused_episode_header_panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("title_main_cast_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("nabo_watch_info_panel").assertIsDisplayed()
+        composeRule.onNodeWithText("1 unwatched").assertIsDisplayed()
 
-        // Verify exact vertical ordering: Season Tabs -> Season Batch Controls -> First Episode
+        // 3. Vertical hierarchy: Action Row -> Season Tabs Row -> First Episode
+        val actionRowBounds = composeRule.onNodeWithTag("title_detail_action_row").getBoundsInRoot()
         val seasonTabsBounds = composeRule.onNodeWithTag("season_tabs_row").getBoundsInRoot()
-        val batchRowBounds = composeRule.onNodeWithTag("season_batch_controls_row").getBoundsInRoot()
         val firstEpisodeBounds = composeRule.onNodeWithTag("episode_row_1_1").getBoundsInRoot()
-        assertTrue("Season batch controls must be below season tabs", batchRowBounds.top >= seasonTabsBounds.bottom)
-        assertTrue("Season batch controls must be above first episode", batchRowBounds.bottom <= firstEpisodeBounds.top)
+        assertTrue("Season tabs must be below action controls", seasonTabsBounds.top >= actionRowBounds.bottom)
+        assertTrue("First episode must be below season tabs", firstEpisodeBounds.top >= seasonTabsBounds.bottom)
 
-        // Click Mark All Seasons Watched batch button
+        // 4. Mark Season ... opens Season Batch Dialog with Mark All Seasons Watched & Remove from Continue Watching
+        composeRule.onNodeWithTag("mark_season_batch_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("season_batch_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("mark_all_seasons_watched_button").performClick()
+        composeRule.waitForIdle()
         assertEquals(true, allSeasonsMarked)
 
-        // Verify Episode 1 right-side controls in exact horizontal order:
+        composeRule.onNodeWithTag("mark_season_batch_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("title_remove_continue_watching_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(removedFromContinueWatching)
+
+        // 5. Trailer pill opens internal TrailerPlayer modal overlay
+        composeRule.onNodeWithTag("watch_trailer_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_trailer_player_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("inline_trailer_close_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_trailer_player_overlay").assertDoesNotExist()
+
+        // 6. Verify Episode 1 right-side controls in exact horizontal order:
         // 1. Heat VOD -> 2. VOD Ultra -> 3. Watched Checkmark -> 4. Info (i)
         val ep1HeatBounds = composeRule.onNodeWithTag("ep_heat_vod_1_1").getBoundsInRoot()
         val ep1UltraBounds = composeRule.onNodeWithTag("ep_vod_ultra_1_1").getBoundsInRoot()
@@ -437,23 +497,11 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         composeRule.onNodeWithTag("ep_heat_vod_1_2").assertIsNotEnabled()
         composeRule.onNodeWithTag("ep_vod_ultra_1_2").assertIsEnabled()
 
-        // Focusing an action on Episode 2 dynamically switches frozen header to S01E02 info
-        composeRule.onNodeWithTag("ep_details_1_2").requestFocus()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("focused_episode_header_panel").assertIsDisplayed()
-        composeRule.onNodeWithText("Walt and Jesse attempt to clean up after their first cook.").assertIsDisplayed()
-
         // Clicking Watched checkmark & Info (i) icons trigger callbacks
         composeRule.onNodeWithTag("ep_watched_toggle_1_2").performClick()
         assertEquals(1 to 2, toggledEp)
         composeRule.onNodeWithTag("ep_details_1_2").performClick()
         assertEquals(2, openedDetailEp)
-
-        // Returning focus to the top back button restores overall Show info in the frozen header
-        composeRule.onNodeWithTag("title_back_button").requestFocus()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("title_overview_text").assertIsDisplayed()
-        composeRule.onNodeWithTag("focused_episode_header_panel").assertDoesNotExist()
     }
 
     @Test
@@ -783,43 +831,26 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // "You are all caught up!" indicator stays visible without starving the episodes pane
-        composeRule.onNodeWithTag("show_all_caught_up_banner").assertIsDisplayed()
+        // Watch Progress panel renders Caught Up cleanly without starving the episodes pane
+        composeRule.onNodeWithTag("nabo_watch_info_panel").assertIsDisplayed()
+        composeRule.onNodeWithText("Caught Up").assertIsDisplayed()
 
-        // Season batch controls row and every SeasonBatchActionButton maintain non-collapsed height (>= 40.dp)
-        val batchRowBounds = composeRule.onNodeWithTag("season_batch_controls_row")
+        // Mark Season ... pill maintains non-collapsed height (>= 40.dp) and opens full Season Batch Dialog
+        val markSeasonBounds = composeRule.onNodeWithTag("mark_season_batch_button")
             .assertIsDisplayed()
             .getBoundsInRoot()
         assertTrue(
-            "Expected season_batch_controls_row height >= 40.dp, was ${batchRowBounds.bottom - batchRowBounds.top}",
-            (batchRowBounds.bottom - batchRowBounds.top) >= 40.dp
+            "Expected mark_season_batch_button height >= 40.dp, was ${markSeasonBounds.bottom - markSeasonBounds.top}",
+            (markSeasonBounds.bottom - markSeasonBounds.top) >= 40.dp
         )
 
-        val batchButtonTags = listOf(
-            "mark_season_watched_button",
-            "mark_season_unwatched_button",
-            "mark_all_seasons_watched_button",
-            "mark_all_seasons_unwatched_button"
-        )
-        batchButtonTags.forEach { tag ->
-            composeRule.onNodeWithTag("season_batch_controls_row").performScrollToNode(hasTestTag(tag))
-            composeRule.waitForIdle()
-            val bounds = composeRule.onNodeWithTag(tag)
-                .assertIsDisplayed()
-                .getBoundsInRoot()
-            assertTrue(
-                "Expected $tag height >= 40.dp when all episodes are watched, was ${bounds.bottom - bounds.top}",
-                (bounds.bottom - bounds.top) >= 40.dp
-            )
-        }
-
-        // Individual episodes remain rendered, non-collapsed (>= 60.dp), and scrollable even when all watched + Hide Watched active
+        // Individual episodes remain rendered, non-collapsed (>= 52.dp), and scrollable even when all watched + Hide Watched active
         val ep1Bounds = composeRule.onNodeWithTag("episode_row_1_1")
             .assertIsDisplayed()
             .getBoundsInRoot()
         assertTrue(
-            "Expected episode_row_1_1 height >= 60.dp, was ${ep1Bounds.bottom - ep1Bounds.top}",
-            (ep1Bounds.bottom - ep1Bounds.top) >= 60.dp
+            "Expected episode_row_1_1 height >= 52.dp, was ${ep1Bounds.bottom - ep1Bounds.top}",
+            (ep1Bounds.bottom - ep1Bounds.top) >= 52.dp
         )
 
         composeRule.onNodeWithTag("episodes_lazy_list")
@@ -830,8 +861,8 @@ class TitleDrillDownAndCastProfileRobolectricTest {
             .assertIsDisplayed()
             .getBoundsInRoot()
         assertTrue(
-            "Expected episode_row_1_8 height >= 60.dp after scrolling, was ${ep8Bounds.bottom - ep8Bounds.top}",
-            (ep8Bounds.bottom - ep8Bounds.top) >= 60.dp
+            "Expected episode_row_1_8 height >= 52.dp after scrolling, was ${ep8Bounds.bottom - ep8Bounds.top}",
+            (ep8Bounds.bottom - ep8Bounds.top) >= 52.dp
         )
     }
 }

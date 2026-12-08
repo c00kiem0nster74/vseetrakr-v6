@@ -266,12 +266,24 @@ fun EmberHomeScreen(
         )
     }
 
+    val allSmartListCandidateCards = remember(
+        state.cards,
+        state.homeWatchlistRails,
+        state.discoverItems,
+        state.selectedUnifiedWatchlistCards,
+        state.selectedSyncedWatchlistCards
+    ) {
+        state.allKnownCardsForSmartLists()
+    }
+
     // Build ordered horizontal rail selector tabs:
-    // Continue Watching -> Recommended for You -> In Theaters Now -> Newly Available -> Upcoming... -> Popular... -> Top Rated... (+ Search Results when searching)
+    // Continue Watching -> enabled curated & personal Watchlists -> opt-in pinned Smart Lists (+ Search Results when searching)
     val railTabs = remember(
         filteredContinueWatching,
         resolvedHomeWatchlistRails,
         visibleCatalogCards,
+        state.smartLists,
+        allSmartListCandidateCards,
         state.query,
         state.filters,
         watchedKeys,
@@ -318,16 +330,30 @@ fun EmberHomeScreen(
                     )
                 }
             }
-            if (state.query.isBlank() && state.filters.advancedFilterCount > 0 && visibleCatalogCards.isNotEmpty()) {
-                add(
-                    HomeRailTab(
-                        key = "catalog_filtered",
-                        title = "Filtered Catalog",
-                        isSearchResults = true,
-                        cards = visibleCatalogCards
+            // Opt-in pinned Smart Lists (explicitly toggled "Add to Home Screen" by the user)
+            state.smartLists
+                .filter { it.showOnHome }
+                .forEach { smartList ->
+                    val effectiveFilters = if (state.filters.type != null) {
+                        smartList.filters.copy(type = state.filters.type)
+                    } else {
+                        smartList.filters
+                    }
+                    val matchingSmartCards = EmberCardFilterEngine.filterAndSort(
+                        cards = allSmartListCandidateCards,
+                        query = state.query,
+                        filters = effectiveFilters,
+                        watchedKeys = watchedKeys,
+                        watchlistedKeys = state.watchlistMediaKeys
                     )
-                )
-            }
+                    add(
+                        HomeRailTab(
+                            key = smartList.homeRailId,
+                            title = smartList.name,
+                            cards = matchingSmartCards
+                        )
+                    )
+                }
         }
     }
 

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
@@ -111,24 +112,37 @@ fun EmberSettingsScreen(
     onResetDisplayScaling: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
     onToggleWatchlistOnHome: (String, Boolean) -> Unit = { _, _ -> },
+    onToggleSmartListOnHome: (String, Boolean) -> Unit = { _, _ -> },
     onMoveHomeWatchlistRail: (String, Boolean) -> Unit = { _, _ -> },
     onResetHomeRails: () -> Unit = {},
     onOpenBuiltinRail: (String) -> Unit = {},
-    onOpenManageLists: () -> Unit = onOpenImportOverlay
+    onOpenManageLists: () -> Unit = onOpenImportOverlay,
+    onConsumeExpandHomeWatchlists: () -> Unit = {},
+    onRestoreDismissedContinueWatching: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val settingsListState = rememberLazyListState()
     var showCreateProfileDialog by remember { mutableStateOf(false) }
     var editingSettingsProfile by remember { mutableStateOf<com.example.data.local.UserProfileEntity?>(null) }
-    var isHomeWatchlistsExpanded by remember { mutableStateOf(false) }
-    val enabledHomeWatchlistsCount = remember(state.homeRailConfigs, state.homeWatchlistRails) {
-        if (state.homeRailConfigs.isNotEmpty()) state.homeRailConfigs.count { it.isEnabled }
+    var isHomeWatchlistsExpanded by remember { mutableStateOf(state.expandHomeWatchlistsOnSettingsOpen) }
+    val enabledHomeWatchlistsCount = remember(state.homeRailConfigs, state.homeWatchlistRails, state.smartLists) {
+        val baseCount = if (state.homeRailConfigs.isNotEmpty()) state.homeRailConfigs.count { it.isEnabled }
         else state.homeWatchlistRails.size
+        baseCount + state.smartLists.count { it.showOnHome }
     }
     LaunchedEffect(Unit) {
         onRefreshStatus()
     }
+    LaunchedEffect(state.expandHomeWatchlistsOnSettingsOpen) {
+        if (state.expandHomeWatchlistsOnSettingsOpen) {
+            isHomeWatchlistsExpanded = true
+            runCatching { settingsListState.animateScrollToItem(1) }
+            onConsumeExpandHomeWatchlists()
+        }
+    }
 
     LazyColumn(
+        state = settingsListState,
         modifier = modifier
             .fillMaxSize()
             .padding(horizontal = 20.dp, vertical = 14.dp)
@@ -211,6 +225,17 @@ fun EmberSettingsScreen(
                     ) {
                         Text("Reset Defaults")
                     }
+                    if (state.dismissedContinueWatchingCount > 0) {
+                        OutlinedButton(
+                            onClick = onRestoreDismissedContinueWatching,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                .testTag("settings_restore_continue_watching_button")
+                        ) {
+                            Text("Restore Hidden Continue Watching (${state.dismissedContinueWatchingCount})")
+                        }
+                    }
                 }
                 if (isHomeWatchlistsExpanded) {
                     EmberHomeRailsManagerSection(
@@ -220,7 +245,8 @@ fun EmberSettingsScreen(
                         onOpenManageLists = onOpenManageLists,
                         onOpenBuiltinRail = onOpenBuiltinRail,
                         onResetHomeRails = onResetHomeRails,
-                        embeddedInSettings = true
+                        embeddedInSettings = true,
+                        onToggleSmartListOnHome = onToggleSmartListOnHome
                     )
                 }
             }
@@ -1126,6 +1152,80 @@ fun EmberSettingsScreen(
                             .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                     ) {
                         Text("Pair / Sign In to Watch on vSeeBox")
+                    }
+                }
+            }
+        }
+
+        // 4. About & Credits (Official TMDB Logo & Attribution Notice)
+        item {
+            SettingsCard(
+                title = "About & Credits",
+                modifier = Modifier.testTag("settings_about_credits_card")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_emblem_slate_silver),
+                            contentDescription = "vSeeTrakr logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "vSeeTrakr v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "All movie & TV posters, backdrops, episode stills, and cast photography are sourced from TMDB.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_tmdb_logo),
+                            contentDescription = "TMDB Logo",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .width(154.dp)
+                                .height(28.dp)
+                                .testTag("settings_tmdb_logo")
+                        )
+                        Text(
+                            text = "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_tmdb_attribution_text")
+                        )
                     }
                 }
             }

@@ -264,6 +264,8 @@ data class EmberUiState(
 
     // Pillar 3 & 5: Continue Watching, Unified Watchlists & Customizable Home Rails
     val continueWatchingItems: List<ContinueWatchingRailItem> = emptyList(),
+    val dismissedContinueWatchingCount: Int = 0,
+    val expandHomeWatchlistsOnSettingsOpen: Boolean = false,
     val syncedWatchlists: List<SyncedWatchlistEntity> = emptyList(),
     val unifiedWatchlists: List<UnifiedWatchlistSummary> = emptyList(),
     val selectedUnifiedWatchlistId: String? = null,
@@ -881,6 +883,26 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openConfigureHomeWatchlists() {
+        _uiState.update {
+            it.copy(
+                currentScreen = EmberScreen.Settings,
+                expandHomeWatchlistsOnSettingsOpen = true
+            )
+        }
+        refreshBoxStatus()
+    }
+
+    fun consumeExpandHomeWatchlistsOnSettingsOpen() {
+        _uiState.update {
+            if (it.expandHomeWatchlistsOnSettingsOpen) {
+                it.copy(expandHomeWatchlistsOnSettingsOpen = false)
+            } else {
+                it
+            }
+        }
+    }
+
     fun selectListsSection(section: String) {
         when (section) {
             "calendar" -> {
@@ -888,7 +910,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             "home_rails" -> {
-                navigateTo(EmberScreen.Settings)
+                openConfigureHomeWatchlists()
                 return
             }
         }
@@ -1079,6 +1101,68 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 showTraktFiltersDrawer = true,
                 traktFiltersDrawerContext = "lists"
             )
+        }
+    }
+
+    fun toggleSmartListOnHome(smartListId: String, showOnHome: Boolean) {
+        val target = _uiState.value.smartLists.firstOrNull { it.id == smartListId } ?: return
+        val updatedEntry = target.copy(
+            showOnHome = showOnHome,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            val updatedList = prefs.saveSmartList(updatedEntry)
+            _uiState.update { it.copy(smartLists = updatedList) }
+            showMessage(
+                if (showOnHome) "Added \"${target.name}\" to Home Screen."
+                else "Removed \"${target.name}\" from Home Screen."
+            )
+        }
+    }
+
+    fun removeFromContinueWatching(card: EmberCard) {
+        val mediaKey = card.toProgressMediaKey()
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            prefs.dismissContinueWatchingItem(mediaKey, now)
+            // Clear local partial resume percentage in Room while preserving completed watched history
+            runCatching {
+                if (card.isShow) {
+                    val eps = db.watchProgressDao().getShowEpisodes(mediaKey)
+                    eps.filter { !it.isWatched && it.progress > 0f }.forEach { ep ->
+                        db.watchProgressDao().upsertEpisode(
+                            ep.copy(progress = 0f, updatedAtMs = now)
+                        )
+                    }
+                } else {
+                    val movie = db.watchProgressDao().getMovieProgress(mediaKey)
+                    if (movie != null && !movie.isWatched && movie.progress > 0f) {
+                        db.watchProgressDao().upsertMovieProgress(
+                            movie.copy(progress = 0f, updatedAtMs = now)
+                        )
+                    }
+                }
+            }
+            _uiState.update { state ->
+                val remaining = state.continueWatchingItems.filterNot {
+                    it.card.toProgressMediaKey() == mediaKey || it.card.key == card.key
+                }
+                val clearedHero = if (state.focusedHomeHero?.cardKey == card.key) null else state.focusedHomeHero
+                state.copy(
+                    continueWatchingItems = remaining,
+                    focusedHomeHero = clearedHero,
+                    dismissedContinueWatchingCount = (state.dismissedContinueWatchingCount + 1).coerceAtLeast(1)
+                )
+            }
+            showMessage("Removed \"${card.title}\" from Continue Watching.")
+        }
+    }
+
+    fun restoreDismissedContinueWatching() {
+        viewModelScope.launch {
+            prefs.restoreAllDismissedContinueWatching()
+            _uiState.update { it.copy(dismissedContinueWatchingCount = 0) }
+            showMessage("Restored hidden Continue Watching items.")
         }
     }
 
@@ -3568,13 +3652,30 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     items = collected.values.toList(),
                     watchedThreshold = watchedThreshold
                 )
-            }.combine(roomPosterMapFlow) { items, posterMap ->
-                items.map { item ->
+            }.combine(prefs.dismissedContinueWatchingMapFlow) { items, dismissedMap ->
+                val filtered = if (dismissedMap.isEmpty()) {
+                    items
+                } else {
+                    items.filterNot { item ->
+                        val mk = item.card.toProgressMediaKey()
+                        val dismissedAt = dismissedMap[mk] ?: dismissedMap[item.card.key] ?: 0L
+                        dismissedAt > 0L && item.lastActivityMs <= dismissedAt
+                    }
+                }
+                filtered to dismissedMap.size
+            }.combine(roomPosterMapFlow) { (items, dismissedCount), posterMap ->
+                val withPosters = items.map { item ->
                     val updatedCard = applyCachedPoster(item.card, posterMap)
                     if (updatedCard != item.card) item.copy(card = updatedCard) else item
                 }
-            }.collectLatest { items ->
-                _uiState.update { it.copy(continueWatchingItems = items) }
+                withPosters to dismissedCount
+            }.collectLatest { (items, dismissedCount) ->
+                _uiState.update {
+                    it.copy(
+                        continueWatchingItems = items,
+                        dismissedContinueWatchingCount = dismissedCount
+                    )
+                }
                 backfillMissingPosters(items.map { it.card })
                 val st = _uiState.value
                 if (st.focusedHomeHero == null && st.query.isBlank() && st.filters.advancedFilterCount == 0) {

@@ -3,12 +3,14 @@ package com.example
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import com.example.data.local.UserProfileEntity
@@ -20,11 +22,15 @@ import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.FocusedMediaFocusMode
 import com.example.ember.FocusedMediaHeroUiModel
+import com.example.ember.SmartFilterList
 import com.example.ember.ui.EmberHomeScreen
+import com.example.ember.ui.EmberSettingsScreen
 import com.example.ember.ui.EmberSidebar
+import com.example.ember.ui.GlobalWatchlistQuickActionDialog
 import com.example.ember.ui.resolvePosterLine2Subtitle
 import com.example.ui.theme.VSeeTrakrTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -40,7 +46,7 @@ class HomeScreenRedesignRobolectricTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `EmberSidebar remains strictly icon-only with V emblem, Home-Discover-Calendar-Lists order, and bottom P profile plus Settings gear`() {
+    fun `EmberSidebar remains strictly icon-only with V emblem, Home-SmartLists-Calendar-Discover order, and bottom P profile plus Settings gear`() {
         var selectedScreen: EmberScreen? = null
         var openedProfilePicker = false
         var openedSettings = false
@@ -50,9 +56,9 @@ class HomeScreenRedesignRobolectricTest {
                 EmberSidebar(
                     screens = listOf(
                         EmberScreen.Home,
-                        EmberScreen.Discover,
+                        EmberScreen.Lists,
                         EmberScreen.Calendar,
-                        EmberScreen.Lists
+                        EmberScreen.Discover
                     ),
                     current = EmberScreen.Home,
                     isExpanded = true, // Even if true is passed, sidebar must remain icon-only
@@ -86,20 +92,20 @@ class HomeScreenRedesignRobolectricTest {
         composeRule.onNodeWithText("Home").assertDoesNotExist()
         composeRule.onNodeWithText("Discover").assertDoesNotExist()
 
-        // Vertical ordering: Emblem -> Home -> Discover -> Calendar -> Lists -> Profile("P") -> Settings
+        // Vertical ordering: Emblem -> Home (House) -> Smart Lists (Stars) -> Calendar -> Discover (Compass) -> Profile("P") -> Settings
         val emblemBounds = composeRule.onNodeWithTag("sidebar_brand_emblem").assertIsDisplayed().getBoundsInRoot()
         val homeBounds = composeRule.onNodeWithTag("nav_home").assertIsDisplayed().getBoundsInRoot()
-        val discoverBounds = composeRule.onNodeWithTag("nav_discover").assertIsDisplayed().getBoundsInRoot()
-        val calendarBounds = composeRule.onNodeWithTag("nav_calendar").assertIsDisplayed().getBoundsInRoot()
         val listsBounds = composeRule.onNodeWithTag("nav_lists").assertIsDisplayed().getBoundsInRoot()
+        val calendarBounds = composeRule.onNodeWithTag("nav_calendar").assertIsDisplayed().getBoundsInRoot()
+        val discoverBounds = composeRule.onNodeWithTag("nav_discover").assertIsDisplayed().getBoundsInRoot()
         val profileBounds = composeRule.onNodeWithTag("sidebar_active_profile_pill").assertIsDisplayed().getBoundsInRoot()
         val settingsBounds = composeRule.onNodeWithTag("sidebar_user_settings_chip").assertIsDisplayed().getBoundsInRoot()
 
         assertTrue(emblemBounds.bottom <= homeBounds.top)
-        assertTrue(homeBounds.bottom <= discoverBounds.top)
-        assertTrue(discoverBounds.bottom <= calendarBounds.top)
-        assertTrue(calendarBounds.bottom <= listsBounds.top)
-        assertTrue(listsBounds.bottom <= profileBounds.top)
+        assertTrue(homeBounds.bottom <= listsBounds.top)
+        assertTrue(listsBounds.bottom <= calendarBounds.top)
+        assertTrue(calendarBounds.bottom <= discoverBounds.top)
+        assertTrue(discoverBounds.bottom <= profileBounds.top)
         assertTrue(profileBounds.bottom <= settingsBounds.top)
 
         composeRule.onNodeWithText("P").assertIsDisplayed()
@@ -280,5 +286,148 @@ class HomeScreenRedesignRobolectricTest {
 
         val unstartedMovieYearOnly = EmberCard(key = "movie/2", type = "movie", title = "Inception", year = 2010)
         assertEquals("2010", resolvePosterLine2Subtitle(unstartedMovieYearOnly, null, "Popular Movies"))
+    }
+
+    @Test
+    fun `EmberHomeScreen never auto-injects Filtered Catalog chip and only renders opt-in pinned Smart Lists`() {
+        val sciFiMovie = EmberCard(key = "movie/10", type = "movie", title = "Dune: Part Two", year = 2024, genres = listOf("Sci-Fi"), imdb = 8.6)
+        val comedyShow = EmberCard(key = "show/20", type = "show", title = "Ted Lasso", year = 2020, genres = listOf("Comedy"), imdb = 8.8)
+        val pinnedSmartList = SmartFilterList(
+            id = "smart_scifi",
+            name = "Top Sci-Fi",
+            filters = EmberFilters(type = null, genres = listOf("Sci-Fi"), imdbMin = 8.0),
+            showOnHome = true
+        )
+        val hiddenSmartList = SmartFilterList(
+            id = "smart_hidden",
+            name = "Hidden Comedy",
+            filters = EmberFilters(type = null, genres = listOf("Comedy")),
+            showOnHome = false
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberHomeScreen(
+                    state = EmberUiState(
+                        query = "",
+                        filters = EmberFilters(type = null, genres = listOf("Sci-Fi"), hideCam = true),
+                        cards = listOf(sciFiMovie, comedyShow),
+                        smartLists = listOf(pinnedSmartList, hiddenSmartList)
+                    ),
+                    onQueryChange = {},
+                    onUpdateFilters = {},
+                    onResetFilters = {},
+                    onRefresh = {},
+                    onLoadMore = {},
+                    onOpenTitle = {},
+                    onShowMessage = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Uneditable "Filtered Catalog" chip must never appear on Home
+        composeRule.onNodeWithTag("home_rail_pill_catalog_filtered").assertDoesNotExist()
+        composeRule.onNodeWithText("Filtered Catalog").assertDoesNotExist()
+
+        // Opt-in pinned Smart List appears as a Home rail pill; unpinned one does not
+        composeRule.onNodeWithTag("home_rail_pill_${pinnedSmartList.homeRailId}").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("home_rail_pill_${hiddenSmartList.homeRailId}").assertDoesNotExist()
+        composeRule.waitForIdle()
+
+        // Pinned Smart List dynamically filters to Sci-Fi >= 8.0
+        composeRule.onNodeWithTag("poster_card_movie/10").assertIsDisplayed()
+        composeRule.onNodeWithTag("poster_card_show/20").assertDoesNotExist()
+    }
+
+    @Test
+    fun `EmberSettingsScreen auto-expands Configure Home Screen Watchlists, shows Restore Hidden Continue Watching, and displays official TMDB attribution`() {
+        var consumedExpand = false
+        var restoredContinueWatching = false
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberSettingsScreen(
+                    state = EmberUiState(
+                        expandHomeWatchlistsOnSettingsOpen = true,
+                        dismissedContinueWatchingCount = 3
+                    ),
+                    onRefreshStatus = {},
+                    onConnectTrakt = {},
+                    onDisconnectTrakt = {},
+                    onRefreshTrakt = {},
+                    onSetAutoScrobbleTrakt = {},
+                    onSetAutoPlayOnLaunch = {},
+                    onOpenAccessibilitySettings = {},
+                    onOpenVseeSignIn = {},
+                    onSignOutVsee = {},
+                    onConsumeExpandHomeWatchlists = { consumedExpand = true },
+                    onRestoreDismissedContinueWatching = { restoredContinueWatching = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Auto-expand flag consumed and Configure Home Screen Watchlists is expanded
+        assertTrue(consumedExpand)
+        composeRule.onNodeWithTag("settings_configure_home_watchlists_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Hide Home Watchlist Order").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_restore_continue_watching_button").assertIsDisplayed().performClick()
+        assertTrue(restoredContinueWatching)
+
+        // Scroll to About & Credits card and verify official TMDB Logo & verbatim attribution notice
+        composeRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_about_credits_card"))
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_about_credits_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_tmdb_logo").assertIsDisplayed()
+        composeRule.onNodeWithText("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun `GlobalWatchlistQuickActionDialog displays Remove from Continue Watching action when item is active`() {
+        var removed = false
+        val card = EmberCard(key = "show/1399", type = "show", title = "Breaking Bad", year = 2008)
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                GlobalWatchlistQuickActionDialog(
+                    card = card,
+                    isWatched = false,
+                    isInWatchlist = false,
+                    unifiedWatchlists = emptyList(),
+                    onToggleDefaultWatchlist = {},
+                    onToggleSpecificWatchlist = {},
+                    onMarkWatched = {},
+                    onWatchHeatVod = {},
+                    onWatchVodUltra = {},
+                    onOpenDetails = {},
+                    onDismiss = {},
+                    isInContinueWatching = true,
+                    onRemoveFromContinueWatching = { removed = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("quick_action_remove_continue_watching").assertIsDisplayed().performClick()
+        assertTrue(removed)
+    }
+
+    @Test
+    fun `EmberCard resolvePosterUrl strictly enforces TMDB image domains`() {
+        assertEquals(
+            "https://image.tmdb.org/t/p/w500/ggFHVNu6YYI5L9pCfOacjizRGt.jpg",
+            EmberCard.resolvePosterUrl("/ggFHVNu6YYI5L9pCfOacjizRGt.jpg", width = 500)
+        )
+        assertEquals(
+            "https://image.tmdb.org/t/p/w500/abc123.jpg",
+            EmberCard.resolvePosterUrl("https://image.tmdb.org/t/p/w342/abc123.jpg", width = 500)
+        )
+        assertNull(EmberCard.resolvePosterUrl("https://m.media-amazon.com/images/M/MV5B.jpg", width = 500))
+        assertNull(EmberCard.resolvePosterUrl("https://fanart.tv/poster/123.jpg", width = 500))
+        assertNull(EmberCard.resolvePosterUrl("https://example.com/non_tmdb.png", width = 500))
     }
 }

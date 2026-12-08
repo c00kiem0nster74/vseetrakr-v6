@@ -66,9 +66,13 @@ data class EmberCard(
         private val TMDB_SIZE_REGEX = Regex("/t/p/(w\\d+|original)/")
 
         /**
-         * Normalizes any poster value (relative TMDB path like "/abc.jpg" or "abc.jpg",
-         * protocol-relative URL, http TMDB URL, or full https URL with any TMDB size segment)
-         * into a valid HTTPS URL (defaulting to https://image.tmdb.org/t/p/w342{posterPath}).
+         * Normalizes TMDB artwork values (relative TMDB path like "/abc.jpg" or "abc.jpg",
+         * protocol-relative TMDB URL, or http/https TMDB URL with any size segment)
+         * into a valid HTTPS TMDB URL (`https://image.tmdb.org/t/p/w{width}{path}`).
+         *
+         * Strictly enforces TMDB-only artwork: any non-TMDB HTTP/HTTPS host returns null so
+         * downstream TMDB resolution/backfill fetches authentic TMDB posters, backdrops,
+         * episode stills, and cast headshots.
          */
         fun resolvePosterUrl(rawPoster: String?, width: Int = 342): String? {
             val cleaned = rawPoster?.trim().orEmpty()
@@ -77,19 +81,18 @@ data class EmberCard(
             }
             val normalized = when {
                 cleaned.startsWith("//") -> "https:$cleaned"
-                cleaned.startsWith("http://image.tmdb.org", ignoreCase = true) ->
-                    "https://" + cleaned.removePrefix("http://")
-                cleaned.startsWith("https://", ignoreCase = true) || cleaned.startsWith("http://", ignoreCase = true) ->
-                    cleaned
+                cleaned.startsWith("http://", ignoreCase = true) ->
+                    "https://" + cleaned.removePrefix("http://").removePrefix("HTTP://")
+                cleaned.startsWith("https://", ignoreCase = true) -> cleaned
                 else -> {
                     val path = if (cleaned.startsWith("/")) cleaned else "/$cleaned"
                     "https://image.tmdb.org/t/p/w$width$path"
                 }
             }
-            return if (normalized.contains("image.tmdb.org/t/p/", ignoreCase = true)) {
+            return if (normalized.contains("://image.tmdb.org/t/p/", ignoreCase = true)) {
                 normalized.replace(TMDB_SIZE_REGEX, "/t/p/w$width/")
             } else {
-                normalized
+                null
             }
         }
     }
@@ -1156,18 +1159,29 @@ data class SmartFilterList(
     val id: String,
     val name: String,
     val filters: EmberFilters,
+    val showOnHome: Boolean = false,
     val createdAtMs: Long = System.currentTimeMillis(),
     val updatedAtMs: Long = System.currentTimeMillis()
 ) {
+    val homeRailId: String get() = "$RAIL_ID_PREFIX$id"
+
     fun toJsonObject(): org.json.JSONObject = org.json.JSONObject().apply {
         put("id", id)
         put("name", name)
         put("filters", org.json.JSONObject(filters.toJson()))
+        put("showOnHome", showOnHome)
         put("createdAtMs", createdAtMs)
         put("updatedAtMs", updatedAtMs)
     }
 
     companion object {
+        const val RAIL_ID_PREFIX = "smart_list:"
+
+        fun isSmartListRailId(railId: String): Boolean = railId.startsWith(RAIL_ID_PREFIX)
+
+        fun smartListIdFromRailId(railId: String): String? =
+            if (railId.startsWith(RAIL_ID_PREFIX)) railId.removePrefix(RAIL_ID_PREFIX) else null
+
         fun encodeListJson(lists: List<SmartFilterList>): String {
             val arr = org.json.JSONArray()
             lists.forEach { arr.put(it.toJsonObject()) }
@@ -1192,6 +1206,7 @@ data class SmartFilterList(
                                 id = id,
                                 name = name,
                                 filters = filters,
+                                showOnHome = obj.optBoolean("showOnHome", false),
                                 createdAtMs = obj.optLong("createdAtMs", 0L),
                                 updatedAtMs = obj.optLong("updatedAtMs", 0L)
                             )

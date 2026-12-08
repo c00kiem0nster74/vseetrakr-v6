@@ -65,6 +65,7 @@ fun EmberSmartListsSection(
     onOpenTraktFilters: () -> Unit,
     onOpenTitle: (EmberCard) -> Unit,
     onLongPressCard: (EmberCard) -> Unit = {},
+    onToggleSmartListOnHome: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val smartLists = state.smartLists
@@ -212,7 +213,7 @@ fun EmberSmartListsSection(
                         },
                         label = {
                             Text(
-                                text = smartList.name,
+                                text = if (smartList.showOnHome) "${smartList.name} • Home" else smartList.name,
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -263,6 +264,27 @@ fun EmberSmartListsSection(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.focusGroup()
                             ) {
+                                FilterChip(
+                                    selected = current.showOnHome,
+                                    onClick = { onToggleSmartListOnHome(current.id, !current.showOnHome) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Home,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (current.showOnHome) "On Home Screen" else "Add to Home Screen",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                        .testTag("smart_list_toggle_home")
+                                )
                                 Button(
                                     onClick = { onApplySmartListToHome(current) },
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),

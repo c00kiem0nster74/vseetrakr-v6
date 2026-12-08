@@ -113,6 +113,7 @@ fun EmberListsScreen(
     onOpenTraktFilters: (() -> Unit)? = null,
     onSelectSmartList: (String) -> Unit = {},
     onApplySmartListToHome: (SmartFilterList) -> Unit = {},
+    onToggleSmartListOnHome: (String, Boolean) -> Unit = { _, _ -> },
     onEditSmartList: (SmartFilterList) -> Unit = {},
     onDeleteSmartList: (String) -> Unit = {},
     onPreviousCalendarWeek: (() -> Unit)? = null,
@@ -289,7 +290,8 @@ fun EmberListsScreen(
                     onDeleteSmartList = onDeleteSmartList,
                     onOpenTraktFilters = { onOpenTraktFilters?.invoke() },
                     onOpenTitle = onOpenTitle,
-                    onLongPressCard = onLongPressCard
+                    onLongPressCard = onLongPressCard,
+                    onToggleSmartListOnHome = onToggleSmartListOnHome
                 )
                 else -> EmberWatchlistsScreen(
                     state = state,
@@ -322,7 +324,8 @@ internal fun EmberHomeRailsManagerSection(
     onOpenManageLists: () -> Unit,
     onOpenBuiltinRail: (String) -> Unit,
     onResetHomeRails: () -> Unit = {},
-    embeddedInSettings: Boolean = false
+    embeddedInSettings: Boolean = false,
+    onToggleSmartListOnHome: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val resolvedConfigs = remember(state.homeRailConfigs, state.syncedWatchlists) {
         if (state.homeRailConfigs.isNotEmpty()) {
@@ -597,6 +600,38 @@ internal fun EmberHomeRailsManagerSection(
                             onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
                                 { onOpenBuiltinRail(rail.railId) }
                             } else null
+                        )
+                    }
+                }
+                if (state.smartLists.isNotEmpty()) {
+                    Text(
+                        text = "Smart Lists (${state.smartLists.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                    state.smartLists.forEach { smartList ->
+                        val smartConfig = HomeRailConfigItem(
+                            railId = smartList.homeRailId,
+                            name = smartList.name,
+                            source = "smart_list",
+                            sourceLabel = "SMART LIST",
+                            itemCount = 0,
+                            isEnabled = smartList.showOnHome,
+                            sortOrder = 0
+                        )
+                        HomeRailConfigRow(
+                            rail = smartConfig,
+                            rankNumber = null,
+                            canMoveUp = false,
+                            canMoveDown = false,
+                            upFocusRequester = null,
+                            downFocusRequester = null,
+                            onMoveUp = {},
+                            onMoveDown = {},
+                            onToggle = { enabled -> onToggleSmartListOnHome(smartList.id, enabled) },
+                            onOpenBuiltin = null
                         )
                     }
                 }

@@ -248,39 +248,48 @@ fun EmberAppRoot(
                 onPlayTrailer = viewModel::playTrailer
             )
         } else if (state.activeCard != null) {
-            // Render full-screen Title Page exclusively so background Home/Sidebar cards
-            // can never trap Android TV D-pad focus underneath.
-            EmberTitleOverlay(
-                state = state,
-                onClose = viewModel::closeTitle,
-                onRetry = viewModel::retryActiveTitle,
-                onSelectSeason = viewModel::selectSeason,
-                onLaunchHeatVod = viewModel::launchOnHeatVod,
-                onSearchHeatVod = viewModel::searchTitleInHeatVod,
-                onLaunchVodUltra = viewModel::requestLaunchOnVodUltra,
-                onPlayTrailer = viewModel::playTrailer,
-                onToggleMovieWatched = viewModel::toggleMovieWatchedOnTrakt,
-                onToggleEpisodeWatched = viewModel::toggleEpisodeWatchedOnTrakt,
-                onToggleTraktWatchlist = viewModel::toggleTraktWatchlist,
-                onToggleVseeList = viewModel::toggleCardInVseeList,
-                onToggleSeasonWatched = viewModel::toggleSeasonWatched,
-                onToggleAllSeasonsWatched = viewModel::toggleAllSeasonsWatched,
-                onOpenEpisodeDetail = viewModel::openEpisodeDetail,
-                onToggleSyncedWatchlist = viewModel::toggleCardInSyncedWatchlist,
-                onToggleUnifiedWatchlist = viewModel::toggleCardInUnifiedWatchlist,
-                onOpenPersonProfile = viewModel::openPersonProfile
-            )
+            val currentActiveCard = state.activeCard
+            if (currentActiveCard != null) {
+                // Render full-screen Title Page exclusively so background Home/Sidebar cards
+                // can never trap Android TV D-pad focus underneath.
+                EmberTitleOverlay(
+                    state = state,
+                    onClose = viewModel::closeTitle,
+                    onRetry = viewModel::retryActiveTitle,
+                    onSelectSeason = viewModel::selectSeason,
+                    onLaunchHeatVod = viewModel::launchOnHeatVod,
+                    onSearchHeatVod = viewModel::searchTitleInHeatVod,
+                    onLaunchVodUltra = viewModel::requestLaunchOnVodUltra,
+                    onPlayTrailer = viewModel::playTrailer,
+                    onToggleMovieWatched = viewModel::toggleMovieWatchedOnTrakt,
+                    onToggleEpisodeWatched = viewModel::toggleEpisodeWatchedOnTrakt,
+                    onToggleTraktWatchlist = viewModel::toggleTraktWatchlist,
+                    onToggleVseeList = viewModel::toggleCardInVseeList,
+                    onToggleSeasonWatched = viewModel::toggleSeasonWatched,
+                    onToggleAllSeasonsWatched = viewModel::toggleAllSeasonsWatched,
+                    onOpenEpisodeDetail = viewModel::openEpisodeDetail,
+                    onToggleSyncedWatchlist = viewModel::toggleCardInSyncedWatchlist,
+                    onToggleUnifiedWatchlist = viewModel::toggleCardInUnifiedWatchlist,
+                    onOpenPersonProfile = viewModel::openPersonProfile,
+                    isInContinueWatching = state.continueWatchingItems.any {
+                        it.card.key == currentActiveCard.key ||
+                            it.card.toProgressMediaKey() == currentActiveCard.toProgressMediaKey()
+                    },
+                    onRemoveFromContinueWatching = { viewModel.removeFromContinueWatching(currentActiveCard) }
+                )
+            }
         } else {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 720.dp
-                // Main icon-only sidebar navigation: Home -> Discover (sparkles) -> Calendar -> Lists -> optional Live TV.
+                // Main icon-only sidebar navigation:
+                // House (Home) -> Stars (Smart Lists) -> Calendar -> Compass (Discover) -> optional Live TV.
                 // Profile badge and Settings gear sit at the bottom of the rail.
                 val sidebarScreens = remember(state.isLiveTvEnabled) {
                     buildList {
                         add(EmberScreen.Home)
-                        add(EmberScreen.Discover)
-                        add(EmberScreen.Calendar)
                         add(EmberScreen.Lists)
+                        add(EmberScreen.Calendar)
+                        add(EmberScreen.Discover)
                         if (state.isLiveTvEnabled) add(EmberScreen.Live)
                     }
                 }
@@ -297,7 +306,13 @@ fun EmberAppRoot(
                             googleUser = state.googleUser,
                             traktUsername = state.traktUsername,
                             vseeEmail = state.vseeEmail,
-                            onSelect = viewModel::navigateTo,
+                            onSelect = { screen ->
+                                if (screen == EmberScreen.Lists) {
+                                    viewModel.selectListsSection("smart_lists")
+                                } else {
+                                    viewModel.navigateTo(screen)
+                                }
+                            },
                             onOpenSettings = { viewModel.navigateTo(EmberScreen.Settings) },
                             selectedListsSection = state.selectedListsSection,
                             discoverMediaType = state.discoverMediaType,
@@ -348,7 +363,13 @@ fun EmberAppRoot(
                                     }
                                     NavigationBarItem(
                                         selected = isSelected,
-                                        onClick = { viewModel.navigateTo(screen) },
+                                        onClick = {
+                                            if (screen == EmberScreen.Lists) {
+                                                viewModel.selectListsSection("smart_lists")
+                                            } else {
+                                                viewModel.navigateTo(screen)
+                                            }
+                                        },
                                         icon = {
                                             Icon(
                                                 imageVector = if (screen == EmberScreen.Settings) {
@@ -356,11 +377,11 @@ fun EmberAppRoot(
                                                 } else {
                                                     screenIcon(screen)
                                                 },
-                                                contentDescription = screen.label,
+                                                contentDescription = screenSidebarLabel(screen),
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         },
-                                        label = { Text(screen.label, maxLines = 1) }
+                                        label = { Text(screenSidebarLabel(screen), maxLines = 1) }
                                     )
                                 }
                             }
@@ -514,10 +535,14 @@ fun EmberAppRoot(
         val mediaKey = selectedCard.toProgressMediaKey()
         val isWatched = mediaKey in watchedKeys || selectedCard.key in watchedKeys
         val isInWatchlist = mediaKey in state.watchlistMediaKeys || selectedCard.key in state.watchlistMediaKeys
+        val isInContinueWatching = state.continueWatchingItems.any {
+            it.card.toProgressMediaKey() == mediaKey || it.card.key == selectedCard.key
+        }
         GlobalWatchlistQuickActionDialog(
             card = selectedCard,
             isWatched = isWatched,
             isInWatchlist = isInWatchlist,
+            isInContinueWatching = isInContinueWatching,
             unifiedWatchlists = state.unifiedWatchlists,
             onToggleDefaultWatchlist = {
                 globalQuickActionCard = null
@@ -530,6 +555,10 @@ fun EmberAppRoot(
             onMarkWatched = {
                 globalQuickActionCard = null
                 viewModel.toggleCardWatchedFromQuickMenu(selectedCard)
+            },
+            onRemoveFromContinueWatching = {
+                globalQuickActionCard = null
+                viewModel.removeFromContinueWatching(selectedCard)
             },
             onWatchHeatVod = {
                 globalQuickActionCard = null
@@ -593,7 +622,7 @@ private fun EmberScreenHost(
             onOpenBuiltinRail = viewModel::openBuiltinRail,
             onResetHomeRails = viewModel::resetHomeRailsToDefaults,
             onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
-            onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
+            onOpenManageLists = viewModel::openConfigureHomeWatchlists,
             onSyncNow = {
                 viewModel.syncAllSyncedDataOnAppOpen(force = true)
                 viewModel.syncAllCloudAndTraktNow()
@@ -638,6 +667,7 @@ private fun EmberScreenHost(
             onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("lists") },
             onSelectSmartList = viewModel::selectSmartList,
             onApplySmartListToHome = viewModel::applySmartListToHome,
+            onToggleSmartListOnHome = viewModel::toggleSmartListOnHome,
             onEditSmartList = viewModel::editSmartListInDrawer,
             onDeleteSmartList = viewModel::deleteSmartList,
             onPreviousCalendarWeek = viewModel::previousCalendarWeek,
@@ -725,7 +755,7 @@ private fun EmberScreenHost(
                 onOpenBuiltinRail = viewModel::openBuiltinRail,
                 onResetHomeRails = viewModel::resetHomeRailsToDefaults,
                 onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
-                onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
+                onOpenManageLists = viewModel::openConfigureHomeWatchlists,
                 onSyncNow = {
                     viewModel.syncAllSyncedDataOnAppOpen(force = true)
                     viewModel.syncAllCloudAndTraktNow()
@@ -769,10 +799,13 @@ private fun EmberScreenHost(
             onResetDisplayScaling = viewModel::resetDisplayScaling,
             onCheckForUpdates = { viewModel.checkForAppUpdate(silent = false) },
             onToggleWatchlistOnHome = viewModel::toggleWatchlistOnHome,
+            onToggleSmartListOnHome = viewModel::toggleSmartListOnHome,
             onMoveHomeWatchlistRail = viewModel::moveHomeWatchlistRail,
             onResetHomeRails = viewModel::resetHomeRailsToDefaults,
             onOpenBuiltinRail = viewModel::openBuiltinRail,
-            onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") }
+            onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
+            onConsumeExpandHomeWatchlists = viewModel::consumeExpandHomeWatchlistsOnSettingsOpen,
+            onRestoreDismissedContinueWatching = viewModel::restoreDismissedContinueWatching
         )
     }
 }
@@ -838,7 +871,8 @@ internal fun EmberSidebar(
 
         Spacer(modifier = Modifier.weight(0.65f))
 
-        // Main Icon-Only Navigation Stack: Home -> Discover (sparkles) -> Calendar -> Lists (-> optional Live TV)
+        // Main Icon-Only Navigation Stack:
+        // House (Home) -> Stars (Smart Lists) -> Calendar -> Compass (Discover) (-> optional Live TV)
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -881,7 +915,7 @@ internal fun EmberSidebar(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = screenIcon(screen),
-                            contentDescription = screen.label,
+                            contentDescription = screenSidebarLabel(screen),
                             tint = if (selected || focused) Color.White else Color.White.copy(alpha = 0.78f),
                             modifier = Modifier.size(22.dp)
                         )
@@ -1404,13 +1438,18 @@ private fun GoogleDeviceQrDialog(
 
 private fun screenIcon(screen: EmberScreen): ImageVector = when (screen) {
     EmberScreen.Home -> Icons.Default.Home
-    EmberScreen.Discover -> Icons.Default.AutoAwesome
+    EmberScreen.Lists -> Icons.Default.AutoAwesome
     EmberScreen.Calendar -> Icons.Default.CalendarMonth
-    EmberScreen.Lists -> Icons.Default.Bookmarks
+    EmberScreen.Discover -> Icons.Default.Explore
     EmberScreen.Trakt -> Icons.Default.Sync
     EmberScreen.Watchlists -> Icons.Default.Bookmarks
     EmberScreen.Live -> Icons.Default.LiveTv
     EmberScreen.Settings -> Icons.Default.Settings
+}
+
+private fun screenSidebarLabel(screen: EmberScreen): String = when (screen) {
+    EmberScreen.Lists -> "Smart Lists"
+    else -> screen.label
 }
 
 @Preview(

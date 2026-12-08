@@ -2219,9 +2219,7 @@ class MetadataRepository(
                 categoryTag = "Theatre Guide",
                 sourceReason = "In Theaters Only"
             ).copy(
-                backdropUrl = dto.backdropPath?.takeIf { it.isNotBlank() }?.let {
-                    if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w780$it"
-                }.orEmpty(),
+                backdropUrl = EmberCard.resolvePosterUrl(dto.backdropPath, width = 780).orEmpty(),
                 isCam = false,
                 theatreAvailability = TheatreAvailabilityStatus.IN_THEATERS_ONLY
             )
@@ -2310,9 +2308,9 @@ class MetadataRepository(
             ?: runCatching { extractYoutubeTrailerKey(tmdbService.getMovieVideos(tmdbId)) }.getOrNull()
             ?: base.youtubeTrailerKey
 
-        val backdropUrl = movie?.backdropPath?.takeIf { it.isNotBlank() }?.let {
-            if (it.startsWith("http")) it else "https://image.tmdb.org/t/p/w780$it"
-        } ?: base.backdropUrl
+        val backdropUrl = EmberCard.resolvePosterUrl(movie?.backdropPath, width = 780)
+            ?: EmberCard.resolvePosterUrl(base.backdropUrl, width = 780)
+            ?: ""
 
         val overview = movie?.overview?.takeIf { it.isNotBlank() }
             ?: omdbCached?.plot?.takeIf { it.isNotBlank() && !it.equals("N/A", true) }
@@ -3143,18 +3141,19 @@ class MetadataRepository(
         fallbackProfileUrl: String? = null
     ): CastCrewProfileUiModel = withContext(Dispatchers.IO) {
         val cleanName = personName.trim()
+        val tmdbFallbackProfileUrl = EmberCard.resolvePosterUrl(fallbackProfileUrl, width = 342)
         if (!isTmdbConfigured()) {
             return@withContext CastCrewProfileUiModel(
                 personId = personId,
                 name = cleanName.ifBlank { "Cast / Crew Member" },
-                profileUrl = fallbackProfileUrl,
+                profileUrl = tmdbFallbackProfileUrl,
                 biography = "Configure TMDB_API_KEY in Secrets to load full IMDb/TMDB biography and filmography.",
                 isLoading = false
             )
         }
 
         var resolvedId = personId
-        var resolvedProfileFallback = fallbackProfileUrl
+        var resolvedProfileFallback = tmdbFallbackProfileUrl
         if (resolvedId <= 0 && cleanName.isNotBlank()) {
             val match = runCatching { tmdbService.searchPerson(cleanName) }
                 .onFailure { Log.w(TAG, "Person search failed for $cleanName: ${it.message}") }

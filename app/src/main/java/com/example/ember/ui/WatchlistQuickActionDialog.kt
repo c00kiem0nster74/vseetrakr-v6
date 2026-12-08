@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -131,7 +132,9 @@ fun GlobalWatchlistQuickActionDialog(
     onWatchHeatVod: () -> Unit,
     onWatchVodUltra: () -> Unit,
     onOpenDetails: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isInContinueWatching: Boolean = false,
+    onRemoveFromContinueWatching: () -> Unit = {}
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -144,7 +147,7 @@ fun GlobalWatchlistQuickActionDialog(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Image(
-                    painter = painterResource(id = R.drawable.img_emblem_trakt_violet),
+                    painter = painterResource(id = R.drawable.img_emblem_slate_silver),
                     contentDescription = "vSeeTrakr emblem",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -228,6 +231,17 @@ fun GlobalWatchlistQuickActionDialog(
                         testTag = "quick_action_mark_watched",
                         onClick = onMarkWatched
                     )
+                }
+                if (isInContinueWatching) {
+                    item(key = "quick_remove_continue_watching") {
+                        GlobalQuickActionRow(
+                            label = "Remove from Continue Watching",
+                            icon = Icons.Default.RemoveCircleOutline,
+                            accent = false,
+                            testTag = "quick_action_remove_continue_watching",
+                            onClick = onRemoveFromContinueWatching
+                        )
+                    }
                 }
                 item(key = "quick_heat_vod") {
                     GlobalQuickActionRow(

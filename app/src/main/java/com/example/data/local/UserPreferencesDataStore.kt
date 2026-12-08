@@ -114,6 +114,7 @@ class UserPreferencesDataStore(private val context: Context) {
         const val SMART_LISTS_JSON_NAME = "smart_lists_json"
         const val TRAKT_FILTER_DRAWER_MODE_NAME = "trakt_filter_drawer_mode"
         const val THEATRE_REMINDERS_JSON_NAME = "theatre_reminders_json"
+        const val DISMISSED_CONTINUE_WATCHING_JSON_NAME = "dismissed_continue_watching_json"
 
         val ALL_SCOPED_STRING_NAMES = listOf(
             TRAKT_ACCESS_TOKEN_NAME,
@@ -128,7 +129,8 @@ class UserPreferencesDataStore(private val context: Context) {
             DEFAULT_FILTER_JSON_NAME,
             SMART_LISTS_JSON_NAME,
             TRAKT_FILTER_DRAWER_MODE_NAME,
-            THEATRE_REMINDERS_JSON_NAME
+            THEATRE_REMINDERS_JSON_NAME,
+            DISMISSED_CONTINUE_WATCHING_JSON_NAME
         )
         val ALL_SCOPED_LONG_NAMES = listOf(TRAKT_EXPIRES_AT_NAME)
         val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME, POSTER_SCALE_NAME, FONT_SCALE_NAME)
@@ -370,6 +372,26 @@ class UserPreferencesDataStore(private val context: Context) {
         prefs[stringKey(pid, Keys.DISMISSED_RECOMMENDED_JSON_NAME)] ?: "{}"
     }
 
+    val dismissedContinueWatchingMapFlow: Flow<Map<String, Long>> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        val raw = prefs[stringKey(pid, Keys.DISMISSED_CONTINUE_WATCHING_JSON_NAME)].orEmpty().trim()
+        if (raw.isBlank() || !raw.startsWith("{")) {
+            emptyMap()
+        } else {
+            runCatching {
+                val obj = org.json.JSONObject(raw)
+                val out = LinkedHashMap<String, Long>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next().trim()
+                    val ts = obj.optLong(k, 0L)
+                    if (k.isNotEmpty() && ts > 0L) out[k] = ts
+                }
+                out
+            }.getOrDefault(emptyMap())
+        }
+    }
+
     val watchedThresholdFlow: Flow<Float> = context.vseeDataStore.data.map { prefs ->
         val pid = activeProfileOf(prefs)
         (prefs[floatKey(pid, Keys.WATCHED_THRESHOLD_NAME)] ?: DEFAULT_WATCHED_THRESHOLD)
@@ -577,6 +599,42 @@ class UserPreferencesDataStore(private val context: Context) {
     suspend fun setDismissedRecommendedJson(json: String) {
         val pid = getActiveProfileId()
         context.vseeDataStore.edit { it[stringKey(pid, Keys.DISMISSED_RECOMMENDED_JSON_NAME)] = json }
+    }
+
+    suspend fun dismissContinueWatchingItem(
+        mediaKey: String,
+        dismissedAtMs: Long = System.currentTimeMillis()
+    ) {
+        val cleanKey = mediaKey.trim()
+        if (cleanKey.isEmpty()) return
+        val pid = getActiveProfileId()
+        val current = dismissedContinueWatchingMapFlow.first().toMutableMap()
+        current[cleanKey] = dismissedAtMs
+        val obj = org.json.JSONObject()
+        current.forEach { (k, v) -> obj.put(k, v) }
+        context.vseeDataStore.edit {
+            it[stringKey(pid, Keys.DISMISSED_CONTINUE_WATCHING_JSON_NAME)] = obj.toString()
+        }
+    }
+
+    suspend fun clearContinueWatchingDismissal(mediaKey: String) {
+        val cleanKey = mediaKey.trim()
+        if (cleanKey.isEmpty()) return
+        val pid = getActiveProfileId()
+        val current = dismissedContinueWatchingMapFlow.first().toMutableMap()
+        if (current.remove(cleanKey) == null) return
+        val obj = org.json.JSONObject()
+        current.forEach { (k, v) -> obj.put(k, v) }
+        context.vseeDataStore.edit {
+            it[stringKey(pid, Keys.DISMISSED_CONTINUE_WATCHING_JSON_NAME)] = obj.toString()
+        }
+    }
+
+    suspend fun restoreAllDismissedContinueWatching() {
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit {
+            it.remove(stringKey(pid, Keys.DISMISSED_CONTINUE_WATCHING_JSON_NAME))
+        }
     }
 
     suspend fun setVodLaunchMode(modeKey: String) {
