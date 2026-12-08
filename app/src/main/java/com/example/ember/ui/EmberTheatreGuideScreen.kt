@@ -1023,7 +1023,7 @@ private fun TheatreGuideHeroPanel(
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (!item.youtubeTrailerKey.isNullOrBlank()) "Play Trailer" else "Find Trailer",
+                                text = if (!item.youtubeTrailerKey.isNullOrBlank()) "Trailer" else "Find Trailer",
                                 fontWeight = FontWeight.Bold
                             )
                         }

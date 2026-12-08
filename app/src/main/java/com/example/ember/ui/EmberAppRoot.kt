@@ -271,6 +271,7 @@ fun EmberAppRoot(
                     onToggleSyncedWatchlist = viewModel::toggleCardInSyncedWatchlist,
                     onToggleUnifiedWatchlist = viewModel::toggleCardInUnifiedWatchlist,
                     onOpenPersonProfile = viewModel::openPersonProfile,
+                    onFocusEpisode = viewModel::hydrateDetailShowEpisodePreview,
                     isInContinueWatching = state.continueWatchingItems.any {
                         it.card.key == currentActiveCard.key ||
                             it.card.toProgressMediaKey() == currentActiveCard.toProgressMediaKey()
@@ -411,12 +412,13 @@ fun EmberAppRoot(
                 .padding(top = GlobalClockOverlayTopPadding, end = GlobalClockOverlayEndPadding)
         )
 
-        // Right-hand Trakt Filters slide-over drawer (accessible from Home, Search, Discover, and Lists)
+        // Right-hand Trakt Filters slide-over drawer (accessible from Home, Search, Discover, Lists, and Calendar)
         TraktFiltersDrawerOverlay(
             visible = state.showTraktFiltersDrawer,
             filters = state.activeDrawerFilters(),
             mode = state.traktFiltersDrawerMode,
             hasDefaultFilterSaved = state.defaultFilters != null,
+            availableStreamingServices = state.availableStreamingServices(),
             onModeChange = viewModel::setTraktFiltersDrawerMode,
             onUpdateFilters = viewModel::updateActiveDrawerFilters,
             onClearAll = viewModel::clearAllTraktFilters,
@@ -677,7 +679,15 @@ private fun EmberScreenHost(
             onCalendarViewModeChange = viewModel::setCalendarViewMode,
             onCalendarMediaTypeChange = viewModel::setCalendarMediaType,
             onCalendarShowWatchedChange = viewModel::setCalendarShowWatched,
+            onCalendarCycleWatchedFilter = viewModel::cycleCalendarWatchedFilter,
+            onCalendarToggleWatchlistFilter = viewModel::toggleCalendarWatchlistFilter,
+            onCalendarApplyWatchlistSelection = viewModel::applyCalendarWatchlistFilterSelection,
             onCalendarPremieresFinalesChange = viewModel::setCalendarPremieresFinalesOnly,
+            onFocusCalendarEntry = viewModel::hydrateCalendarEntryPreview,
+            onToggleCalendarEntryWatched = viewModel::toggleCalendarEntryWatched,
+            onWatchCalendarHeatVod = viewModel::launchCalendarEntryOnHeatVod,
+            onWatchCalendarVodUltra = viewModel::launchCalendarEntryOnVodUltra,
+            onOpenPersonProfile = viewModel::openPersonProfile,
             onSignInGoogle = viewModel::signInWithGoogle,
             onSyncCloudNow = viewModel::syncAllCloudAndTraktNow,
             onOpenDiscover = {
@@ -698,8 +708,17 @@ private fun EmberScreenHost(
             onViewModeChange = viewModel::setCalendarViewMode,
             onMediaTypeChange = viewModel::setCalendarMediaType,
             onShowWatchedChange = viewModel::setCalendarShowWatched,
+            onWatchedFilterChange = viewModel::setCalendarWatchedFilter,
+            onCycleWatchedFilter = viewModel::cycleCalendarWatchedFilter,
+            onToggleWatchlistFilter = viewModel::toggleCalendarWatchlistFilter,
+            onApplyWatchlistSelection = viewModel::applyCalendarWatchlistFilterSelection,
             onPremieresFinalesOnlyChange = viewModel::setCalendarPremieresFinalesOnly,
-            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("lists") },
+            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("calendar") },
+            onFocusCalendarEntry = viewModel::hydrateCalendarEntryPreview,
+            onToggleEntryWatched = viewModel::toggleCalendarEntryWatched,
+            onWatchHeatVod = viewModel::launchCalendarEntryOnHeatVod,
+            onWatchVodUltra = viewModel::launchCalendarEntryOnVodUltra,
+            onOpenPersonProfile = viewModel::openPersonProfile,
             onLongPressCard = onLongPressCard
         )
         EmberScreen.Discover -> EmberDiscoverScreen(

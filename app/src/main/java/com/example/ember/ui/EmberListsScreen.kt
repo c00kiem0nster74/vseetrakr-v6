@@ -123,7 +123,15 @@ fun EmberListsScreen(
     onCalendarViewModeChange: ((String) -> Unit)? = null,
     onCalendarMediaTypeChange: ((String) -> Unit)? = null,
     onCalendarShowWatchedChange: ((Boolean) -> Unit)? = null,
+    onCalendarCycleWatchedFilter: (() -> Unit)? = null,
+    onCalendarToggleWatchlistFilter: (() -> Unit)? = null,
+    onCalendarApplyWatchlistSelection: ((Set<String>) -> Unit)? = null,
     onCalendarPremieresFinalesChange: ((Boolean) -> Unit)? = null,
+    onFocusCalendarEntry: ((CalendarEntry) -> Unit)? = null,
+    onToggleCalendarEntryWatched: ((CalendarEntry) -> Unit)? = null,
+    onWatchCalendarHeatVod: ((CalendarEntry) -> Unit)? = null,
+    onWatchCalendarVodUltra: ((CalendarEntry) -> Unit)? = null,
+    onOpenPersonProfile: ((Int, String, String?) -> Unit)? = null,
     onLongPressCard: (EmberCard) -> Unit = {}
 ) {
     val unifiedWatchlistCount = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
@@ -259,7 +267,16 @@ fun EmberListsScreen(
                         onCalendarViewModeChange = onCalendarViewModeChange,
                         onCalendarMediaTypeChange = onCalendarMediaTypeChange,
                         onCalendarShowWatchedChange = onCalendarShowWatchedChange,
+                        onCalendarCycleWatchedFilter = onCalendarCycleWatchedFilter,
+                        onCalendarToggleWatchlistFilter = onCalendarToggleWatchlistFilter,
+                        onCalendarApplyWatchlistSelection = onCalendarApplyWatchlistSelection,
                         onCalendarPremieresFinalesChange = onCalendarPremieresFinalesChange,
+                        onOpenTraktFilters = onOpenTraktFilters,
+                        onFocusCalendarEntry = onFocusCalendarEntry,
+                        onToggleCalendarEntryWatched = onToggleCalendarEntryWatched,
+                        onWatchCalendarHeatVod = onWatchCalendarHeatVod,
+                        onWatchCalendarVodUltra = onWatchCalendarVodUltra,
+                        onOpenPersonProfile = onOpenPersonProfile,
                         onLongPressCard = onLongPressCard
                     )
                 } else {

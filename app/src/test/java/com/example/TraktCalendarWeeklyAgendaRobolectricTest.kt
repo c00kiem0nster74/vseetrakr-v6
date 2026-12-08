@@ -366,16 +366,23 @@ class TraktCalendarWeeklyAgendaRobolectricTest {
         composeRule.waitForIdle()
         assertEquals("mov_fri", openedEntry?.id)
 
-        // 4. Toggle Hide Watched -> ep_mon disappears
+        // 4. Cycle 3-way Watched filter: Show Watched -> Hide Watched -> Show Only Watched -> Show Watched
         composeRule.onNodeWithTag("calendar_toggle_watched").performClick()
         composeRule.waitForIdle()
         assertEquals(0, composeRule.onAllNodesWithTag("trakt_calendar_ep_mon").fetchSemanticsNodes().size)
         composeRule.onNodeWithTag("trakt_calendar_mov_fri").assertIsDisplayed()
 
-        // Toggle Show Watched back ON
+        // 2nd click -> Show Only Watched (shows ep_mon, hides unwatched mov_fri)
         composeRule.onNodeWithTag("calendar_toggle_watched").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("trakt_calendar_ep_mon").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("trakt_calendar_mov_fri").fetchSemanticsNodes().size)
+
+        // 3rd click -> back to Show Watched (both ep_mon and mov_fri visible)
+        composeRule.onNodeWithTag("calendar_toggle_watched").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("trakt_calendar_ep_mon").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_calendar_mov_fri").assertIsDisplayed()
 
         // 5. Switch to Day-Grouped Agenda -> text-only cards without backdrop images appear
         composeRule.onNodeWithTag("calendar_view_agenda").performClick()

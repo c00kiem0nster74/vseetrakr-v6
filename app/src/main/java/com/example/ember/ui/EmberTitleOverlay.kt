@@ -134,6 +134,7 @@ fun EmberTitleOverlay(
     onToggleSyncedWatchlist: (String, EmberCard) -> Unit = { _, _ -> },
     onToggleUnifiedWatchlist: (String, EmberCard) -> Unit = { id, c -> onToggleSyncedWatchlist(id, c) },
     onOpenPersonProfile: (Int, String, String?) -> Unit = { _, _, _ -> },
+    onFocusEpisode: (Int, Int, Int) -> Unit = { _, _, _ -> },
     isInContinueWatching: Boolean = false,
     onRemoveFromContinueWatching: () -> Unit = {}
 ) {
@@ -248,6 +249,9 @@ fun EmberTitleOverlay(
     val focusedEpisodeEntity: EpisodeWatchProgressEntity? = focusedEpisodePair?.let {
         state.activeEpisodeProgressMap[it]
     }
+    val focusedEpisodeSnapshot: com.example.data.repository.PreviewMetadataSnapshot? = focusedEpisodePair?.let { (sNum, eNum) ->
+        if (card.tmdbId > 0) state.episodePreviewCache["tv_${card.tmdbId}_s${sNum}_e${eNum}"] else null
+    }
 
     val backFocusRequester = remember(card.key) { FocusRequester() }
     val infoActionFocusRequester = remember(card.key) { FocusRequester() }
@@ -330,6 +334,7 @@ fun EmberTitleOverlay(
                 resolvedTrailerKey = resolvedTrailerKey,
                 focusedEpisode = focusedEpisode,
                 focusedEpisodeEntity = focusedEpisodeEntity,
+                focusedEpisodeSnapshot = focusedEpisodeSnapshot,
                 backFocusRequester = backFocusRequester,
                 primaryActionFocusRequester = infoActionFocusRequester,
                 onClose = onClose,
@@ -352,7 +357,12 @@ fun EmberTitleOverlay(
                 },
                 onOpenWatchlistModal = { showWatchlistModal = true },
                 onOpenPersonProfile = onOpenPersonProfile,
-                onEpisodeFocused = { sNum, eNum -> focusedEpisodePair = sNum to eNum },
+                onEpisodeFocused = { sNum, eNum ->
+                    focusedEpisodePair = sNum to eNum
+                    if (card.tmdbId > 0) {
+                        onFocusEpisode(card.tmdbId, sNum, eNum)
+                    }
+                },
                 onLaunchEpisodeHeatVod = { s, e -> onLaunchHeatVod(card, s, e) },
                 onLaunchEpisodeVodUltra = { s, e -> onLaunchVodUltra(card, s, e) },
                 onToggleEpisodeWatched = { sNum, eNum -> onToggleEpisodeWatched(card, sNum, eNum) },
@@ -585,6 +595,7 @@ private fun TvShowReferenceDetailLayout(
     resolvedTrailerKey: String?,
     focusedEpisode: Pair<EmberSeason, EmberEpisode>?,
     focusedEpisodeEntity: EpisodeWatchProgressEntity?,
+    focusedEpisodeSnapshot: com.example.data.repository.PreviewMetadataSnapshot? = null,
     backFocusRequester: FocusRequester,
     primaryActionFocusRequester: FocusRequester,
     onClose: () -> Unit,
@@ -640,20 +651,37 @@ private fun TvShowReferenceDetailLayout(
         val raw = focusedEpisodeEntity?.airDate?.takeIf { it.isNotBlank() } ?: e.airDate
         WatchProgressRepository.formatIsoAirDate(raw).takeIf { it.isNotBlank() }
     }
-    val focusedEpRuntime = focusedEpisodeEntity?.runtimeMinutes?.takeIf { it > 0 }?.let { "$it min" }
-    val focusedEpVote = focusedEpisodeEntity?.voteAverage?.takeIf { it > 0.0 }
-        ?.let { String.format(Locale.US, "%.1f", it) }
+    val focusedEpRuntime = (
+        focusedEpisodeEntity?.runtimeMinutes?.takeIf { it > 0 }
+            ?: focusedEpisodeSnapshot?.runtimeMinutes?.takeIf { it > 0 }
+        )?.let { "$it min" }
+    val focusedEpVote = (
+        focusedEpisodeEntity?.voteAverage?.takeIf { it > 0.0 }
+            ?: focusedEpisodeSnapshot?.voteAverage?.takeIf { it > 0.0 }
+        )?.let { String.format(Locale.US, "%.1f", it) }
 
     val activeYearOrAirText = focusedEpAirDate ?: showYearText
 
-    val orderedMainCast: List<EpisodeCastMember> = remember(header?.mainCast, detail?.cast) {
+    val orderedMainCast: List<EpisodeCastMember> = remember(
+        header?.mainCast,
+        detail?.cast,
+        focusedEpisode,
+        focusedEpisodeSnapshot?.mainCast
+    ) {
+        val episodeCast = if (focusedEpisode != null) {
+            focusedEpisodeSnapshot?.mainCast.orEmpty()
+                .filter { !it.isCrew && it.name.isNotBlank() }
+                .sortedWith(compareBy<EpisodeCastMember> { it.isGuestStar }.thenBy { it.order }.thenBy { it.id })
+        } else {
+            emptyList()
+        }
         val tmdbMain = header?.mainCast.orEmpty()
             .filter { !it.isCrew && !it.isGuestStar && it.name.isNotBlank() }
             .sortedWith(compareBy<EpisodeCastMember> { it.order }.thenBy { it.id })
-        if (tmdbMain.isNotEmpty()) {
-            tmdbMain
-        } else {
-            detail?.cast.orEmpty()
+        when {
+            episodeCast.isNotEmpty() -> episodeCast
+            tmdbMain.isNotEmpty() -> tmdbMain
+            else -> detail?.cast.orEmpty()
                 .filter { it.isNotBlank() }
                 .mapIndexed { idx, actorName ->
                     EpisodeCastMember(
@@ -943,6 +971,7 @@ private fun TvShowReferenceDetailLayout(
                 if (focusedEpisode != null) {
                     val (_, ep) = focusedEpisode
                     val epOverview = focusedEpisodeEntity?.overview?.takeIf { it.isNotBlank() }
+                        ?: focusedEpisodeSnapshot?.overview?.takeIf { it.isNotBlank() }
                         ?: "Select the info (i) icon on this episode for full synopsis, ratings, and cast."
                     Column(
                         verticalArrangement = Arrangement.spacedBy(4.dp),

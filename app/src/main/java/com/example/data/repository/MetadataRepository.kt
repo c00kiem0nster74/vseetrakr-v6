@@ -225,6 +225,18 @@ data class ResolvedPosterResult(
     val fromCache: Boolean = false
 )
 
+/**
+ * Lightweight cached snapshot for on-demand D-pad focus preview hydration on both
+ * the Calendar screen and Detail-Shows episode rows (billing-ordered Main Cast, crew excluded).
+ */
+data class PreviewMetadataSnapshot(
+    val mainCast: List<EpisodeCastMember> = emptyList(),
+    val overview: String = "",
+    val posterUrl: String? = null,
+    val runtimeMinutes: Int = 0,
+    val voteAverage: Double = 0.0
+)
+
 class MetadataRepository(
     private val tmdbService: TmdbV3Service = MetadataApiFactory.createTmdbService(),
     private val omdbService: OmdbRetrofitService = MetadataApiFactory.createOmdbService(),
@@ -502,6 +514,81 @@ class MetadataRepository(
             return@withContext entity to false
         }
         cached to (cached != null)
+    }
+
+    /**
+     * Lightweight on-demand TMDB hydration for Calendar preview panel: fetches billing-ordered
+     * Main Cast (excluding crew) plus synopsis & poster fallback without extra OMDb/review calls.
+     */
+    suspend fun fetchPreviewCastAndSynopsis(
+        tmdbId: Int,
+        isShow: Boolean
+    ): PreviewMetadataSnapshot? = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured() || tmdbId <= 0) return@withContext null
+        if (isShow) {
+            val dto = runCatching {
+                tmdbService.getTvDetails(tvId = tmdbId, appendToResponse = "credits")
+            }.getOrNull() ?: return@withContext null
+            val cast = extractOrderedMainCast(dto.credits?.cast.orEmpty(), limit = 12)
+            PreviewMetadataSnapshot(
+                mainCast = cast,
+                overview = dto.overview.trim(),
+                posterUrl = EmberCard.resolvePosterUrl(dto.posterPath, width = 342),
+                runtimeMinutes = dto.episodeRunTime.firstOrNull { it > 0 } ?: 0,
+                voteAverage = dto.voteAverage ?: 0.0
+            )
+        } else {
+            val dto = runCatching {
+                tmdbService.getMovieDetails(movieId = tmdbId, appendToResponse = "credits")
+            }.getOrNull() ?: return@withContext null
+            val cast = extractOrderedMainCast(dto.credits?.cast.orEmpty(), limit = 12)
+            PreviewMetadataSnapshot(
+                mainCast = cast,
+                overview = dto.overview.trim(),
+                posterUrl = EmberCard.resolvePosterUrl(dto.posterPath, width = 342),
+                runtimeMinutes = dto.runtime ?: 0,
+                voteAverage = dto.voteAverage ?: 0.0
+            )
+        }
+    }
+
+    /**
+     * Lightweight on-demand TMDB episode hydration for Detail-Shows & Calendar episode focus:
+     * fetches episode synopsis, rating, runtime, and billing-ordered episode cast (crew excluded).
+     */
+    suspend fun fetchEpisodePreviewSnapshot(
+        showTmdbId: Int,
+        seasonNumber: Int,
+        episodeNumber: Int
+    ): PreviewMetadataSnapshot? = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured() || showTmdbId <= 0 || seasonNumber < 0 || episodeNumber <= 0) {
+            return@withContext null
+        }
+        val dto = runCatching {
+            tmdbService.getEpisodeDetails(
+                tvId = showTmdbId,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                appendToResponse = "credits"
+            )
+        }.getOrNull() ?: return@withContext null
+
+        val epMainCast = extractOrderedMainCast(dto.credits?.cast.orEmpty(), limit = 10)
+        val guestCast = if (epMainCast.isEmpty()) {
+            extractOrderedGuestStars(
+                dto.credits?.guestStars?.takeIf { it.isNotEmpty() } ?: dto.guestStars.orEmpty(),
+                limit = 8
+            )
+        } else {
+            emptyList()
+        }
+        PreviewMetadataSnapshot(
+            mainCast = (epMainCast + guestCast).distinctBy { "${it.id}_${it.name}" },
+            overview = dto.overview.trim(),
+            posterUrl = EmberCard.resolvePosterUrl(dto.stillPath, width = 500),
+            runtimeMinutes = dto.runtime ?: 0,
+            voteAverage = dto.voteAverage ?: 0.0
+        )
     }
 
     /**

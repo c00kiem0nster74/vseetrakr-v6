@@ -35,7 +35,9 @@ data class EmberCard(
     @SerialName("release_date") val releaseDate: String? = null,
     @SerialName("trailer_key") val trailerKey: String? = null,
     @SerialName("added_at") val addedAt: String? = null,
-    @SerialName("last_air_date") val lastAirDate: String? = null
+    @SerialName("last_air_date") val lastAirDate: String? = null,
+    val services: List<String> = emptyList(),
+    val networks: List<String> = emptyList()
 ) {
     /** "movie" or "show". */
     val kind: String get() = key.substringBefore('/')
@@ -711,6 +713,12 @@ enum class WatchedFilterMode(val key: String, val label: String) {
     SHOW_WATCHED("show_watched", "Show Watched"),
     SHOW_ONLY_WATCHED("show_only_watched", "Show Only Watched");
 
+    fun next(): WatchedFilterMode = when (this) {
+        SHOW_WATCHED -> HIDE_WATCHED
+        HIDE_WATCHED -> SHOW_ONLY_WATCHED
+        SHOW_ONLY_WATCHED -> SHOW_WATCHED
+    }
+
     companion object {
         val ORDERED_OPTIONS: List<WatchedFilterMode> = listOf(
             HIDE_WATCHED,
@@ -748,6 +756,122 @@ enum class CamFilterMode(val key: String, val label: String) {
             "hide_cam", "hide" -> HIDE_CAM
             "cam_only", "only_cam", "only" -> CAM_ONLY
             else -> null
+        }
+    }
+}
+
+/**
+ * Canonical streaming service & broadcast network catalog with alias normalization and
+ * multi-select OR matching used globally across Home, Discover, Watchlists/Smart Lists, and Calendar.
+ */
+object StreamingServiceCatalog {
+    val MAJOR_US_STREAMERS: List<String> = listOf(
+        "Netflix",
+        "Prime Video",
+        "Disney+",
+        "Hulu",
+        "Max",
+        "Apple TV+",
+        "Paramount+",
+        "Peacock"
+    )
+
+    private val IGNORED_DYNAMIC_NAMES = setOf(
+        "", "tba", "tbd", "unknown", "none", "n/a", "other"
+    )
+
+    fun canonicalize(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val lower = trimmed.lowercase(Locale.US)
+            .replace(Regex("\\s+"), " ")
+        return when (lower) {
+            "netflix", "netflix basic with ads", "netflix standard with ads" -> "Netflix"
+            "amazon", "amazon prime", "amazon prime video", "prime", "prime video", "amazon studios" -> "Prime Video"
+            "disney+", "disney plus", "disneyplus", "disney+ hotstar" -> "Disney+"
+            "hulu" -> "Hulu"
+            "max", "hbo max", "hbomax" -> "Max"
+            "apple tv", "apple tv+", "appletv+", "apple tv plus" -> "Apple TV+"
+            "paramount+", "paramount plus", "paramountplus", "paramount+ with showtime", "cbs all access" -> "Paramount+"
+            "peacock", "peacock premium", "peacock tv" -> "Peacock"
+            "usa", "usa netw", "usa network" -> "USA Network"
+            "hbo" -> "HBO"
+            "cbs" -> "CBS"
+            "nbc" -> "NBC"
+            "fox" -> "FOX"
+            "abc" -> "ABC"
+            "fx" -> "FX"
+            "fxx" -> "FXX"
+            "amc" -> "AMC"
+            "amc+" -> "AMC+"
+            "syfy" -> "Syfy"
+            "showtime", "sho" -> "Showtime"
+            "starz" -> "Starz"
+            "cw", "the cw" -> "The CW"
+            "tnt" -> "TNT"
+            "tbs" -> "TBS"
+            "bravo" -> "Bravo"
+            "espn", "espn+" -> if (lower == "espn+") "ESPN+" else "ESPN"
+            "bbc", "bbc one", "bbc two", "bbc america" -> if (lower == "bbc america") "BBC America" else "BBC"
+            "hallmark", "hallmark channel" -> "Hallmark Channel"
+            "mgm+", "epix" -> "MGM+"
+            "tubi", "tubi tv" -> "Tubi"
+            "roku", "the roku channel" -> "The Roku Channel"
+            else -> trimmed
+        }
+    }
+
+    fun slugFor(serviceName: String): String =
+        canonicalize(serviceName)
+            .lowercase(Locale.US)
+            .replace("+", "_plus")
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+
+    /**
+     * Combines the 8 major US streamers first, followed by sorted distinct canonical networks
+     * discovered from currently loaded catalog, Discover, and Calendar items.
+     */
+    fun buildAvailableOptions(dynamicNames: Collection<String>): List<String> {
+        val majorLower = MAJOR_US_STREAMERS.map { it.lowercase(Locale.US) }.toSet()
+        val extras = dynamicNames
+            .map { canonicalize(it) }
+            .filter { name ->
+                val low = name.lowercase(Locale.US)
+                name.isNotBlank() && low !in IGNORED_DYNAMIC_NAMES && low !in majorLower
+            }
+            .distinctBy { it.lowercase(Locale.US) }
+            .sortedBy { it.lowercase(Locale.US) }
+        return MAJOR_US_STREAMERS + extras
+    }
+
+    /**
+     * Multi-select OR predicate: returns true if [selectedServices] is empty, or if any entry
+     * in [itemServices] or [itemNetworks] matches any selected canonical service.
+     */
+    fun matchesAny(
+        itemServices: Collection<String>,
+        itemNetworks: Collection<String>,
+        selectedServices: Collection<String>
+    ): Boolean {
+        if (selectedServices.isEmpty()) return true
+        val wanted = selectedServices
+            .map { canonicalize(it).lowercase(Locale.US) }
+            .filter { it.isNotBlank() }
+            .toSet()
+        if (wanted.isEmpty()) return true
+
+        val itemTokens = (itemServices.asSequence() + itemNetworks.asSequence())
+            .map { canonicalize(it).lowercase(Locale.US) }
+            .filter { it.isNotBlank() }
+            .toSet()
+        if (itemTokens.isEmpty()) return false
+
+        return wanted.any { target ->
+            target in itemTokens || itemTokens.any { token ->
+                (target.length >= 4 && token.contains(target)) ||
+                    (token.length >= 4 && target.contains(token))
+            }
         }
     }
 }
@@ -943,9 +1067,15 @@ data class EmberFilters(
         when (type) {
             "show" -> add("Shows")
             "movie" -> add("Movies")
-            else -> add("All Media")
+            else -> add("All")
         }
         availability?.let { add(TraktFilterOptions.availabilityLabel(it)) }
+        if (services.isNotEmpty()) {
+            add(
+                if (services.size <= 2) services.joinToString(", ")
+                else "Services (${services.size})"
+            )
+        }
         if (genres.isNotEmpty()) add(genres.joinToString(", "))
         decade?.let { add(TraktFilterOptions.decadeLabel(it)) }
         if (yearMin != null || yearMax != null) {
@@ -1281,6 +1411,17 @@ object EmberCardFilterEngine {
             }
         }
 
+        if (filters.services.isNotEmpty()) {
+            if (!StreamingServiceCatalog.matchesAny(
+                    itemServices = card.services,
+                    itemNetworks = card.networks,
+                    selectedServices = filters.services
+                )
+            ) {
+                return false
+            }
+        }
+
         if (filters.genres.isNotEmpty()) {
             val cardGenres = card.genres.map { it.trim().lowercase(Locale.US) }.toSet()
             val wanted = filters.genres.map { it.trim().lowercase(Locale.US) }.filter { it.isNotEmpty() }
@@ -1412,9 +1553,18 @@ object EmberCardFilterEngine {
                 CamFilterMode.CAM_ONLY -> if (!itemIsCam) return@filter false
                 CamFilterMode.SHOW_ALL -> Unit
             }
-            // Apply all structured filters (type, CAM, genres, year/decade, runtime, ratings, 4K, display toggles)
+            // Apply all structured filters (type, CAM, streaming services, genres, year/decade, runtime, ratings, 4K, display toggles)
+            val mergedNetworks = if (item.networks.isNotEmpty()) {
+                (card.networks + item.networks).distinct()
+            } else {
+                card.networks
+            }
+            val effectiveCard = card.copy(
+                isCam = itemIsCam || card.isCam,
+                networks = mergedNetworks
+            )
             if (!matches(
-                    card = if (itemIsCam && !card.isCam) card.copy(isCam = true) else card,
+                    card = effectiveCard,
                     query = "",
                     filters = filters,
                     watchedKeys = watchedKeys,

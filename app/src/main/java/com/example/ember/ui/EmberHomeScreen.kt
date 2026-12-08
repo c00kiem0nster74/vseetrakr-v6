@@ -1281,7 +1281,7 @@ internal fun PosterQuickActionsDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 QuickActionMenuRow(
-                    label = if (isWatched) "Mark Unwatched" else "Mark Watched",
+                    label = if (isWatched) "Watched" else "Mark Watched",
                     icon = Icons.Default.CheckCircle,
                     testTag = "quick_action_mark_watched",
                     onClick = onMarkWatched

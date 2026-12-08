@@ -456,7 +456,7 @@ fun EpisodeDetailOverlay(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (detail.isWatched) "Mark Unwatched" else "Mark Watched")
+                                    Text(if (detail.isWatched) "Watched" else "Mark Watched")
                                 }
 
                                 // 7. Inline Trailer button (when trailer key available)

@@ -226,7 +226,7 @@ fun GlobalWatchlistQuickActionDialog(
 
                 item(key = "quick_mark_watched") {
                     GlobalQuickActionRow(
-                        label = if (isWatched) "Mark Unwatched" else "Mark Watched",
+                        label = if (isWatched) "Watched" else "Mark Watched",
                         icon = Icons.Default.CheckCircle,
                         testTag = "quick_action_mark_watched",
                         onClick = onMarkWatched

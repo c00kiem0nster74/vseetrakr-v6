@@ -15,6 +15,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +51,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +61,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -96,11 +100,13 @@ import kotlin.math.roundToInt
  * - Advanced Filters Rows: All Simple Filter rows + Released / Runtime / Ratings dual-thumb sliders
  *   + PARENTAL GUIDANCE section with 5 dual-thumb sliders (0..10).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TraktFiltersDrawerOverlay(
     visible: Boolean,
     filters: EmberFilters,
     mode: String, // "simple" or "advanced"
+    availableStreamingServices: List<String> = com.example.ember.StreamingServiceCatalog.MAJOR_US_STREAMERS,
     hasDefaultFilterSaved: Boolean = false,
     onModeChange: (String) -> Unit,
     onUpdateFilters: ((EmberFilters) -> EmberFilters) -> Unit,
@@ -375,7 +381,7 @@ fun TraktFiltersDrawerOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 DrawerSegmentButton(
-                                    label = "All Media",
+                                    label = "All",
                                     selected = filters.type == null,
                                     onClick = { onUpdateFilters { it.copy(type = null) } },
                                     testTag = "trakt_filter_type_all",
@@ -576,6 +582,112 @@ fun TraktFiltersDrawerOverlay(
                                     }
                                 }
                             )
+                        }
+
+                        // Simple Row 3: Global Streaming Services (Multi-Select, Persisted Across Screens)
+                        item(key = "row_streaming_services") {
+                            val selectedCanonical = remember(filters.services) {
+                                filters.services
+                                    .map { com.example.ember.StreamingServiceCatalog.canonicalize(it).lowercase(java.util.Locale.US) }
+                                    .toSet()
+                            }
+                            val allServiceOptions = remember(availableStreamingServices, filters.services) {
+                                com.example.ember.StreamingServiceCatalog.buildAvailableOptions(
+                                    availableStreamingServices + filters.services
+                                )
+                            }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("trakt_filter_row_streaming_services")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (filters.services.isEmpty()) {
+                                            "Streaming Services"
+                                        } else {
+                                            "Streaming Services (${filters.services.size})"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (filters.services.isEmpty()) Color.White else MaterialTheme.colorScheme.primary
+                                    )
+                                    if (filters.services.isNotEmpty()) {
+                                        TextButton(
+                                            onClick = { onUpdateFilters { it.copy(services = emptyList()) } },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 30.dp)
+                                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                                .testTag("trakt_filter_services_clear_button")
+                                        ) {
+                                            Text(
+                                                text = "Clear",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusGroup()
+                                ) {
+                                    allServiceOptions.forEach { serviceName ->
+                                        val canonical = com.example.ember.StreamingServiceCatalog.canonicalize(serviceName)
+                                        val isSelected = canonical.lowercase(java.util.Locale.US) in selectedCanonical
+                                        val slug = com.example.ember.StreamingServiceCatalog.slugFor(canonical)
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                onUpdateFilters { current ->
+                                                    val next = current.services
+                                                        .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+                                                        .filter { it.isNotBlank() }
+                                                        .toMutableList()
+                                                    val idx = next.indexOfFirst { it.equals(canonical, ignoreCase = true) }
+                                                    if (idx >= 0) next.removeAt(idx) else next.add(canonical)
+                                                    current.copy(services = next)
+                                                }
+                                            },
+                                            leadingIcon = if (isSelected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            } else null,
+                                            label = {
+                                                Text(
+                                                    text = canonical,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                                selectedLabelColor = Color.White,
+                                                selectedLeadingIconColor = MaterialTheme.colorScheme.primary
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 34.dp)
+                                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                                .testTag("trakt_filter_service_$slug")
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         // Simple Row 2: Genre (Opens exact 2x10 Non-Scrolling Genre Dialog)

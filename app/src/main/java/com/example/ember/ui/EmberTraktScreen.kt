@@ -100,7 +100,16 @@ fun EmberTraktScreen(
     onCalendarViewModeChange: ((String) -> Unit)? = null,
     onCalendarMediaTypeChange: ((String) -> Unit)? = null,
     onCalendarShowWatchedChange: ((Boolean) -> Unit)? = null,
+    onCalendarCycleWatchedFilter: (() -> Unit)? = null,
+    onCalendarToggleWatchlistFilter: (() -> Unit)? = null,
+    onCalendarApplyWatchlistSelection: ((Set<String>) -> Unit)? = null,
     onCalendarPremieresFinalesChange: ((Boolean) -> Unit)? = null,
+    onOpenTraktFilters: (() -> Unit)? = null,
+    onFocusCalendarEntry: ((CalendarEntry) -> Unit)? = null,
+    onToggleCalendarEntryWatched: ((CalendarEntry) -> Unit)? = null,
+    onWatchCalendarHeatVod: ((CalendarEntry) -> Unit)? = null,
+    onWatchCalendarVodUltra: ((CalendarEntry) -> Unit)? = null,
+    onOpenPersonProfile: ((Int, String, String?) -> Unit)? = null,
     onLongPressCard: (EmberCard) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -308,7 +317,16 @@ fun EmberTraktScreen(
                     onViewModeChange = onCalendarViewModeChange,
                     onMediaTypeChange = onCalendarMediaTypeChange,
                     onShowWatchedChange = onCalendarShowWatchedChange,
+                    onCycleWatchedFilter = onCalendarCycleWatchedFilter,
+                    onToggleWatchlistFilter = onCalendarToggleWatchlistFilter,
+                    onApplyWatchlistSelection = onCalendarApplyWatchlistSelection,
                     onPremieresFinalesOnlyChange = onCalendarPremieresFinalesChange,
+                    onOpenTraktFilters = onOpenTraktFilters,
+                    onFocusCalendarEntry = onFocusCalendarEntry,
+                    onToggleEntryWatched = onToggleCalendarEntryWatched,
+                    onWatchHeatVod = onWatchCalendarHeatVod,
+                    onWatchVodUltra = onWatchCalendarVodUltra,
+                    onOpenPersonProfile = onOpenPersonProfile,
                     onLongPressCard = onLongPressCard
                 )
             }
@@ -829,7 +847,7 @@ private fun TraktUpNextItemCard(
                     ) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Watched")
+                        Text("Mark Watched")
                     }
                 }
             }

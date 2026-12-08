@@ -115,6 +115,7 @@ class UserPreferencesDataStore(private val context: Context) {
         const val TRAKT_FILTER_DRAWER_MODE_NAME = "trakt_filter_drawer_mode"
         const val THEATRE_REMINDERS_JSON_NAME = "theatre_reminders_json"
         const val DISMISSED_CONTINUE_WATCHING_JSON_NAME = "dismissed_continue_watching_json"
+        const val GLOBAL_STREAMING_SERVICES_JSON_NAME = "global_streaming_services_json"
 
         val ALL_SCOPED_STRING_NAMES = listOf(
             TRAKT_ACCESS_TOKEN_NAME,
@@ -130,7 +131,8 @@ class UserPreferencesDataStore(private val context: Context) {
             SMART_LISTS_JSON_NAME,
             TRAKT_FILTER_DRAWER_MODE_NAME,
             THEATRE_REMINDERS_JSON_NAME,
-            DISMISSED_CONTINUE_WATCHING_JSON_NAME
+            DISMISSED_CONTINUE_WATCHING_JSON_NAME,
+            GLOBAL_STREAMING_SERVICES_JSON_NAME
         )
         val ALL_SCOPED_LONG_NAMES = listOf(TRAKT_EXPIRES_AT_NAME)
         val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME, POSTER_SCALE_NAME, FONT_SCALE_NAME)
@@ -420,6 +422,14 @@ class UserPreferencesDataStore(private val context: Context) {
         com.example.ember.SmartFilterList.decodeListJson(prefs[stringKey(pid, Keys.SMART_LISTS_JSON_NAME)])
     }
 
+    val globalStreamingServicesFlow: Flow<List<String>> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        decodeIdListJson(prefs[stringKey(pid, Keys.GLOBAL_STREAMING_SERVICES_JSON_NAME)])
+            .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(java.util.Locale.US) }
+    }
+
     val traktFilterDrawerModeFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
         val pid = activeProfileOf(prefs)
         prefs[stringKey(pid, Keys.TRAKT_FILTER_DRAWER_MODE_NAME)]
@@ -483,6 +493,19 @@ class UserPreferencesDataStore(private val context: Context) {
     suspend fun getDefaultFilterForProfile(profileId: String): com.example.ember.EmberFilters? {
         val prefs = context.vseeDataStore.data.first()
         return com.example.ember.EmberFilters.fromJson(prefs[stringKey(profileId, Keys.DEFAULT_FILTER_JSON_NAME)])
+    }
+
+    suspend fun getGlobalStreamingServices(): List<String> = globalStreamingServicesFlow.first()
+
+    suspend fun setGlobalStreamingServices(services: List<String>) {
+        val pid = getActiveProfileId()
+        val clean = services
+            .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(java.util.Locale.US) }
+        context.vseeDataStore.edit {
+            it[stringKey(pid, Keys.GLOBAL_STREAMING_SERVICES_JSON_NAME)] = encodeIdListJson(clean)
+        }
     }
 
     suspend fun saveDefaultFilter(filters: com.example.ember.EmberFilters) {

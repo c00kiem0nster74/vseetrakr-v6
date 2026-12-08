@@ -464,6 +464,17 @@ fun CastCrewProfileOverlay(
                                 .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
                                 .testTag("filmography_filter_all")
                         )
+                        if (showCount > 0) {
+                            FilterChip(
+                                selected = filmographyFilter == "show",
+                                onClick = { filmographyFilter = "show" },
+                                label = { Text("Shows ($showCount)") },
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                    .testTag("filmography_filter_shows")
+                            )
+                        }
                         if (movieCount > 0) {
                             FilterChip(
                                 selected = filmographyFilter == "movie",
@@ -473,17 +484,6 @@ fun CastCrewProfileOverlay(
                                     .heightIn(min = 40.dp)
                                     .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
                                     .testTag("filmography_filter_movies")
-                            )
-                        }
-                        if (showCount > 0) {
-                            FilterChip(
-                                selected = filmographyFilter == "show",
-                                onClick = { filmographyFilter = "show" },
-                                label = { Text("TV Shows ($showCount)") },
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                    .testTag("filmography_filter_shows")
                             )
                         }
                     }
