@@ -119,7 +119,7 @@ fun WatchlistImportOverlay(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = 160.dp)
+                        .padding(end = GlobalClockHeaderClearanceEnd)
                         .focusGroup(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)

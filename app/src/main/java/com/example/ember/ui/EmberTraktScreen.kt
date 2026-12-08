@@ -115,7 +115,7 @@ fun EmberTraktScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 152.dp)
+                .padding(end = GlobalClockHeaderClearanceEnd)
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)

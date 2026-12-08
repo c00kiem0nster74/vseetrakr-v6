@@ -154,7 +154,7 @@ fun EmberSettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = 176.dp),
+                    .padding(end = GlobalClockHeaderClearanceEnd),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {

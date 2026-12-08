@@ -45,7 +45,10 @@ data class ImdbHeaderBarUiModel(
     val tvContentDescriptors: List<String> = emptyList(), // e.g., ["AL", "GV", "SC"]
     val mainCast: List<EpisodeCastMember> = emptyList(),
     val guestStars: List<EpisodeCastMember> = emptyList(),
-    val trailerKey: String = ""
+    val trailerKey: String = "",
+    val reviews: List<UserReviewItem> = emptyList(),
+    val releaseDateFormatted: String = "",
+    val runtimeMinutes: Int = 0
 ) {
     val hasAnyScore: Boolean
         get() = imdbRating.isNotBlank() || rottenTomatoes.isNotBlank() || metascore.isNotBlank() || tmdbRating.isNotBlank()
@@ -78,7 +81,10 @@ data class UserReviewItem(
     val author: String,
     val rating: String,
     val content: String,
-    val createdAt: String
+    val createdAt: String,
+    val avatarUrl: String? = null,
+    val fiveStarScore: String = "",
+    val fullContent: String = content
 )
 
 /**
@@ -514,18 +520,22 @@ class MetadataRepository(
         var resolvedYear = fallbackYear.trim()
         var resolvedContentRating = fallbackContentRating.trim()
         var resolvedRuntime = if (fallbackRuntimeMinutes > 0) "${fallbackRuntimeMinutes} min" else ""
+        var resolvedRuntimeMinutes = fallbackRuntimeMinutes.coerceAtLeast(0)
         var resolvedTmdbRating = formatRatingOneDecimal(fallbackTmdbRating)
         var resolvedMpaaReason = ""
         var resolvedTvDescriptors = emptyList<String>()
         var resolvedMainCast = emptyList<EpisodeCastMember>()
         var resolvedGuestStars = emptyList<EpisodeCastMember>()
         var resolvedTrailerKey = ""
+        var resolvedReviews = emptyList<UserReviewItem>()
+        var resolvedReleaseDate = ""
 
         if (isTmdbConfigured() && tmdbId > 0) {
             if (isShow) {
                 runCatching { tmdbService.getTvDetails(tmdbId) }.getOrNull()?.let { tv ->
                     resolvedImdbId = tv.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) } ?: resolvedImdbId
                     if (resolvedYear.isBlank()) resolvedYear = tv.firstAirDate?.take(4).orEmpty()
+                    resolvedReleaseDate = WatchProgressRepository.formatIsoAirDate(tv.firstAirDate)
                     val usEntry = tv.contentRatings?.results
                         ?.firstOrNull { it.iso31661.equals("US", true) }
                     val usRating = usEntry?.rating?.trim().orEmpty()
@@ -535,11 +545,18 @@ class MetadataRepository(
                         ratingString = usRating
                     ).map { it.code }
                     val rtMin = tv.episodeRunTime.firstOrNull { it > 0 } ?: 0
-                    if (rtMin > 0 && resolvedRuntime.isBlank()) resolvedRuntime = "$rtMin min"
+                    if (rtMin > 0) {
+                        resolvedRuntimeMinutes = rtMin
+                        if (resolvedRuntime.isBlank()) resolvedRuntime = "$rtMin min"
+                    }
                     if ((tv.voteAverage ?: 0.0) > 0.0) resolvedTmdbRating = formatRatingOneDecimal(tv.voteAverage)
                     resolvedMainCast = extractOrderedMainCast(tv.credits?.cast.orEmpty())
                     resolvedGuestStars = extractOrderedGuestStars(tv.credits?.guestStars.orEmpty())
                     resolvedTrailerKey = extractYoutubeTrailerKey(tv.videos).orEmpty()
+                    resolvedReviews = tv.reviews?.results.orEmpty()
+                        .filter { it.content.isNotBlank() }
+                        .take(12)
+                        .map { mapReview(it) }
                 }
             } else {
                 runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull()?.let { movie ->
@@ -547,6 +564,7 @@ class MetadataRepository(
                         ?: movie.imdbId?.takeIf { it.startsWith("tt", true) }
                         ?: resolvedImdbId
                     if (resolvedYear.isBlank()) resolvedYear = movie.releaseDate?.take(4).orEmpty()
+                    resolvedReleaseDate = WatchProgressRepository.formatIsoAirDate(movie.releaseDate)
                     val usEntries = movie.releaseDates?.results
                         ?.firstOrNull { it.iso31661.equals("US", true) }
                         ?.releaseDates.orEmpty()
@@ -560,11 +578,18 @@ class MetadataRepository(
                         }.orEmpty()
                     if (advisoryNote.isNotBlank()) resolvedMpaaReason = advisoryNote
                     val rtMin = movie.runtime ?: 0
-                    if (rtMin > 0) resolvedRuntime = "$rtMin min"
+                    if (rtMin > 0) {
+                        resolvedRuntimeMinutes = rtMin
+                        resolvedRuntime = "$rtMin min"
+                    }
                     if ((movie.voteAverage ?: 0.0) > 0.0) resolvedTmdbRating = formatRatingOneDecimal(movie.voteAverage)
                     resolvedMainCast = extractOrderedMainCast(movie.credits?.cast.orEmpty())
                     resolvedGuestStars = extractOrderedGuestStars(movie.credits?.guestStars.orEmpty())
                     resolvedTrailerKey = extractYoutubeTrailerKey(movie.videos).orEmpty()
+                    resolvedReviews = movie.reviews?.results.orEmpty()
+                        .filter { it.content.isNotBlank() }
+                        .take(12)
+                        .map { mapReview(it) }
                 }
             }
         }
@@ -585,6 +610,9 @@ class MetadataRepository(
         } else {
             emptyList()
         }
+        val finalRuntimeText = omdb?.runtime?.ifBlank { resolvedRuntime } ?: resolvedRuntime
+        val parsedOmdbRuntimeMin = Regex("(\\d+)").find(finalRuntimeText)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        val finalRuntimeMinutes = if (resolvedRuntimeMinutes > 0) resolvedRuntimeMinutes else parsedOmdbRuntimeMin
 
         ImdbHeaderBarUiModel(
             imdbId = resolvedImdbId,
@@ -595,13 +623,16 @@ class MetadataRepository(
             tmdbRating = resolvedTmdbRating,
             year = omdb?.year?.ifBlank { resolvedYear } ?: resolvedYear,
             contentRating = finalContentRating,
-            runtime = omdb?.runtime?.ifBlank { resolvedRuntime } ?: resolvedRuntime,
+            runtime = finalRuntimeText,
             fromCache = fromCache,
             mpaaReason = resolvedMpaaReason,
             tvContentDescriptors = finalDescriptors,
             mainCast = resolvedMainCast,
             guestStars = resolvedGuestStars,
-            trailerKey = resolvedTrailerKey
+            trailerKey = resolvedTrailerKey,
+            reviews = resolvedReviews,
+            releaseDateFormatted = resolvedReleaseDate,
+            runtimeMinutes = finalRuntimeMinutes
         )
     }
 
@@ -3314,12 +3345,34 @@ class MetadataRepository(
             order = dto.order ?: Int.MAX_VALUE
         )
 
-    private fun mapReview(dto: TmdbReviewItemDto): UserReviewItem =
-        UserReviewItem(
-            id = dto.id.ifBlank { dto.author },
-            author = dto.author.ifBlank { "Viewer" },
-            rating = dto.authorDetails?.rating?.let { String.format(Locale.US, "%.1f/10", it) }.orEmpty(),
-            content = dto.content.trim().take(900),
-            createdAt = WatchProgressRepository.formatIsoAirDate(dto.createdAt?.take(10))
+    private fun mapReview(dto: TmdbReviewItemDto): UserReviewItem {
+        val rawAvatar = dto.authorDetails?.avatarPath?.trim().orEmpty()
+        // Strictly enforce TMDB-only artwork: ignore Gravatar/external avatar paths (e.g. "/https://...")
+        val tmdbAvatarUrl = if (rawAvatar.startsWith("/") && !rawAvatar.startsWith("/http", ignoreCase = true)) {
+            EmberCard.resolvePosterUrl(rawAvatar, width = 185)
+        } else {
+            EmberCard.resolvePosterUrl(rawAvatar, width = 185)
+        }
+        val tenScaleRating = dto.authorDetails?.rating?.takeIf { it > 0.0 }
+        val fiveStar = tenScaleRating?.let { score10 ->
+            val half = (score10 / 2.0).coerceIn(0.5, 5.0)
+            val roundedHalf = kotlin.math.round(half * 2.0) / 2.0
+            if (roundedHalf % 1.0 == 0.0) "${roundedHalf.toInt()} ★"
+            else String.format(Locale.US, "%.1f ★", roundedHalf)
+        }.orEmpty()
+        val fullText = dto.content.trim()
+        val displayAuthor = dto.author.ifBlank { dto.authorDetails?.username.orEmpty() }
+            .ifBlank { dto.authorDetails?.name.orEmpty() }
+            .ifBlank { "Viewer" }
+        return UserReviewItem(
+            id = dto.id.ifBlank { "${displayAuthor}_${dto.createdAt.orEmpty()}" },
+            author = displayAuthor,
+            rating = tenScaleRating?.let { String.format(Locale.US, "%.1f/10", it) }.orEmpty(),
+            content = fullText.take(900),
+            createdAt = WatchProgressRepository.formatIsoAirDate(dto.createdAt?.take(10)),
+            avatarUrl = tmdbAvatarUrl,
+            fiveStarScore = fiveStar,
+            fullContent = fullText
         )
+    }
 }

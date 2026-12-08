@@ -5985,7 +5985,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             rottenTomatoes = card.rt?.takeIf { it > 0.0 }?.let { "${it.toInt()}%" }.orEmpty(),
             year = card.year?.toString().orEmpty(),
             contentRating = detail?.rated.orEmpty(),
-            runtime = card.runtime?.takeIf { it > 0 }?.let { "${it} min" }.orEmpty()
+            runtime = card.runtime?.takeIf { it > 0 }?.let { "${it} min" }.orEmpty(),
+            runtimeMinutes = card.runtime?.takeIf { it > 0 } ?: 0
         )
     }
 
@@ -6015,6 +6016,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             year = fetched.year.ifBlank { fb.year },
             contentRating = resolvedContentRating,
             runtime = fetched.runtime.ifBlank { fb.runtime },
+            runtimeMinutes = if (fetched.runtimeMinutes > 0) fetched.runtimeMinutes else fb.runtimeMinutes,
             tvContentDescriptors = resolvedDescriptors,
             trailerKey = fetched.trailerKey.ifBlank { detail?.trailer.orEmpty().ifBlank { card.trailerKey.orEmpty() } }
         )

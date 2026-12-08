@@ -509,8 +509,8 @@ fun EmberHomeScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp)
-                .padding(end = 180.dp)
+                .height(38.dp)
+                .padding(end = GlobalClockHeaderClearanceEnd)
                 .focusGroup()
                 .testTag("ember_home_top_bar"),
             verticalAlignment = Alignment.CenterVertically,

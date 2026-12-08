@@ -176,7 +176,7 @@ fun ManageListsOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = 156.dp)
+                    .padding(end = GlobalClockHeaderClearanceEnd)
                     .focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)

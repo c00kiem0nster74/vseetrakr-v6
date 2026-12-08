@@ -66,6 +66,10 @@ private val DescriptorBadgeBorder = Color(0xFF64748B)
  * (e.g., TV-MA, TV-14, TV-PG) on Show Detail and Episode Drill-Down screens.
  */
 enum class TvContentDescriptor(val code: String, val label: String) {
+    D("D", "Suggestive Dialogue"),
+    L("L", "Coarse Language"),
+    S("S", "Sexual Situations"),
+    V("V", "Violence"),
     AL("AL", "Adult Language"),
     AS("AS", "Adult Situations"),
     BN("BN", "Brief Nudity"),
@@ -85,9 +89,9 @@ enum class TvContentDescriptor(val code: String, val label: String) {
         }
 
         /**
-         * Parses explicit descriptor codes (AL, AS, BN, GL, GV, MV, N, RP, SC) and natural-language
-         * advisory descriptions (from TMDB `content_ratings.descriptors` or MPAA/parental notes)
-         * into a deduplicated, canonically ordered list of [TvContentDescriptor]s.
+         * Parses explicit descriptor codes (D, L, S, V, AL, AS, BN, GL, GV, MV, N, RP, SC) and
+         * natural-language advisory descriptions (from TMDB `content_ratings.descriptors` or
+         * MPAA/parental notes) into a deduplicated, canonically ordered list of [TvContentDescriptor]s.
          */
         fun parseDescriptors(
             rawCodes: List<String> = emptyList(),
@@ -104,6 +108,9 @@ enum class TvContentDescriptor(val code: String, val label: String) {
                     return
                 }
                 val lower = token.lowercase(Locale.US)
+                if (lower.contains("suggestive dialogue") || lower.contains("dialogue")) {
+                    found.add(D)
+                }
                 if (lower.contains("graphic language") || lower.contains("pervasive language") || lower.contains("strong language")) {
                     found.add(GL)
                 } else if (lower.contains("adult language") || lower.contains("language") || lower.contains("profanity") || lower.contains("coarse")) {
@@ -121,30 +128,42 @@ enum class TvContentDescriptor(val code: String, val label: String) {
                     found.add(GV)
                 } else if (lower.contains("mild violence") || lower.contains("action violence") || lower.contains("fantasy violence")) {
                     found.add(MV)
+                } else if (lower.contains("violence")) {
+                    found.add(V)
                 }
                 if (lower.contains("rape") || lower.contains("sexual assault") || lower.contains("sexual violence")) {
                     found.add(RP)
                 }
                 if (lower.contains("strong sexual") || lower.contains("sexual content") || lower.contains("sexual material") || lower.contains("explicit sex")) {
                     found.add(SC)
+                } else if (lower.contains("sexual situation")) {
+                    found.add(S)
                 }
             }
 
             rawCodes.forEach { raw ->
-                raw.split(',', ';', '/', '|', ' ').forEach { part ->
+                raw.split(',', ';', '/', '|', ' ', '-').forEach { part ->
                     byCode[part.trim().uppercase(Locale.US)]?.let { found.add(it) }
                 }
                 absorbToken(raw)
             }
 
-            // Check parenthetical or dash-separated codes embedded in ratingString e.g. "TV-MA (AL, GV, SC)"
-            val embeddedRegex = Regex("\\b(AL|AS|BN|GL|GV|MV|N|RP|SC)\\b")
-            embeddedRegex.findAll(ratingString.uppercase(Locale.US)).forEach { match ->
+            // Check explicit descriptor codes embedded in ratingString e.g. "TV-MA (L, V, AS)" or "TV-14-DLV"
+            val embeddedTwoLetterRegex = Regex("\\b(AL|AS|BN|GL|GV|MV|N|RP|SC)\\b")
+            embeddedTwoLetterRegex.findAll(ratingString.uppercase(Locale.US)).forEach { match ->
                 byCode[match.value]?.let { found.add(it) }
+            }
+            // Match single-letter FCC TV rating suffix codes after rating base (e.g., "TV-MA-LSV", "TV-14 (D, L, V)")
+            val strippedRating = ratingString.uppercase(Locale.US)
+                .replace(Regex("TV-(Y7|Y|G|PG|14|MA)"), " ")
+            Regex("\\b([DLSV]{1,4})\\b").findAll(strippedRating).forEach { match ->
+                match.value.forEach { ch ->
+                    byCode[ch.toString()]?.let { found.add(it) }
+                }
             }
 
             if (advisoryText.isNotBlank()) {
-                embeddedRegex.findAll(advisoryText.uppercase(Locale.US)).forEach { match ->
+                embeddedTwoLetterRegex.findAll(advisoryText.uppercase(Locale.US)).forEach { match ->
                     byCode[match.value]?.let { found.add(it) }
                 }
                 absorbToken(advisoryText)

@@ -102,15 +102,16 @@ import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 
-private val CamRedAccent = Color(0xFFEF4444)
-private val TitleImdbGold = Color(0xFFF59E0B)
-private val TitleRtCoral = Color(0xFFFB7185)
-private val TitleRtCrimsonBg = Color(0xFF3B1824)
-private val TitleMetaGreen = Color(0xFF34D399)
-private val TitleWatchlistGreen = Color(0xFF22C55E)
-private val ShowCardSurface = Color(0xFF171A21)
-private val ShowPillSurface = Color(0xFF222630)
-private val ShowVioletAccent = Color(0xFF8B5CF6)
+internal val CamRedAccent = Color(0xFFEF4444)
+internal val TitleImdbGold = Color(0xFFF59E0B)
+internal val TitleRtCoral = Color(0xFFFB7185)
+internal val TitleRtCrimsonBg = Color(0xFF3B1824)
+internal val TitleMetaGreen = Color(0xFF34D399)
+internal val TitleMetaGreenBg = Color(0xFF14532D)
+internal val TitleWatchlistGreen = Color(0xFF22C55E)
+internal val ShowCardSurface = Color(0xFF171A21)
+internal val ShowPillSurface = Color(0xFF222630)
+internal val ShowVioletAccent = Color(0xFF8B5CF6)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -327,9 +328,12 @@ fun EmberTitleOverlay(
                 ultraWatchNextEnabled = ultraWatchNextEnabled,
                 containingWatchlistCount = containingWatchlistIds.size,
                 resolvedTrailerKey = resolvedTrailerKey,
+                focusedEpisode = focusedEpisode,
+                focusedEpisodeEntity = focusedEpisodeEntity,
                 backFocusRequester = backFocusRequester,
                 primaryActionFocusRequester = infoActionFocusRequester,
                 onClose = onClose,
+                onClearFocusedEpisode = { focusedEpisodePair = null },
                 onSelectSeason = { seasonNum ->
                     focusedEpisodePair = null
                     onSelectSeason(seasonNum)
@@ -354,8 +358,38 @@ fun EmberTitleOverlay(
                 onToggleEpisodeWatched = { sNum, eNum -> onToggleEpisodeWatched(card, sNum, eNum) },
                 onOpenEpisodeDetail = { s, e -> onOpenEpisodeDetail(card, s, e) }
             )
+        } else if (!card.isShow) {
+            MovieReferenceDetailLayout(
+                card = card,
+                detail = detail,
+                state = state,
+                scrollState = movieScrollState,
+                isCamRelease = isCamRelease,
+                heatQuality = heatQuality,
+                ultraQuality = ultraQuality,
+                canShowHeatButton = canShowHeatButton,
+                canShowUltraButton = canShowUltraButton,
+                containingWatchlistCount = containingWatchlistIds.size,
+                resolvedTrailerKey = resolvedTrailerKey,
+                isInContinueWatching = isInContinueWatching,
+                backFocusRequester = backFocusRequester,
+                primaryActionFocusRequester = infoActionFocusRequester,
+                onClose = onClose,
+                onRetry = onRetry,
+                onLaunchHeatVod = { onLaunchHeatVod(card, null, null) },
+                onLaunchVodUltra = { onLaunchVodUltra(card, null, null) },
+                onOpenTrailer = {
+                    if (!resolvedTrailerKey.isNullOrBlank()) {
+                        showInlineTrailer = true
+                    }
+                },
+                onOpenWatchlistModal = { showWatchlistModal = true },
+                onToggleMovieWatched = { onToggleMovieWatched(card) },
+                onRemoveFromContinueWatching = onRemoveFromContinueWatching,
+                onOpenPersonProfile = onOpenPersonProfile
+            )
         } else {
-            // Movie (or TV Show before seasons load): Scrollable from top (reset to 0 on open)
+            // TV Show while seasons are still loading
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -405,8 +439,8 @@ fun EmberTitleOverlay(
         }
     }
 
-    // Internal Trailer Player Modal Overlay for TV Show Detail
-    if (isShowWithEpisodes && showInlineTrailer && !resolvedTrailerKey.isNullOrBlank()) {
+    // Internal Trailer Player Modal Overlay (shared across TV Show Detail & Movie Detail)
+    if (showInlineTrailer && !resolvedTrailerKey.isNullOrBlank()) {
         BackHandler(enabled = true) { showInlineTrailer = false }
         Box(
             modifier = Modifier
@@ -549,9 +583,12 @@ private fun TvShowReferenceDetailLayout(
     ultraWatchNextEnabled: Boolean,
     containingWatchlistCount: Int,
     resolvedTrailerKey: String?,
+    focusedEpisode: Pair<EmberSeason, EmberEpisode>?,
+    focusedEpisodeEntity: EpisodeWatchProgressEntity?,
     backFocusRequester: FocusRequester,
     primaryActionFocusRequester: FocusRequester,
     onClose: () -> Unit,
+    onClearFocusedEpisode: () -> Unit,
     onSelectSeason: (Int) -> Unit,
     onOpenSeasonBatch: () -> Unit,
     onWatchNextHeat: () -> Unit,
@@ -566,9 +603,16 @@ private fun TvShowReferenceDetailLayout(
     onOpenEpisodeDetail: (EmberSeason, EmberEpisode) -> Unit
 ) {
     val header = state.activeImdbHeaderBar
-    val yearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
+    val showYearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
     val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
         ?: detail?.rated?.takeIf { it.isNotBlank() }
+    val tvDescriptors = remember(header?.tvContentDescriptors, header?.mpaaReason, ratedText) {
+        TvContentDescriptor.parseDescriptors(
+            rawCodes = header?.tvContentDescriptors.orEmpty(),
+            advisoryText = header?.mpaaReason.orEmpty(),
+            ratingString = ratedText.orEmpty()
+        )
+    }
     val resolutionText = remember(card.quality, heatQuality, ultraQuality) {
         listOfNotNull(card.quality, ultraQuality, heatQuality)
             .map { it.trim() }
@@ -587,6 +631,20 @@ private fun TvShowReferenceDetailLayout(
     val imdbVotesText = header?.imdbVotes?.takeIf { it.isNotBlank() }
     val rtText = header?.rottenTomatoes?.takeIf { it.isNotBlank() }
         ?: card.rt?.takeIf { it > 0.0 }?.let { "${it.toInt()}%" }
+
+    // Live episode-focus overrides for header ratings & description sections
+    val focusedEpCode = focusedEpisode?.let { (s, e) ->
+        "S${s.number.toString().padStart(2, '0')}E${e.episode.toString().padStart(2, '0')}"
+    }
+    val focusedEpAirDate = focusedEpisode?.let { (_, e) ->
+        val raw = focusedEpisodeEntity?.airDate?.takeIf { it.isNotBlank() } ?: e.airDate
+        WatchProgressRepository.formatIsoAirDate(raw).takeIf { it.isNotBlank() }
+    }
+    val focusedEpRuntime = focusedEpisodeEntity?.runtimeMinutes?.takeIf { it > 0 }?.let { "$it min" }
+    val focusedEpVote = focusedEpisodeEntity?.voteAverage?.takeIf { it > 0.0 }
+        ?.let { String.format(Locale.US, "%.1f", it) }
+
+    val activeYearOrAirText = focusedEpAirDate ?: showYearText
 
     val orderedMainCast: List<EpisodeCastMember> = remember(header?.mainCast, detail?.cast) {
         val tmdbMain = header?.mainCast.orEmpty()
@@ -620,21 +678,22 @@ private fun TvShowReferenceDetailLayout(
             .testTag("tv_show_detail_layout"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Top Header Bar: Back Arrow + Show Title + Inline Metadata Pills (right-padded for global Clock)
+        // 1. Top Header Bar: Back Arrow + Show Title + Inline Metadata Pills (reacts to focused episode)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 180.dp)
+                .padding(end = GlobalClockHeaderClearanceEnd)
                 .focusGroup()
                 .testTag("show_detail_header_bar"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             IconButton(
                 onClick = onClose,
                 modifier = Modifier
                     .size(44.dp)
                     .focusRequester(backFocusRequester)
+                    .onFocusChanged { if (it.isFocused) onClearFocusedEpisode() }
                     .tvSelectionOutline(shape = CircleShape)
                     .testTag("title_back_button")
             ) {
@@ -653,15 +712,69 @@ private fun TvShowReferenceDetailLayout(
                 overflow = TextOverflow.Ellipsis
             )
 
+            // Active focused episode badge in ratings bar when focusing an episode pill
+            if (!focusedEpCode.isNullOrBlank()) {
+                Surface(
+                    color = ShowVioletAccent.copy(alpha = 0.28f),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, ShowVioletAccent.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("focused_episode_header_code")
+                ) {
+                    Text(
+                        text = focusedEpCode,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFE9D5FF),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
             // Inline Metadata Pills separated by subtle vertical dividers
             var addedMeta = false
-            yearText?.let {
+            activeYearOrAirText?.let {
                 MetaBadge(text = it, testTag = "header_meta_year")
                 addedMeta = true
             }
             ratedText?.let {
                 if (addedMeta) HeaderPipeDivider()
                 MetaBadge(text = it, testTag = "header_meta_mpaa")
+                addedMeta = true
+                if (tvDescriptors.isNotEmpty()) {
+                    HeaderPipeDivider()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.testTag("tv_parental_descriptors_row")
+                    ) {
+                        tvDescriptors.forEach { descriptor ->
+                            Surface(
+                                color = ShowPillSurface,
+                                shape = RoundedCornerShape(5.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                                modifier = Modifier.testTag("tv_descriptor_badge_${descriptor.code}")
+                            ) {
+                                Text(
+                                    text = descriptor.code,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFE2E8F0),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (!focusedEpRuntime.isNullOrBlank()) {
+                if (addedMeta) HeaderPipeDivider()
+                MetaBadge(text = focusedEpRuntime, testTag = "header_meta_runtime")
                 addedMeta = true
             }
             resolutionText?.let {
@@ -678,20 +791,22 @@ private fun TvShowReferenceDetailLayout(
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFD8B4FE),
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
                 addedMeta = true
             }
-            if (!imdbScoreText.isNullOrBlank()) {
+            if (focusedEpisode != null && !focusedEpVote.isNullOrBlank()) {
                 if (addedMeta) HeaderPipeDivider()
                 Surface(
                     color = ShowPillSurface,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                    border = BorderStroke(1.dp, TitleImdbGold.copy(alpha = 0.45f)),
                     modifier = Modifier
                         .semantics(mergeDescendants = true) {}
-                        .testTag("header_rating_imdb")
+                        .testTag("focused_episode_rating_pill")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -700,37 +815,75 @@ private fun TvShowReferenceDetailLayout(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Star,
-                            contentDescription = "IMDb rating",
+                            contentDescription = "Episode rating",
                             tint = TitleImdbGold,
                             modifier = Modifier.size(13.dp)
                         )
-                        val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
                         Text(
-                            text = "IMDb $imdbScoreText$votesSuffix",
+                            text = "Ep $focusedEpVote",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
                 addedMeta = true
-            }
-            if (!rtText.isNullOrBlank()) {
-                if (addedMeta) HeaderPipeDivider()
-                Surface(
-                    color = TitleRtCrimsonBg,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier
-                        .semantics(mergeDescendants = true) {}
-                        .testTag("header_rating_rt")
-                ) {
-                    Text(
-                        text = "RT $rtText",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = TitleRtCoral,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+            } else {
+                if (!imdbScoreText.isNullOrBlank()) {
+                    if (addedMeta) HeaderPipeDivider()
+                    Surface(
+                        color = ShowPillSurface,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("header_rating_imdb")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "IMDb rating",
+                                tint = TitleImdbGold,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
+                            Text(
+                                text = "IMDb $imdbScoreText$votesSuffix",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    addedMeta = true
+                }
+                if (!rtText.isNullOrBlank()) {
+                    if (addedMeta) HeaderPipeDivider()
+                    Surface(
+                        color = TitleRtCrimsonBg,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("header_rating_rt")
+                    ) {
+                        Text(
+                            text = "RT $rtText",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = TitleRtCoral,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
             if (isCamRelease) {
@@ -782,34 +935,64 @@ private fun TvShowReferenceDetailLayout(
                 }
             }
 
-            // Right Column: Genres, Synopsis, Main Cast, Action Pills + Watch Progress Split Row
+            // Right Column: Genres / Episode Title, Synopsis (reacts to focused episode), Main Cast, Action Pills + Watch Progress Split Row
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (card.genres.isNotEmpty()) {
-                    Text(
-                        text = card.genres.joinToString(" • "),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ShowVioletAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("show_detail_genres")
-                    )
-                }
+                if (focusedEpisode != null) {
+                    val (_, ep) = focusedEpisode
+                    val epOverview = focusedEpisodeEntity?.overview?.takeIf { it.isNotBlank() }
+                        ?: "Select the info (i) icon on this episode for full synopsis, ratings, and cast."
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("focused_episode_header_panel")
+                    ) {
+                        Text(
+                            text = "${focusedEpCode.orEmpty()} • ${ep.title}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFC4B5FD),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("focused_episode_title")
+                        )
+                        Text(
+                            text = epOverview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFE5E7EB),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("title_overview_text")
+                        )
+                    }
+                } else {
+                    if (card.genres.isNotEmpty()) {
+                        Text(
+                            text = card.genres.joinToString(" • "),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ShowVioletAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("show_detail_genres")
+                        )
+                    }
 
-                val synopsis = detail?.overview?.takeIf { it.isNotBlank() }
-                    ?: detail?.blurb?.takeIf { it.isNotBlank() }
-                if (!synopsis.isNullOrBlank()) {
-                    Text(
-                        text = synopsis,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFD1D5DB),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("title_overview_text")
-                    )
+                    val synopsis = detail?.overview?.takeIf { it.isNotBlank() }
+                        ?: detail?.blurb?.takeIf { it.isNotBlank() }
+                    if (!synopsis.isNullOrBlank()) {
+                        Text(
+                            text = synopsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFD1D5DB),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("title_overview_text")
+                        )
+                    }
                 }
 
                 // Main Cast Subheader + Horizontal Scrollable Cast Pills
@@ -831,6 +1014,7 @@ private fun TvShowReferenceDetailLayout(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusGroup()
+                                .onFocusChanged { if (it.hasFocus) onClearFocusedEpisode() }
                                 .testTag("title_cast_chips_row")
                         ) {
                             items(
@@ -853,6 +1037,7 @@ private fun TvShowReferenceDetailLayout(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 2.dp)
+                        .onFocusChanged { if (it.hasFocus) onClearFocusedEpisode() }
                         .testTag("title_detail_action_row"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -975,6 +1160,7 @@ private fun TvShowReferenceDetailLayout(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .onFocusChanged { if (it.hasFocus) onClearFocusedEpisode() }
                 .testTag("show_trailer_and_seasons_row"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -1230,7 +1416,7 @@ private fun TitleFrozenHeaderSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 160.dp)
+                .padding(end = GlobalClockHeaderClearanceEnd)
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -2008,7 +2194,7 @@ private fun ConsolidatedTitleImdbInfoRow(
 }
 
 @Composable
-private fun HeaderPipeDivider() {
+internal fun HeaderPipeDivider() {
     Text(
         text = "|",
         style = MaterialTheme.typography.labelMedium,
@@ -2022,7 +2208,7 @@ private fun HeaderPipeDivider() {
  * the "Watch Next on..." chips whenever `isCam == true`. Non-clickable and non-focusable.
  */
 @Composable
-private fun InertCamBadgeChip() {
+internal fun InertCamBadgeChip() {
     Surface(
         color = CamRedAccent.copy(alpha = 0.12f),
         shape = RoundedCornerShape(8.dp),
@@ -2513,7 +2699,7 @@ private fun VodAvailabilityChip(
 }
 
 @Composable
-private fun MetaBadge(text: String, testTag: String? = null) {
+internal fun MetaBadge(text: String, testTag: String? = null) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(8.dp),

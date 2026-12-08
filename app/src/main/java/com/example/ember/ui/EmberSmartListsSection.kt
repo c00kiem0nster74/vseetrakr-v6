@@ -109,7 +109,7 @@ fun EmberSmartListsSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 140.dp),
+                .padding(end = GlobalClockHeaderClearanceEnd),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {

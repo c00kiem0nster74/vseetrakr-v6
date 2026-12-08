@@ -13,9 +13,11 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -64,6 +66,11 @@ import com.example.ember.WatchedFilterMode
 import com.example.ember.ui.CastCrewProfileOverlay
 import com.example.ember.ui.EmberTitleOverlay
 import com.example.ember.ui.EpisodeDetailOverlay
+import com.example.ember.ui.GlobalClockHeaderClearanceEnd
+import com.example.ember.ui.GlobalClockOverlayEndPadding
+import com.example.ember.ui.GlobalClockOverlayTopPadding
+import com.example.ember.ui.GlobalClockPillHeight
+import com.example.ember.ui.TvContentDescriptor
 import com.example.ui.theme.VSeeTrakrTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -215,9 +222,9 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         composeRule.onNodeWithTag("synced_list_picker_button").assertDoesNotExist()
         composeRule.onNodeWithTag("vsee_list_picker_button").assertDoesNotExist()
 
-        // Single consolidated chip shows "In Watchlist (1)"
+        // Single consolidated circular Bookmark icon button shows "In Watchlist (1)" contentDescription
         composeRule.onNodeWithTag("consolidated_watchlist_chip").assertIsDisplayed()
-        composeRule.onNodeWithText("In Watchlist (1)").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("In Watchlist (1)").assertIsDisplayed()
 
         // Click to open Watchlists Selector Modal
         composeRule.onNodeWithTag("consolidated_watchlist_chip").performClick()
@@ -241,7 +248,7 @@ class TitleDrillDownAndCastProfileRobolectricTest {
 
         composeRule.onNodeWithTag("watchlists_selector_done_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("In Watchlist (2)").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("In Watchlist (2)").assertIsDisplayed()
     }
 
     @Test
@@ -374,6 +381,7 @@ class TitleDrillDownAndCastProfileRobolectricTest {
                 overview = "Walt and Jesse attempt to clean up after their first cook.",
                 airDate = "2008-01-27",
                 runtimeMinutes = 48,
+                voteAverage = 8.7,
                 isWatched = false
             )
         )
@@ -400,6 +408,7 @@ class TitleDrillDownAndCastProfileRobolectricTest {
                             rottenTomatoes = "96%",
                             year = "2008",
                             contentRating = "TV-MA",
+                            tvContentDescriptors = listOf("L", "V", "AS"),
                             mainCast = listOf(
                                 EpisodeCastMember(17419, "Bryan Cranston", "Walter White", null, order = 0),
                                 EpisodeCastMember(84497, "Aaron Paul", "Jesse Pinkman", null, order = 1)
@@ -435,10 +444,17 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Top Header Bar metadata pills
+        // 1. Top Header Bar metadata pills + inline TV rating descriptors (TV-MA | L V AS)
         composeRule.onNodeWithTag("show_detail_header_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("header_meta_year").assertIsDisplayed()
         composeRule.onNodeWithTag("header_meta_mpaa").assertIsDisplayed()
+        composeRule.onNodeWithTag("tv_parental_descriptors_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("tv_descriptor_badge_L").assertIsDisplayed()
+        composeRule.onNodeWithTag("tv_descriptor_badge_V").assertIsDisplayed()
+        composeRule.onNodeWithTag("tv_descriptor_badge_AS").assertIsDisplayed()
+        val mpaaBounds = composeRule.onNodeWithTag("header_meta_mpaa").getBoundsInRoot()
+        val descriptorsBounds = composeRule.onNodeWithTag("tv_parental_descriptors_row").getBoundsInRoot()
+        assertTrue("TV descriptors must appear immediately after TV-MA", descriptorsBounds.left >= mpaaBounds.right)
         composeRule.onNodeWithTag("header_meta_resolution").assertIsDisplayed()
         composeRule.onNodeWithTag("header_rating_imdb").assertIsDisplayed()
         composeRule.onNodeWithTag("header_rating_rt").assertIsDisplayed()
@@ -497,11 +513,205 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         composeRule.onNodeWithTag("ep_heat_vod_1_2").assertIsNotEnabled()
         composeRule.onNodeWithTag("ep_vod_ultra_1_2").assertIsEnabled()
 
+        // 7. Focusing an episode pill dynamically updates top ratings bar & description section
+        composeRule.onNodeWithTag("ep_details_1_2").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("focused_episode_header_code")
+            .assertIsDisplayed()
+            .assertTextEquals("S01E02")
+        composeRule.onNodeWithTag("header_meta_runtime").assertIsDisplayed()
+        composeRule.onNodeWithText("48 min").assertIsDisplayed()
+        composeRule.onNodeWithTag("focused_episode_rating_pill").assertIsDisplayed()
+        composeRule.onNodeWithText("Ep 8.7").assertIsDisplayed()
+        composeRule.onNodeWithTag("focused_episode_header_panel").assertIsDisplayed()
+        composeRule.onNodeWithText("Walt and Jesse attempt to clean up after their first cook.").assertIsDisplayed()
+
+        // Returning focus to show header control restores show-level ratings & synopsis
+        composeRule.onNodeWithTag("title_back_button").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("focused_episode_header_code").assertDoesNotExist()
+        composeRule.onNodeWithTag("focused_episode_header_panel").assertDoesNotExist()
+        composeRule.onNodeWithText("A high school chemistry teacher turns to manufacturing methamphetamine.").assertIsDisplayed()
+
         // Clicking Watched checkmark & Info (i) icons trigger callbacks
         composeRule.onNodeWithTag("ep_watched_toggle_1_2").performClick()
         assertEquals(1 to 2, toggledEp)
         composeRule.onNodeWithTag("ep_details_1_2").performClick()
         assertEquals(2, openedDetailEp)
+    }
+
+    @Test
+    fun `MovieReferenceDetailLayout matches Detail-Movies design with inline rating reason, watch progress, portrait cast, and TMDB reviews dialog`() {
+        val movieCard = EmberCard(
+            key = "movie/1022789",
+            type = "movie",
+            title = "Inside Out 2",
+            year = 2024,
+            imdb = 7.5,
+            rt = 91.0,
+            mc = 73.0,
+            quality = "HD",
+            genres = listOf("Adventure", "Animation", "Comedy", "Drama", "Family")
+        )
+        val movieDetail = EmberTitleDetail(
+            card = movieCard,
+            overview = "Teenager Riley's mind headquarters is undergoing a sudden demolition to make room for something entirely unexpected: new Emotions.",
+            trailer = "LEjhY15eCx0",
+            apps = listOf(
+                EmberAppAvailability(key = "heatvod", name = "Heat VOD", quality = "HD"),
+                EmberAppAvailability(key = "heatvod_ultra", name = "VOD Ultra", quality = "HD")
+            )
+        )
+        var openedPersonName: String? = null
+        var toggledWatched = false
+        var removedContinueWatching = false
+        var launchedHeat = false
+        var launchedUltra = false
+
+        val castWithCrew = listOf(
+            EpisodeCastMember(id = 1002, name = "Maya Hawke", character = "Anxiety (voice)", profileUrl = null, order = 1),
+            EpisodeCastMember(id = 1001, name = "Amy Poehler", character = "Joy (voice)", profileUrl = null, order = 0),
+            EpisodeCastMember(id = 9999, name = "Kelsey Mann", character = "", profileUrl = null, job = "Director", department = "Directing", isCrew = true, order = 0)
+        )
+        val reviews = listOf(
+            UserReviewItem(
+                id = "rev_1",
+                author = "JC",
+                rating = "5/10",
+                content = "It's fine. It's Pixar. You can't deny the craftsmanship.",
+                createdAt = "Jun 28, 2024",
+                fiveStarScore = "2.5 ★",
+                fullContent = "It's fine. It's Pixar. You can't deny the craftsmanship. Here is the extended full review paragraph."
+            ),
+            UserReviewItem(
+                id = "rev_2",
+                author = "Troy Falls",
+                rating = "10/10",
+                content = "This movie left a huge impression on me.",
+                createdAt = "Jul 1, 2024",
+                fiveStarScore = "5 ★",
+                fullContent = "This movie left a huge impression on me. I was very pleased to discover that this movie was even more enjoyable."
+            )
+        )
+
+        var activeReviews by mutableStateOf(reviews)
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberTitleOverlay(
+                    state = EmberUiState(
+                        activeCard = movieCard,
+                        activeDetail = movieDetail,
+                        activeImdbHeaderBar = ImdbHeaderBarUiModel(
+                            imdbId = "tt22022452",
+                            imdbRating = "7.5",
+                            imdbVotes = "264.7K",
+                            rottenTomatoes = "91%",
+                            metascore = "73",
+                            year = "2024",
+                            contentRating = "PG",
+                            mpaaReason = "Rated PG for some thematic elements",
+                            runtime = "97 min",
+                            runtimeMinutes = 97,
+                            releaseDateFormatted = "Jan 1, 2024",
+                            mainCast = castWithCrew,
+                            reviews = activeReviews
+                        ),
+                        isDetailLoading = false
+                    ),
+                    onClose = {},
+                    onSelectSeason = {},
+                    onLaunchHeatVod = { _, _, _ -> launchedHeat = true },
+                    onLaunchVodUltra = { _, _, _ -> launchedUltra = true },
+                    onPlayTrailer = {},
+                    onToggleMovieWatched = { toggledWatched = true },
+                    onToggleEpisodeWatched = { _, _, _ -> },
+                    onOpenPersonProfile = { _, name, _ -> openedPersonName = name },
+                    isInContinueWatching = true,
+                    onRemoveFromContinueWatching = { removedContinueWatching = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Top Header Bar metadata pills including inline rating reason right after MPAA rating
+        composeRule.onNodeWithTag("header_meta_year").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_meta_mpaa").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_meta_rating_reason").assertIsDisplayed()
+        val mpaaBounds = composeRule.onNodeWithTag("header_meta_mpaa").getBoundsInRoot()
+        val reasonBounds = composeRule.onNodeWithTag("header_meta_rating_reason").getBoundsInRoot()
+        assertTrue("Movie rating reason must appear right after MPAA badge", reasonBounds.left >= mpaaBounds.right)
+        composeRule.onNodeWithTag("header_meta_runtime").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_meta_resolution").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_rating_imdb").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_rating_rt").assertIsDisplayed()
+        composeRule.onNodeWithTag("header_rating_metascore").assertIsDisplayed()
+
+        // 2. Left 2:3 Poster + Watch Progress Card (00:00 / 01:37)
+        composeRule.onNodeWithTag("movie_detail_poster").assertIsDisplayed()
+        composeRule.onNodeWithTag("movie_detail_genres").assertIsDisplayed()
+        composeRule.onNodeWithTag("nabo_watch_info_panel").assertIsDisplayed()
+        composeRule.onNodeWithText("Watch Progress • 0%").assertIsDisplayed()
+        composeRule.onNodeWithText("00:00").assertIsDisplayed()
+        composeRule.onNodeWithText("01:37").assertIsDisplayed()
+
+        // 3. Action Pills Row: Trailer, Bookmark, Watch on Heat VOD, Watch on VOD Ultra, Mark Watched, Remove
+        composeRule.onNodeWithTag("watch_trailer_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_trailer_player_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("inline_trailer_close_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_trailer_player_overlay").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("watch_heat_vod_button").performClick()
+        composeRule.onNodeWithTag("watch_vod_ultra_button").performClick()
+        composeRule.onNodeWithTag("movie_watched_toggle_button").performClick()
+        composeRule.onNodeWithTag("title_remove_continue_watching_button").performClick()
+        assertTrue(launchedHeat)
+        assertTrue(launchedUltra)
+        assertTrue(toggledWatched)
+        assertTrue(removedContinueWatching)
+
+        // 4. Portrait Cast Row: Main Cast sorted by billing order (Amy Poehler before Maya Hawke), Crew excluded
+        composeRule.onNodeWithTag("movie_cast_portrait_row").assertIsDisplayed()
+        val amyBounds = composeRule.onNodeWithTag("movie_cast_card_amy_poehler").assertIsDisplayed().getBoundsInRoot()
+        val mayaBounds = composeRule.onNodeWithTag("movie_cast_card_maya_hawke").assertIsDisplayed().getBoundsInRoot()
+        assertTrue("Cast must be sorted by TMDB billing order ascending", amyBounds.left < mayaBounds.left)
+        composeRule.onNodeWithTag("movie_cast_card_kelsey_mann").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("movie_cast_card_amy_poehler").performClick()
+        assertEquals("Amy Poehler", openedPersonName)
+
+        // 5. Reviews Strip: shows real TMDB 5-star badge, opens Review Reader Dialog, hides cleanly when empty
+        composeRule.onNodeWithTag("movie_reviews_row").assertIsDisplayed()
+        composeRule.onNodeWithText("2.5 ★").assertIsDisplayed()
+        composeRule.onNodeWithTag("movie_review_card_rev_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("movie_review_reader_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("It's fine. It's Pixar. You can't deny the craftsmanship. Here is the extended full review paragraph.").assertIsDisplayed()
+        composeRule.onNodeWithTag("movie_review_reader_close_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("movie_review_reader_dialog").assertDoesNotExist()
+
+        // When reviews are empty, reviews strip hides cleanly
+        activeReviews = emptyList()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("movie_reviews_row").assertDoesNotExist()
+    }
+
+    @Test
+    fun `Global clock padding constants and TvContentDescriptor parser support TV-MA L V AS`() {
+        assertEquals(12.dp, GlobalClockOverlayTopPadding)
+        assertEquals(20.dp, GlobalClockOverlayEndPadding)
+        assertEquals(38.dp, GlobalClockPillHeight)
+        assertEquals(196.dp, GlobalClockHeaderClearanceEnd)
+
+        val parsed = TvContentDescriptor.parseDescriptors(
+            rawCodes = emptyList(),
+            advisoryText = "",
+            ratingString = "TV-MA (L, V, AS)"
+        )
+        assertEquals(listOf("L", "V", "AS"), parsed.map { it.code })
     }
 
     @Test

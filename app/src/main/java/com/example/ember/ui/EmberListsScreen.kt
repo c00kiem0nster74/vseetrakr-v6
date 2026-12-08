@@ -140,7 +140,7 @@ fun EmberListsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 172.dp, top = 10.dp, bottom = 2.dp)
+                .padding(start = 16.dp, end = GlobalClockHeaderClearanceEnd, top = 10.dp, bottom = 2.dp)
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)

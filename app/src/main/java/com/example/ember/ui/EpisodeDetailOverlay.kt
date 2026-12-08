@@ -156,7 +156,7 @@ fun EpisodeDetailOverlay(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = 160.dp)
+                        .padding(end = GlobalClockHeaderClearanceEnd)
                 ) {
                     Row(
                         modifier = Modifier

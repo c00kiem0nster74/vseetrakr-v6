@@ -302,7 +302,7 @@ fun EmberDiscoverScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 176.dp)
+                .padding(end = GlobalClockHeaderClearanceEnd)
                 .focusGroup()
                 .testTag("discover_top_bar"),
             verticalAlignment = Alignment.CenterVertically,

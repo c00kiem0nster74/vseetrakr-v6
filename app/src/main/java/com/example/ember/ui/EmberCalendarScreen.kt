@@ -464,7 +464,7 @@ private fun CalendarControlTopBar(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(end = 172.dp)
+            .padding(end = GlobalClockHeaderClearanceEnd)
             .testTag("calendar_control_top_bar")
     ) {
         // Strict single top filter/control row (leaves room for top-right bold Date & Time)

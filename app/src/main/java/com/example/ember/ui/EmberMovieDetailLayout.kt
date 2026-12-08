@@ -1,0 +1,1115 @@
+package com.example.ember.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CheckCircleOutline
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.data.repository.EpisodeCastMember
+import com.example.data.repository.UserReviewItem
+import com.example.ember.EmberCard
+import com.example.ember.EmberTitleDetail
+import com.example.ember.EmberUiState
+import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.tvSelectionOutline
+import java.util.Locale
+
+private val VodUltraLightBg = Color(0xFFD5DAE5)
+private val VodUltraLightContent = Color(0xFF111827)
+
+/**
+ * Movie Detail Screen matching the exact Detail-Movies.jpg visual hierarchy:
+ * 1. Top Header Bar: Back arrow, bold Movie Title, inline Year | MPAA | Rating Reason | Runtime |
+ *    Resolution (or inert CAM) | IMDb | RT | Metascore (global clock clearance on right).
+ * 2. Left 2:3 Movie Poster + Right Genres, Synopsis, Watch Progress Card (00:00 — track — 01:37),
+ *    and Action Pills Row (Trailer, Bookmark, Watch on Heat VOD, Watch on VOD Ultra, Mark Watched,
+ *    and conditional Remove from Continue Watching).
+ * 3. Horizontal Portrait Cast Row (Main Cast sorted by billing order, crew excluded).
+ * 4. Bottom TMDB Reviews Strip (hidden cleanly when empty) with D-pad scrollable Reader Dialog.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MovieReferenceDetailLayout(
+    card: EmberCard,
+    detail: EmberTitleDetail?,
+    state: EmberUiState,
+    scrollState: ScrollState,
+    isCamRelease: Boolean,
+    heatQuality: String?,
+    ultraQuality: String?,
+    canShowHeatButton: Boolean,
+    canShowUltraButton: Boolean,
+    containingWatchlistCount: Int,
+    resolvedTrailerKey: String?,
+    isInContinueWatching: Boolean,
+    backFocusRequester: FocusRequester,
+    primaryActionFocusRequester: FocusRequester,
+    onClose: () -> Unit,
+    onRetry: () -> Unit,
+    onLaunchHeatVod: () -> Unit,
+    onLaunchVodUltra: () -> Unit,
+    onOpenTrailer: () -> Unit,
+    onOpenWatchlistModal: () -> Unit,
+    onToggleMovieWatched: () -> Unit,
+    onRemoveFromContinueWatching: () -> Unit,
+    onOpenPersonProfile: (Int, String, String?) -> Unit
+) {
+    val header = state.activeImdbHeaderBar
+    val summary = state.activeWatchSummary
+    var selectedReviewForDialog by remember(card.key) { mutableStateOf<UserReviewItem?>(null) }
+
+    val yearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
+    val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
+        ?: detail?.rated?.takeIf { it.isNotBlank() }
+    val ratingReasonCompact = remember(header?.mpaaReason, ratedText) {
+        val raw = header?.mpaaReason?.trim().orEmpty()
+        if (raw.isBlank()) null
+        else raw
+            .replace(Regex("^Rated\\s+[A-Z0-9-]+\\s+for\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^For\\s+", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+            .takeIf { it.isNotBlank() }
+    }
+    val runtimeMinutes = remember(header?.runtimeMinutes, header?.runtime, card.runtime) {
+        val explicit = header?.runtimeMinutes?.takeIf { it > 0 }
+            ?: card.runtime?.takeIf { it > 0 }
+        explicit ?: Regex("(\\d+)").find(header?.runtime.orEmpty())
+            ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+    }
+    val runtimeText = header?.runtime?.takeIf { it.isNotBlank() }
+        ?: runtimeMinutes.takeIf { it > 0 }?.let { "$it min" }
+
+    val resolutionText = remember(card.quality, heatQuality, ultraQuality, isCamRelease) {
+        if (isCamRelease) null
+        else listOfNotNull(card.quality, ultraQuality, heatQuality)
+            .map { it.trim() }
+            .firstOrNull { it.isNotBlank() && !it.equals("cam", ignoreCase = true) }
+            ?.let { q ->
+                when {
+                    q.contains("2160", true) || q.contains("4k", true) || q.contains("uhd", true) -> "4K"
+                    q.contains("1080", true) -> "1080p"
+                    q.contains("720", true) -> "720p"
+                    q.equals("hd", true) -> "HD"
+                    else -> q.uppercase(Locale.US)
+                }
+            }
+    }
+    val imdbScoreText = header?.imdbRating?.takeIf { it.isNotBlank() }
+        ?: card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
+    val imdbVotesText = header?.imdbVotes?.takeIf { it.isNotBlank() }
+    val rtText = header?.rottenTomatoes?.takeIf { it.isNotBlank() }
+        ?: card.rt?.takeIf { it > 0.0 }?.let { "${it.toInt()}%" }
+    val metascoreText = header?.metascore?.takeIf { it.isNotBlank() }
+        ?: card.mc?.takeIf { it > 0.0 }?.toInt()?.toString()
+
+    val isMovieWatched = state.isMovieWatchedOnTrakt ||
+        summary?.isWatched == true ||
+        state.movieWatchedMap[card.toProgressMediaKey()] == true
+    val progressPercent = when {
+        isMovieWatched -> 100
+        summary != null -> summary.percentComplete.coerceIn(0, 100)
+        else -> 0
+    }
+    val progressFraction = when {
+        isMovieWatched -> 1f
+        summary != null -> summary.progressFraction.coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val elapsedMinutes = remember(runtimeMinutes, progressFraction) {
+        if (runtimeMinutes <= 0) 0 else (runtimeMinutes * progressFraction).toInt().coerceIn(0, runtimeMinutes)
+    }
+    val elapsedLabel = formatMinutesAsHhMm(elapsedMinutes)
+    val totalRuntimeLabel = formatMinutesAsHhMm(runtimeMinutes)
+    val originalAirText = summary?.originalAirDate?.takeIf { it.isNotBlank() }
+        ?: header?.releaseDateFormatted?.takeIf { it.isNotBlank() }
+        ?: yearText?.let { "Jan 1, $it" }
+        ?: "—"
+    val lastWatchedText = summary?.lastWatchedDate?.takeIf { it.isNotBlank() } ?: "Never"
+
+    // Main Cast strictly sorted by TMDB billing order ascending; Crew completely excluded
+    val orderedMainCast: List<EpisodeCastMember> = remember(header?.mainCast, detail?.cast) {
+        val tmdbMain = header?.mainCast.orEmpty()
+            .filter { !it.isCrew && !it.isGuestStar && it.name.isNotBlank() }
+            .sortedWith(compareBy<EpisodeCastMember> { it.order }.thenBy { it.id })
+        if (tmdbMain.isNotEmpty()) {
+            tmdbMain
+        } else {
+            detail?.cast.orEmpty()
+                .filter { it.isNotBlank() }
+                .mapIndexed { idx, actorName ->
+                    EpisodeCastMember(
+                        id = 0,
+                        name = actorName,
+                        character = "",
+                        profileUrl = null,
+                        isGuestStar = false,
+                        isCrew = false,
+                        order = idx
+                    )
+                }
+        }
+    }
+    val movieReviews: List<UserReviewItem> = remember(header?.reviews) {
+        header?.reviews.orEmpty().filter { it.content.isNotBlank() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .testTag("movie_detail_layout"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Top Header Bar (padded on right using GlobalClockHeaderClearanceEnd)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(end = GlobalClockHeaderClearanceEnd)
+                .focusGroup()
+                .testTag("title_imdb_info_row"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .size(44.dp)
+                    .focusRequester(backFocusRequester)
+                    .tvSelectionOutline(shape = CircleShape)
+                    .testTag("title_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color.White
+                )
+            }
+            Text(
+                text = card.title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            var addedMeta = false
+            yearText?.let {
+                MetaBadge(text = it, testTag = "header_meta_year")
+                addedMeta = true
+            }
+            ratedText?.let {
+                if (addedMeta) HeaderPipeDivider()
+                MetaBadge(text = it, testTag = "header_meta_mpaa")
+                addedMeta = true
+                ratingReasonCompact?.let { reason ->
+                    HeaderPipeDivider()
+                    Surface(
+                        color = ShowPillSurface,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag("header_meta_rating_reason")
+                    ) {
+                        Text(
+                            text = reason,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFFD1D5DB),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+            runtimeText?.let {
+                if (addedMeta) HeaderPipeDivider()
+                MetaBadge(text = it, testTag = "header_meta_runtime")
+                addedMeta = true
+            }
+            if (!resolutionText.isNullOrBlank()) {
+                if (addedMeta) HeaderPipeDivider()
+                Surface(
+                    color = ShowVioletAccent.copy(alpha = 0.28f),
+                    shape = RoundedCornerShape(6.dp),
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("header_meta_resolution")
+                ) {
+                    Text(
+                        text = resolutionText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFD8B4FE),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                addedMeta = true
+            }
+            if (!imdbScoreText.isNullOrBlank()) {
+                if (addedMeta) HeaderPipeDivider()
+                Surface(
+                    color = ShowPillSurface,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("header_rating_imdb")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = "IMDb rating",
+                            tint = TitleImdbGold,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
+                        Text(
+                            text = "IMDb $imdbScoreText$votesSuffix",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+                addedMeta = true
+            }
+            if (!rtText.isNullOrBlank()) {
+                if (addedMeta) HeaderPipeDivider()
+                Surface(
+                    color = TitleRtCrimsonBg,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("header_rating_rt")
+                ) {
+                    Text(
+                        text = "RT $rtText",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TitleRtCoral,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                addedMeta = true
+            }
+            if (!metascoreText.isNullOrBlank()) {
+                if (addedMeta) HeaderPipeDivider()
+                Surface(
+                    color = TitleMetaGreenBg,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("header_rating_metascore")
+                ) {
+                    Text(
+                        text = "Metascore $metascoreText",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TitleMetaGreen,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        if (state.isDetailLoading) {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+            )
+        }
+
+        state.detailError?.takeIf { it.isNotBlank() }?.let { err ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+                OutlinedButton(
+                    onClick = onRetry,
+                    modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                ) {
+                    Text("Retry")
+                }
+            }
+        }
+
+        // 2. Left 2:3 Poster + Right Primary Info, Watch Progress Card & Action Pills Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("title_frozen_header"),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            // Left Column: Vertical 2:3 Movie Poster Artwork Card
+            Box(
+                modifier = Modifier
+                    .width(152.dp)
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ShowCardSurface)
+                    .testTag("movie_detail_poster"),
+                contentAlignment = Alignment.Center
+            ) {
+                val poster = card.posterAt(500)
+                if (!poster.isNullOrBlank()) {
+                    AsyncImage(
+                        model = poster,
+                        contentDescription = card.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Movie,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(44.dp)
+                    )
+                }
+            }
+
+            // Right Column: Genres, Synopsis, Watch Progress Card, Action Pills Row
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (card.genres.isNotEmpty()) {
+                    Text(
+                        text = card.genres.joinToString(" • "),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ShowVioletAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("movie_detail_genres")
+                    )
+                }
+
+                val synopsis = detail?.overview?.takeIf { it.isNotBlank() }
+                    ?: detail?.blurb?.takeIf { it.isNotBlank() }
+                if (!synopsis.isNullOrBlank()) {
+                    Text(
+                        text = synopsis,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFD1D5DB),
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("title_overview_text")
+                    )
+                }
+
+                // Inert red CAM badge positioned between description and action chips when CAM release
+                if (isCamRelease) {
+                    InertCamBadgeChip()
+                }
+
+                // Movie Watch Progress Card (00:00 — progress track — 01:37)
+                MovieWatchProgressCard(
+                    progressPercent = progressPercent,
+                    progressFraction = progressFraction,
+                    elapsedLabel = elapsedLabel,
+                    totalRuntimeLabel = totalRuntimeLabel,
+                    originalAirText = originalAirText,
+                    lastWatchedText = lastWatchedText
+                )
+
+                // Action Pills Row directly beneath Watch Progress Card
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .testTag("title_detail_action_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // 1. Trailer pill button
+                    OutlinedButton(
+                        onClick = onOpenTrailer,
+                        enabled = !resolvedTrailerKey.isNullOrBlank(),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = ShowCardSurface,
+                            contentColor = Color(0xFFC4B5FD),
+                            disabledContainerColor = ShowCardSurface.copy(alpha = 0.55f),
+                            disabledContentColor = Color.White.copy(alpha = 0.35f)
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (!resolvedTrailerKey.isNullOrBlank()) Color.White.copy(alpha = 0.16f)
+                            else Color.White.copy(alpha = 0.08f)
+                        ),
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("watch_trailer_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayCircleOutline,
+                            contentDescription = null,
+                            tint = if (!resolvedTrailerKey.isNullOrBlank()) ShowVioletAccent else Color.White.copy(alpha = 0.35f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Trailer",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    // 2. Circular Watchlist Bookmark button (opens multi-watchlist selector modal)
+                    Surface(
+                        onClick = onOpenWatchlistModal,
+                        shape = CircleShape,
+                        color = ShowCardSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (containingWatchlistCount > 0) TitleWatchlistGreen.copy(alpha = 0.8f)
+                            else Color.White.copy(alpha = 0.18f)
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .tvSelectionOutline(shape = CircleShape)
+                            .testTag("consolidated_watchlist_chip")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (containingWatchlistCount > 0) Icons.Filled.Bookmark else Icons.Default.BookmarkBorder,
+                                contentDescription = if (containingWatchlistCount > 0) {
+                                    "In Watchlist ($containingWatchlistCount)"
+                                } else {
+                                    "Add to Watchlist"
+                                },
+                                tint = if (containingWatchlistCount > 0) TitleWatchlistGreen else Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+
+                    // 3. Watch on Heat VOD primary violet pill (#8B5CF6)
+                    Button(
+                        onClick = onLaunchHeatVod,
+                        enabled = canShowHeatButton,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ShowVioletAccent,
+                            contentColor = Color.White,
+                            disabledContainerColor = ShowPillSurface,
+                            disabledContentColor = Color.White.copy(alpha = 0.45f)
+                        ),
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .focusRequester(primaryActionFocusRequester)
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("watch_heat_vod_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Watch on Heat VOD",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    // 4. Watch on VOD Ultra secondary light-grey/silver pill
+                    Button(
+                        onClick = onLaunchVodUltra,
+                        enabled = canShowUltraButton,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VodUltraLightBg,
+                            contentColor = VodUltraLightContent,
+                            disabledContainerColor = ShowPillSurface.copy(alpha = 0.72f),
+                            disabledContentColor = Color.White.copy(alpha = 0.42f)
+                        ),
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("watch_vod_ultra_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Watch on VOD Ultra",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    // 5. Mark Watched pill button
+                    OutlinedButton(
+                        onClick = onToggleMovieWatched,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (isMovieWatched) TitleMetaGreenBg.copy(alpha = 0.55f) else ShowCardSurface,
+                            contentColor = if (isMovieWatched) TitleMetaGreen else Color(0xFFC4B5FD)
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isMovieWatched) TitleWatchlistGreen.copy(alpha = 0.75f)
+                            else Color.White.copy(alpha = 0.16f)
+                        ),
+                        shape = RoundedCornerShape(24.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("movie_watched_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isMovieWatched) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline,
+                            contentDescription = null,
+                            tint = if (isMovieWatched) TitleWatchlistGreen else Color(0xFFC4B5FD),
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isMovieWatched) "Watched" else "Mark Watched",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    // 6. Conditional compact Remove from Continue Watching pill when active
+                    if (isInContinueWatching) {
+                        OutlinedButton(
+                            onClick = onRemoveFromContinueWatching,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = ShowCardSurface,
+                                contentColor = TitleRtCoral
+                            ),
+                            border = BorderStroke(1.dp, TitleRtCoral.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(24.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                .testTag("title_remove_continue_watching_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.RemoveCircleOutline,
+                                contentDescription = "Remove from Continue Watching",
+                                tint = TitleRtCoral,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Remove",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Horizontal Portrait Cast Row (Main Cast sorted by billing order ascending, Crew excluded)
+        if (orderedMainCast.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusGroup()
+                    .testTag("movie_cast_portrait_row")
+            ) {
+                items(
+                    items = orderedMainCast.take(16),
+                    key = { "movie_cast_${it.id}_${it.name}_${it.order}" }
+                ) { member ->
+                    val tag = "movie_cast_card_${member.name.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}"
+                    MovieCastPortraitCard(
+                        member = member,
+                        testTag = tag,
+                        onClick = { onOpenPersonProfile(member.id, member.name, member.profileUrl) }
+                    )
+                }
+            }
+        }
+
+        // 4. Bottom TMDB Reviews Strip (hidden cleanly when empty)
+        if (movieReviews.isNotEmpty()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusGroup()
+                    .testTag("movie_reviews_row")
+            ) {
+                items(
+                    items = movieReviews,
+                    key = { "review_${it.id}" }
+                ) { review ->
+                    MovieReviewSnippetCard(
+                        review = review,
+                        onClick = { selectedReviewForDialog = review }
+                    )
+                }
+            }
+        }
+    }
+
+    // Full-Text D-Pad Scrollable Review Reader Dialog
+    selectedReviewForDialog?.let { review ->
+        MovieReviewReaderDialog(
+            review = review,
+            movieTitle = card.title,
+            onDismiss = { selectedReviewForDialog = null }
+        )
+    }
+}
+
+@Composable
+private fun MovieWatchProgressCard(
+    progressPercent: Int,
+    progressFraction: Float,
+    elapsedLabel: String,
+    totalRuntimeLabel: String,
+    originalAirText: String,
+    lastWatchedText: String
+) {
+    Surface(
+        color = ShowCardSurface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ShowVioletAccent.copy(alpha = 0.38f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("nabo_watch_info_panel")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "Watch Progress • $progressPercent%",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = ShowVioletAccent,
+                modifier = Modifier.testTag("movie_watch_progress_label")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = elapsedLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFD1D5DB),
+                    modifier = Modifier.testTag("movie_watch_elapsed_time")
+                )
+                LinearProgressIndicator(
+                    progress = { progressFraction.coerceIn(0f, 1f) },
+                    color = ShowVioletAccent,
+                    trackColor = ShowPillSurface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                )
+                Text(
+                    text = totalRuntimeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFD1D5DB),
+                    modifier = Modifier.testTag("movie_watch_total_time")
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Original Air: $originalAirText",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF9CA3AF)
+                )
+                Text(
+                    text = "Last Watched: $lastWatchedText",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF9CA3AF)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MovieCastPortraitCard(
+    member: EpisodeCastMember,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    var cardFocused by remember { mutableStateOf(false) }
+    val cardShape = RoundedCornerShape(10.dp)
+    Surface(
+        onClick = onClick,
+        shape = cardShape,
+        color = Color.Transparent,
+        modifier = Modifier
+            .width(92.dp)
+            .onFocusChanged { cardFocused = it.isFocused }
+            .tvFocusBorderOverlay(focused = cardFocused, shape = cardShape)
+            .testTag(testTag)
+    ) {
+        Column(
+            modifier = Modifier.padding(2.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(126.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(ShowCardSurface),
+                contentAlignment = Alignment.Center
+            ) {
+                val safeHeadshot = EmberCard.resolvePosterUrl(member.profileUrl, width = 342)
+                if (!safeHeadshot.isNullOrBlank()) {
+                    AsyncImage(
+                        model = safeHeadshot,
+                        contentDescription = member.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = member.name,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+            }
+            Text(
+                text = member.name,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (member.character.isNotBlank()) {
+                Text(
+                    text = member.character,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF9CA3AF),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MovieReviewSnippetCard(
+    review: UserReviewItem,
+    onClick: () -> Unit
+) {
+    val initials = remember(review.author) {
+        review.author.trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercase() }
+            .ifBlank { "U" }
+    }
+    val scoreBadge = review.fiveStarScore.ifBlank { review.rating }
+
+    var reviewFocused by remember { mutableStateOf(false) }
+    val reviewShape = RoundedCornerShape(12.dp)
+    Surface(
+        onClick = onClick,
+        shape = reviewShape,
+        color = ShowCardSurface,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+        modifier = Modifier
+            .width(268.dp)
+            .heightIn(min = 122.dp)
+            .onFocusChanged { reviewFocused = it.isFocused }
+            .tvFocusBorderOverlay(focused = reviewFocused, shape = reviewShape)
+            .testTag("movie_review_card_${review.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Reviewer Avatar (TMDB-only photo or crisp initials badge)
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(ShowVioletAccent.copy(alpha = 0.25f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val safeAvatar = EmberCard.resolvePosterUrl(review.avatarUrl, width = 185)
+                    if (!safeAvatar.isNullOrBlank()) {
+                        AsyncImage(
+                            model = safeAvatar,
+                            contentDescription = review.author,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = review.author,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (review.createdAt.isNotBlank()) {
+                        Text(
+                            text = review.createdAt,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF9CA3AF),
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (scoreBadge.isNotBlank()) {
+                    Surface(
+                        color = ShowPillSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                    ) {
+                        Text(
+                            text = scoreBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = review.content,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFFD1D5DB),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun MovieReviewReaderDialog(
+    review: UserReviewItem,
+    movieTitle: String,
+    onDismiss: () -> Unit
+) {
+    val readerScrollState = rememberScrollState()
+    val scoreBadge = review.fiveStarScore.ifBlank { review.rating }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ShowCardSurface,
+        modifier = Modifier.testTag("movie_review_reader_dialog"),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = review.author,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subtitle = listOfNotNull(
+                        movieTitle.takeIf { it.isNotBlank() },
+                        review.createdAt.takeIf { it.isNotBlank() }
+                    ).joinToString(" • ")
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF9CA3AF)
+                        )
+                    }
+                }
+                if (scoreBadge.isNotBlank()) {
+                    Surface(
+                        color = ShowPillSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, ShowVioletAccent.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = scoreBadge,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = TitleImdbGold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(readerScrollState)
+                    .testTag("movie_review_reader_body")
+            ) {
+                Text(
+                    text = review.fullContent.ifBlank { review.content },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFE5E7EB)
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                    .testTag("movie_review_reader_close_button")
+            ) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+internal fun formatMinutesAsHhMm(totalMinutes: Int): String {
+    val safe = totalMinutes.coerceAtLeast(0)
+    val hours = safe / 60
+    val mins = safe % 60
+    return String.format(Locale.US, "%02d:%02d", hours, mins)
+}

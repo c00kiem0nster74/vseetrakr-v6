@@ -23,6 +23,9 @@ data class TmdbExternalIdsDto(
 
 @JsonClass(generateAdapter = true)
 data class TmdbReviewAuthorDto(
+    @param:Json(name = "name") val name: String? = null,
+    @param:Json(name = "username") val username: String? = null,
+    @param:Json(name = "avatar_path") val avatarPath: String? = null,
     @param:Json(name = "rating") val rating: Double? = null
 )
 

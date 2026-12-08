@@ -404,11 +404,11 @@ fun EmberAppRoot(
             }
         }
 
-        // Persistent upper-right Date • Time widget ONLY (no app name rendered here; aligned with 36.dp top bar)
+        // Persistent upper-right Date • Time widget using standardized global clock padding
         NaboClockDateOverlay(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = 6.dp, end = 16.dp)
+                .padding(top = GlobalClockOverlayTopPadding, end = GlobalClockOverlayEndPadding)
         )
 
         // Right-hand Trakt Filters slide-over drawer (accessible from Home, Search, Discover, and Lists)
@@ -1280,6 +1280,17 @@ private fun VSeeAccountSignInDialog(
     )
 }
 
+/**
+ * Global padding and clearance settings for the persistent upper-right Date • Time clock pill
+ * applied consistently across every screen in vSeeTrakr (matching Detail-Movies.jpg).
+ */
+val GlobalClockOverlayTopPadding = 12.dp
+val GlobalClockOverlayEndPadding = 20.dp
+val GlobalClockPillHeight = 38.dp
+val GlobalClockPillHorizontalPadding = 14.dp
+val GlobalClockPillVerticalPadding = 7.dp
+val GlobalClockHeaderClearanceEnd = 196.dp
+
 @Composable
 fun NaboClockDateOverlay(
     modifier: Modifier = Modifier
@@ -1307,13 +1318,16 @@ fun NaboClockDateOverlay(
         shape = RoundedCornerShape(50),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier
-            .height(34.dp)
+            .height(GlobalClockPillHeight)
             .testTag("nabo_clock_date_overlay")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(
+                horizontal = GlobalClockPillHorizontalPadding,
+                vertical = GlobalClockPillVerticalPadding
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = dateText,
