@@ -12,8 +12,8 @@ enum class MediaType(val apiValue: String, val label: String) {
 }
 
 enum class VodAppTarget(val packageName: String, val displayName: String, val key: String) {
-    HEAT_VOD("com.google.heatvod", "Heat VOD", "HEAT_VOD"),
-    VOD_ULTRA("com.google.heatvodultra", "VOD Ultra", "VOD_ULTRA"),
+    HEAT_VOD("com.google.heatvod", "Heat", "HEAT_VOD"),
+    VOD_ULTRA("com.google.heatvodultra", "Ultra", "VOD_ULTRA"),
     ASK("", "Ask Every Time", "ASK");
 
     companion object {
@@ -314,7 +314,7 @@ data class UpNextItem(
     val fromTrakt: Boolean = false
 ) {
     val codeLabel: String
-        get() = "S%02dE%02d".format(seasonNumber, episodeNumber)
+        get() = "S%02d : E%02d".format(seasonNumber, episodeNumber)
 
     fun toVodTitle(): VodTitle = VodTitle(
         mediaKey = showMediaKey,
@@ -376,7 +376,7 @@ data class CalendarEntry(
 ) {
     val codeLabel: String?
         get() = if (mediaType == MediaType.SHOW && seasonNumber != null && episodeNumber != null) {
-            "S%02dE%02d".format(seasonNumber, episodeNumber)
+            "S%02d : E%02d".format(seasonNumber, episodeNumber)
         } else {
             null
         }

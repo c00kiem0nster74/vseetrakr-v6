@@ -116,6 +116,7 @@ class UserPreferencesDataStore(private val context: Context) {
         const val THEATRE_REMINDERS_JSON_NAME = "theatre_reminders_json"
         const val DISMISSED_CONTINUE_WATCHING_JSON_NAME = "dismissed_continue_watching_json"
         const val GLOBAL_STREAMING_SERVICES_JSON_NAME = "global_streaming_services_json"
+        const val LAST_VIEWED_HOME_RAIL_ID_NAME = "last_viewed_home_rail_id"
 
         val ALL_SCOPED_STRING_NAMES = listOf(
             TRAKT_ACCESS_TOKEN_NAME,
@@ -132,7 +133,8 @@ class UserPreferencesDataStore(private val context: Context) {
             TRAKT_FILTER_DRAWER_MODE_NAME,
             THEATRE_REMINDERS_JSON_NAME,
             DISMISSED_CONTINUE_WATCHING_JSON_NAME,
-            GLOBAL_STREAMING_SERVICES_JSON_NAME
+            GLOBAL_STREAMING_SERVICES_JSON_NAME,
+            LAST_VIEWED_HOME_RAIL_ID_NAME
         )
         val ALL_SCOPED_LONG_NAMES = listOf(TRAKT_EXPIRES_AT_NAME)
         val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME, POSTER_SCALE_NAME, FONT_SCALE_NAME)
@@ -430,6 +432,11 @@ class UserPreferencesDataStore(private val context: Context) {
             .distinctBy { it.lowercase(java.util.Locale.US) }
     }
 
+    val lastViewedHomeRailIdFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        prefs[stringKey(pid, Keys.LAST_VIEWED_HOME_RAIL_ID_NAME)]?.trim().orEmpty()
+    }
+
     val traktFilterDrawerModeFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
         val pid = activeProfileOf(prefs)
         prefs[stringKey(pid, Keys.TRAKT_FILTER_DRAWER_MODE_NAME)]
@@ -505,6 +512,20 @@ class UserPreferencesDataStore(private val context: Context) {
             .distinctBy { it.lowercase(java.util.Locale.US) }
         context.vseeDataStore.edit {
             it[stringKey(pid, Keys.GLOBAL_STREAMING_SERVICES_JSON_NAME)] = encodeIdListJson(clean)
+        }
+    }
+
+    suspend fun getLastViewedHomeRailId(): String = lastViewedHomeRailIdFlow.first()
+
+    suspend fun setLastViewedHomeRailId(railId: String) {
+        val pid = getActiveProfileId()
+        val clean = railId.trim()
+        context.vseeDataStore.edit { prefs ->
+            if (clean.isEmpty()) {
+                prefs.remove(stringKey(pid, Keys.LAST_VIEWED_HOME_RAIL_ID_NAME))
+            } else {
+                prefs[stringKey(pid, Keys.LAST_VIEWED_HOME_RAIL_ID_NAME)] = clean
+            }
         }
     }
 

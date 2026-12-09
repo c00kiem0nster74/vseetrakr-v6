@@ -392,7 +392,7 @@ fun EmberSettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Auto-scrobble on Heat VOD / VOD Ultra launch",
+                            text = "Auto-scrobble on Heat / Ultra launch",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -910,7 +910,7 @@ fun EmberSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Sci-Fi • 2h 46m • ★ 8.5 IMDb • Streaming Now on Heat VOD",
+                                    text = "Sci-Fi • 2h 46m • ★ 8.5 IMDb • Streaming Now on Heat",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -929,28 +929,33 @@ fun EmberSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.focusGroup()
                     ) {
+                        val settingsBtnShape = RoundedCornerShape(12.dp)
                         OutlinedButton(
                             onClick = onResetDisplayScaling,
+                            shape = settingsBtnShape,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .tvSelectionOutline(shape = settingsBtnShape, focusScale = 1.0f)
                                 .testTag("settings_scaling_reset_button")
                         ) {
-                            Text("Reset Scaling (100%)")
+                            Text("Reset Scaling (100%)", maxLines = 1, softWrap = false)
                         }
                         Button(
                             onClick = onCheckForUpdates,
                             enabled = !state.isCheckingAppUpdate,
+                            shape = settingsBtnShape,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .tvSelectionOutline(shape = settingsBtnShape, focusScale = 1.0f)
                                 .testTag("settings_check_updates_button")
                         ) {
                             Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 if (state.isCheckingAppUpdate) "Checking GitHub Releases…"
-                                else "Check for Updates (v${BuildConfig.VERSION_NAME})"
+                                else "Check for Updates (v${BuildConfig.VERSION_NAME})",
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -974,20 +979,22 @@ fun EmberSettingsScreen(
                         )
                         Text(
                             text = if (state.isLiveTvEnabled) {
-                                "One unified Autopilot (identical to Watch on vSeeBox) for Heat VOD splash handoff, VOD Ultra title/episode selection, and Live TV channel tuning."
+                                "One unified Autopilot (identical to Watch on vSeeBox) for Heat splash handoff, Ultra title/episode selection, and Live TV channel tuning."
                             } else {
-                                "One unified Autopilot (identical to Watch on vSeeBox) for both Heat VOD splash handoff and VOD Ultra title/episode selection."
+                                "One unified Autopilot (identical to Watch on vSeeBox) for both Heat splash handoff and Ultra title/episode selection."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Spacer(Modifier.width(12.dp))
+                    val accBtnShape = RoundedCornerShape(24.dp)
                     Button(
                         onClick = onOpenAccessibilitySettings,
+                        shape = accBtnShape,
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .tvSelectionOutline(shape = accBtnShape, focusScale = 1.0f)
                             .testTag("settings_accessibility_button")
                     ) {
                         Icon(Icons.Default.AccessibilityNew, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1116,8 +1123,8 @@ fun EmberSettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    SecretStatusChip("Heat VOD", state.isHeatVodInstalled)
-                    SecretStatusChip("VOD Ultra", state.isVodUltraInstalled)
+                    SecretStatusChip("Heat", state.isHeatVodInstalled)
+                    SecretStatusChip("Ultra", state.isVodUltraInstalled)
                     if (state.isLiveTvEnabled) {
                         SecretStatusChip("Heat Live", state.isHeatLiveInstalled)
                         SecretStatusChip("Live Ultra", state.isLiveUltraInstalled, optional = true)

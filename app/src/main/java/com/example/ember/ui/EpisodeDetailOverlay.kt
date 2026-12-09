@@ -568,28 +568,20 @@ fun EpisodeDetailOverlay(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Rotten Tomatoes & Critics",
+                                    text = "Critics Ratings",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = EpisodeRtRed
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     if (detail.rottenTomatoes.isNotBlank()) {
-                                        Surface(
-                                            color = EpisodeRtRed.copy(alpha = 0.16f),
-                                            shape = RoundedCornerShape(8.dp)
-                                        ) {
-                                            Text(
-                                                text = "RT ${detail.rottenTomatoes}",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = EpisodeRtRed,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                            )
-                                        }
+                                        RottenTomatoesBadge(
+                                            scoreText = detail.rottenTomatoes,
+                                            testTag = "episode_detail_rating_rt"
+                                        )
                                     } else {
                                         Text(
                                             text = "Tomatometer: N/A",
@@ -598,18 +590,10 @@ fun EpisodeDetailOverlay(
                                         )
                                     }
                                     if (detail.metascore.isNotBlank()) {
-                                        Surface(
-                                            color = EpisodeMetaGreen.copy(alpha = 0.16f),
-                                            shape = RoundedCornerShape(8.dp)
-                                        ) {
-                                            Text(
-                                                text = "Metascore ${detail.metascore}",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = FontWeight.Bold,
-                                                color = EpisodeMetaGreen,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                            )
-                                        }
+                                        MetacriticBadge(
+                                            scoreText = detail.metascore,
+                                            testTag = "episode_detail_rating_metacritic"
+                                        )
                                     }
                                 }
                                 if (detail.rottenTomatoesConsensus.isNotBlank()) {

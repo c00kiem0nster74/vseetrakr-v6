@@ -50,6 +50,7 @@ import com.example.ember.EmberFilters
 import com.example.ember.EmberUiState
 import com.example.ember.HomeRailConfigItem
 import com.example.ember.UnifiedWatchlistSummary
+import com.example.ui.components.TvSelectableChip
 import com.example.ui.components.tvSelectionOutline
 import java.util.Locale
 
@@ -341,12 +342,14 @@ fun EmberWatchlistsScreen(
                 maxLines = 1
             )
             Spacer(Modifier.weight(1f))
+            val headerBtnShape = RoundedCornerShape(18.dp)
             Button(
                 onClick = onOpenManageLists,
+                shape = headerBtnShape,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 modifier = Modifier
                     .heightIn(min = 34.dp)
-                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                    .tvSelectionOutline(shape = headerBtnShape, focusScale = 1.0f)
                     .testTag("watchlists_manage_lists_button")
             ) {
                 Icon(
@@ -359,7 +362,8 @@ fun EmberWatchlistsScreen(
                     text = "Manage Lists",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
             OutlinedButton(
@@ -368,10 +372,11 @@ fun EmberWatchlistsScreen(
                     onRefresh()
                 },
                 enabled = !state.isCloudSyncing,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                shape = headerBtnShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 modifier = Modifier
                     .heightIn(min = 34.dp)
-                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                    .tvSelectionOutline(shape = headerBtnShape, focusScale = 1.0f)
                     .testTag("watchlists_sync_now_button")
             ) {
                 Icon(
@@ -379,12 +384,13 @@ fun EmberWatchlistsScreen(
                     contentDescription = null,
                     modifier = Modifier.size(14.dp)
                 )
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(4.dp))
                 Text(
-                    text = if (state.isCloudSyncing) "Syncing…" else "Sync Now",
+                    text = if (state.isCloudSyncing) "Syncing…" else "Sync",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -393,6 +399,7 @@ fun EmberWatchlistsScreen(
         if (enabledPersonalLists.isNotEmpty()) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(vertical = 2.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusGroup()
@@ -400,7 +407,8 @@ fun EmberWatchlistsScreen(
             ) {
                 items(enabledPersonalLists, key = { "personal_${it.id}" }) { wl ->
                     val isSelected = activeSelectionMode == "personal" && wl.id == selectedPersonalId
-                    FilterChip(
+                    TvSelectableChip(
+                        label = "${wl.cleanName} (${wl.itemCount})",
                         selected = isSelected,
                         onClick = {
                             activeSelectionMode = "personal"
@@ -409,27 +417,20 @@ fun EmberWatchlistsScreen(
                                 onSelectList(wl.vseeListId)
                             }
                         },
-                        label = {
-                            Text(
-                                text = "${wl.cleanName} (${wl.itemCount})",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 32.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                            .testTag("watchlist_chip_${wl.id}")
+                        shape = RoundedCornerShape(10.dp),
+                        minHeight = 32.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.testTag("watchlist_chip_${wl.id}")
                     )
                 }
             }
         }
 
-        // 3. Row 2 (New line below): Curated Watchlists Enabled as Watchlist Rows (Continue Watching default selected)
+        // 3. Row 2 (New line below): Curated Watchlists Enabled as Watchlist Rows
         if (enabledCuratedChips.isNotEmpty()) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(vertical = 2.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusGroup()
@@ -437,12 +438,16 @@ fun EmberWatchlistsScreen(
             ) {
                 items(enabledCuratedChips, key = { "curated_${it.id}" }) { curated ->
                     val isSelected = activeSelectionMode == "curated" && selectedCuratedChip.id == curated.id
-                    FilterChip(
+                    TvSelectableChip(
+                        label = if (curated.count > 0) "${curated.label} (${curated.count})" else curated.label,
                         selected = isSelected,
                         onClick = {
                             activeSelectionMode = "curated"
                             selectedCuratedId = curated.id
                         },
+                        shape = RoundedCornerShape(10.dp),
+                        minHeight = 32.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                         leadingIcon = if (curated.isContinueWatching) {
                             {
                                 Icon(
@@ -452,18 +457,7 @@ fun EmberWatchlistsScreen(
                                 )
                             }
                         } else null,
-                        label = {
-                            Text(
-                                text = if (curated.count > 0) "${curated.label} (${curated.count})" else curated.label,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 32.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                            .testTag("watchlist_curated_chip_${curated.id}")
+                        modifier = Modifier.testTag("watchlist_curated_chip_${curated.id}")
                     )
                 }
             }

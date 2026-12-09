@@ -97,6 +97,7 @@ import com.example.ember.UnifiedWatchlistSummary
 import com.example.ember.WatchedFilterMode
 import com.example.model.CalendarEntry
 import com.example.model.MediaType
+import com.example.ui.components.TvSelectableChip
 import com.example.ui.components.tvSelectionOutline
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -104,13 +105,8 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
-private val HeatVodAccent = Color(0xFFF97316)
-private val VodUltraAccent = Color(0xFF38BDF8)
-private val WatchedGreen = Color(0xFF22C55E)
 private val PremiereGold = Color(0xFFF59E0B)
 private val FinaleMagenta = Color(0xFFEC4899)
-private val ComingSoonSlate = Color(0xFF94A3B8)
-private val WatchlistAccent = Color(0xFFA855F7)
 
 /**
  * Grouped calendar slot for a single day column. Multiple episodes of the same show
@@ -959,7 +955,7 @@ private fun CalendarFocusedPreviewPanel(
                     if (groupedCount > 1) {
                         CalendarBadgePill(
                             text = "$groupedCount episodes today",
-                            color = WatchlistAccent
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -1017,15 +1013,16 @@ private fun CalendarFocusedPreviewPanel(
                                 } else {
                                     member.name
                                 }
+                                val castShape = RoundedCornerShape(14.dp)
                                 Surface(
                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = castShape,
                                     border = BorderStroke(
                                         1.dp,
                                         MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
                                     ),
                                     modifier = Modifier
-                                        .tvSelectionOutline(shape = RoundedCornerShape(14.dp))
+                                        .tvSelectionOutline(shape = castShape, focusScale = 1.0f)
                                         .clickable { onOpenPersonProfile(member) }
                                         .testTag("calendar_preview_cast_chip_${member.id}")
                                 ) {
@@ -1043,8 +1040,9 @@ private fun CalendarFocusedPreviewPanel(
                                         Text(
                                             text = chipLabel,
                                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                            color = Color.White,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
+                                            softWrap = false,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
@@ -1054,7 +1052,8 @@ private fun CalendarFocusedPreviewPanel(
                     }
                 }
 
-                // Quick-Action Controls Row: Heat VOD | VOD Ultra | Mark Watched / Watched
+                // Quick-Action Controls Row: Heat | Ultra | Mark Watched / Watched
+                val actionBtnShape = RoundedCornerShape(18.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1065,14 +1064,15 @@ private fun CalendarFocusedPreviewPanel(
                 ) {
                     Button(
                         onClick = { onWatchHeatVod(entry) },
+                        shape = actionBtnShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = HeatVodAccent,
-                            contentColor = Color.Black
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .heightIn(min = 34.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                            .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
                             .testTag("calendar_preview_watch_heat_vod")
                     ) {
                         Icon(
@@ -1082,22 +1082,25 @@ private fun CalendarFocusedPreviewPanel(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Watch on Heat VOD",
+                            text = "Watch on Heat",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
                     Button(
                         onClick = { onWatchVodUltra(entry) },
+                        shape = actionBtnShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = VodUltraAccent,
-                            contentColor = Color.Black
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .heightIn(min = 34.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                            .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
                             .testTag("calendar_preview_watch_vod_ultra")
                     ) {
                         Icon(
@@ -1107,26 +1110,29 @@ private fun CalendarFocusedPreviewPanel(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Watch on VOD Ultra",
+                            text = "Watch on Ultra",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
                     OutlinedButton(
                         onClick = { onToggleWatched(entry) },
+                        shape = actionBtnShape,
                         border = BorderStroke(
                             width = 1.dp,
-                            color = if (isWatched) WatchedGreen else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                            color = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                         ),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isWatched) WatchedGreen.copy(alpha = 0.22f) else Color.Transparent,
-                            contentColor = if (isWatched) WatchedGreen else Color.White
+                            containerColor = if (isWatched) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f) else Color.Transparent,
+                            contentColor = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                         ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .heightIn(min = 34.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                            .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
                             .testTag("calendar_preview_mark_watched")
                     ) {
                         Icon(
@@ -1138,7 +1144,9 @@ private fun CalendarFocusedPreviewPanel(
                         Text(
                             text = if (isWatched) "Watched" else "Mark Watched",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1225,10 +1233,19 @@ private fun CalendarControlStrip(
                 }
 
                 // 2. Layout Toggle Chip: Grid / Agenda
+                val controlChipShape = RoundedCornerShape(9.dp)
+                val controlBtnShape = RoundedCornerShape(15.dp)
                 val isAgenda = viewMode == "agenda"
-                FilterChip(
+                TvSelectableChip(
+                    label = if (isAgenda) "Agenda" else "Grid",
                     selected = true,
                     onClick = onToggleViewMode,
+                    shape = controlChipShape,
+                    minHeight = 30.dp,
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
                     leadingIcon = {
                         Icon(
                             imageVector = if (isAgenda) Icons.Default.ViewAgenda else Icons.Default.GridView,
@@ -1236,47 +1253,33 @@ private fun CalendarControlStrip(
                             modifier = Modifier.size(13.dp)
                         )
                     },
-                    label = {
-                        Text(
-                            text = if (isAgenda) "Agenda" else "Grid",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    modifier = Modifier
-                        .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                        .testTag(if (isAgenda) "calendar_view_grid" else "calendar_view_agenda")
+                    modifier = Modifier.testTag(if (isAgenda) "calendar_view_grid" else "calendar_view_agenda")
                 )
 
                 // 3. Watchlist Chip (Short-Press toggles Home rails; Long-Press opens checklist)
-                FilterChip(
+                TvSelectableChip(
+                    label = if (watchlistFilterEnabled && selectedWatchlistCount > 0) {
+                        "Watchlist ($selectedWatchlistCount)"
+                    } else {
+                        "Watchlist"
+                    },
                     selected = watchlistFilterEnabled,
                     onClick = onToggleWatchlistFilter,
+                    shape = controlChipShape,
+                    minHeight = 30.dp,
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                    selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                    selectedBorderColor = MaterialTheme.colorScheme.primary,
                     leadingIcon = {
                         Icon(
                             imageVector = if (watchlistFilterEnabled) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = null,
-                            tint = if (watchlistFilterEnabled) WatchlistAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (watchlistFilterEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp)
                         )
                     },
-                    label = {
-                        Text(
-                            text = if (watchlistFilterEnabled && selectedWatchlistCount > 0) {
-                                "Watchlist ($selectedWatchlistCount)"
-                            } else {
-                                "Watchlist"
-                            },
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = WatchlistAccent.copy(alpha = 0.24f),
-                        selectedLabelColor = Color.White
-                    ),
                     modifier = Modifier
-                        .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
                         .tvLongPressOk(onLongPress = onLongPressWatchlistFilter)
                         .testTag("calendar_toggle_watchlist")
                 )
@@ -1285,11 +1288,18 @@ private fun CalendarControlStrip(
                 val watchedTint = when (watchedFilter) {
                     WatchedFilterMode.SHOW_WATCHED -> MaterialTheme.colorScheme.onSurfaceVariant
                     WatchedFilterMode.HIDE_WATCHED -> PremiereGold
-                    WatchedFilterMode.SHOW_ONLY_WATCHED -> WatchedGreen
+                    WatchedFilterMode.SHOW_ONLY_WATCHED -> MaterialTheme.colorScheme.tertiary
                 }
-                FilterChip(
+                TvSelectableChip(
+                    label = watchedFilter.label,
                     selected = watchedFilter != WatchedFilterMode.SHOW_WATCHED,
                     onClick = onCycleWatchedFilter,
+                    shape = controlChipShape,
+                    minHeight = 30.dp,
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                    selectedContainerColor = watchedTint.copy(alpha = 0.22f),
+                    selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                    selectedBorderColor = watchedTint.copy(alpha = 0.75f),
                     leadingIcon = {
                         Icon(
                             imageVector = when (watchedFilter) {
@@ -1302,26 +1312,20 @@ private fun CalendarControlStrip(
                             modifier = Modifier.size(13.dp)
                         )
                     },
-                    label = {
-                        Text(
-                            text = watchedFilter.label,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = watchedTint.copy(alpha = 0.20f),
-                        selectedLabelColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                        .testTag("calendar_toggle_watched")
+                    modifier = Modifier.testTag("calendar_toggle_watched")
                 )
 
                 // 5. Key Episodes Chip (Premieres & Finales)
-                FilterChip(
+                TvSelectableChip(
+                    label = "Key Episodes",
                     selected = premieresFinalesOnly,
                     onClick = onTogglePremieresFinales,
+                    shape = controlChipShape,
+                    minHeight = 30.dp,
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                    selectedContainerColor = PremiereGold.copy(alpha = 0.22f),
+                    selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                    selectedBorderColor = PremiereGold.copy(alpha = 0.75f),
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.AutoAwesome,
@@ -1330,79 +1334,68 @@ private fun CalendarControlStrip(
                             modifier = Modifier.size(13.dp)
                         )
                     },
-                    label = {
-                        Text(
-                            text = "Key Episodes",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = PremiereGold.copy(alpha = 0.22f),
-                        selectedLabelColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                        .testTag("calendar_toggle_premieres_finales")
+                    modifier = Modifier.testTag("calendar_toggle_premieres_finales")
                 )
 
                 // 6. Global Services / Filters Drawer Trigger
                 if (onOpenTraktFilters != null) {
                     val hasServices = activeStreamingServices.isNotEmpty()
-                    FilterChip(
+                    TvSelectableChip(
+                        label = if (hasServices) "Services (${activeStreamingServices.size})" else "Filters",
                         selected = hasServices,
                         onClick = onOpenTraktFilters,
+                        shape = controlChipShape,
+                        minHeight = 30.dp,
+                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 5.dp),
+                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                        selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                        selectedBorderColor = MaterialTheme.colorScheme.primary,
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Tune,
                                 contentDescription = "Open Filters",
-                                tint = if (hasServices) MaterialTheme.colorScheme.primary else Color.White,
+                                tint = if (hasServices) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(13.dp)
                             )
                         },
-                        label = {
-                            Text(
-                                text = if (hasServices) "Services (${activeStreamingServices.size})" else "Filters",
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 30.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                            .testTag("calendar_open_filters_button")
+                        modifier = Modifier.testTag("calendar_open_filters_button")
                     )
                 }
 
                 // 7. Sync Chip
                 OutlinedButton(
                     onClick = onSync,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    shape = controlBtnShape,
+                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 2.dp),
                     modifier = Modifier
                         .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(15.dp))
+                        .tvSelectionOutline(shape = controlBtnShape, focusScale = 1.0f)
                         .testTag("calendar_sync_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Sync,
                         contentDescription = "Sync calendar",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(13.dp)
                     )
                     Spacer(Modifier.width(3.dp))
                     Text(
                         text = "Sync",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
                 // 8. Week Navigation (<, Today, >) + Active Range & Count
                 OutlinedButton(
                     onClick = onPreviousWeek,
+                    shape = controlBtnShape,
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                     modifier = Modifier
                         .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(15.dp))
+                        .tvSelectionOutline(shape = controlBtnShape, focusScale = 1.0f)
                         .testTag("calendar_prev_week")
                 ) {
                     Icon(
@@ -1414,10 +1407,11 @@ private fun CalendarControlStrip(
 
                 OutlinedButton(
                     onClick = onToday,
+                    shape = controlBtnShape,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier
                         .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(15.dp))
+                        .tvSelectionOutline(shape = controlBtnShape, focusScale = 1.0f)
                         .testTag("calendar_today")
                 ) {
                     Icon(
@@ -1426,15 +1420,16 @@ private fun CalendarControlStrip(
                         modifier = Modifier.size(12.dp)
                     )
                     Spacer(Modifier.width(3.dp))
-                    Text("Today", style = MaterialTheme.typography.labelSmall)
+                    Text("Today", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                 }
 
                 OutlinedButton(
                     onClick = onNextWeek,
+                    shape = controlBtnShape,
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                     modifier = Modifier
                         .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(15.dp))
+                        .tvSelectionOutline(shape = controlBtnShape, focusScale = 1.0f)
                         .testTag("calendar_next_week")
                 ) {
                     Icon(
@@ -1454,24 +1449,27 @@ private fun CalendarControlStrip(
                         text = "$activeRangeLabel ($visibleCount)",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
 
                 if (hideCamActive) {
                     Surface(
-                        color = Color(0xFFEF4444).copy(alpha = 0.14f),
+                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
                         modifier = Modifier.testTag("calendar_cam_filtered_badge")
                     ) {
                         Text(
                             text = "No CAM",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFFCA5A5),
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                         )
                     }
@@ -1482,6 +1480,7 @@ private fun CalendarControlStrip(
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(vertical = 2.dp)
                         .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1493,6 +1492,7 @@ private fun CalendarControlStrip(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 2.dp)
                         .focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1935,7 +1935,7 @@ private fun WeeklyGridCellCard(
                     }
                 }
 
-                // SxxExx + Episode Title
+                // S01 : E04 + Episode Title (Heat / Ultra chips intentionally omitted from calendar grid)
                 val epLine = buildString {
                     entry.codeLabel?.let { append(it) }
                     if (entry.episodeTitle.isNotBlank()) {
@@ -1952,9 +1952,6 @@ private fun WeeklyGridCellCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-
-                // Availability Status (Heat VOD / VOD Ultra / Aired / Coming Soon)
-                AvailabilityBadgeRow(entry = entry, compact = true)
             }
 
             // Watched Green Checkmark Badge
@@ -1972,7 +1969,7 @@ private fun WeeklyGridCellCard(
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = "Watched",
-                        tint = WatchedGreen,
+                        tint = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -2128,7 +2125,7 @@ private fun AgendaTextOnlyCard(
                     }
                     CalendarBadgePill(
                         text = if (entry.mediaType == MediaType.SHOW) "SHOW" else "MOVIE",
-                        color = ComingSoonSlate
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     entry.premiereOrFinaleLabel?.let { flag ->
                         CalendarBadgePill(
@@ -2161,7 +2158,7 @@ private fun AgendaTextOnlyCard(
                         text = entry.title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2196,7 +2193,7 @@ private fun AgendaTextOnlyCard(
             Column(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(5.dp),
-                modifier = Modifier.width(146.dp)
+                modifier = Modifier.width(120.dp)
             ) {
                 AvailabilityBadgeRow(entry = entry)
                 if (entry.runtimeMinutes > 0) {
@@ -2215,14 +2212,14 @@ private fun AgendaTextOnlyCard(
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = "Watched",
-                            tint = WatchedGreen,
+                            tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "Watched",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = WatchedGreen
+                            color = MaterialTheme.colorScheme.tertiary
                         )
                     }
                 }
@@ -2249,39 +2246,43 @@ private fun AvailabilityBadgeRow(
     ) {
         if (hasHeat) {
             Surface(
-                color = HeatVodAccent.copy(alpha = 0.22f),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
                 shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(0.5.dp, HeatVodAccent.copy(alpha = 0.7f)),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
                 modifier = Modifier.testTag("${tagPrefix}_heat_vod_${entry.id}")
             ) {
                 Text(
-                    text = if (compact) "Heat" else "Heat VOD",
+                    text = "Heat",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = fontSize),
                     fontWeight = FontWeight.Bold,
-                    color = HeatVodAccent,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = padH, vertical = padV)
                 )
             }
         }
         if (hasUltra) {
             Surface(
-                color = VodUltraAccent.copy(alpha = 0.22f),
+                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f),
                 shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(0.5.dp, VodUltraAccent.copy(alpha = 0.7f)),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)),
                 modifier = Modifier.testTag("${tagPrefix}_vod_ultra_${entry.id}")
             ) {
                 Text(
-                    text = if (compact) "Ultra" else "VOD Ultra",
+                    text = "Ultra",
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = fontSize),
                     fontWeight = FontWeight.Bold,
-                    color = VodUltraAccent,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = padH, vertical = padV)
                 )
             }
         }
         if (!hasHeat && !hasUltra) {
             val statusText = if (entry.isReleased) "Aired" else "Coming Soon"
-            val statusColor = if (entry.isReleased) WatchedGreen else ComingSoonSlate
+            val statusColor = if (entry.isReleased) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
             Surface(
                 color = statusColor.copy(alpha = 0.16f),
                 shape = RoundedCornerShape(4.dp)
@@ -2291,6 +2292,8 @@ private fun AvailabilityBadgeRow(
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = fontSize),
                     fontWeight = FontWeight.SemiBold,
                     color = statusColor,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = padH, vertical = padV)
                 )
             }

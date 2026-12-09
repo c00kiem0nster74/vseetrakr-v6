@@ -1,5 +1,19 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -136,3 +150,88 @@ fun Modifier.tvFocusBorderOverlay(
             }
         }
 }
+
+/**
+ * Exact-shape TV pill chip built directly on Material 3 [Surface] without FilterChip's invisible
+ * 48dp touch-target padding wrapper, ensuring focus highlights always match the chip's visible
+ * size and shape 1:1 with zero label clipping or seepage.
+ */
+@Composable
+fun TvSelectableChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = RoundedCornerShape(18.dp),
+    minHeight: Dp = 36.dp,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    selectedContainerColor: Color = MaterialTheme.colorScheme.primary,
+    selectedContentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    unselectedContainerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    unselectedContentColor: Color = MaterialTheme.colorScheme.onSurface,
+    selectedBorderColor: Color = selectedContainerColor,
+    unselectedBorderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+    leadingIcon: (@Composable RowScope.() -> Unit)? = null,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    val containerColor = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        selected -> selectedContainerColor
+        else -> unselectedContainerColor
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        selected -> selectedContentColor
+        else -> unselectedContentColor
+    }
+    val borderColor = when {
+        isFocused -> Color.Transparent // Focus overlay draws crisp 2dp white ring on exact bounds
+        !enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+        selected -> selectedBorderColor
+        else -> unselectedBorderColor
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = shape,
+        color = containerColor,
+        contentColor = contentColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .defaultMinSize(minHeight = minHeight)
+            .tvFocusBorderOverlay(
+                focused = isFocused,
+                selected = selected,
+                shape = shape,
+                focusScale = 1.0f
+            )
+    ) {
+        Row(
+            modifier = Modifier.padding(contentPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (leadingIcon != null) {
+                leadingIcon()
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (trailingContent != null) {
+                trailingContent()
+            }
+        }
+    }
+}
+

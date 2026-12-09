@@ -161,7 +161,7 @@ fun EmberTraktScreen(
                 }
                 Text(
                     text = if (state.isTraktConnected) {
-                        "Synced Up Next episodes, Calendar, Watchlist, Custom Lists, and Heat VOD / VOD Ultra availability"
+                        "Synced Up Next episodes, Calendar, Watchlist, Custom Lists, and Heat / Ultra availability"
                     } else {
                         "Scan the QR code or enter the activation code at trakt.tv/activate to link your Trakt.tv account"
                     },
@@ -355,8 +355,8 @@ fun EmberTraktScreen(
                         items(state.traktWatchlist, key = { "${it.media.isShow}_${it.media.traktId}_${it.media.tmdbId}" }) { item ->
                             val badge = when {
                                 item.hasHeatVod && item.hasVodUltra -> "Heat + Ultra"
-                                item.hasHeatVod -> "Heat VOD"
-                                item.hasVodUltra -> "VOD Ultra"
+                                item.hasHeatVod -> "Heat"
+                                item.hasVodUltra -> "Ultra"
                                 else -> null
                             }
                             val mediaKey = item.emberCard.toProgressMediaKey()
@@ -400,8 +400,8 @@ fun EmberTraktScreen(
                         items(activeList.items, key = { "${activeList.id}_${it.media.traktId}_${it.media.tmdbId}" }) { item ->
                             val badge = when {
                                 item.hasHeatVod && item.hasVodUltra -> "Heat + Ultra"
-                                item.hasHeatVod -> "Heat VOD"
-                                item.hasVodUltra -> "VOD Ultra"
+                                item.hasHeatVod -> "Heat"
+                                item.hasVodUltra -> "Ultra"
                                 else -> null
                             }
                             val mediaKey = item.emberCard.toProgressMediaKey()
@@ -796,7 +796,7 @@ private fun TraktUpNextItemCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "S%02dE%02d • %s".format(ep.seasonNumber, ep.episodeNumber, ep.episodeTitle),
+                    text = "S%02d : E%02d • %s".format(ep.seasonNumber, ep.episodeNumber, ep.episodeTitle),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
@@ -808,10 +808,10 @@ private fun TraktUpNextItemCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (row.hasHeatVod) {
-                        AvailabilityPill("Heat VOD")
+                        AvailabilityPill("Heat")
                     }
                     if (row.hasVodUltra) {
-                        AvailabilityPill("VOD Ultra")
+                        AvailabilityPill("Ultra")
                     }
                     if (!row.hasHeatVod && !row.hasVodUltra) {
                         Text(

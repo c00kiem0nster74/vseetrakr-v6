@@ -475,30 +475,33 @@ fun EmberAppRoot(
         )
     }
 
-    // VOD Ultra Accessibility Autopilot Prompt
+    // Ultra Accessibility Autopilot Prompt
     state.pendingVodUltraLaunch?.let { pending ->
+        val dialogBtnShape = RoundedCornerShape(20.dp)
         AlertDialog(
             onDismissRequest = viewModel::dismissAutopilotPrompt,
-            title = { Text("Enable Autopilot for VOD Ultra?") },
+            title = { Text("Enable Autopilot for Ultra?") },
             text = {
                 Text(
-                    "Turning on the vSeeTrakr Autopilot accessibility service lets the app automatically search for \"${pending.card.title}\" and start playback inside VOD Ultra. Press Back at any time to cancel."
+                    "Turning on the vSeeTrakr Autopilot accessibility service lets the app automatically search for \"${pending.card.title}\" and start playback inside Ultra. Press Back at any time to cancel."
                 )
             },
             dismissButton = {
                 TextButton(
                     onClick = viewModel::launchPendingVodUltraWithoutAutopilot,
-                    modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(20.dp))
+                    shape = dialogBtnShape,
+                    modifier = Modifier.tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
                 ) {
-                    Text("Open VOD Ultra Anyway")
+                    Text("Open Ultra Anyway", maxLines = 1, softWrap = false)
                 }
             },
             confirmButton = {
                 Button(
                     onClick = viewModel::openAccessibilitySettingsForAutopilot,
-                    modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                    shape = dialogBtnShape,
+                    modifier = Modifier.tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
                 ) {
-                    Text("Open Accessibility Settings")
+                    Text("Open Accessibility Settings", maxLines = 1, softWrap = false)
                 }
             }
         )
@@ -634,7 +637,8 @@ private fun EmberScreenHost(
             onQuickToggleWatchlist = viewModel::toggleCardWatchlistFromQuickMenu,
             onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
             onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra,
-            onLongPressCard = onLongPressCard
+            onLongPressCard = onLongPressCard,
+            onSelectHomeRail = viewModel::recordLastViewedHomeRail
         )
         EmberScreen.Lists, EmberScreen.Trakt, EmberScreen.Watchlists -> EmberListsScreen(
             state = state,
@@ -784,7 +788,8 @@ private fun EmberScreenHost(
                 onQuickToggleWatchlist = viewModel::toggleCardWatchlistFromQuickMenu,
                 onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
                 onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra,
-                onLongPressCard = onLongPressCard
+                onLongPressCard = onLongPressCard,
+                onSelectHomeRail = viewModel::recordLastViewedHomeRail
             )
         }
         EmberScreen.Settings -> EmberSettingsScreen(

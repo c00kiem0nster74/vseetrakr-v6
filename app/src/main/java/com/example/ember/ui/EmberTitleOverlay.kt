@@ -108,10 +108,35 @@ internal val TitleRtCoral = Color(0xFFFB7185)
 internal val TitleRtCrimsonBg = Color(0xFF3B1824)
 internal val TitleMetaGreen = Color(0xFF34D399)
 internal val TitleMetaGreenBg = Color(0xFF14532D)
-internal val TitleWatchlistGreen = Color(0xFF22C55E)
-internal val ShowCardSurface = Color(0xFF171A21)
-internal val ShowPillSurface = Color(0xFF222630)
+internal val TitleWatchlistGreen = Color(0xFF34D399)
+internal val ShowCardSurface = Color(0xFF1B202B)
+internal val ShowPillSurface = Color(0xFF272E3B)
 internal val ShowVioletAccent = Color(0xFF8B5CF6)
+
+/**
+ * Resolves the season chip that should receive initial selection & D-pad focus when opening Detail-Shows:
+ * - If the show has partially watched progress, returns the lowest regular season (`number > 0`) that still
+ *   has at least one unwatched episode.
+ * - If ALL episodes are watched or NONE are watched, returns Season 1 (or the first available season).
+ */
+internal fun resolveInitialDetailSeasonNumber(
+    seasons: List<EmberSeason>,
+    watchedEpisodes: Set<Pair<Int, Int>>
+): Int? {
+    if (seasons.isEmpty()) return null
+    val regularSeasons = seasons.filter { it.number > 0 }.sortedBy { it.number }
+    val ordered = regularSeasons.ifEmpty { seasons.sortedBy { it.number } }
+    val allEpisodes = ordered.flatMap { s -> s.episodes.map { s.number to it.episode } }
+    val seasonOneFallback = ordered.firstOrNull { it.number == 1 }?.number ?: ordered.first().number
+    if (allEpisodes.isEmpty()) return seasonOneFallback
+    val watchedCount = allEpisodes.count { it in watchedEpisodes }
+    if (watchedCount == 0 || watchedCount >= allEpisodes.size) {
+        return seasonOneFallback
+    }
+    return ordered.firstOrNull { season ->
+        season.episodes.any { ep -> (season.number to ep.episode) !in watchedEpisodes }
+    }?.number ?: seasonOneFallback
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -255,6 +280,13 @@ fun EmberTitleOverlay(
 
     val backFocusRequester = remember(card.key) { FocusRequester() }
     val infoActionFocusRequester = remember(card.key) { FocusRequester() }
+    var showShowOverviewPage by remember(card.key) { mutableStateOf(false) }
+    var appliedInitialSeasonFocus by remember(card.key) { mutableStateOf(false) }
+
+    val seasonNumbersKey = remember(state.activeSeasons) { state.activeSeasons.map { it.number } }
+    val seasonFocusRequesters = remember(card.key, seasonNumbersKey) {
+        seasonNumbersKey.associateWith { FocusRequester() }
+    }
 
     val isShowWithEpisodes = card.isShow && state.activeSeasons.isNotEmpty()
 
@@ -263,29 +295,51 @@ fun EmberTitleOverlay(
         focusedEpisodePair = null
         showInlineTrailer = false
         showExtendedInfoModal = false
+        showShowOverviewPage = false
+        appliedInitialSeasonFocus = false
         if (isShowWithEpisodes) {
             showHeaderScrollState.scrollTo(0)
             episodeListState.scrollToItem(0)
         } else {
             movieScrollState.scrollTo(0)
-        }
-        withFrameNanos { }
-        val focusedInfo = runCatching { infoActionFocusRequester.requestFocus() }.isSuccess
-        if (!focusedInfo) {
-            runCatching { backFocusRequester.requestFocus() }
+            withFrameNanos { }
+            val focusedInfo = runCatching { infoActionFocusRequester.requestFocus() }.isSuccess
+            if (!focusedInfo) {
+                runCatching { backFocusRequester.requestFocus() }
+            }
         }
     }
+
+    // Detail-Shows initial season selection & D-pad focus:
+    // Focus first season with an unwatched episode; if all or none watched, focus Season 1.
+    LaunchedEffect(card.key, seasonNumbersKey, state.watchedEpisodes) {
+        if (card.isShow && state.activeSeasons.isNotEmpty() && !appliedInitialSeasonFocus) {
+            val targetSeason = resolveInitialDetailSeasonNumber(state.activeSeasons, state.watchedEpisodes)
+            appliedInitialSeasonFocus = true
+            if (targetSeason != null && state.selectedSeasonNumber != targetSeason) {
+                onSelectSeason(targetSeason)
+            }
+            withFrameNanos { }
+            withFrameNanos { }
+            val focusedSeason = targetSeason?.let { num ->
+                runCatching { seasonFocusRequesters[num]?.requestFocus() }.isSuccess
+            } ?: false
+            if (!focusedSeason) {
+                runCatching { backFocusRequester.requestFocus() }
+            }
+        }
+    }
+
     LaunchedEffect(card.key, state.selectedSeasonNumber) {
         if (isShowWithEpisodes) {
             episodeListState.scrollToItem(0)
-        }
-        if (!state.isDetailLoading) {
+        } else if (!state.isDetailLoading) {
             withFrameNanos { }
             runCatching { infoActionFocusRequester.requestFocus() }
         }
     }
     LaunchedEffect(card.key, state.isDetailLoading) {
-        if (!state.isDetailLoading) {
+        if (!state.isDetailLoading && !isShowWithEpisodes) {
             withFrameNanos { }
             val focusedInfo = runCatching { infoActionFocusRequester.requestFocus() }.isSuccess
             if (!focusedInfo) {
@@ -304,8 +358,33 @@ fun EmberTitleOverlay(
         val epPair = focusedEpisode
         if (epPair != null) {
             onOpenEpisodeDetail(card, epPair.first, epPair.second)
+        } else if (card.isShow) {
+            showShowOverviewPage = true
         } else {
             showExtendedInfoModal = !showExtendedInfoModal
+        }
+    }
+
+    val showOverviewMainCast: List<EpisodeCastMember> = remember(state.activeImdbHeaderBar?.mainCast, detail?.cast) {
+        val tmdbMain = state.activeImdbHeaderBar?.mainCast.orEmpty()
+            .filter { !it.isCrew && !it.isGuestStar && it.name.isNotBlank() }
+            .sortedWith(compareBy<EpisodeCastMember> { it.order }.thenBy { it.id })
+        if (tmdbMain.isNotEmpty()) {
+            tmdbMain
+        } else {
+            detail?.cast.orEmpty()
+                .filter { it.isNotBlank() }
+                .mapIndexed { idx, actorName ->
+                    EpisodeCastMember(
+                        id = 0,
+                        name = actorName,
+                        character = "",
+                        profileUrl = null,
+                        isGuestStar = false,
+                        isCrew = false,
+                        order = idx
+                    )
+                }
         }
     }
 
@@ -337,6 +416,7 @@ fun EmberTitleOverlay(
                 focusedEpisodeSnapshot = focusedEpisodeSnapshot,
                 backFocusRequester = backFocusRequester,
                 primaryActionFocusRequester = infoActionFocusRequester,
+                seasonFocusRequesters = seasonFocusRequesters,
                 onClose = onClose,
                 onClearFocusedEpisode = { focusedEpisodePair = null },
                 onSelectSeason = { seasonNum ->
@@ -350,13 +430,13 @@ fun EmberTitleOverlay(
                 onWatchNextUltra = {
                     onLaunchVodUltra(card, nextUltraEpisode?.first, nextUltraEpisode?.second)
                 },
+                onOpenShowOverview = { showShowOverviewPage = true },
                 onOpenTrailer = {
                     if (!resolvedTrailerKey.isNullOrBlank()) {
                         showInlineTrailer = true
                     }
                 },
                 onOpenWatchlistModal = { showWatchlistModal = true },
-                onOpenPersonProfile = onOpenPersonProfile,
                 onEpisodeFocused = { sNum, eNum ->
                     focusedEpisodePair = sNum to eNum
                     if (card.tmdbId > 0) {
@@ -365,8 +445,7 @@ fun EmberTitleOverlay(
                 },
                 onLaunchEpisodeHeatVod = { s, e -> onLaunchHeatVod(card, s, e) },
                 onLaunchEpisodeVodUltra = { s, e -> onLaunchVodUltra(card, s, e) },
-                onToggleEpisodeWatched = { sNum, eNum -> onToggleEpisodeWatched(card, sNum, eNum) },
-                onOpenEpisodeDetail = { s, e -> onOpenEpisodeDetail(card, s, e) }
+                onToggleEpisodeWatched = { sNum, eNum -> onToggleEpisodeWatched(card, sNum, eNum) }
             )
         } else if (!card.isShow) {
             MovieReferenceDetailLayout(
@@ -447,6 +526,18 @@ fun EmberTitleOverlay(
                 )
             }
         }
+    }
+
+    // Full-Screen Show Overview Page (opened via "Info" chip above "Trailer" on Detail-Shows)
+    if (showShowOverviewPage && card.isShow) {
+        ShowOverviewOverlay(
+            card = card,
+            detail = detail,
+            state = state,
+            orderedMainCast = showOverviewMainCast,
+            onOpenPersonProfile = onOpenPersonProfile,
+            onClose = { showShowOverviewPage = false }
+        )
     }
 
     // Internal Trailer Player Modal Overlay (shared across TV Show Detail & Movie Detail)
@@ -598,20 +689,20 @@ private fun TvShowReferenceDetailLayout(
     focusedEpisodeSnapshot: com.example.data.repository.PreviewMetadataSnapshot? = null,
     backFocusRequester: FocusRequester,
     primaryActionFocusRequester: FocusRequester,
+    seasonFocusRequesters: Map<Int, FocusRequester>,
     onClose: () -> Unit,
     onClearFocusedEpisode: () -> Unit,
     onSelectSeason: (Int) -> Unit,
     onOpenSeasonBatch: () -> Unit,
     onWatchNextHeat: () -> Unit,
     onWatchNextUltra: () -> Unit,
+    onOpenShowOverview: () -> Unit,
     onOpenTrailer: () -> Unit,
     onOpenWatchlistModal: () -> Unit,
-    onOpenPersonProfile: (Int, String, String?) -> Unit,
     onEpisodeFocused: (Int, Int) -> Unit,
     onLaunchEpisodeHeatVod: (EmberSeason, EmberEpisode) -> Unit,
     onLaunchEpisodeVodUltra: (EmberSeason, EmberEpisode) -> Unit,
-    onToggleEpisodeWatched: (Int, Int) -> Unit,
-    onOpenEpisodeDetail: (EmberSeason, EmberEpisode) -> Unit
+    onToggleEpisodeWatched: (Int, Int) -> Unit
 ) {
     val header = state.activeImdbHeaderBar
     val showYearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
@@ -642,10 +733,12 @@ private fun TvShowReferenceDetailLayout(
     val imdbVotesText = header?.imdbVotes?.takeIf { it.isNotBlank() }
     val rtText = header?.rottenTomatoes?.takeIf { it.isNotBlank() }
         ?: card.rt?.takeIf { it > 0.0 }?.let { "${it.toInt()}%" }
+    val metascoreText = header?.metascore?.takeIf { it.isNotBlank() }
+        ?: card.mc?.takeIf { it > 0.0 }?.toInt()?.toString()
 
     // Live episode-focus overrides for header ratings & description sections
     val focusedEpCode = focusedEpisode?.let { (s, e) ->
-        "S${s.number.toString().padStart(2, '0')}E${e.episode.toString().padStart(2, '0')}"
+        EpisodeCodeFormatter.format(s.number, e.episode)
     }
     val focusedEpAirDate = focusedEpisode?.let { (_, e) ->
         val raw = focusedEpisodeEntity?.airDate?.takeIf { it.isNotBlank() } ?: e.airDate
@@ -661,41 +754,6 @@ private fun TvShowReferenceDetailLayout(
         )?.let { String.format(Locale.US, "%.1f", it) }
 
     val activeYearOrAirText = focusedEpAirDate ?: showYearText
-
-    val orderedMainCast: List<EpisodeCastMember> = remember(
-        header?.mainCast,
-        detail?.cast,
-        focusedEpisode,
-        focusedEpisodeSnapshot?.mainCast
-    ) {
-        val episodeCast = if (focusedEpisode != null) {
-            focusedEpisodeSnapshot?.mainCast.orEmpty()
-                .filter { !it.isCrew && it.name.isNotBlank() }
-                .sortedWith(compareBy<EpisodeCastMember> { it.isGuestStar }.thenBy { it.order }.thenBy { it.id })
-        } else {
-            emptyList()
-        }
-        val tmdbMain = header?.mainCast.orEmpty()
-            .filter { !it.isCrew && !it.isGuestStar && it.name.isNotBlank() }
-            .sortedWith(compareBy<EpisodeCastMember> { it.order }.thenBy { it.id })
-        when {
-            episodeCast.isNotEmpty() -> episodeCast
-            tmdbMain.isNotEmpty() -> tmdbMain
-            else -> detail?.cast.orEmpty()
-                .filter { it.isNotBlank() }
-                .mapIndexed { idx, actorName ->
-                    EpisodeCastMember(
-                        id = 0,
-                        name = actorName,
-                        character = "",
-                        profileUrl = null,
-                        isGuestStar = false,
-                        isCrew = false,
-                        order = idx
-                    )
-                }
-        }
-    }
 
     val posterColumnWidth = 104.dp
 
@@ -895,23 +953,20 @@ private fun TvShowReferenceDetailLayout(
                 }
                 if (!rtText.isNullOrBlank()) {
                     if (addedMeta) HeaderPipeDivider()
-                    Surface(
-                        color = TitleRtCrimsonBg,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .semantics(mergeDescendants = true) {}
-                            .testTag("header_rating_rt")
-                    ) {
-                        Text(
-                            text = "RT $rtText",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = TitleRtCoral,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                    RottenTomatoesBadge(
+                        scoreText = rtText,
+                        compact = true,
+                        testTag = "header_rating_rt"
+                    )
+                    addedMeta = true
+                }
+                if (!metascoreText.isNullOrBlank()) {
+                    if (addedMeta) HeaderPipeDivider()
+                    MetacriticBadge(
+                        scoreText = metascoreText,
+                        compact = true,
+                        testTag = "header_rating_metascore"
+                    )
                 }
             }
             if (isCamRelease) {
@@ -972,7 +1027,7 @@ private fun TvShowReferenceDetailLayout(
                     val (_, ep) = focusedEpisode
                     val epOverview = focusedEpisodeEntity?.overview?.takeIf { it.isNotBlank() }
                         ?: focusedEpisodeSnapshot?.overview?.takeIf { it.isNotBlank() }
-                        ?: "Select the info (i) icon on this episode for full synopsis, ratings, and cast."
+                        ?: "Select Info below the poster to view the full show overview and cast."
                     Column(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
@@ -983,7 +1038,7 @@ private fun TvShowReferenceDetailLayout(
                             text = "${focusedEpCode.orEmpty()} • ${ep.title}",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFC4B5FD),
+                            color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("focused_episode_title")
@@ -991,8 +1046,8 @@ private fun TvShowReferenceDetailLayout(
                         Text(
                             text = epOverview,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFE5E7EB),
-                            maxLines = 2,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("title_overview_text")
                         )
@@ -1003,7 +1058,7 @@ private fun TvShowReferenceDetailLayout(
                             text = card.genres.joinToString(" • "),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = ShowVioletAccent,
+                            color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("show_detail_genres")
@@ -1016,52 +1071,16 @@ private fun TvShowReferenceDetailLayout(
                         Text(
                             text = synopsis,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFD1D5DB),
-                            maxLines = 2,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("title_overview_text")
                         )
                     }
                 }
 
-                // Main Cast Subheader + Horizontal Scrollable Cast Pills
-                if (orderedMainCast.isNotEmpty()) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("title_main_cast_section")
-                    ) {
-                        Text(
-                            text = "Main Cast",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = ShowVioletAccent
-                        )
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusGroup()
-                                .onFocusChanged { if (it.hasFocus) onClearFocusedEpisode() }
-                                .testTag("title_cast_chips_row")
-                        ) {
-                            items(
-                                items = orderedMainCast.take(12),
-                                key = { "main_${it.id}_${it.name}_${it.order}" }
-                            ) { member ->
-                                val tag = "title_cast_chip_${member.name.lowercase().replace(Regex("[^a-z0-9]+"), "_")}"
-                                TitleCastChip(
-                                    member = member,
-                                    testTag = tag,
-                                    onClick = { onOpenPersonProfile(member.id, member.name, member.profileUrl) }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 3. Action Controls & Watch Progress Split Row
+                // 3. Action Controls & Watch Progress Split Row (Cast moved to Show Overview Page)
+                val showActionShape = RoundedCornerShape(22.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1071,7 +1090,7 @@ private fun TvShowReferenceDetailLayout(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Left Action Pills: Mark Season ... | Watch Next on Heat VOD | Watch Next on VOD Ultra
+                    // Left Action Pills: Mark Season ... | Watch Next on Heat | Watch Next on Ultra
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1080,21 +1099,21 @@ private fun TvShowReferenceDetailLayout(
                         OutlinedButton(
                             onClick = onOpenSeasonBatch,
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = ShowCardSurface,
-                                contentColor = Color.White
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.onSurface
                             ),
-                            border = BorderStroke(1.dp, ShowVioletAccent.copy(alpha = 0.65f)),
-                            shape = RoundedCornerShape(22.dp),
-                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                            shape = showActionShape,
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
                             modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                                .heightIn(min = 42.dp)
+                                .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
                                 .testTag("mark_season_batch_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = null,
-                                tint = ShowVioletAccent,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(15.dp)
                             )
                             Spacer(Modifier.width(5.dp))
@@ -1111,17 +1130,17 @@ private fun TvShowReferenceDetailLayout(
                             onClick = onWatchNextHeat,
                             enabled = canShowHeatButton && heatWatchNextEnabled,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ShowVioletAccent,
-                                contentColor = Color.White,
-                                disabledContainerColor = ShowPillSurface,
-                                disabledContentColor = Color.White.copy(alpha = 0.45f)
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
                             ),
-                            shape = RoundedCornerShape(22.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            shape = showActionShape,
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
                             modifier = Modifier
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 42.dp)
                                 .focusRequester(primaryActionFocusRequester)
-                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                                .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
                                 .testTag("watch_heat_vod_button")
                         ) {
                             Icon(
@@ -1131,7 +1150,7 @@ private fun TvShowReferenceDetailLayout(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "Watch Next on Heat VOD",
+                                text = "Watch Next on Heat",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -1143,16 +1162,16 @@ private fun TvShowReferenceDetailLayout(
                             onClick = onWatchNextUltra,
                             enabled = canShowUltraButton && ultraWatchNextEnabled,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ShowPillSurface,
-                                contentColor = Color.White,
-                                disabledContainerColor = ShowPillSurface.copy(alpha = 0.72f),
-                                disabledContentColor = Color.White.copy(alpha = 0.42f)
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary,
+                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
                             ),
-                            shape = RoundedCornerShape(22.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            shape = showActionShape,
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
                             modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                                .heightIn(min = 42.dp)
+                                .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
                                 .testTag("watch_vod_ultra_button")
                         ) {
                             Icon(
@@ -1162,7 +1181,7 @@ private fun TvShowReferenceDetailLayout(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "Watch Next on VOD Ultra",
+                                text = "Watch Next on Ultra",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -1185,7 +1204,7 @@ private fun TvShowReferenceDetailLayout(
             }
         }
 
-        // 4. Trailer Pill (directly below poster) + Watchlist Bookmark Circle + Season Selector Strip
+        // 4. Info Chip directly above Trailer Pill (below poster) + Watchlist Bookmark Circle + Season Selector Strip
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1194,45 +1213,81 @@ private fun TvShowReferenceDetailLayout(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Left: Trailer Pill directly below Poster
-            Box(
-                modifier = Modifier.width(posterColumnWidth),
-                contentAlignment = Alignment.Center
+            // Left: Stacked Info chip directly above Trailer chip under the 2:3 Poster
+            val posterPillShape = RoundedCornerShape(18.dp)
+            Column(
+                modifier = Modifier
+                    .width(posterColumnWidth)
+                    .focusGroup(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                OutlinedButton(
+                    onClick = onOpenShowOverview,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                    shape = posterPillShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 34.dp)
+                        .tvSelectionOutline(shape = posterPillShape, focusScale = 1.0f)
+                        .testTag("show_overview_info_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "Info",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+
                 OutlinedButton(
                     onClick = onOpenTrailer,
                     enabled = !resolvedTrailerKey.isNullOrBlank(),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = ShowCardSurface,
-                        contentColor = Color(0xFFC4B5FD),
-                        disabledContainerColor = ShowCardSurface.copy(alpha = 0.55f),
-                        disabledContentColor = Color.White.copy(alpha = 0.35f)
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        disabledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                     ),
                     border = BorderStroke(
                         1.dp,
-                        if (!resolvedTrailerKey.isNullOrBlank()) Color.White.copy(alpha = 0.16f)
-                        else Color.White.copy(alpha = 0.08f)
+                        if (!resolvedTrailerKey.isNullOrBlank()) MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                     ),
-                    shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    shape = posterPillShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 40.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
+                        .heightIn(min = 34.dp)
+                        .tvSelectionOutline(shape = posterPillShape, focusScale = 1.0f)
                         .testTag("watch_trailer_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.PlayCircleOutline,
                         contentDescription = null,
-                        tint = if (!resolvedTrailerKey.isNullOrBlank()) ShowVioletAccent else Color.White.copy(alpha = 0.35f),
-                        modifier = Modifier.size(16.dp)
+                        tint = if (!resolvedTrailerKey.isNullOrBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.size(15.dp)
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
                         text = "Trailer",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -1248,15 +1303,15 @@ private fun TvShowReferenceDetailLayout(
                 Surface(
                     onClick = onOpenWatchlistModal,
                     shape = CircleShape,
-                    color = ShowCardSurface,
+                    color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(
                         1.dp,
-                        if (containingWatchlistCount > 0) TitleWatchlistGreen.copy(alpha = 0.78f)
-                        else Color.White.copy(alpha = 0.16f)
+                        if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.78f)
+                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
                     ),
                     modifier = Modifier
                         .size(40.dp)
-                        .tvSelectionOutline(shape = CircleShape)
+                        .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
                         .testTag("consolidated_watchlist_chip")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1267,44 +1322,50 @@ private fun TvShowReferenceDetailLayout(
                             } else {
                                 "Add to Watchlist"
                             },
-                            tint = if (containingWatchlistCount > 0) TitleWatchlistGreen else Color.White,
+                            tint = if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(19.dp)
                         )
                     }
                 }
 
+                val seasonChipShape = RoundedCornerShape(10.dp)
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .weight(1f)
-                        .requiredHeightIn(min = 40.dp)
+                        .requiredHeightIn(min = 44.dp)
                         .testTag("season_tabs_row")
                 ) {
                     items(state.activeSeasons, key = { it.number }) { season ->
                         val selected = season.number == activeSeason?.number
+                        val requesterMod = seasonFocusRequesters[season.number]?.let {
+                            Modifier.focusRequester(it)
+                        } ?: Modifier
                         Surface(
                             onClick = { onSelectSeason(season.number) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) ShowPillSurface else ShowCardSurface,
+                            shape = seasonChipShape,
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 width = if (selected) 1.4.dp else 1.dp,
-                                color = if (selected) Color.White.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.14f)
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                             ),
                             modifier = Modifier
-                                .requiredHeightIn(min = 40.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                .requiredHeightIn(min = 38.dp)
+                                .then(requesterMod)
+                                .tvSelectionOutline(shape = seasonChipShape, focusScale = 1.0f)
                                 .testTag("season_chip_${season.number}")
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     text = if (season.number == 0) "Specials" else "Season ${season.number}",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) Color.White else Color(0xFFD1D5DB),
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -1345,8 +1406,7 @@ private fun TvShowReferenceDetailLayout(
                         onFocused = { onEpisodeFocused(activeSeason.number, episode.episode) },
                         onLaunchHeatVod = { onLaunchEpisodeHeatVod(activeSeason, episode) },
                         onLaunchVodUltra = { onLaunchEpisodeVodUltra(activeSeason, episode) },
-                        onToggleWatched = { onToggleEpisodeWatched(activeSeason.number, episode.episode) },
-                        onOpenDetails = { onOpenEpisodeDetail(activeSeason, episode) }
+                        onToggleWatched = { onToggleEpisodeWatched(activeSeason.number, episode.episode) }
                     )
                 }
             }
@@ -1429,10 +1489,10 @@ private fun TitleFrozenHeaderSection(
     }
 
     // Watch action naming convention:
-    // TV Shows -> "Watch Next on Heat VOD" / "Watch Next on VOD Ultra"
-    // Movies & Episodes -> "Watch on Heat VOD" / "Watch on VOD Ultra"
-    val heatVodActionLabel = if (card.isShow) "Watch Next on Heat VOD" else "Watch on Heat VOD"
-    val vodUltraActionLabel = if (card.isShow) "Watch Next on VOD Ultra" else "Watch on VOD Ultra"
+    // TV Shows -> "Watch Next on Heat" / "Watch Next on Ultra"
+    // Movies & Episodes -> "Watch on Heat" / "Watch on Ultra"
+    val heatVodActionLabel = if (card.isShow) "Watch Next on Heat" else "Watch on Heat"
+    val vodUltraActionLabel = if (card.isShow) "Watch Next on Ultra" else "Watch on Ultra"
 
     Column(
         modifier = Modifier
@@ -1636,8 +1696,8 @@ private fun TitleFrozenHeaderSection(
                         )
                     }
 
-                    // Main-First Cast Section (ONLY Main Cast upfront sorted by billing order 0..N; crew excluded)
-                    if (orderedMainCast.isNotEmpty()) {
+                    // Main-First Cast Section (movies only; TV show hero omits cast & links)
+                    if (!card.isShow && orderedMainCast.isNotEmpty()) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
@@ -1672,8 +1732,8 @@ private fun TitleFrozenHeaderSection(
                         }
                     }
 
-                    // Separate Guest Stars row (when guest stars are present)
-                    if (orderedGuestStars.isNotEmpty()) {
+                    // Separate Guest Stars row (movies only; TV show hero omits cast & links)
+                    if (!card.isShow && orderedGuestStars.isNotEmpty()) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
@@ -1811,7 +1871,7 @@ private fun TitleFrozenHeaderSection(
                                     missingBoxAppsLabel != null ->
                                         "Available on $missingBoxAppsLabel (not installed on this box)"
                                     else ->
-                                        state.detailError ?: "Not currently available on Heat VOD or VOD Ultra"
+                                        state.detailError ?: "Not currently available on Heat or Ultra"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2034,7 +2094,9 @@ private fun ConsolidatedTitleImdbInfoRow(
     val metascoreText = header?.metascore?.takeIf { it.isNotBlank() }
         ?: card.mc?.takeIf { it > 0.0 }?.toInt()?.toString()
 
-    val mpaaReasonText = header?.mpaaReason?.trim().orEmpty()
+    val mpaaReasonText = remember(ratedText, header?.mpaaReason) {
+        MpaaAdvisoryFormatter.formatReason(ratedText.orEmpty(), header?.mpaaReason)
+    }
     val tvDescriptors = remember(card.isShow, header?.tvContentDescriptors, ratedText, mpaaReasonText) {
         if (card.isShow) {
             TvContentDescriptor.parseDescriptors(
@@ -2106,7 +2168,7 @@ private fun ConsolidatedTitleImdbInfoRow(
                             ?.takeIf { it.isNotBlank() && !it.equals(resolutionText, ignoreCase = true) }
                             ?.uppercase()
                         VodAvailabilityChip(
-                            label = if (heatQualitySuffix != null) "Heat VOD • $heatQualitySuffix" else "Heat VOD",
+                            label = if (heatQualitySuffix != null) "Heat • $heatQualitySuffix" else "Heat",
                             isPrimary = true,
                             modifier = Modifier.testTag("vod_chip_heatvod")
                         )
@@ -2116,7 +2178,7 @@ private fun ConsolidatedTitleImdbInfoRow(
                             ?.takeIf { it.isNotBlank() && !it.equals(resolutionText, ignoreCase = true) }
                             ?.uppercase()
                         VodAvailabilityChip(
-                            label = if (ultraQualitySuffix != null) "VOD Ultra • $ultraQualitySuffix" else "VOD Ultra",
+                            label = if (ultraQualitySuffix != null) "Ultra • $ultraQualitySuffix" else "Ultra",
                             isPrimary = false,
                             modifier = Modifier.testTag("vod_chip_vodultra")
                         )
@@ -2125,7 +2187,7 @@ private fun ConsolidatedTitleImdbInfoRow(
             }
         }
 
-        // ROW 2: [ IMDb Score + Votes ] | [ Rotten Tomatoes % ] | [ Metascore ]
+        // ROW 2: [ IMDb Score + Votes ] | [ Rotten Tomatoes Tomatometer ] | [ Metacritic ]
         if (!imdbScoreText.isNullOrBlank() || !rtText.isNullOrBlank() || !metascoreText.isNullOrBlank()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2159,7 +2221,9 @@ private fun ConsolidatedTitleImdbInfoRow(
                                 text = "IMDb $imdbScoreText$votesSuffix",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -2167,40 +2231,18 @@ private fun ConsolidatedTitleImdbInfoRow(
                 }
                 if (!rtText.isNullOrBlank()) {
                     if (addedRow2Item) HeaderPipeDivider()
-                    Surface(
-                        color = TitleRtCoral.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .semantics(mergeDescendants = true) {}
-                            .testTag("header_rating_rt")
-                    ) {
-                        Text(
-                            text = "RT $rtText",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TitleRtCoral,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                    RottenTomatoesBadge(
+                        scoreText = rtText,
+                        testTag = "header_rating_rt"
+                    )
                     addedRow2Item = true
                 }
                 if (!metascoreText.isNullOrBlank()) {
                     if (addedRow2Item) HeaderPipeDivider()
-                    Surface(
-                        color = TitleMetaGreen.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .semantics(mergeDescendants = true) {}
-                            .testTag("header_rating_metascore")
-                    ) {
-                        Text(
-                            text = "Metascore $metascoreText",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TitleMetaGreen,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                    MetacriticBadge(
+                        scoreText = metascoreText,
+                        testTag = "header_rating_metascore"
+                    )
                 }
             }
         }
@@ -2277,12 +2319,12 @@ private fun FocusedEpisodeHeaderPanel(
     episodeEntity: EpisodeWatchProgressEntity?,
     isWatched: Boolean
 ) {
-    val code = "S%02dE%02d".format(seasonNumber, episode.episode)
+    val code = EpisodeCodeFormatter.format(seasonNumber, episode.episode)
     val titleText = episode.title.ifBlank {
         episodeEntity?.title?.takeIf { it.isNotBlank() } ?: "Episode ${episode.episode}"
     }
     val overviewText = episodeEntity?.overview?.takeIf { it.isNotBlank() }
-        ?: "Select the info (i) icon on this episode for full synopsis, IMDb & Rotten Tomatoes reviews, and cast."
+        ?: "Select Info below the poster to view the full show overview and cast."
     val runtimeMin = episodeEntity?.runtimeMinutes?.takeIf { it > 0 }
     val rawAirDate = episode.airDate.ifBlank { episodeEntity?.airDate.orEmpty() }
     val formattedAirDate = remember(rawAirDate) { formatIsoDateForHeader(rawAirDate) }
@@ -2524,12 +2566,11 @@ private fun SeasonBatchActionButton(
 
 /**
  * Multi-Action Episode Row:
- * Left side: episode number, title, metadata.
- * Right side: 4 individually D-pad-focusable controls in this exact order:
- *   1. Heat VOD chip (active only if available on Heat VOD)
- *   2. VOD Ultra chip (active only if available on VOD Ultra)
+ * Left side: episode number (`S01 : E04`), title, metadata.
+ * Right side: 3 individually D-pad-focusable controls in left-to-right order:
+ *   1. Heat chip (active only if available on Heat)
+ *   2. Ultra chip (active only if available on Ultra)
  *   3. Watched Checkmark Icon (clickable toggle)
- *   4. Info (i) Icon (opens Episode Detail Screen)
  */
 @Composable
 private fun EmberEpisodeRow(
@@ -2542,10 +2583,9 @@ private fun EmberEpisodeRow(
     onFocused: () -> Unit,
     onLaunchHeatVod: () -> Unit,
     onLaunchVodUltra: () -> Unit,
-    onToggleWatched: () -> Unit,
-    onOpenDetails: () -> Unit
+    onToggleWatched: () -> Unit
 ) {
-    val epCode = "S%02dE%02d".format(seasonNumber, episode.episode)
+    val epCode = EpisodeCodeFormatter.format(seasonNumber, episode.episode)
     val runtimeMin = episodeEntity?.runtimeMinutes?.takeIf { it > 0 }
     val rawAirDate = episode.airDate.ifBlank { episodeEntity?.airDate.orEmpty() }
     val metaLine = remember(rawAirDate, runtimeMin) {
@@ -2554,11 +2594,12 @@ private fun EmberEpisodeRow(
             if (runtimeMin != null) add("${runtimeMin}m")
         }.joinToString(" • ")
     }
+    val epBtnShape = RoundedCornerShape(20.dp)
 
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = ShowCardSurface,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
         modifier = Modifier
             .fillMaxWidth()
             .requiredHeightIn(min = 64.dp)
@@ -2573,7 +2614,7 @@ private fun EmberEpisodeRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Left Side: SxxExx (violet) + bold white Episode Title, Air Date • Runtime on second line
+            // Left Side: S01 : E04 (violet) + bold Episode Title, Air Date • Runtime on second line
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -2586,13 +2627,15 @@ private fun EmberEpisodeRow(
                         text = epCode,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = ShowVioletAccent
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Text(
                         text = episode.title.ifBlank { "Episode ${episode.episode}" },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -2609,83 +2652,78 @@ private fun EmberEpisodeRow(
                 }
             }
 
-            // Right Side: Exact 4 individually D-pad-focusable controls in left-to-right order:
-            // 1. ▶ Heat VOD (violet pill button)
+            // Right Side: 3 individually D-pad-focusable controls (episode info button removed):
+            // 1. ▶ Heat (violet pill button)
             Button(
                 onClick = onLaunchHeatVod,
                 enabled = canLaunchHeatVod,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ShowVioletAccent,
-                    contentColor = Color.White,
-                    disabledContainerColor = ShowPillSurface,
-                    disabledContentColor = Color.White.copy(alpha = 0.42f)
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                 ),
-                shape = RoundedCornerShape(20.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                shape = epBtnShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 38.dp)
                     .onFocusChanged { if (it.isFocused) onFocused() }
-                    .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
+                    .tvSelectionOutline(shape = epBtnShape, focusScale = 1.0f)
                     .testTag("ep_heat_vod_${seasonNumber}_${episode.episode}")
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Heat VOD", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Heat",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
 
-            // 2. ▶ VOD Ultra (dark pill button)
+            // 2. ▶ Ultra (secondary pill button)
             Button(
                 onClick = onLaunchVodUltra,
                 enabled = canLaunchVodUltra,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ShowPillSurface,
-                    contentColor = Color.White,
-                    disabledContainerColor = ShowPillSurface.copy(alpha = 0.72f),
-                    disabledContentColor = Color.White.copy(alpha = 0.42f)
+                    containerColor = MaterialTheme.colorScheme.secondary,
+                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                 ),
-                shape = RoundedCornerShape(20.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
+                shape = epBtnShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 38.dp)
                     .onFocusChanged { if (it.isFocused) onFocused() }
-                    .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
+                    .tvSelectionOutline(shape = epBtnShape, focusScale = 1.0f)
                     .testTag("ep_vod_ultra_${seasonNumber}_${episode.episode}")
             ) {
                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("VOD Ultra", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Ultra",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
 
-            // 3. Circular Watched Toggle button (green ✓ when watched, muted outline circle when unwatched)
+            // 3. Circular Watched Toggle button
             IconButton(
                 onClick = onToggleWatched,
                 modifier = Modifier
                     .size(44.dp)
                     .onFocusChanged { if (it.isFocused) onFocused() }
-                    .tvSelectionOutline(shape = CircleShape)
+                    .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
                     .testTag("ep_watched_toggle_${seasonNumber}_${episode.episode}")
             ) {
                 Icon(
                     imageVector = if (isWatched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
                     contentDescription = if (isWatched) "Mark $epCode unwatched" else "Mark $epCode watched",
-                    tint = if (isWatched) TitleWatchlistGreen else Color(0xFF9CA3AF),
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            // 4. Circular Info (i) button (violet/purple accent circle -> opens Episode Detail view)
-            IconButton(
-                onClick = onOpenDetails,
-                modifier = Modifier
-                    .size(44.dp)
-                    .onFocusChanged { if (it.isFocused) onFocused() }
-                    .tvSelectionOutline(shape = CircleShape)
-                    .testTag("ep_details_${seasonNumber}_${episode.episode}")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Info,
-                    contentDescription = "Episode details for $epCode",
-                    tint = ShowVioletAccent,
+                    tint = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
                 )
             }

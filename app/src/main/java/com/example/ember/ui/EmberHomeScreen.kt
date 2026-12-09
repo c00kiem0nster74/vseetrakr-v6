@@ -119,8 +119,18 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private val HeroImdbGold = Color(0xFFF5C518)
-private val SelectedRailPillFill = Color(0xFF2B3140)
-private val SearchInputFill = Color(0xFF151923)
+
+internal fun resolveInitialHomeRailKey(
+    railTabKeys: List<String>,
+    lastViewedRailId: String
+): String? {
+    val cleanLast = lastViewedRailId.trim()
+    if (cleanLast.isNotEmpty() && cleanLast in railTabKeys) return cleanLast
+    if (com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU in railTabKeys) {
+        return com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+    }
+    return railTabKeys.firstOrNull()
+}
 
 private data class HomeRailTab(
     val key: String,
@@ -160,7 +170,8 @@ fun EmberHomeScreen(
     onQuickToggleWatchlist: (EmberCard) -> Unit = {},
     onQuickWatchHeatVod: (EmberCard) -> Unit = {},
     onQuickWatchVodUltra: (EmberCard) -> Unit = {},
-    onLongPressCard: ((EmberCard) -> Unit)? = null
+    onLongPressCard: ((EmberCard) -> Unit)? = null,
+    onSelectHomeRail: (String) -> Unit = {}
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val hostView = LocalView.current
@@ -302,14 +313,16 @@ fun EmberHomeScreen(
                     )
                 )
             }
-            add(
-                HomeRailTab(
-                    key = "continue_watching",
-                    title = "Continue Watching",
-                    isContinueWatching = true,
-                    continueWatchingItems = filteredContinueWatching
+            if (state.filters.type != "movie") {
+                add(
+                    HomeRailTab(
+                        key = "continue_watching",
+                        title = "Continue Watching",
+                        isContinueWatching = true,
+                        continueWatchingItems = filteredContinueWatching
+                    )
                 )
-            )
+            }
             resolvedHomeWatchlistRails.forEach { rail ->
                 val filteredItems = EmberCardFilterEngine.filterAndSort(
                     cards = rail.items,
@@ -357,7 +370,20 @@ fun EmberHomeScreen(
         }
     }
 
-    var selectedRailKey by rememberSaveable { mutableStateOf("continue_watching") }
+    val railTabKeys = remember(railTabs) { railTabs.map { it.key } }
+    val railKeySignature = remember(railTabKeys) { railTabKeys.joinToString(",") }
+    val railFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val initialRailKey = remember(railTabKeys, state.lastViewedHomeRailId) {
+        resolveInitialHomeRailKey(railTabKeys, state.lastViewedHomeRailId)
+    }
+
+    var selectedRailKey by rememberSaveable {
+        mutableStateOf(
+            initialRailKey ?: com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+        )
+    }
+    var hasManualRailChoiceForType by remember(state.filters.type) { mutableStateOf(false) }
+    var programmaticTargetKey by remember { mutableStateOf<String?>(null) }
     var previousQueryBlank by remember { mutableStateOf(state.query.isBlank()) }
 
     LaunchedEffect(state.query.isBlank()) {
@@ -365,9 +391,32 @@ fun EmberHomeScreen(
         if (previousQueryBlank && !nowBlank) {
             selectedRailKey = "catalog_search"
         } else if (!previousQueryBlank && nowBlank && selectedRailKey == "catalog_search") {
-            selectedRailKey = "continue_watching"
+            selectedRailKey = resolveInitialHomeRailKey(railTabKeys, state.lastViewedHomeRailId)
+                ?: railTabKeys.firstOrNull().orEmpty()
         }
         previousQueryBlank = nowBlank
+    }
+
+    LaunchedEffect(state.filters.type, state.lastViewedHomeRailId, railKeySignature, state.query.isBlank()) {
+        if (state.query.isNotBlank() || railTabKeys.isEmpty()) return@LaunchedEffect
+        val currentValid = selectedRailKey in railTabKeys
+        val desired = if (!hasManualRailChoiceForType || !currentValid) {
+            resolveInitialHomeRailKey(railTabKeys, state.lastViewedHomeRailId)
+        } else {
+            selectedRailKey
+        }
+        if (desired != null) {
+            programmaticTargetKey = desired
+            selectedRailKey = desired
+            val targetIdx = railTabs.indexOfFirst { it.key == desired }
+            if (targetIdx >= 0) {
+                runCatching { railStripListState.scrollToItem(targetIdx) }
+            }
+            if (!hasManualRailChoiceForType) {
+                kotlinx.coroutines.yield()
+                runCatching { railFocusRequesters[desired]?.requestFocus() }
+            }
+        }
     }
 
     val activeTab = remember(railTabs, selectedRailKey) {
@@ -471,7 +520,7 @@ fun EmberHomeScreen(
                 yearDisplay = card.year?.toString().orEmpty(),
                 imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
                 episodeCode = if (isCwEpisodeFallback && firstCw != null) {
-                    "S${firstCw.seasonNumber ?: 1} E${firstCw.episodeNumber}"
+                    EpisodeCodeFormatter.format(firstCw.seasonNumber ?: 1, firstCw.episodeNumber ?: 1)
                 } else "",
                 episodeName = if (isCwEpisodeFallback && firstCw != null) {
                     firstCw.episodeTitle.ifBlank { firstCw.subtitle.orEmpty() }
@@ -521,18 +570,19 @@ fun EmberHomeScreen(
                 onSelectType = { chosen -> onUpdateFilters { it.copy(type = chosen) } }
             )
 
-            // Manage Lists primary violet pill button
+            // Manage Lists primary pill button
             val manageInteraction = remember { MutableInteractionSource() }
             val manageFocused by manageInteraction.collectIsFocusedAsState()
+            val pillShape = RoundedCornerShape(50)
             Surface(
                 onClick = onOpenManageLists,
                 interactionSource = manageInteraction,
-                shape = RoundedCornerShape(50),
+                shape = pillShape,
                 color = MaterialTheme.colorScheme.primary,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                 modifier = Modifier
                     .height(34.dp)
-                    .tvFocusBorderOverlay(focused = manageFocused, shape = RoundedCornerShape(50))
+                    .tvFocusBorderOverlay(focused = manageFocused, shape = pillShape, focusScale = 1.0f)
                     .testTag("home_manage_lists_button")
             ) {
                 Row(
@@ -543,36 +593,36 @@ fun EmberHomeScreen(
                     Icon(
                         imageVector = Icons.Default.DashboardCustomize,
                         contentDescription = "Manage Lists",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
                         text = "Manage Lists",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onPrimary,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
             }
 
-            // Sync Now dark pill button (triggers full Trakt + Firestore + catalog refresh)
+            // Sync compact pill button (triggers full Trakt + Firestore + catalog refresh)
             val syncInteraction = remember { MutableInteractionSource() }
             val syncFocused by syncInteraction.collectIsFocusedAsState()
             Surface(
                 onClick = onSyncNow,
                 interactionSource = syncInteraction,
-                shape = RoundedCornerShape(50),
+                shape = pillShape,
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .height(34.dp)
-                    .tvFocusBorderOverlay(focused = syncFocused, shape = RoundedCornerShape(50))
+                    .tvFocusBorderOverlay(focused = syncFocused, shape = pillShape, focusScale = 1.0f)
                     .testTag("home_sync_now_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -585,13 +635,13 @@ fun EmberHomeScreen(
                     } else {
                         Icon(
                             imageVector = Icons.Default.Sync,
-                            contentDescription = "Sync Now",
+                            contentDescription = "Sync",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(15.dp)
                         )
                     }
                     Text(
-                        text = "Sync Now",
+                        text = "Sync",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
@@ -609,7 +659,7 @@ fun EmberHomeScreen(
                 Surface(
                     onClick = onOpenTraktFilters,
                     interactionSource = filterInteraction,
-                    shape = RoundedCornerShape(50),
+                    shape = pillShape,
                     color = if (activeCount > 0) {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
                     } else {
@@ -621,7 +671,7 @@ fun EmberHomeScreen(
                     ),
                     modifier = Modifier
                         .height(34.dp)
-                        .tvFocusBorderOverlay(focused = filterFocused, shape = RoundedCornerShape(50))
+                        .tvFocusBorderOverlay(focused = filterFocused, shape = pillShape, focusScale = 1.0f)
                         .testTag("open_trakt_filters_button")
                 ) {
                     Row(
@@ -632,14 +682,14 @@ fun EmberHomeScreen(
                         Icon(
                             imageVector = Icons.Default.Tune,
                             contentDescription = "Open Filters",
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = if (activeCount > 0) "Filters ($activeCount)" else "Filters",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -653,7 +703,7 @@ fun EmberHomeScreen(
                 Surface(
                     onClick = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
                     interactionSource = sliderInteraction,
-                    shape = RoundedCornerShape(50),
+                    shape = pillShape,
                     color = if (sliderActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(
                         1.dp,
@@ -661,7 +711,7 @@ fun EmberHomeScreen(
                     ),
                     modifier = Modifier
                         .height(34.dp)
-                        .tvFocusBorderOverlay(focused = sliderFocused, shape = RoundedCornerShape(50))
+                        .tvFocusBorderOverlay(focused = sliderFocused, shape = pillShape, focusScale = 1.0f)
                         .testTag("filter_slider_toggle_button")
                 ) {
                     Row(
@@ -672,14 +722,14 @@ fun EmberHomeScreen(
                         Icon(
                             imageVector = Icons.Default.Tune,
                             contentDescription = if (isAdvancedFiltersExpanded) "Hide filters" else "Show filters",
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = if (activeCount > 0) "Filters ($activeCount)" else "Filters",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -693,7 +743,7 @@ fun EmberHomeScreen(
             val searchShape = RoundedCornerShape(10.dp)
             Surface(
                 shape = searchShape,
-                color = SearchInputFill,
+                color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     width = 1.dp,
                     color = if (searchFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
@@ -701,7 +751,7 @@ fun EmberHomeScreen(
                 modifier = Modifier
                     .weight(1f)
                     .height(34.dp)
-                    .tvFocusBorderOverlay(focused = searchFocused, shape = searchShape)
+                    .tvFocusBorderOverlay(focused = searchFocused, shape = searchShape, focusScale = 1.0f)
             ) {
                 Row(
                     modifier = Modifier
@@ -721,7 +771,7 @@ fun EmberHomeScreen(
                         onValueChange = onQueryChange,
                         singleLine = true,
                         interactionSource = searchInteraction,
-                        textStyle = MaterialTheme.typography.labelMedium.copy(color = Color.White),
+                        textStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
@@ -783,14 +833,14 @@ fun EmberHomeScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .size(34.dp)
-                    .tvFocusBorderOverlay(focused = clearFocused, shape = CircleShape)
+                    .tvFocusBorderOverlay(focused = clearFocused, shape = CircleShape, focusScale = 1.0f)
                     .testTag("ember_search_clear_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.Clear,
                         contentDescription = "Clear search",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -817,14 +867,14 @@ fun EmberHomeScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .size(34.dp)
-                    .tvFocusBorderOverlay(focused = voiceFocused, shape = CircleShape)
+                    .tvFocusBorderOverlay(focused = voiceFocused, shape = CircleShape, focusScale = 1.0f)
                     .testTag("ember_voice_search_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.Mic,
                         contentDescription = "Voice search",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -841,14 +891,14 @@ fun EmberHomeScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .size(34.dp)
-                    .tvFocusBorderOverlay(focused = refreshFocused, shape = CircleShape)
+                    .tvFocusBorderOverlay(focused = refreshFocused, shape = CircleShape, focusScale = 1.0f)
                     .testTag("ember_refresh_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Refresh catalog",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -886,39 +936,47 @@ fun EmberHomeScreen(
                 val pillInteraction = remember { MutableInteractionSource() }
                 val pillFocused by pillInteraction.collectIsFocusedAsState()
                 val pillShape = RoundedCornerShape(10.dp)
+                val railRequester = remember(tab.key) {
+                    railFocusRequesters.getOrPut(tab.key) { FocusRequester() }
+                }
                 val labelText = if (tab.count > 0) "${tab.title} (${tab.count})" else tab.title
 
-                LaunchedEffect(pillFocused) {
-                    if (pillFocused && selectedRailKey != tab.key) {
-                        selectedRailKey = tab.key
-                    }
-                }
-
                 Surface(
-                    onClick = { selectedRailKey = tab.key },
+                    onClick = {
+                        hasManualRailChoiceForType = true
+                        selectedRailKey = tab.key
+                        if (!tab.isSearchResults) onSelectHomeRail(tab.key)
+                    },
                     interactionSource = pillInteraction,
                     shape = pillShape,
                     color = if (isSelected) {
-                        SelectedRailPillFill
+                        MaterialTheme.colorScheme.surfaceVariant
                     } else {
                         MaterialTheme.colorScheme.surface
                     },
                     border = BorderStroke(
                         width = 1.dp,
                         color = if (isSelected) {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.95f)
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
                         } else {
                             MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
                         }
                     ),
                     modifier = Modifier
                         .height(34.dp)
+                        .focusRequester(railRequester)
                         .onFocusChanged { focusState ->
-                            if ((focusState.isFocused || focusState.hasFocus) && selectedRailKey != tab.key) {
-                                selectedRailKey = tab.key
+                            if (focusState.isFocused || focusState.hasFocus) {
+                                if (selectedRailKey != tab.key) {
+                                    hasManualRailChoiceForType = true
+                                    selectedRailKey = tab.key
+                                    if (!tab.isSearchResults) onSelectHomeRail(tab.key)
+                                } else if (programmaticTargetKey == tab.key) {
+                                    programmaticTargetKey = null
+                                }
                             }
                         }
-                        .tvFocusBorderOverlay(focused = pillFocused, shape = pillShape)
+                        .tvFocusBorderOverlay(focused = pillFocused, shape = pillShape, focusScale = 1.0f)
                         .testTag("home_rail_pill_${tab.key}")
                 ) {
                     Row(
@@ -930,7 +988,7 @@ fun EmberHomeScreen(
                             Icon(
                                 imageVector = Icons.Default.PlayCircle,
                                 contentDescription = null,
-                                tint = if (isSelected || pillFocused) Color.White else MaterialTheme.colorScheme.primary,
+                                tint = if (isSelected || pillFocused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(15.dp)
                             )
                         }
@@ -938,7 +996,7 @@ fun EmberHomeScreen(
                             text = labelText,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected || pillFocused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isSelected || pillFocused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             softWrap = false
                         )
@@ -998,11 +1056,12 @@ fun EmberHomeScreen(
                             )
                             Button(
                                 onClick = onRefresh,
+                                shape = RoundedCornerShape(24.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
                             ) {
-                                Text("Try Again")
+                                Text("Try Again", maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -1052,12 +1111,13 @@ fun EmberHomeScreen(
                             if (state.query.isNotBlank() || state.filters.advancedFilterCount > 0) {
                                 OutlinedButton(
                                     onClick = onResetFilters,
+                                    shape = RoundedCornerShape(20.dp),
                                     modifier = Modifier
                                         .heightIn(min = 42.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
+                                        .tvSelectionOutline(shape = RoundedCornerShape(20.dp), focusScale = 1.0f)
                                         .testTag("reset_filters_button")
                                 ) {
-                                    Text("Reset Filters")
+                                    Text("Reset Filters", maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -1162,12 +1222,13 @@ fun EmberHomeScreen(
                                         } else {
                                             OutlinedButton(
                                                 onClick = onLoadMore,
+                                                shape = RoundedCornerShape(24.dp),
                                                 modifier = Modifier
                                                     .heightIn(min = 48.dp)
-                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
                                                     .testTag("load_more_button")
                                             ) {
-                                                Text("Load More (${state.cards.size} of ${state.totalResults})")
+                                                Text("Load More (${state.cards.size} of ${state.totalResults})", maxLines = 1, softWrap = false)
                                             }
                                         }
                                     }
@@ -1293,14 +1354,14 @@ internal fun PosterQuickActionsDialog(
                     onClick = onToggleWatchlist
                 )
                 QuickActionMenuRow(
-                    label = "Watch on Heat VOD",
+                    label = "Watch on Heat",
                     icon = Icons.Default.PlayArrow,
                     accent = true,
                     testTag = "quick_action_watch_heat_vod",
                     onClick = onWatchHeatVod
                 )
                 QuickActionMenuRow(
-                    label = "Watch on VOD Ultra",
+                    label = "Watch on Ultra",
                     icon = Icons.Default.LiveTv,
                     accent = true,
                     testTag = "quick_action_watch_vod_ultra",
@@ -1311,11 +1372,12 @@ internal fun PosterQuickActionsDialog(
         confirmButton = {
             TextButton(
                 onClick = onDismiss,
+                shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
-                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
                     .testTag("quick_action_close")
             ) {
-                Text("Cancel")
+                Text("Cancel", maxLines = 1, softWrap = false)
             }
         }
     )
@@ -1344,7 +1406,7 @@ private fun QuickActionMenuRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape)
+            .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
             .testTag(testTag)
     ) {
         Row(
@@ -1357,13 +1419,13 @@ private fun QuickActionMenuRow(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = Color.White,
+                tint = if (accent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
+                color = if (accent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1393,7 +1455,7 @@ internal fun NaboFocusedHeroBanner(
     val interactiveModifier = if (onClick != null && hero != null) {
         Modifier
             .clip(heroShape)
-            .tvFocusBorderOverlay(focused = heroFocused, shape = heroShape)
+            .tvFocusBorderOverlay(focused = heroFocused, shape = heroShape, focusScale = 1.0f)
             .clickable(
                 interactionSource = heroInteraction,
                 indication = null,
@@ -1567,7 +1629,9 @@ internal fun NaboFocusedHeroBanner(
                                 text = hero.contentRating,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -1588,13 +1652,15 @@ internal fun NaboFocusedHeroBanner(
                                 text = hero.imdbRating,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
 
-                // Specific TV Episode ONLY (e.g., Continue Watching / Up Next): Episode badge ("S4 E8") + Episode Name
+                // Specific TV Episode ONLY (e.g., Continue Watching / Up Next): Episode badge ("S04 : E08") + Episode Name
                 val showEpisodeHeader = hero.focusMode == FocusedMediaFocusMode.SPECIFIC_EPISODE &&
                     (hero.episodeCode.isNotBlank() || hero.episodeName.isNotBlank())
                 if (showEpisodeHeader) {
@@ -1615,6 +1681,8 @@ internal fun NaboFocusedHeroBanner(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
@@ -1624,7 +1692,7 @@ internal fun NaboFocusedHeroBanner(
                                 text = hero.episodeName,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1666,14 +1734,16 @@ internal fun NaboFocusedHeroBanner(
                             Icon(
                                 imageVector = Icons.Default.Schedule,
                                 contentDescription = "Runtime",
-                                tint = Color.White.copy(alpha = 0.85f),
+                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = hero.runtimeDisplay,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

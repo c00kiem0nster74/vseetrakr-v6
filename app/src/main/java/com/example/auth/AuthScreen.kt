@@ -217,7 +217,7 @@ private fun BrandAndFeaturesHeader(centered: Boolean) {
         FeatureBullet(
             icon = Icons.Default.Tv,
             title = "Centralized VOD Search & Launch",
-            subtitle = "Aggregate Heat VOD, VOD Ultra & TMDB artwork with one-tap deep launch"
+            subtitle = "Aggregate Heat, Ultra & TMDB artwork with one-tap deep launch"
         )
         Spacer(modifier = Modifier.height(10.dp))
         FeatureBullet(

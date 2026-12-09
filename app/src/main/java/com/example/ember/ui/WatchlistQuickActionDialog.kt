@@ -245,7 +245,7 @@ fun GlobalWatchlistQuickActionDialog(
                 }
                 item(key = "quick_heat_vod") {
                     GlobalQuickActionRow(
-                        label = "Watch on Heat VOD",
+                        label = "Watch on Heat",
                         icon = Icons.Default.PlayArrow,
                         accent = true,
                         testTag = "quick_action_watch_heat_vod",
@@ -254,7 +254,7 @@ fun GlobalWatchlistQuickActionDialog(
                 }
                 item(key = "quick_vod_ultra") {
                     GlobalQuickActionRow(
-                        label = "Watch on VOD Ultra",
+                        label = "Watch on Ultra",
                         icon = Icons.Default.LiveTv,
                         accent = true,
                         testTag = "quick_action_watch_vod_ultra",
@@ -264,23 +264,27 @@ fun GlobalWatchlistQuickActionDialog(
             }
         },
         dismissButton = {
+            val btnShape = RoundedCornerShape(18.dp)
             TextButton(
                 onClick = onOpenDetails,
+                shape = btnShape,
                 modifier = Modifier
-                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                    .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
                     .testTag("quick_action_open_details")
             ) {
-                Text("Open Details")
+                Text("Open Details", maxLines = 1, softWrap = false)
             }
         },
         confirmButton = {
+            val btnShape = RoundedCornerShape(18.dp)
             TextButton(
                 onClick = onDismiss,
+                shape = btnShape,
                 modifier = Modifier
-                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                    .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
                     .testTag("quick_action_close")
             ) {
-                Text("Close")
+                Text("Close", maxLines = 1, softWrap = false)
             }
         }
     )

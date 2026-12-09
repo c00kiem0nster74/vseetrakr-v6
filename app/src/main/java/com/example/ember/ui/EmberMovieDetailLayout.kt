@@ -125,7 +125,7 @@ internal fun MovieReferenceDetailLayout(
     val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
         ?: detail?.rated?.takeIf { it.isNotBlank() }
     val ratingReasonCompact = remember(header?.mpaaReason, ratedText) {
-        val raw = header?.mpaaReason?.trim().orEmpty()
+        val raw = MpaaAdvisoryFormatter.formatReason(ratedText.orEmpty(), header?.mpaaReason)
         if (raw.isBlank()) null
         else raw
             .replace(Regex("^Rated\\s+[A-Z0-9-]+\\s+for\\s+", RegexOption.IGNORE_CASE), "")
@@ -351,44 +351,20 @@ internal fun MovieReferenceDetailLayout(
             }
             if (!rtText.isNullOrBlank()) {
                 if (addedMeta) HeaderPipeDivider()
-                Surface(
-                    color = TitleRtCrimsonBg,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier
-                        .semantics(mergeDescendants = true) {}
-                        .testTag("header_rating_rt")
-                ) {
-                    Text(
-                        text = "RT $rtText",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = TitleRtCoral,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                RottenTomatoesBadge(
+                    scoreText = rtText,
+                    compact = true,
+                    testTag = "header_rating_rt"
+                )
                 addedMeta = true
             }
             if (!metascoreText.isNullOrBlank()) {
                 if (addedMeta) HeaderPipeDivider()
-                Surface(
-                    color = TitleMetaGreenBg,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier
-                        .semantics(mergeDescendants = true) {}
-                        .testTag("header_rating_metascore")
-                ) {
-                    Text(
-                        text = "Metascore $metascoreText",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = TitleMetaGreen,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                MetacriticBadge(
+                    scoreText = metascoreText,
+                    compact = true,
+                    testTag = "header_rating_metascore"
+                )
             }
         }
 
@@ -576,22 +552,23 @@ internal fun MovieReferenceDetailLayout(
                         }
                     }
 
-                    // 3. Watch on Heat VOD primary violet pill (#8B5CF6)
+                    // 3. Watch on Heat primary violet pill
+                    val actionPillShape = RoundedCornerShape(24.dp)
                     Button(
                         onClick = onLaunchHeatVod,
                         enabled = canShowHeatButton,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ShowVioletAccent,
-                            contentColor = Color.White,
-                            disabledContainerColor = ShowPillSurface,
-                            disabledContentColor = Color.White.copy(alpha = 0.45f)
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                         ),
-                        shape = RoundedCornerShape(24.dp),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
+                        shape = actionPillShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 46.dp)
                             .focusRequester(primaryActionFocusRequester)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                             .testTag("watch_heat_vod_button")
                     ) {
                         Icon(
@@ -601,7 +578,7 @@ internal fun MovieReferenceDetailLayout(
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = "Watch on Heat VOD",
+                            text = "Watch on Heat",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -609,21 +586,21 @@ internal fun MovieReferenceDetailLayout(
                         )
                     }
 
-                    // 4. Watch on VOD Ultra secondary light-grey/silver pill
+                    // 4. Watch on Ultra secondary silver pill
                     Button(
                         onClick = onLaunchVodUltra,
                         enabled = canShowUltraButton,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = VodUltraLightBg,
-                            contentColor = VodUltraLightContent,
-                            disabledContainerColor = ShowPillSurface.copy(alpha = 0.72f),
-                            disabledContentColor = Color.White.copy(alpha = 0.42f)
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
                         ),
-                        shape = RoundedCornerShape(24.dp),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 11.dp),
+                        shape = actionPillShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .heightIn(min = 46.dp)
+                            .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                             .testTag("watch_vod_ultra_button")
                     ) {
                         Icon(
@@ -633,7 +610,7 @@ internal fun MovieReferenceDetailLayout(
                         )
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            text = "Watch on VOD Ultra",
+                            text = "Watch on Ultra",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -645,19 +622,19 @@ internal fun MovieReferenceDetailLayout(
                     OutlinedButton(
                         onClick = onToggleMovieWatched,
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isMovieWatched) TitleMetaGreenBg.copy(alpha = 0.55f) else ShowCardSurface,
-                            contentColor = if (isMovieWatched) TitleMetaGreen else Color(0xFFC4B5FD)
+                            containerColor = if (isMovieWatched) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface,
+                            contentColor = if (isMovieWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                         ),
                         border = BorderStroke(
                             1.dp,
-                            if (isMovieWatched) TitleWatchlistGreen.copy(alpha = 0.75f)
-                            else Color.White.copy(alpha = 0.16f)
+                            if (isMovieWatched) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
                         ),
-                        shape = RoundedCornerShape(24.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        shape = actionPillShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .heightIn(min = 46.dp)
+                            .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                             .testTag("movie_watched_toggle_button")
                     ) {
                         Icon(

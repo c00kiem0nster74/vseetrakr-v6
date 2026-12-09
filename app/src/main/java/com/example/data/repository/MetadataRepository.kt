@@ -2985,7 +2985,7 @@ class MetadataRepository(
                             card = card,
                             imdbId = card.imdbId.orEmpty(),
                             imdbRating = formatRatingOneDecimal(card.imdb),
-                            categoryTag = "Recommended for You",
+                            categoryTag = "Recommended",
                             isCam = card.isCamRelease,
                             sourceReason = "Trakt Personal Recommendation"
                         )

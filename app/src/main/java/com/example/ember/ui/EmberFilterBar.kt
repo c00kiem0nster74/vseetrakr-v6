@@ -443,7 +443,7 @@ private fun BasicFilterSegmentPill(
         },
         modifier = Modifier
             .height(28.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape)
+            .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
             .testTag(testTag)
     ) {
         Box(
@@ -454,7 +454,9 @@ private fun BasicFilterSegmentPill(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

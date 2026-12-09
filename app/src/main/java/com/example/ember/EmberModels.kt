@@ -316,7 +316,7 @@ data class HomeRailConfigItem(
             ),
             CuratedHomeRailSpec(
                 railId = BUILTIN_RECOMMENDED_FOR_YOU,
-                title = "Recommended for You",
+                title = "Recommended",
                 sourceLabel = "CURATED • TRAKT",
                 defaultOrder = 2,
                 mediaTypeHint = null,
@@ -886,8 +886,8 @@ object TraktFilterOptions {
     val AVAILABILITY: List<Pair<String?, String>> = listOf(
         null to "All",
         "streaming_now" to "Streaming Now",
-        "heatvod" to "Heat VOD",
-        "vod_ultra" to "VOD Ultra",
+        "heatvod" to "Heat",
+        "vod_ultra" to "Ultra",
         "4k" to "4K Ultra HD",
         "coming_soon" to "Coming Soon"
     )
@@ -1652,14 +1652,14 @@ object EmberServices {
 }
 
 enum class EmberWatchApp(val key: String, val label: String, val pkg: String) {
-    HeatVod("heatvod", "Heat VOD", HeatVodLauncher.HEAT_VOD),
-    VodUltra("heatvod_ultra", "VOD Ultra", HeatVodLauncher.VOD_ULTRA);
+    HeatVod("heatvod", "Heat", HeatVodLauncher.HEAT_VOD),
+    VodUltra("heatvod_ultra", "Ultra", HeatVodLauncher.VOD_ULTRA);
 
     fun matchesKey(appKey: String): Boolean {
         val norm = appKey.trim().lowercase(Locale.ROOT)
         return when (this) {
-            HeatVod -> norm == "heatvod" || norm == "heat_vod" || norm == "heat vod"
-            VodUltra -> norm == "heatvod_ultra" || norm == "vodultra" || norm == "vod_ultra" || norm == "vod ultra"
+            HeatVod -> norm == "heatvod" || norm == "heat_vod" || norm == "heat vod" || norm == "heat"
+            VodUltra -> norm == "heatvod_ultra" || norm == "vodultra" || norm == "vod_ultra" || norm == "vod ultra" || norm == "ultra"
         }
     }
 }

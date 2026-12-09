@@ -144,7 +144,7 @@ class WatchProgressRepository(
         }
 
         fun formatEpisodeCode(seasonNumber: Int, episodeNumber: Int): String =
-            "S%02dE%02d".format(Locale.US, seasonNumber.coerceAtLeast(0), episodeNumber.coerceAtLeast(0))
+            "S%02d : E%02d".format(Locale.US, seasonNumber.coerceAtLeast(0), episodeNumber.coerceAtLeast(0))
 
         fun formatIsoAirDate(isoDate: String?): String {
             val cleaned = isoDate?.trim().orEmpty()
