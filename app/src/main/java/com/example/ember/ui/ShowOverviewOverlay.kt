@@ -318,21 +318,6 @@ fun ShowOverviewOverlay(
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.testTag("show_overview_synopsis")
                             )
-                            header?.rottenTomatoesConsensus?.takeIf { it.isNotBlank() }?.let { consensus ->
-                                Text(
-                                    text = "Critics Consensus: $consensus",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                            }
-                            header?.awards?.takeIf { it.isNotBlank() }?.let { awards ->
-                                Text(
-                                    text = "Awards: $awards",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.tertiary
-                                )
-                            }
                         }
                     }
                 }
@@ -412,7 +397,8 @@ fun ShowOverviewOverlay(
             }
 
             // Viewer Reviews (when loaded)
-            if (state.activeTitleReviews.isNotEmpty()) {
+            val showReviews = header?.reviews.orEmpty()
+            if (showReviews.isNotEmpty()) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
@@ -425,7 +411,7 @@ fun ShowOverviewOverlay(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    state.activeTitleReviews.take(4).forEach { review ->
+                    showReviews.take(4).forEach { review ->
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             shape = RoundedCornerShape(10.dp),
@@ -446,9 +432,10 @@ fun ShowOverviewOverlay(
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
-                                    review.rating?.takeIf { it > 0.0 }?.let { r ->
+                                    val ratingLabel = review.fiveStarScore.ifBlank { review.rating }.trim()
+                                    if (ratingLabel.isNotBlank()) {
                                         Text(
-                                            text = "★ ${String.format(Locale.US, "%.1f", r)}/10",
+                                            text = "★ $ratingLabel",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = TitleImdbGold

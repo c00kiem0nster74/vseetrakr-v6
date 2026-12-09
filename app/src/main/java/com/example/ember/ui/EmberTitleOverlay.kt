@@ -2012,7 +2012,7 @@ private fun TitleFrozenHeaderSection(
 }
 
 @Composable
-private fun TitleCastChip(
+internal fun TitleCastChip(
     member: EpisodeCastMember,
     testTag: String,
     onClick: () -> Unit

@@ -18,11 +18,11 @@
     <string name="tab_discover">Discover</string>
     <string name="show_on_home">Show on Home</string>
     <string name="import_watchlists">Import Watchlists</string>
-    <string name="search_hint">Search Heat VOD, VOD Ultra, TMDB…</string>
+    <string name="search_hint">Search Heat, Ultra, TMDB…</string>
     <string name="voice_search_desc">Voice search</string>
     <string name="offline_banner">Offline Mode • Changes queued for cloud sync</string>
-    <string name="watch_heat_vod">Watch on Heat VOD</string>
-    <string name="watch_vod_ultra">Watch on VOD Ultra</string>
+    <string name="watch_heat_vod">Watch on Heat</string>
+    <string name="watch_vod_ultra">Watch on Ultra</string>
     <string name="mark_watched">Mark Watched</string>
     <string name="mark_season_unwatched">Mark Season Unwatched</string>
     <string name="episode_channel_name">New Episode Releases</string>
@@ -37,7 +37,7 @@
     <string name="auto_play_on_launch">Auto-Play on Launch</string>
     <string name="tv_receiver_mode">TV Receiver Mode</string>
     <string name="autopilot_service_label">vSeeTrakr Autopilot</string>
-    <string name="autopilot_service_description">Automates searching and selecting movies and episodes directly inside Heat VOD and VOD Ultra when you launch a title from vSeeTrakr. Press Back at any time to cancel.</string>
+    <string name="autopilot_service_description">Automates searching and selecting movies and episodes directly inside Heat and Ultra when you launch a title from vSeeTrakr. Press Back at any time to cancel.</string>
     <string name="open_accessibility_settings">Open Accessibility Settings</string>
-    <string name="unavailable_on_vod">Not currently available on Heat VOD or VOD Ultra</string>
+    <string name="unavailable_on_vod">Not currently available on Heat or Ultra</string>
 </resources>

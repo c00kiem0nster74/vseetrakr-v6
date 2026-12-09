@@ -216,17 +216,10 @@ fun MediaPosterCard(
                         }
                     }
                     if (item.rtScore > 0) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f),
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = "RT ${item.rtScore}%",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
-                            )
-                        }
+                        com.example.ember.ui.RottenTomatoesBadge(
+                            scoreText = "${item.rtScore}%",
+                            compact = true
+                        )
                     }
                     if (item.qualityBadges.any { it.contains("4K", true) }) {
                         Surface(
@@ -534,11 +527,19 @@ fun RatingBadgesRow(
                         vertical = if (compact) 2.dp else 4.dp
                     )
                 ) {
-                    Text(
-                        text = if (rtScore > 0) "RT $rtScore%" else "RT",
-                        style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    com.example.ember.ui.TomatometerIcon(
+                        tier = com.example.ember.ui.TomatometerTier.fromPercent(rtScore.takeIf { it > 0 }),
+                        size = if (compact) 13.dp else 16.dp
                     )
+                    if (rtScore > 0) {
+                        Text(
+                            text = "$rtScore%",
+                            style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                     if (resolvedRtUrl != null) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,
@@ -664,7 +665,7 @@ fun EpisodeDetailDialog(
                     } else {
                         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
                             Text(
-                                text = "Not yet on Heat VOD / VOD Ultra",
+                                text = "Not yet on Heat / Ultra",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -682,14 +683,14 @@ fun EpisodeDetailDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
                 ) {
                     Icon(
                         imageVector = if (isWatched) Icons.Default.CheckCircle else Icons.Outlined.CheckCircle,
                         contentDescription = null
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (isWatched) "Watched ✓ (Tap to Unmark)" else "Mark Episode Watched")
+                    Text(if (isWatched) "Watched" else "Mark Watched")
                 }
                 if (canLaunchHeatVod && onWatchHeatVod != null) {
                     OutlinedButton(
@@ -700,12 +701,12 @@ fun EpisodeDetailDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
                             .testTag("episode_watch_heat_vod_button")
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Watch on Heat VOD")
+                        Text("Watch on Heat")
                     }
                 }
                 if (canLaunchVodUltra && onWatchVodUltra != null) {
@@ -717,12 +718,12 @@ fun EpisodeDetailDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
                             .testTag("episode_watch_vod_ultra_button")
                     ) {
                         Icon(Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Watch on VOD Ultra")
+                        Text("Watch on Ultra")
                     }
                 }
                 if (canLaunchAny && onPlayOnTv != null) {

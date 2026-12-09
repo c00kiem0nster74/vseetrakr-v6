@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
@@ -175,9 +176,9 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         assertTrue("CAM badge should appear below overview", camBounds.top >= overviewBounds.bottom)
         assertTrue("CAM badge should appear above Watch Next chips", camBounds.bottom <= watchNextBounds.top)
 
-        // Movie Watch chips follow naming convention ("Watch on..."); Search Heat VOD removed
-        composeRule.onNodeWithText("Watch on Heat VOD").assertIsDisplayed()
-        composeRule.onNodeWithText("Watch on VOD Ultra").assertIsDisplayed()
+        // Movie Watch chips follow naming convention ("Watch on..."); Search Heat removed
+        composeRule.onNodeWithText("Watch on Heat").assertIsDisplayed()
+        composeRule.onNodeWithText("Watch on Ultra").assertIsDisplayed()
         composeRule.onNodeWithTag("search_heat_vod_button").assertDoesNotExist()
     }
 
@@ -466,7 +467,7 @@ class TitleDrillDownAndCastProfileRobolectricTest {
 
         composeRule.onNodeWithTag("show_detail_genres").assertIsDisplayed()
         composeRule.onNodeWithTag("title_overview_text").assertIsDisplayed()
-        composeRule.onNodeWithTag("title_main_cast_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("title_main_cast_section").assertDoesNotExist()
         composeRule.onNodeWithTag("nabo_watch_info_panel").assertIsDisplayed()
         composeRule.onNodeWithText("1 unwatched").assertIsDisplayed()
 
@@ -499,26 +500,37 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("show_trailer_player_overlay").assertDoesNotExist()
 
-        // 6. Verify Episode 1 right-side controls in exact horizontal order:
-        // 1. Heat VOD -> 2. VOD Ultra -> 3. Watched Checkmark -> 4. Info (i)
+        // 6. Verify Show Info chip above Trailer opens the full Show Overview overlay
+        val showInfoBounds = composeRule.onNodeWithTag("show_overview_info_button").getBoundsInRoot()
+        val showTrailerBounds = composeRule.onNodeWithTag("watch_trailer_button").getBoundsInRoot()
+        assertTrue(showInfoBounds.bottom <= showTrailerBounds.top + 4.dp)
+        composeRule.onNodeWithTag("show_overview_info_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_overview_overlay").assertIsDisplayed()
+        composeRule.onNodeWithTag("show_overview_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_overview_overlay").assertDoesNotExist()
+
+        // 7. Verify Episode 1 right-side controls in exact horizontal order:
+        // 1. Heat -> 2. Ultra -> 3. Watched Checkmark (and NO episode info button)
         val ep1HeatBounds = composeRule.onNodeWithTag("ep_heat_vod_1_1").getBoundsInRoot()
         val ep1UltraBounds = composeRule.onNodeWithTag("ep_vod_ultra_1_1").getBoundsInRoot()
         val ep1WatchedBounds = composeRule.onNodeWithTag("ep_watched_toggle_1_1").getBoundsInRoot()
-        val ep1InfoBounds = composeRule.onNodeWithTag("ep_details_1_1").getBoundsInRoot()
         assertTrue(ep1HeatBounds.left < ep1UltraBounds.left)
         assertTrue(ep1UltraBounds.left < ep1WatchedBounds.left)
-        assertTrue(ep1WatchedBounds.left < ep1InfoBounds.left)
+        composeRule.onNodeWithTag("ep_details_1_1").assertDoesNotExist()
+        composeRule.onNodeWithTag("ep_details_1_2").assertDoesNotExist()
 
-        // Episode 2 has empty heatId -> Heat VOD disabled, VOD Ultra enabled
+        // Episode 2 has empty heatId -> Heat disabled, Ultra enabled
         composeRule.onNodeWithTag("ep_heat_vod_1_2").assertIsNotEnabled()
         composeRule.onNodeWithTag("ep_vod_ultra_1_2").assertIsEnabled()
 
-        // 7. Focusing an episode pill dynamically updates top ratings bar & description section
-        composeRule.onNodeWithTag("ep_details_1_2").requestFocus()
+        // 8. Focusing an episode pill dynamically updates top ratings bar & description section
+        composeRule.onNodeWithTag("ep_vod_ultra_1_2").requestFocus()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("focused_episode_header_code")
             .assertIsDisplayed()
-            .assertTextEquals("S01E02")
+            .assertTextEquals("S01 : E02")
         composeRule.onNodeWithTag("header_meta_runtime").assertIsDisplayed()
         composeRule.onNodeWithText("48 min").assertIsDisplayed()
         composeRule.onNodeWithTag("focused_episode_rating_pill").assertIsDisplayed()
@@ -533,11 +545,9 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         composeRule.onNodeWithTag("focused_episode_header_panel").assertDoesNotExist()
         composeRule.onNodeWithText("A high school chemistry teacher turns to manufacturing methamphetamine.").assertIsDisplayed()
 
-        // Clicking Watched checkmark & Info (i) icons trigger callbacks
+        // Clicking Watched checkmark triggers callback
         composeRule.onNodeWithTag("ep_watched_toggle_1_2").performClick()
         assertEquals(1 to 2, toggledEp)
-        composeRule.onNodeWithTag("ep_details_1_2").performClick()
-        assertEquals(2, openedDetailEp)
     }
 
     @Test
@@ -768,7 +778,7 @@ class TitleDrillDownAndCastProfileRobolectricTest {
         composeRule.onNodeWithTag("episode_section_overview").assertIsDisplayed()
         composeRule.onNodeWithTag("episode_section_ratings").assertIsDisplayed()
         composeRule.onNodeWithText("IMDb 9.1 (45,000)").assertIsDisplayed()
-        composeRule.onNodeWithText("RT 96%").assertIsDisplayed()
+        composeRule.onNodeWithTag("episode_detail_rating_rt").assertIsDisplayed().assertTextContains("96%", substring = true)
         composeRule.onNodeWithText("A razor-sharp premiere powered by Bryan Cranston.").assertIsDisplayed()
 
         // Scroll to Cast & Crew section and click Cast chip -> triggers Cast & Crew Profile navigation

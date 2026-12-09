@@ -370,11 +370,11 @@ fun EpisodeDetailOverlay(
                                     ) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Watch on Heat VOD")
+                                        Text("Watch on Heat", maxLines = 1, softWrap = false)
                                     }
                                 }
 
-                                // 3. Watch on VOD Ultra (Episodes use "Watch on...")
+                                // 3. Watch on Ultra (Episodes use "Watch on...")
                                 if (canLaunchVodUltra) {
                                     Button(
                                         onClick = onLaunchVodUltra,
@@ -384,12 +384,12 @@ fun EpisodeDetailOverlay(
                                         ),
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
-                                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
                                             .testTag("episode_detail_play_vod_ultra")
                                     ) {
                                         Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Watch on VOD Ultra")
+                                        Text("Watch on Ultra", maxLines = 1, softWrap = false)
                                     }
                                 }
 

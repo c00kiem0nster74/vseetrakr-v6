@@ -1554,14 +1554,14 @@ private fun CalendarWatchlistPickerDialog(
                             val isHomeRail = wl.id in homeEnabledIds
                             Surface(
                                 color = if (isChecked) {
-                                    WatchlistAccent.copy(alpha = 0.16f)
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
                                     .clickable {
                                         selected = if (isChecked) selected - wl.id else selected + wl.id
                                     }

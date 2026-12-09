@@ -345,8 +345,8 @@ class SidebarAndDiscoverRobolectricTest {
         composeRule.onNodeWithText("SERIES FINALE", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("unwatched_badge_show/101", useUnmergedTree = true).assertIsDisplayed()
 
-        // Quick Add to Watchlist action toggles watchlist state
-        composeRule.onNodeWithTag("discover_card_watchlist_show/101").performClick()
+        // Quick Add to Watchlist action toggles watchlist state for the focused title
+        composeRule.onNodeWithTag("discover_quick_watchlist_button").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf("show/101"), toggledCards)
         assertTrue("tv_101" in uiState.watchlistMediaKeys)
@@ -401,7 +401,6 @@ class SidebarAndDiscoverRobolectricTest {
         composeRule.onNodeWithTag("discover_imdb_info_pill").assertIsDisplayed()
         composeRule.onNodeWithTag("discover_release_date_pill").assertIsDisplayed()
         composeRule.onNodeWithTag("discover_play_trailer_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("discover_card_trailer_movie/5500").assertIsDisplayed()
 
         composeRule.onNodeWithTag("discover_play_trailer_button").performClick()
         composeRule.waitForIdle()

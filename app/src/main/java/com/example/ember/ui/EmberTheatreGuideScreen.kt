@@ -767,8 +767,8 @@ private fun TheatreGuideHeroPanel(
                             }
                         } else if (isStreaming) {
                             val vodLabel = buildString {
-                                if (item.hasVodUltra) append("VOD Ultra")
-                                else if (item.hasHeatVod) append("Heat VOD")
+                                if (item.hasVodUltra) append("Ultra")
+                                else if (item.hasHeatVod) append("Heat")
                                 if (item.vodQuality.isNotBlank()) {
                                     if (isNotEmpty()) append(" • ")
                                     append(item.vodQuality)
@@ -777,15 +777,17 @@ private fun TheatreGuideHeroPanel(
                             if (vodLabel.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFF1E293B),
-                                    border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.6f)),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
                                     modifier = Modifier.testTag("theatre_hero_vod_source_badge")
                                 ) {
                                     Text(
                                         text = vodLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF7DD3FC),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
@@ -915,43 +917,21 @@ private fun TheatreGuideHeroPanel(
 
                         if (rtScore.isNotBlank()) {
                             item {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = TheatreRtRed.copy(alpha = 0.18f),
-                                    border = BorderStroke(1.dp, TheatreRtRed.copy(alpha = 0.55f)),
-                                    modifier = Modifier
-                                        .semantics(mergeDescendants = true) {}
-                                        .testTag("theatre_hero_rt_pill")
-                                ) {
-                                    Text(
-                                        text = "RT $rtScore",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFFCA5A5),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                                RottenTomatoesBadge(
+                                    scoreText = rtScore,
+                                    compact = true,
+                                    testTag = "theatre_hero_rt_pill"
+                                )
                             }
                         }
 
                         if (metaScore.isNotBlank()) {
                             item {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = TheatreMetascoreGreen.copy(alpha = 0.18f),
-                                    border = BorderStroke(1.dp, TheatreMetascoreGreen.copy(alpha = 0.55f)),
-                                    modifier = Modifier
-                                        .semantics(mergeDescendants = true) {}
-                                        .testTag("theatre_hero_metascore_pill")
-                                ) {
-                                    Text(
-                                        text = "Metascore $metaScore",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF86EFAC),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                                MetacriticBadge(
+                                    scoreText = metaScore,
+                                    compact = true,
+                                    testTag = "theatre_hero_metascore_pill"
+                                )
                             }
                         }
                     }
@@ -967,7 +947,7 @@ private fun TheatreGuideHeroPanel(
                                 Text(
                                     text = "Director: ${item.director}",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFFE2E8F0),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.testTag("theatre_hero_director")
@@ -977,7 +957,7 @@ private fun TheatreGuideHeroPanel(
                                 Text(
                                     text = "Cast: ${item.topCast.joinToString(", ")}",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFF94A3B8),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
@@ -993,7 +973,7 @@ private fun TheatreGuideHeroPanel(
                         Text(
                             text = item.overview,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFCBD5E1),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("theatre_hero_synopsis")
@@ -1003,6 +983,7 @@ private fun TheatreGuideHeroPanel(
                     Spacer(modifier = Modifier.height(2.dp))
 
                     // Row 5: Full Functionality Actions (Inline Trailer, Trakt Watchlist, Release Reminder, Details)
+                    val actionBtnShape = RoundedCornerShape(12.dp)
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1010,88 +991,109 @@ private fun TheatreGuideHeroPanel(
                     ) {
                         Button(
                             onClick = onPlayTrailer,
+                            shape = actionBtnShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = TheatreTrailerRed,
-                                contentColor = Color.White
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 42.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
                                 .testTag("discover_play_trailer_button")
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (!item.youtubeTrailerKey.isNullOrBlank()) "Trailer" else "Find Trailer",
-                                fontWeight = FontWeight.Bold
+                                text = "Trailer",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
                         OutlinedButton(
                             onClick = onToggleWatchlist,
+                            shape = actionBtnShape,
                             border = BorderStroke(
                                 1.dp,
-                                if (isInWatchlist) TheatreStreamingGreen else Color.White.copy(alpha = 0.4f)
+                                if (isInWatchlist) TheatreStreamingGreen else MaterialTheme.colorScheme.outline
                             ),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 42.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
                                 .testTag("discover_quick_watchlist_button")
                         ) {
                             Icon(
                                 imageVector = if (isInWatchlist) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
                                 contentDescription = null,
-                                tint = if (isInWatchlist) TheatreStreamingGreen else Color.White,
+                                tint = if (isInWatchlist) TheatreStreamingGreen else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isInWatchlist) "In Trakt Watchlist" else "Add to Watchlist",
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold
+                                text = if (isInWatchlist) "In Watchlist" else "+ Watchlist",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
                         OutlinedButton(
                             onClick = onToggleReminder,
+                            shape = actionBtnShape,
                             border = BorderStroke(
                                 1.dp,
-                                if (isReminderSet) TheatreOnlyAmber else Color.White.copy(alpha = 0.4f)
+                                if (isReminderSet) TheatreOnlyAmber else MaterialTheme.colorScheme.outline
                             ),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 42.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
                                 .testTag("theatre_reminder_button")
                         ) {
                             Icon(
                                 imageVector = if (isReminderSet) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
                                 contentDescription = null,
-                                tint = if (isReminderSet) TheatreOnlyAmber else Color.White,
+                                tint = if (isReminderSet) TheatreOnlyAmber else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (isReminderSet) "Reminder Set" else "Release Reminder",
-                                color = if (isReminderSet) TheatreOnlyAmber else Color.White,
-                                fontWeight = FontWeight.SemiBold
+                                color = if (isReminderSet) TheatreOnlyAmber else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
                         OutlinedButton(
                             onClick = onOpenDetails,
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            shape = actionBtnShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 42.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
                                 .testTag("discover_open_details_button")
                         ) {
-                            Icon(Icons.Default.Info, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                            Icon(
+                                Icons.Default.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(17.dp)
+                            )
                             Spacer(modifier = Modifier.width(5.dp))
-                            Text("Details", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Details",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
