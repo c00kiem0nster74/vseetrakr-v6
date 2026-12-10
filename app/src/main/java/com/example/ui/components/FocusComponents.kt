@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -194,42 +196,44 @@ fun TvSelectableChip(
         else -> unselectedBorderColor
     }
 
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        interactionSource = interactionSource,
-        shape = shape,
-        color = containerColor,
-        contentColor = contentColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = modifier
-            .defaultMinSize(minHeight = minHeight)
-            .tvFocusBorderOverlay(
-                focused = isFocused,
-                selected = selected,
-                shape = shape,
-                focusScale = 1.0f
-            )
-    ) {
-        Row(
-            modifier = Modifier.padding(contentPadding),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            interactionSource = interactionSource,
+            shape = shape,
+            color = containerColor,
+            contentColor = contentColor,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = modifier
+                .defaultMinSize(minHeight = minHeight)
+                .tvFocusBorderOverlay(
+                    focused = isFocused,
+                    selected = selected,
+                    shape = shape,
+                    focusScale = 1.0f
+                )
         ) {
-            if (leadingIcon != null) {
-                leadingIcon()
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.SemiBold,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (trailingContent != null) {
-                trailingContent()
+            Row(
+                modifier = Modifier.padding(contentPadding),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (leadingIcon != null) {
+                    leadingIcon()
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.SemiBold,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (trailingContent != null) {
+                    trailingContent()
+                }
             }
         }
     }

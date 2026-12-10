@@ -38,11 +38,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ember.CamFilterMode
@@ -359,6 +362,7 @@ fun EmberSortChipRow(
 ) {
     val activeOpt = filters.activeSortOption
     val activeDir = filters.effectiveSortDirection
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
@@ -371,6 +375,7 @@ fun EmberSortChipRow(
             FilterChip(
                 selected = selected,
                 onClick = { onToggleSort(option) },
+                shape = RoundedCornerShape(10.dp),
                 label = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -405,6 +410,7 @@ fun EmberSortChipRow(
                     .testTag("adv_sort_${option.key}")
             )
         }
+    }
     }
 }
 
@@ -580,12 +586,14 @@ fun EmberBasicAndAdvancedFilterBar(
                     }
 
                     // Row 2: Genre
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                     AdvancedFilterSectionRow(title = "Genre") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             item {
                                 FilterChip(
                                     selected = filters.genres.isEmpty(),
                                     onClick = { onUpdateFilters { it.copy(genres = emptyList()) } },
+                                    shape = RoundedCornerShape(10.dp),
                                     label = { Text("All Genres", style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier
                                         .heightIn(min = 38.dp)
@@ -603,6 +611,7 @@ fun EmberBasicAndAdvancedFilterBar(
                                             )
                                         }
                                     },
+                                    shape = RoundedCornerShape(10.dp),
                                     label = { Text(genre, style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier
                                         .heightIn(min = 38.dp)
@@ -642,6 +651,7 @@ fun EmberBasicAndAdvancedFilterBar(
                                             )
                                         }
                                     },
+                                    shape = RoundedCornerShape(10.dp),
                                     label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                                     modifier = Modifier
                                         .heightIn(min = 38.dp)
@@ -668,6 +678,7 @@ fun EmberBasicAndAdvancedFilterBar(
                                             it.copy(tmdbRatingMin = minScore, traktRatingMin = null)
                                         }
                                     },
+                                    shape = RoundedCornerShape(10.dp),
                                     label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                                     modifier = Modifier
                                         .heightIn(min = 38.dp)
@@ -684,6 +695,7 @@ fun EmberBasicAndAdvancedFilterBar(
                                 FilterChip(
                                     selected = filters.effectiveCamFilter == camOpt,
                                     onClick = { onUpdateFilters { it.withCamFilter(camOpt) } },
+                                    shape = RoundedCornerShape(10.dp),
                                     label = { Text(camOpt.label, style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier
                                         .heightIn(min = 38.dp)
@@ -695,6 +707,7 @@ fun EmberBasicAndAdvancedFilterBar(
                                 FilterChip(
                                     selected = filters.fourK,
                                     onClick = { onUpdateFilters { it.copy(fourK = !it.fourK) } },
+                                    shape = RoundedCornerShape(10.dp),
                                     label = { Text("4K Ultra HD", style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier
                                         .heightIn(min = 38.dp)
@@ -703,6 +716,7 @@ fun EmberBasicAndAdvancedFilterBar(
                                 )
                             }
                         }
+                    }
                     }
                 }
             }

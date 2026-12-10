@@ -56,16 +56,16 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,6 +83,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -98,6 +99,7 @@ import com.example.ember.WatchedFilterMode
 import com.example.model.CalendarEntry
 import com.example.model.MediaType
 import com.example.ui.components.TvSelectableChip
+import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -435,6 +437,7 @@ internal fun EmberCalendarSection(
     onWatchHeatVod: ((CalendarEntry) -> Unit)? = null,
     onWatchVodUltra: ((CalendarEntry) -> Unit)? = null,
     onOpenPersonProfile: ((Int, String, String?) -> Unit)? = null,
+    onAutoRefreshCalendar: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     todayOverride: LocalDate? = null
 ) {
@@ -589,6 +592,13 @@ internal fun EmberCalendarSection(
         val entry = focusedEntry ?: return@remember null
         groupsByDate[entry.airDate.take(10)]?.firstOrNull { grp ->
             grp.entries.any { it.id == entry.id }
+        }
+    }
+
+    // Automatically refresh the visible week when Calendar appears or week changes (cached/debounced in ViewModel)
+    LaunchedEffect(weekMonday, state.isTraktConnected) {
+        if (state.isTraktConnected) {
+            onAutoRefreshCalendar(weekMonday.toString())
         }
     }
 
@@ -1054,6 +1064,7 @@ private fun CalendarFocusedPreviewPanel(
 
                 // Quick-Action Controls Row: Heat | Ultra | Mark Watched / Watched
                 val actionBtnShape = RoundedCornerShape(18.dp)
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1150,6 +1161,7 @@ private fun CalendarFocusedPreviewPanel(
                         )
                     }
                 }
+                }
             }
         }
     }
@@ -1190,6 +1202,7 @@ private fun CalendarControlStrip(
             .fillMaxWidth()
             .testTag("calendar_control_top_bar")
     ) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1501,6 +1514,7 @@ private fun CalendarControlStrip(
                 }
             }
         }
+        }
     }
 }
 
@@ -1646,9 +1660,19 @@ private fun CalendarSegmentChip(
     tag: String,
     icon: ImageVector? = null
 ) {
-    FilterChip(
+    TvSelectableChip(
+        label = label,
         selected = selected,
         onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        minHeight = 28.dp,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+        unselectedContainerColor = Color.Transparent,
+        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedBorderColor = Color.Transparent,
         leadingIcon = if (icon != null) {
             {
                 Icon(
@@ -1658,11 +1682,7 @@ private fun CalendarSegmentChip(
                 )
             }
         } else null,
-        label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-        modifier = Modifier
-            .heightIn(min = 28.dp)
-            .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-            .testTag(tag)
+        modifier = Modifier.testTag(tag)
     )
 }
 
@@ -1702,16 +1722,18 @@ private fun WeeklyCalendarGridView(
                         if (isToday) MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
                         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
                     )
-                    .padding(5.dp)
+                    .padding(6.dp)
                     .testTag(CalendarWeekEngine.dayColumnTag(day)),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Day Column Header (e.g. MON Dec 7 .. TUE Dec 8 highlighted .. SUN Dec 13)
                 Surface(
                     color = if (isToday) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("calendar_day_header_$iso")
                 ) {
                     Row(
                         modifier = Modifier
@@ -1752,7 +1774,8 @@ private fun WeeklyCalendarGridView(
                     }
                 }
 
-                // Day Entries List
+                // Day Entries List with generous top & horizontal contentPadding so the first card's
+                // focus outline is never clipped beneath the date header.
                 if (dayGroups.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -1770,8 +1793,8 @@ private fun WeeklyCalendarGridView(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp, start = 3.dp, end = 3.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(dayGroups, key = { it.groupKey }) { group ->
                             val entry = group.primaryEntry
@@ -1814,9 +1837,9 @@ private fun WeeklyGridCellCard(
         color = if (focused) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
         shape = shape,
         border = BorderStroke(
-            width = if (focused) 2.dp else 1.dp,
+            width = 1.dp,
             color = when {
-                focused -> Color.White
+                focused -> Color.Transparent
                 entry.isPremiereOrFinale -> (if (entry.isFinale) FinaleMagenta else PremiereGold).copy(alpha = 0.65f)
                 else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
             }
@@ -1824,7 +1847,13 @@ private fun WeeklyGridCellCard(
         modifier = Modifier
             .fillMaxWidth()
             .onFocusChanged { if (it.isFocused) onFocused() }
-            .tvSelectionOutline(shape = shape)
+            .tvFocusBorderOverlay(
+                focused = focused,
+                shape = shape,
+                focusedStrokeWidth = 2.dp,
+                focusScale = 1.0f
+            )
+            .clip(shape)
             .tvLongPressOk(onLongPress = onLongPress)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag("trakt_calendar_${entry.id}")
@@ -2001,7 +2030,7 @@ private fun DayGroupedAgendaView(
         modifier = Modifier
             .fillMaxSize()
             .testTag("calendar_agenda_list"),
-        contentPadding = PaddingValues(bottom = 6.dp),
+        contentPadding = PaddingValues(top = 8.dp, bottom = 10.dp, start = 3.dp, end = 3.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         activeDays.forEach { day ->
@@ -2014,7 +2043,7 @@ private fun DayGroupedAgendaView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp)
+                        .padding(top = 4.dp, bottom = 4.dp)
                         .testTag("calendar_agenda_header_$iso"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -2083,13 +2112,19 @@ private fun AgendaTextOnlyCard(
         color = if (focused) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
         shape = shape,
         border = BorderStroke(
-            width = if (focused) 2.dp else 1.dp,
-            color = if (focused) Color.White else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+            width = 1.dp,
+            color = if (focused) Color.Transparent else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
         ),
         modifier = Modifier
             .fillMaxWidth()
             .onFocusChanged { if (it.isFocused) onFocused() }
-            .tvSelectionOutline(shape = shape)
+            .tvFocusBorderOverlay(
+                focused = focused,
+                shape = shape,
+                focusedStrokeWidth = 2.dp,
+                focusScale = 1.0f
+            )
+            .clip(shape)
             .tvLongPressOk(onLongPress = onLongPress)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .testTag("trakt_calendar_${entry.id}")

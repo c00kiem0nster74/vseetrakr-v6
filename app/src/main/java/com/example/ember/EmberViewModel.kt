@@ -280,6 +280,7 @@ data class EmberUiState(
     val homeRailConfigs: List<HomeRailConfigItem> = emptyList(),
     val homeWatchlistRails: List<EmberHomeWatchlistRail> = emptyList(),
     val lastViewedHomeRailId: String = "",
+    val pendingDrillDownReturn: DrillDownReturnTarget? = null,
     val selectedSyncedWatchlistId: String? = null,
     val selectedSyncedWatchlistCards: List<EmberCard> = emptyList(),
 
@@ -605,6 +606,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private val appCloseSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastAppOpenSyncMs: Long = 0L
     private var lastAppCloseSyncMs: Long = 0L
+    private var activeDrillDownOrigin: DrillDownReturnTarget? = null
+    private val autoRefreshThrottle = AutoRefreshThrottle()
+    private var listsAutoRefreshJob: Job? = null
+    private var calendarAutoRefreshJob: Job? = null
 
     init {
         val tmdbKey = BuildConfig.TMDB_API_KEY.trim().trim('"', '\'')
@@ -972,6 +977,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(currentScreen = EmberScreen.Home) }
             return
         }
+        if (_uiState.value.currentScreen != screen && _uiState.value.pendingDrillDownReturn != null) {
+            _uiState.update { it.copy(pendingDrillDownReturn = null) }
+        }
         when (screen) {
             EmberScreen.Lists -> {
                 val safeSection = if (_uiState.value.selectedListsSection in setOf("calendar", "home_rails")) {
@@ -988,9 +996,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
             EmberScreen.Discover -> {
                 _uiState.update { it.copy(currentScreen = EmberScreen.Discover) }
-                if (_uiState.value.discoverItems.isEmpty() && !_uiState.value.isDiscoverLoading) {
-                    loadDiscoverItems()
-                }
+                autoRefreshListsOnAppear(surface = "discover")
             }
             EmberScreen.Trakt -> {
                 if (_uiState.value.showTraktHub) {
@@ -1027,6 +1033,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
             EmberScreen.Home -> {
                 _uiState.update { it.copy(currentScreen = EmberScreen.Home) }
+                autoRefreshListsOnAppear(surface = "home")
             }
         }
     }
@@ -1084,21 +1091,94 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshActiveListsSection(section: String) {
         when (section) {
-            "trakt" -> {
-                if (_uiState.value.isTraktConnected && _uiState.value.traktUpNext.isEmpty() && !_uiState.value.isTraktSyncing) {
+            "trakt" -> autoRefreshListsOnAppear(surface = "trakt")
+            "calendar" -> autoRefreshCalendarOnAppear(activeCalendarWeekMondayIso())
+            "watchlists", "smart_lists" -> autoRefreshListsOnAppear(surface = "watchlists")
+        }
+    }
+
+    /**
+     * Automatically syncs lists/watchlists/catalog when a list surface appears, using debouncing
+     * and a per-surface cache TTL so D-pad scrolling and tab switching stay completely responsive.
+     */
+    fun autoRefreshListsOnAppear(surface: String = "lists", force: Boolean = false) {
+        val cacheKey = "lists_$surface"
+        listsAutoRefreshJob?.cancel()
+        listsAutoRefreshJob = viewModelScope.launch {
+            if (!force) {
+                delay(AutoRefreshThrottle.DEBOUNCE_MS)
+            }
+            val current = _uiState.value
+            if (surface == "discover") {
+                if (current.isDiscoverLoading) return@launch
+                val needsInitial = current.discoverItems.isEmpty()
+                if (!autoRefreshThrottle.tryBegin(cacheKey, force = force || needsInitial)) return@launch
+                try {
+                    loadDiscoverItems()
+                    autoRefreshThrottle.markCompleted(cacheKey, success = true)
+                } catch (_: Throwable) {
+                    autoRefreshThrottle.markCompleted(cacheKey, success = false)
+                }
+                return@launch
+            }
+
+            if (current.isCloudSyncing || current.isTraktSyncing) return@launch
+            val isStale = autoRefreshThrottle.tryBegin(cacheKey, force = force)
+            if (!isStale) return@launch
+            var succeeded = false
+            try {
+                if (current.isTraktConnected) {
                     refreshTraktAll()
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            traktListSyncRepo.pullTraktListsIntoLocalAndCloud()
+                        }
+                    }
                 }
-            }
-            "calendar" -> {
-                if (_uiState.value.isTraktConnected && _uiState.value.traktCalendar.isEmpty() && !_uiState.value.isCalendarLoading) {
-                    loadCalendarWeek(activeCalendarWeekMondayIso())
-                }
-            }
-            "watchlists" -> {
-                if (session.token != null && _uiState.value.vseeLists.isEmpty()) {
+                if (session.token != null) {
                     refreshVseeAccountAndLists()
                 }
+                if (surface == "home" && _uiState.value.cards.isEmpty() && !_uiState.value.isCatalogLoading) {
+                    loadCatalog(reset = true)
+                }
+                succeeded = true
+            } finally {
+                autoRefreshThrottle.markCompleted(cacheKey, success = succeeded)
             }
+        }
+    }
+
+    /**
+     * Automatically refreshes the active Calendar week on appearance/navigation using per-week
+     * caching and debouncing so D-pad navigation stays smooth and never flashes blank states.
+     */
+    fun autoRefreshCalendarOnAppear(
+        weekStartIso: String = activeCalendarWeekMondayIso(),
+        force: Boolean = false
+    ) {
+        val normalizedMonday = runCatching {
+            java.time.LocalDate.parse(weekStartIso.take(10))
+                .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+                .toString()
+        }.getOrElse { currentWeekMondayIso() }
+        val cacheKey = "calendar_$normalizedMonday"
+
+        calendarAutoRefreshJob?.cancel()
+        calendarAutoRefreshJob = viewModelScope.launch {
+            if (!force) {
+                delay(AutoRefreshThrottle.DEBOUNCE_MS)
+            }
+            if (!_uiState.value.isTraktConnected) return@launch
+            val hasCached = calendarWeekCache.containsKey(normalizedMonday)
+            if (!force && hasCached && !autoRefreshThrottle.shouldRefresh(cacheKey)) {
+                return@launch
+            }
+            if (_uiState.value.isCalendarLoading) return@launch
+            loadCalendarWeek(
+                weekStartIso = normalizedMonday,
+                forceRefresh = true,
+                silent = hasCached
+            )
         }
     }
 
@@ -1130,7 +1210,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(
                 filters = updated,
                 discoverFilters = if (servicesChanged) state.discoverFilters.copy(services = updated.services) else state.discoverFilters,
-                globalStreamingServices = if (servicesChanged) updated.services else state.globalStreamingServices
+                globalStreamingServices = if (servicesChanged) updated.services else state.globalStreamingServices,
+                pendingDrillDownReturn = if (updated.type != previous.type) null else state.pendingDrillDownReturn
             )
         }
         if (updated.hideCam != previous.hideCam) {
@@ -1462,15 +1543,54 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Full-Screen Title Page ----
 
+    fun openTitleFromList(
+        card: EmberCard,
+        listKey: String? = null,
+        selectionMode: String? = null,
+        initialSeason: Int? = null,
+        knownTraktId: Int = 0
+    ) {
+        val current = _uiState.value
+        activeDrillDownOrigin = DrillDownReturnTarget(
+            screen = current.currentScreen,
+            listKey = listKey,
+            cardKey = card.key,
+            mediaType = current.filters.type,
+            selectionMode = selectionMode
+        )
+        openTitle(card = card, initialSeason = initialSeason, knownTraktId = knownTraktId)
+    }
+
+    fun consumeDrillDownReturn() {
+        if (_uiState.value.pendingDrillDownReturn != null) {
+            _uiState.update { it.copy(pendingDrillDownReturn = null) }
+        }
+    }
+
     fun openTitle(card: EmberCard, initialSeason: Int? = null, knownTraktId: Int = 0) {
         activeWatchSummaryJob?.cancel()
         activeEpisodesObserveJob?.cancel()
         activeMetadataJob?.cancel()
+        val currentBeforeOpen = _uiState.value
+        if (activeDrillDownOrigin == null || activeDrillDownOrigin?.cardKey != card.key) {
+            activeDrillDownOrigin = DrillDownReturnTarget(
+                screen = currentBeforeOpen.currentScreen,
+                listKey = when (currentBeforeOpen.currentScreen) {
+                    EmberScreen.Home -> currentBeforeOpen.lastViewedHomeRailId.takeIf { it.isNotBlank() }
+                    EmberScreen.Discover -> currentBeforeOpen.discoverCategory.key
+                    EmberScreen.Lists, EmberScreen.Watchlists -> currentBeforeOpen.selectedUnifiedWatchlistId
+                    else -> null
+                },
+                cardKey = card.key,
+                mediaType = currentBeforeOpen.filters.type
+            )
+        }
         val mediaKey = card.toProgressMediaKey()
-        val isLocalMovieWatched = !card.isShow && (_uiState.value.movieWatchedMap[mediaKey] == true)
+        val isLocalMovieWatched = !card.isShow && (currentBeforeOpen.movieWatchedMap[mediaKey] == true)
         _uiState.update {
             it.copy(
                 activeCard = card,
+                pendingDrillDownReturn = null,
                 activeDetail = null,
                 activeSeasons = emptyList(),
                 selectedSeasonNumber = initialSeason,
@@ -1700,9 +1820,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         activeEpisodesObserveJob?.cancel()
         activeMetadataJob?.cancel()
         personProfileJob?.cancel()
+        val returnTarget = activeDrillDownOrigin?.copy(token = System.nanoTime())
+        activeDrillDownOrigin = null
         _uiState.update {
             it.copy(
                 activeCard = null,
+                pendingDrillDownReturn = returnTarget,
                 activeDetail = null,
                 activeSeasons = emptyList(),
                 selectedSeasonNumber = null,
@@ -2891,41 +3014,62 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadCalendarWeek(weekStartIso: String, forceRefresh: Boolean = false) {
+    fun loadCalendarWeek(
+        weekStartIso: String,
+        forceRefresh: Boolean = false,
+        silent: Boolean = false
+    ) {
         val normalizedMonday = runCatching {
             java.time.LocalDate.parse(weekStartIso.take(10))
                 .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
                 .toString()
         }.getOrElse { currentWeekMondayIso() }
 
-        val cached = if (!forceRefresh) calendarWeekCache[normalizedMonday] else null
+        val cacheKey = "calendar_$normalizedMonday"
+        val cached = calendarWeekCache[normalizedMonday]
+        val useCacheWithoutFetch = !forceRefresh && cached != null && !autoRefreshThrottle.shouldRefresh(cacheKey)
         _uiState.update {
             it.copy(
                 calendarWeekStartIso = normalizedMonday,
-                isCalendarLoading = cached == null && it.isTraktConnected,
+                isCalendarLoading = !silent && cached == null && it.isTraktConnected,
                 traktCalendar = cached ?: it.traktCalendar
             )
         }
         if (!_uiState.value.isTraktConnected) return
-        if (cached != null && !forceRefresh) return
+        if (useCacheWithoutFetch) return
 
         calendarLoadJob?.cancel()
         calendarLoadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isCalendarLoading = true, calendarWeekStartIso = normalizedMonday) }
-            val raw = runCatching {
-                traktHub.fetchCalendarWeek(weekStartIso = normalizedMonday, includeMovies = true)
-            }.getOrDefault(emptyList())
-            val hydrated = hydrateCalendarEntries(raw)
-            calendarWeekCache[normalizedMonday] = hydrated
-            _uiState.update { state ->
-                if (state.calendarWeekStartIso == normalizedMonday) {
-                    state.copy(
-                        traktCalendar = hydrated,
-                        isCalendarLoading = false
-                    )
+            autoRefreshThrottle.tryBegin(cacheKey, force = true)
+            if (!silent) {
+                _uiState.update { it.copy(isCalendarLoading = true, calendarWeekStartIso = normalizedMonday) }
+            }
+            var succeeded = false
+            try {
+                val raw = runCatching {
+                    withContext(Dispatchers.IO) {
+                        traktHub.fetchCalendarWeek(weekStartIso = normalizedMonday, includeMovies = true)
+                    }
+                }.getOrNull()
+                if (raw != null) {
+                    val hydrated = withContext(Dispatchers.IO) { hydrateCalendarEntries(raw) }
+                    calendarWeekCache[normalizedMonday] = hydrated
+                    succeeded = true
+                    _uiState.update { state ->
+                        if (state.calendarWeekStartIso == normalizedMonday) {
+                            state.copy(
+                                traktCalendar = hydrated,
+                                isCalendarLoading = false
+                            )
+                        } else {
+                            state.copy(isCalendarLoading = false)
+                        }
+                    }
                 } else {
-                    state.copy(isCalendarLoading = false)
+                    _uiState.update { it.copy(isCalendarLoading = false) }
                 }
+            } finally {
+                autoRefreshThrottle.markCompleted(cacheKey, success = succeeded)
             }
         }
     }

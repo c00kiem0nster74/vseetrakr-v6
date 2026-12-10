@@ -2090,3 +2090,60 @@ object EmberAvailability {
     fun isInstalled(context: Context, app: EmberWatchApp): Boolean =
         HeatVodLauncher.isInstalled(context, app.pkg)
 }
+
+/**
+ * Preserves the exact source screen, selected watchlist/list/rail, and focused item card key
+ * when the user drills into [EmberTitleOverlay] so returning restores both list selection and card focus.
+ */
+data class DrillDownReturnTarget(
+    val screen: EmberScreen,
+    val listKey: String? = null,
+    val cardKey: String,
+    val mediaType: String? = null,
+    val selectionMode: String? = null,
+    val token: Long = System.nanoTime()
+)
+
+/**
+ * Lightweight per-key TTL cache & in-flight throttle for automatic list and calendar syncs
+ * so surfaces refresh automatically on appearance without hurting D-pad scrolling responsiveness.
+ */
+class AutoRefreshThrottle(
+    private val defaultTtlMs: Long = DEFAULT_TTL_MS,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
+) {
+    private val lastRefreshedByKey = mutableMapOf<String, Long>()
+    private val inFlightKeys = mutableSetOf<String>()
+
+    fun shouldRefresh(key: String, ttlMs: Long = defaultTtlMs, force: Boolean = false): Boolean {
+        if (key in inFlightKeys) return false
+        if (force) return true
+        val last = lastRefreshedByKey[key] ?: return true
+        return (clockMs() - last) >= ttlMs
+    }
+
+    fun tryBegin(key: String, ttlMs: Long = defaultTtlMs, force: Boolean = false): Boolean {
+        if (!shouldRefresh(key = key, ttlMs = ttlMs, force = force)) return false
+        inFlightKeys += key
+        return true
+    }
+
+    fun markCompleted(key: String, success: Boolean = true) {
+        inFlightKeys -= key
+        if (success) {
+            lastRefreshedByKey[key] = clockMs()
+        }
+    }
+
+    fun invalidate(key: String) {
+        lastRefreshedByKey.remove(key)
+    }
+
+    fun lastSyncedAt(key: String): Long? = lastRefreshedByKey[key]
+
+    companion object {
+        const val DEFAULT_TTL_MS = 90_000L
+        const val DEBOUNCE_MS = 350L
+    }
+}
+

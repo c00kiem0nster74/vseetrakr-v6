@@ -157,7 +157,10 @@ fun EmberPosterCard(
     Surface(
         shape = shape,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isFocused) Color.Transparent else MaterialTheme.colorScheme.outline
+        ),
         modifier = modifier
             .fillMaxWidth()
             .then(keyModifier)
@@ -169,7 +172,8 @@ fun EmberPosterCard(
             .tvFocusBorderOverlay(
                 focused = isFocused,
                 shape = shape,
-                focusedStrokeWidth = 2.dp
+                focusedStrokeWidth = 2.dp,
+                focusScale = 1.0f
             )
             .clip(shape)
             .combinedClickable(

@@ -31,15 +31,16 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,14 +64,17 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ember.DrillDownReturnTarget
 import com.example.ember.EmberCard
 import com.example.ember.EmberUiState
 import com.example.ember.HomeRailConfigItem
 import com.example.ember.SmartFilterList
 import com.example.ember.TraktUpNextCard
 import com.example.model.CalendarEntry
+import com.example.ui.components.TvSelectableChip
 import com.example.ui.components.tvSelectionOutline
 
 /**
@@ -132,7 +136,11 @@ fun EmberListsScreen(
     onWatchCalendarHeatVod: ((CalendarEntry) -> Unit)? = null,
     onWatchCalendarVodUltra: ((CalendarEntry) -> Unit)? = null,
     onOpenPersonProfile: ((Int, String, String?) -> Unit)? = null,
-    onLongPressCard: (EmberCard) -> Unit = {}
+    onLongPressCard: (EmberCard) -> Unit = {},
+    onOpenTitleFromWatchlist: ((selectionMode: String, listKey: String, card: EmberCard) -> Unit)? = null,
+    pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
+    onConsumeReturnTarget: () -> Unit = {},
+    onAutoRefreshLists: () -> Unit = {}
 ) {
     val unifiedWatchlistCount = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
         if (state.unifiedWatchlists.isNotEmpty()) state.unifiedWatchlists.size
@@ -145,6 +153,7 @@ fun EmberListsScreen(
             .testTag("ember_lists_screen")
     ) {
         // Unified Lists Section Switcher Bar (padded end=172.dp for top-right Clock/Date overlay)
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -153,9 +162,14 @@ fun EmberListsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChip(
+            val sectionChipShape = RoundedCornerShape(10.dp)
+            TvSelectableChip(
+                label = "Watchlists ($unifiedWatchlistCount)",
                 selected = selectedSection == "watchlists",
                 onClick = { onSelectSection("watchlists") },
+                shape = sectionChipShape,
+                minHeight = 34.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Bookmarks,
@@ -163,20 +177,16 @@ fun EmberListsScreen(
                         modifier = Modifier.size(14.dp)
                     )
                 },
-                label = {
-                    Text(
-                        "Watchlists ($unifiedWatchlistCount)",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                modifier = Modifier
-                    .heightIn(min = 34.dp)
-                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                    .testTag("lists_section_watchlists")
+                modifier = Modifier.testTag("lists_section_watchlists")
             )
-            FilterChip(
+            TvSelectableChip(
+                label = if (state.smartLists.isNotEmpty()) "Smart Lists (${state.smartLists.size})"
+                else "Smart Lists",
                 selected = selectedSection == "smart_lists",
                 onClick = { onSelectSection("smart_lists") },
+                shape = sectionChipShape,
+                minHeight = 34.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.AutoAwesome,
@@ -184,22 +194,16 @@ fun EmberListsScreen(
                         modifier = Modifier.size(14.dp)
                     )
                 },
-                label = {
-                    Text(
-                        if (state.smartLists.isNotEmpty()) "Smart Lists (${state.smartLists.size})"
-                        else "Smart Lists",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                modifier = Modifier
-                    .heightIn(min = 34.dp)
-                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                    .testTag("lists_section_smart_lists")
+                modifier = Modifier.testTag("lists_section_smart_lists")
             )
             if (state.showTraktHub) {
-                FilterChip(
+                TvSelectableChip(
+                    label = if (state.isTraktConnected) "Trakt.tv" else "Trakt.tv (Connect)",
                     selected = selectedSection == "trakt",
                     onClick = { onSelectSection("trakt") },
+                    shape = sectionChipShape,
+                    minHeight = 34.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Default.Sync,
@@ -207,28 +211,21 @@ fun EmberListsScreen(
                             modifier = Modifier.size(14.dp)
                         )
                     },
-                    label = {
-                        Text(
-                            if (state.isTraktConnected) "Trakt.tv" else "Trakt.tv (Connect)",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    modifier = Modifier
-                        .heightIn(min = 34.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
-                        .testTag("lists_section_trakt")
+                    modifier = Modifier.testTag("lists_section_trakt")
                 )
             }
             val showListsHeaderFilters = onOpenTraktFilters != null &&
                 (selectedSection == "watchlists" || selectedSection == "smart_lists")
             if (showListsHeaderFilters) {
                 Spacer(Modifier.weight(1f))
+                val filterBtnShape = RoundedCornerShape(18.dp)
                 OutlinedButton(
                     onClick = onOpenTraktFilters,
+                    shape = filterBtnShape,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier
                         .heightIn(min = 34.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                        .tvSelectionOutline(shape = filterBtnShape, focusScale = 1.0f)
                         .testTag("lists_open_filters_button")
                 ) {
                     Icon(
@@ -245,6 +242,7 @@ fun EmberListsScreen(
                     )
                 }
             }
+        }
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -296,7 +294,11 @@ fun EmberListsScreen(
                         onSyncCloudNow = onSyncCloudNow,
                         onOpenTraktFilters = onOpenTraktFilters,
                         hasParentFiltersButton = onOpenTraktFilters != null,
-                        onLongPressCard = onLongPressCard
+                        onLongPressCard = onLongPressCard,
+                        onOpenTitleFromWatchlist = onOpenTitleFromWatchlist,
+                        pendingReturnTarget = pendingReturnTarget,
+                        onConsumeReturnTarget = onConsumeReturnTarget,
+                        onAutoRefreshLists = onAutoRefreshLists
                     )
                 }
                 "smart_lists" -> EmberSmartListsSection(
@@ -326,7 +328,11 @@ fun EmberListsScreen(
                     onSyncCloudNow = onSyncCloudNow,
                     onOpenTraktFilters = onOpenTraktFilters,
                     hasParentFiltersButton = onOpenTraktFilters != null,
-                    onLongPressCard = onLongPressCard
+                    onLongPressCard = onLongPressCard,
+                    onOpenTitleFromWatchlist = onOpenTitleFromWatchlist,
+                    pendingReturnTarget = pendingReturnTarget,
+                    onConsumeReturnTarget = onConsumeReturnTarget,
+                    onAutoRefreshLists = onAutoRefreshLists
                 )
             }
         }

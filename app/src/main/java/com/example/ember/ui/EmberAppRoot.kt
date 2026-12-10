@@ -639,7 +639,12 @@ private fun EmberScreenHost(
             onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
             onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra,
             onLongPressCard = onLongPressCard,
-            onSelectHomeRail = viewModel::recordLastViewedHomeRail
+            onSelectHomeRail = viewModel::recordLastViewedHomeRail,
+            onOpenTitleFromRail = { railKey, card ->
+                viewModel.openTitleFromList(card = card, listKey = railKey)
+            },
+            onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
+            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") }
         )
         EmberScreen.Lists, EmberScreen.Trakt, EmberScreen.Watchlists -> EmberListsScreen(
             state = state,
@@ -698,7 +703,12 @@ private fun EmberScreenHost(
             onOpenDiscover = {
                 viewModel.openDiscover(state.discoverMediaType, state.discoverCategory)
             },
-            onLongPressCard = onLongPressCard
+            onLongPressCard = onLongPressCard,
+            onOpenTitleFromWatchlist = { mode, listKey, card ->
+                viewModel.openTitleFromList(card = card, listKey = listKey, selectionMode = mode)
+            },
+            onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
+            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("watchlists") }
         )
         EmberScreen.Calendar -> EmberCalendarSection(
             state = state,
@@ -724,7 +734,8 @@ private fun EmberScreenHost(
             onWatchHeatVod = viewModel::launchCalendarEntryOnHeatVod,
             onWatchVodUltra = viewModel::launchCalendarEntryOnVodUltra,
             onOpenPersonProfile = viewModel::openPersonProfile,
-            onLongPressCard = onLongPressCard
+            onLongPressCard = onLongPressCard,
+            onAutoRefreshCalendar = { weekIso -> viewModel.autoRefreshCalendarOnAppear(weekIso) }
         )
         EmberScreen.Discover -> EmberDiscoverScreen(
             state = state,
@@ -743,7 +754,12 @@ private fun EmberScreenHost(
             onToggleReleaseReminder = viewModel::toggleTheatreReleaseReminder,
             onOpenInlineTrailer = viewModel::openInlineTrailer,
             onCloseInlineTrailer = viewModel::closeInlineTrailer,
-            onLongPressCard = onLongPressCard
+            onLongPressCard = onLongPressCard,
+            onOpenTitleFromCategory = { catKey, card ->
+                viewModel.openTitleFromList(card = card, listKey = catKey)
+            },
+            onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
+            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("discover") }
         )
         EmberScreen.Live -> if (state.isLiveTvEnabled) {
             LiveTvScreen(
@@ -790,7 +806,12 @@ private fun EmberScreenHost(
                 onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
                 onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra,
                 onLongPressCard = onLongPressCard,
-                onSelectHomeRail = viewModel::recordLastViewedHomeRail
+                onSelectHomeRail = viewModel::recordLastViewedHomeRail,
+                onOpenTitleFromRail = { railKey, card ->
+                    viewModel.openTitleFromList(card = card, listKey = railKey)
+                },
+                onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
+                onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") }
             )
         }
         EmberScreen.Settings -> EmberSettingsScreen(

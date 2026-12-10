@@ -185,7 +185,7 @@ class HomeScreenRedesignRobolectricTest {
                 EmberHomeScreen(
                     state = EmberUiState(
                         query = "",
-                        filters = EmberFilters(type = null, hideCam = true),
+                        filters = EmberFilters(type = null, hideCam = false, camFilter = com.example.ember.CamFilterMode.SHOW_ALL),
                         continueWatchingItems = cwItems,
                         homeWatchlistRails = listOf(recRail),
                         unwatchedEpisodeCounts = mapOf(
@@ -239,7 +239,7 @@ class HomeScreenRedesignRobolectricTest {
         assertTrue(railStripBounds.bottom <= heroBounds.top)
         assertTrue(heroBounds.bottom <= gridBounds.top)
 
-        // 3. Hero zone displays metadata & pressing OK opens EmberTitleOverlay
+        // 3. Hero zone displays metadata (non-selectable); clicking the poster card opens EmberTitleOverlay
         composeRule.onNodeWithText("Breaking Bad").assertIsDisplayed()
         composeRule.onNodeWithText("2008–2013").assertIsDisplayed()
         composeRule.onNodeWithText("TV-MA").assertIsDisplayed()
@@ -248,7 +248,7 @@ class HomeScreenRedesignRobolectricTest {
         composeRule.onNodeWithText("Last Watched: Not yet").assertIsDisplayed()
         composeRule.onNodeWithText("0 / 62 episodes • 0%").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("home_focused_hero_banner").performClick()
+        composeRule.onNodeWithTag("poster_card_show/1").performClick()
         assertEquals(bluey.key, openedTitle?.key)
 
         // 4. Continue Watching rail shows 2:3 portrait posters, amber unwatched count pills, and dynamic Line 2

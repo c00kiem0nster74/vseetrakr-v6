@@ -26,34 +26,42 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.WatchlistNameSanitizer
 import com.example.ember.ContinueWatchingRailItem
+import com.example.ember.DrillDownReturnTarget
 import com.example.ember.EmberCard
 import com.example.ember.EmberFilters
+import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.HomeRailConfigItem
 import com.example.ember.UnifiedWatchlistSummary
 import com.example.ui.components.TvSelectableChip
 import com.example.ui.components.tvSelectionOutline
+import kotlinx.coroutines.yield
 import java.util.Locale
 
 private data class CuratedWatchlistChip(
@@ -87,6 +95,10 @@ fun EmberWatchlistsScreen(
     onOpenTraktFilters: (() -> Unit)? = null,
     hasParentFiltersButton: Boolean = false,
     onLongPressCard: (EmberCard) -> Unit = {},
+    onOpenTitleFromWatchlist: ((selectionMode: String, listKey: String, card: EmberCard) -> Unit)? = null,
+    pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
+    onConsumeReturnTarget: () -> Unit = {},
+    onAutoRefreshLists: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val allUnifiedLists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
@@ -204,17 +216,37 @@ fun EmberWatchlistsScreen(
         }
     }
 
-    // Default curated chip: Continue Watching (display personal cards if Continue Watching is empty and personal cards are already loaded)
+    val activeWatchlistReturnTarget = remember(pendingReturnTarget) {
+        pendingReturnTarget?.takeIf {
+            it.screen == EmberScreen.Lists || it.screen == EmberScreen.Watchlists
+        }
+    }
+    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+
+    // Default curated chip: Continue Watching (or restored selection mode when returning from a title drill-down)
     var activeSelectionMode by remember {
         mutableStateOf(
-            if (state.continueWatchingItems.isEmpty() && state.selectedUnifiedWatchlistCards.isNotEmpty()) {
-                "personal"
+            activeWatchlistReturnTarget?.selectionMode
+                ?: if (state.continueWatchingItems.isEmpty() && state.selectedUnifiedWatchlistCards.isNotEmpty()) {
+                    "personal"
+                } else {
+                    "curated"
+                }
+        )
+    }
+    var selectedCuratedId by remember {
+        mutableStateOf(
+            if (activeWatchlistReturnTarget?.selectionMode == "curated" && !activeWatchlistReturnTarget.listKey.isNullOrBlank()) {
+                activeWatchlistReturnTarget.listKey
             } else {
-                "curated"
+                "continue_watching"
             }
         )
     }
-    var selectedCuratedId by remember { mutableStateOf("continue_watching") }
+
+    LaunchedEffect(Unit) {
+        onAutoRefreshLists()
+    }
 
     val selectedPersonalId = remember(state.selectedUnifiedWatchlistId, state.selectedSyncedWatchlistId, enabledPersonalLists, allUnifiedLists) {
         state.selectedUnifiedWatchlistId?.takeIf { id -> allUnifiedLists.any { it.id == id } }
@@ -321,7 +353,38 @@ fun EmberWatchlistsScreen(
         )
     }
 
+    // Restore both selected list and card focus when returning from EmberTitleOverlay
+    LaunchedEffect(activeWatchlistReturnTarget?.token, filteredCards.size, activeSelectionMode, selectedCuratedId, selectedPersonalId) {
+        val target = activeWatchlistReturnTarget ?: return@LaunchedEffect
+        val targetMode = target.selectionMode
+        val targetListKey = target.listKey
+        if (targetMode == "curated" && !targetListKey.isNullOrBlank()) {
+            if (activeSelectionMode != "curated" || selectedCuratedId != targetListKey) {
+                activeSelectionMode = "curated"
+                selectedCuratedId = targetListKey
+                return@LaunchedEffect
+            }
+        } else if (targetMode == "personal" && !targetListKey.isNullOrBlank()) {
+            if (activeSelectionMode != "personal") {
+                activeSelectionMode = "personal"
+            }
+            if (selectedPersonalId != targetListKey) {
+                onSelectSyncedList(targetListKey)
+                return@LaunchedEffect
+            }
+        }
+        val idx = filteredCards.indexOfFirst { it.key == target.cardKey }
+        if (idx >= 0) {
+            runCatching { gridState.scrollToItem(idx) }
+            yield()
+            withFrameNanos { }
+            runCatching { cardFocusRequesters[target.cardKey]?.requestFocus() }
+        }
+        onConsumeReturnTarget()
+    }
+
     LaunchedEffect(activeSelectionMode, selectedCuratedChip.id, selectedPersonalId, effectiveFilters) {
+        if (activeWatchlistReturnTarget != null) return@LaunchedEffect
         runCatching { gridState.scrollToItem(0) }
     }
 
@@ -332,7 +395,8 @@ fun EmberWatchlistsScreen(
             .testTag("ember_watchlists_screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Top Row: Unified Watchlists title + side-by-side "Manage Lists" & "Sync Now" compact action chips
+        // 1. Top Row: Unified Watchlists title + side-by-side "Manage Lists" & "Sync" compact action chips
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -400,6 +464,7 @@ fun EmberWatchlistsScreen(
                     softWrap = false
                 )
             }
+        }
         }
 
         // 2. Row 1: Personal Watchlists Enabled as Watchlist Rows
@@ -557,7 +622,7 @@ fun EmberWatchlistsScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -565,11 +630,15 @@ fun EmberWatchlistsScreen(
                 ) {
                     items(filteredCards, key = { "${activeListKey}_${it.key}" }) { card ->
                         val mediaKey = card.toProgressMediaKey()
+                        val cardRequester = remember(card.key) {
+                            cardFocusRequesters.getOrPut(card.key) { FocusRequester() }
+                        }
                         val cwItem: ContinueWatchingRailItem? = if (isContinueWatchingActive) {
                             continueWatchingByKey[card.key]
                         } else null
                         EmberPosterCard(
                             card = card,
+                            modifier = Modifier.focusRequester(cardRequester),
                             badgeText = cwItem?.badgeText,
                             subtitleOverride = cwItem?.subtitle,
                             unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: (cwItem?.unwatchedCount ?: 0),
@@ -580,7 +649,13 @@ fun EmberWatchlistsScreen(
                             isWatched = !isContinueWatchingActive && (mediaKey in watchedKeys || card.key in watchedKeys),
                             isInWatchlist = activeSelectionMode == "personal" || mediaKey in watchlistKeys || card.key in watchlistKeys,
                             compact = true,
-                            onClick = { onOpenTitle(card) },
+                            onClick = {
+                                if (onOpenTitleFromWatchlist != null) {
+                                    onOpenTitleFromWatchlist(activeSelectionMode, activeListKey, card)
+                                } else {
+                                    onOpenTitle(card)
+                                }
+                            },
                             onLongPress = { onLongPressCard(card) }
                         )
                     }

@@ -53,16 +53,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -80,18 +83,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.repository.CuratedDiscoverItem
 import com.example.data.repository.DiscoverCategory
 import com.example.data.repository.MetadataRepository
 import com.example.data.repository.WatchProgressRepository
+import com.example.ember.DrillDownReturnTarget
 import com.example.ember.EmberCard
 import com.example.ember.EmberFilters
+import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.FocusedMediaFocusMode
 import com.example.ember.FocusedMediaHeroUiModel
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
+import kotlinx.coroutines.yield
 import java.util.Locale
 
 private val DiscoverImdbGold = Color(0xFFF5C518)
@@ -115,6 +122,10 @@ fun EmberDiscoverScreen(
     onOpenInlineTrailer: (CuratedDiscoverItem) -> Unit = onPlayTrailer,
     onCloseInlineTrailer: () -> Unit = {},
     onLongPressCard: (EmberCard) -> Unit = {},
+    onOpenTitleFromCategory: ((categoryKey: String, card: EmberCard) -> Unit)? = null,
+    pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
+    onConsumeReturnTarget: () -> Unit = {},
+    onAutoRefreshLists: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeMediaType = state.discoverMediaType.lowercase(Locale.US)
@@ -136,6 +147,14 @@ fun EmberDiscoverScreen(
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
+    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val activeDiscoverReturnTarget = remember(pendingReturnTarget) {
+        pendingReturnTarget?.takeIf { it.screen == EmberScreen.Discover }
+    }
+
+    LaunchedEffect(Unit) {
+        onAutoRefreshLists()
+    }
 
     val showTvKeyboard = remember(hostView, keyboardController) {
         {
@@ -242,6 +261,20 @@ fun EmberDiscoverScreen(
         }
     }
 
+    // Restore focus directly back to the previously opened card when returning from EmberTitleOverlay
+    LaunchedEffect(activeDiscoverReturnTarget?.token, filteredItems.size) {
+        val target = activeDiscoverReturnTarget ?: return@LaunchedEffect
+        val idx = filteredItems.indexOfFirst { it.card.key == target.cardKey }
+        if (idx >= 0) {
+            onItemFocused(filteredItems[idx])
+            runCatching { gridState.scrollToItem(idx) }
+            yield()
+            withFrameNanos { }
+            runCatching { cardFocusRequesters[target.cardKey]?.requestFocus() }
+        }
+        onConsumeReturnTarget()
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -252,6 +285,7 @@ fun EmberDiscoverScreen(
         // 1. Single-Row Home-Matched Top Bar:
         // [All | Shows | Movies]  [Filters (N)]  [Search_____]  (X) (Mic) (Refresh)   [Clock overlay]
         val pillShape = RoundedCornerShape(50)
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -600,6 +634,7 @@ fun EmberDiscoverScreen(
                 }
             }
         }
+        } // end LocalMinimumInteractiveComponentSize for top bar + category strip
 
         // Dedicated Theatre Guide content when "In Theatres" is active
         if (isTheatreGuideMode) {
@@ -622,17 +657,16 @@ fun EmberDiscoverScreen(
             return
         }
 
-        // 3. Fixed Ambient Hero Info Zone (exact same component & sizing as Home Screen)
+        // 3. Fixed Ambient Hero Info Zone (non-selectable display banner matching Home Screen)
         NaboFocusedHeroBanner(
             hero = resolvedHero,
-            onClick = focusedItem?.let { item -> { onOpenTitle(item.card) } },
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.26f)
                 .heightIn(min = 136.dp, max = 172.dp)
         )
 
-        // 4. Compact Focused-Item Quick Actions & Rating Badges Strip
+        // 4. Compact Focused-Item Quick Actions & Rating Badges Strip (actionable chips remain focusable)
         focusedItem?.let { item ->
             val mediaKey = item.card.toProgressMediaKey()
             val isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys
@@ -644,6 +678,7 @@ fun EmberDiscoverScreen(
             val metaScoreText = item.metascore.trim()
             val showTrailerBtn = isComingSoonOrInTheatres || !item.youtubeTrailerKey.isNullOrBlank()
 
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -893,6 +928,7 @@ fun EmberDiscoverScreen(
                     softWrap = false
                 )
             }
+            }
         }
 
         if (state.isDiscoverLoading) {
@@ -960,7 +996,7 @@ fun EmberDiscoverScreen(
                         ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(top = 2.dp, bottom = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .focusGroup()
@@ -968,6 +1004,9 @@ fun EmberDiscoverScreen(
                     ) {
                         items(filteredItems, key = { it.card.key }) { item ->
                             val mediaKey = item.card.toProgressMediaKey()
+                            val cardRequester = remember(item.card.key) {
+                                cardFocusRequesters.getOrPut(item.card.key) { FocusRequester() }
+                            }
                             val milestoneLabel = item.milestoneBadgeLabel
                                 ?: state.episodeMilestonesByShowKey[mediaKey]?.primaryLabel
                             val subtitleOverride = if (isComingSoonOrInTheatres) {
@@ -981,6 +1020,7 @@ fun EmberDiscoverScreen(
 
                             EmberPosterCard(
                                 card = item.card,
+                                modifier = Modifier.focusRequester(cardRequester),
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                 isWatched = mediaKey in watchedKeys || item.card.key in watchedKeys,
@@ -990,7 +1030,13 @@ fun EmberDiscoverScreen(
                                 milestoneBadgeText = milestoneLabel,
                                 subtitleOverride = subtitleOverride,
                                 onFocused = { onItemFocused(item) },
-                                onClick = { onOpenTitle(item.card) },
+                                onClick = {
+                                    if (onOpenTitleFromCategory != null) {
+                                        onOpenTitleFromCategory(state.discoverCategory.key, item.card)
+                                    } else {
+                                        onOpenTitle(item.card)
+                                    }
+                                },
                                 onLongPress = { onLongPressCard(item.card) }
                             )
                         }
@@ -1036,10 +1082,10 @@ private fun DiscoverCategoryChipsRow(
                 },
                 border = BorderStroke(
                     width = 1.dp,
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                    } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    color = when {
+                        focused -> Color.Transparent
+                        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
                     }
                 ),
                 modifier = Modifier

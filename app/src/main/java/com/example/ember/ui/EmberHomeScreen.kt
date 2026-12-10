@@ -65,18 +65,21 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,6 +102,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -107,14 +111,18 @@ import com.example.data.repository.MetadataRepository
 import com.example.data.repository.WatchProgressRepository
 import com.example.ember.ContinueWatchingRailItem
 import com.example.ember.ContinueWatchingSorter
+import com.example.ember.DrillDownReturnTarget
 import com.example.ember.EmberCard
 import com.example.ember.EmberCardFilterEngine
 import com.example.ember.EmberFilters
+import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.FocusedMediaFocusMode
 import com.example.ember.FocusedMediaHeroUiModel
+import com.example.ember.HomeRailConfigItem
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
+import kotlinx.coroutines.yield
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -122,14 +130,38 @@ private val HeroImdbGold = Color(0xFFF5C518)
 
 internal fun resolveInitialHomeRailKey(
     railTabKeys: List<String>,
-    lastViewedRailId: String
+    lastViewedRailId: String,
+    isMoviesMode: Boolean = false,
+    returnRailKey: String? = null
 ): String? {
+    val cleanReturn = returnRailKey?.trim().orEmpty()
+    if (cleanReturn.isNotEmpty() && cleanReturn in railTabKeys) return cleanReturn
+    if (isMoviesMode && HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU in railTabKeys) {
+        return HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+    }
     val cleanLast = lastViewedRailId.trim()
     if (cleanLast.isNotEmpty() && cleanLast in railTabKeys) return cleanLast
-    if (com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU in railTabKeys) {
-        return com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+    if (HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU in railTabKeys) {
+        return HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
     }
     return railTabKeys.firstOrNull()
+}
+
+internal fun orderHomeRailKeysForMediaType(
+    railKeys: List<String>,
+    mediaType: String?
+): List<String> {
+    if (mediaType != "movie") return railKeys
+    val recKey = HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+    if (recKey !in railKeys) return railKeys
+    val searchKey = "catalog_search"
+    return buildList(railKeys.size) {
+        if (searchKey in railKeys) add(searchKey)
+        add(recKey)
+        railKeys.forEach { key ->
+            if (key != searchKey && key != recKey) add(key)
+        }
+    }
 }
 
 private data class HomeRailTab(
@@ -171,7 +203,11 @@ fun EmberHomeScreen(
     onQuickWatchHeatVod: (EmberCard) -> Unit = {},
     onQuickWatchVodUltra: (EmberCard) -> Unit = {},
     onLongPressCard: ((EmberCard) -> Unit)? = null,
-    onSelectHomeRail: (String) -> Unit = {}
+    onSelectHomeRail: (String) -> Unit = {},
+    onOpenTitleFromRail: ((railKey: String, card: EmberCard) -> Unit)? = null,
+    pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
+    onConsumeReturnTarget: () -> Unit = {},
+    onAutoRefreshLists: () -> Unit = {}
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val hostView = LocalView.current
@@ -375,41 +411,99 @@ fun EmberHomeScreen(
                         )
                     )
                 }
+        }.let { tabs ->
+            // On Home – Movies, always place Recommended first in the rail selection bar
+            // (immediately after Search Results when searching, otherwise at index 0).
+            if (state.filters.type == "movie") {
+                val orderedKeys = orderHomeRailKeysForMediaType(tabs.map { it.key }, state.filters.type)
+                val byKey = tabs.associateBy { it.key }
+                orderedKeys.mapNotNull { byKey[it] }
+            } else {
+                tabs
+            }
         }
     }
 
+    val isMoviesMode = state.filters.type == "movie"
+    val activeHomeReturnTarget = remember(pendingReturnTarget) {
+        pendingReturnTarget?.takeIf { it.screen == EmberScreen.Home }
+    }
     val railTabKeys = remember(railTabs) { railTabs.map { it.key } }
     val railKeySignature = remember(railTabKeys) { railTabKeys.joinToString(",") }
     val railFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    val initialRailKey = remember(railTabKeys, state.lastViewedHomeRailId) {
-        resolveInitialHomeRailKey(railTabKeys, state.lastViewedHomeRailId)
+    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val initialRailKey = remember(railTabKeys, state.lastViewedHomeRailId, isMoviesMode, activeHomeReturnTarget?.listKey) {
+        resolveInitialHomeRailKey(
+            railTabKeys = railTabKeys,
+            lastViewedRailId = state.lastViewedHomeRailId,
+            isMoviesMode = isMoviesMode,
+            returnRailKey = activeHomeReturnTarget?.listKey
+        )
     }
 
     var selectedRailKey by rememberSaveable {
         mutableStateOf(
-            initialRailKey ?: com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+            initialRailKey ?: HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
         )
     }
-    var hasManualRailChoiceForType by remember(state.filters.type) { mutableStateOf(false) }
+    var hasManualRailChoiceForType by remember(state.filters.type) {
+        mutableStateOf(activeHomeReturnTarget != null)
+    }
     var programmaticTargetKey by remember { mutableStateOf<String?>(null) }
     var previousQueryBlank by remember { mutableStateOf(state.query.isBlank()) }
+
+    LaunchedEffect(Unit) {
+        onAutoRefreshLists()
+    }
 
     LaunchedEffect(state.query.isBlank()) {
         val nowBlank = state.query.isBlank()
         if (previousQueryBlank && !nowBlank) {
             selectedRailKey = "catalog_search"
         } else if (!previousQueryBlank && nowBlank && selectedRailKey == "catalog_search") {
-            selectedRailKey = resolveInitialHomeRailKey(railTabKeys, state.lastViewedHomeRailId)
-                ?: railTabKeys.firstOrNull().orEmpty()
+            selectedRailKey = resolveInitialHomeRailKey(
+                railTabKeys = railTabKeys,
+                lastViewedRailId = state.lastViewedHomeRailId,
+                isMoviesMode = isMoviesMode
+            ) ?: railTabKeys.firstOrNull().orEmpty()
         }
         previousQueryBlank = nowBlank
     }
 
-    LaunchedEffect(state.filters.type, state.lastViewedHomeRailId, railKeySignature, state.query.isBlank()) {
+    LaunchedEffect(
+        state.filters.type,
+        state.lastViewedHomeRailId,
+        railKeySignature,
+        state.query.isBlank(),
+        activeHomeReturnTarget?.token
+    ) {
         if (state.query.isNotBlank() || railTabKeys.isEmpty()) return@LaunchedEffect
+        val returnTarget = activeHomeReturnTarget
+        if (returnTarget != null) {
+            val restoredRail = returnTarget.listKey?.takeIf { it in railTabKeys }
+                ?: resolveInitialHomeRailKey(
+                    railTabKeys = railTabKeys,
+                    lastViewedRailId = state.lastViewedHomeRailId,
+                    isMoviesMode = isMoviesMode
+                )
+            if (restoredRail != null) {
+                hasManualRailChoiceForType = true
+                programmaticTargetKey = restoredRail
+                selectedRailKey = restoredRail
+                val targetIdx = railTabs.indexOfFirst { it.key == restoredRail }
+                if (targetIdx >= 0) {
+                    runCatching { railStripListState.scrollToItem(targetIdx) }
+                }
+            }
+            return@LaunchedEffect
+        }
         val currentValid = selectedRailKey in railTabKeys
         val desired = if (!hasManualRailChoiceForType || !currentValid) {
-            resolveInitialHomeRailKey(railTabKeys, state.lastViewedHomeRailId)
+            resolveInitialHomeRailKey(
+                railTabKeys = railTabKeys,
+                lastViewedRailId = state.lastViewedHomeRailId,
+                isMoviesMode = isMoviesMode
+            )
         } else {
             selectedRailKey
         }
@@ -421,7 +515,7 @@ fun EmberHomeScreen(
                 runCatching { railStripListState.scrollToItem(targetIdx) }
             }
             if (!hasManualRailChoiceForType) {
-                kotlinx.coroutines.yield()
+                yield()
                 runCatching { railFocusRequesters[desired]?.requestFocus() }
             }
         }
@@ -433,9 +527,53 @@ fun EmberHomeScreen(
             ?: railTabs.firstOrNull()
     }
 
+    // Restore both the previously selected list/rail and exact card focus after returning from EmberTitleOverlay
+    LaunchedEffect(activeHomeReturnTarget?.token, activeTab?.key, activeTab?.count) {
+        val returnTarget = activeHomeReturnTarget ?: return@LaunchedEffect
+        val tab = activeTab ?: return@LaunchedEffect
+        val desiredRail = returnTarget.listKey?.takeIf { it in railTabKeys }
+        if (desiredRail != null && tab.key != desiredRail) {
+            hasManualRailChoiceForType = true
+            selectedRailKey = desiredRail
+            return@LaunchedEffect
+        }
+        val railIdx = railTabs.indexOfFirst { it.key == tab.key }
+        if (railIdx >= 0) {
+            runCatching { railStripListState.scrollToItem(railIdx) }
+        }
+        val cardIdx = if (tab.isContinueWatching) {
+            tab.continueWatchingItems.indexOfFirst { it.card.key == returnTarget.cardKey }
+        } else {
+            tab.cards.indexOfFirst { it.key == returnTarget.cardKey }
+        }
+        if (cardIdx >= 0) {
+            if (tab.isContinueWatching) {
+                onContinueWatchingFocused(tab.continueWatchingItems[cardIdx])
+            } else {
+                onCardFocused(tab.cards[cardIdx])
+            }
+            runCatching { gridState.scrollToItem(cardIdx) }
+            yield()
+            withFrameNanos { }
+            val focused = runCatching {
+                cardFocusRequesters[returnTarget.cardKey]?.requestFocus()
+                true
+            }.getOrDefault(false)
+            if (!focused) {
+                yield()
+                runCatching { cardFocusRequesters[returnTarget.cardKey]?.requestFocus() }
+            }
+        } else {
+            yield()
+            runCatching { railFocusRequesters[tab.key]?.requestFocus() }
+        }
+        onConsumeReturnTarget()
+    }
+
     // Reset grid scroll & preview first item in hero whenever the selected rail, filters, or search query change
     LaunchedEffect(activeTab?.key, state.filters, state.query) {
         val tab = activeTab ?: return@LaunchedEffect
+        if (activeHomeReturnTarget != null) return@LaunchedEffect
         runCatching { gridState.scrollToItem(0) }
         val focusedKey = state.focusedHomeHero?.cardKey ?: state.focusedHomeCard?.key
         if (tab.isContinueWatching) {
@@ -569,7 +707,8 @@ fun EmberHomeScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // 1. Single-Row Top Action & Search Bar:
-        // [All | Shows | Movies]  [Manage Lists]  [Sync Now]  [Filters (N)]  [Search_____]  (X) (Mic) (Refresh)   [Date • Time overlay]
+        // [All | Shows | Movies]  [Manage Lists]  [Sync]  [Filters (N)]  [Sort]  [Search_____]  (X) (Mic) (Refresh)
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -594,7 +733,7 @@ fun EmberHomeScreen(
                 interactionSource = manageInteraction,
                 shape = pillShape,
                 color = MaterialTheme.colorScheme.primary,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                border = BorderStroke(1.dp, if (manageFocused) Color.Transparent else MaterialTheme.colorScheme.primary),
                 modifier = Modifier
                     .height(34.dp)
                     .tvFocusBorderOverlay(focused = manageFocused, shape = pillShape, focusScale = 1.0f)
@@ -853,7 +992,7 @@ fun EmberHomeScreen(
                 interactionSource = clearInteraction,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                border = BorderStroke(1.dp, if (clearFocused) Color.Transparent else MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .size(34.dp)
                     .tvFocusBorderOverlay(focused = clearFocused, shape = CircleShape, focusScale = 1.0f)
@@ -887,7 +1026,7 @@ fun EmberHomeScreen(
                 interactionSource = voiceInteraction,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                border = BorderStroke(1.dp, if (voiceFocused) Color.Transparent else MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .size(34.dp)
                     .tvFocusBorderOverlay(focused = voiceFocused, shape = CircleShape, focusScale = 1.0f)
@@ -911,7 +1050,7 @@ fun EmberHomeScreen(
                 interactionSource = refreshInteraction,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                border = BorderStroke(1.dp, if (refreshFocused) Color.Transparent else MaterialTheme.colorScheme.outline),
                 modifier = Modifier
                     .size(34.dp)
                     .tvFocusBorderOverlay(focused = refreshFocused, shape = CircleShape, focusScale = 1.0f)
@@ -979,10 +1118,10 @@ fun EmberHomeScreen(
                     },
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                        } else {
-                            MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        color = when {
+                            pillFocused -> Color.Transparent
+                            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
                         }
                     ),
                     modifier = Modifier
@@ -1027,12 +1166,12 @@ fun EmberHomeScreen(
                 }
             }
         }
+        } // end LocalMinimumInteractiveComponentSize for top bar + rail selector strip
 
-        // 3. Fixed Ambient Hero Info Zone (below the rail selector strip, above the poster grid):
-        // Clicking / pressing OK opens EmberTitleOverlay for the focused/featured title.
+        // 3. Fixed Ambient Hero Info Zone (non-selectable display banner so D-pad glides cleanly
+        // between the rail strip and poster grid below).
         NaboFocusedHeroBanner(
             hero = resolvedHero,
-            onClick = resolvedHeroCard?.let { heroCard -> { onOpenTitle(heroCard) } },
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.28f)
@@ -1156,7 +1295,7 @@ fun EmberHomeScreen(
                         ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(top = 2.dp, bottom = 20.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .focusGroup()
@@ -1168,6 +1307,9 @@ fun EmberHomeScreen(
                                 key = { "cw_${it.card.key}" }
                             ) { item ->
                                 val mediaKey = item.card.toProgressMediaKey()
+                                val cardRequester = remember(item.card.key) {
+                                    cardFocusRequesters.getOrPut(item.card.key) { FocusRequester() }
+                                }
                                 val unwatched = if (item.card.isShow) {
                                     state.unwatchedEpisodeCounts[mediaKey] ?: item.unwatchedCount
                                 } else 0
@@ -1185,6 +1327,7 @@ fun EmberHomeScreen(
                                 Box(modifier = Modifier.testTag("cw_item_${item.card.key}")) {
                                     EmberPosterCard(
                                         card = item.card,
+                                        modifier = Modifier.focusRequester(cardRequester),
                                         subtitleOverride = line2,
                                         unwatchedCount = unwatched,
                                         progressFraction = progress,
@@ -1193,7 +1336,10 @@ fun EmberHomeScreen(
                                         compact = true,
                                         landscapeMode = false,
                                         onFocused = { onContinueWatchingFocused(item) },
-                                        onClick = { onOpenTitle(item.card) },
+                                        onClick = {
+                                            if (onOpenTitleFromRail != null) onOpenTitleFromRail(currentTab.key, item.card)
+                                            else onOpenTitle(item.card)
+                                        },
                                         onLongPress = {
                                             if (onLongPressCard != null) onLongPressCard(item.card)
                                             else quickMenuCard = item.card
@@ -1207,6 +1353,9 @@ fun EmberHomeScreen(
                                 key = { "${currentTab.key}_${it.key}" }
                             ) { card ->
                                 val mediaKey = card.toProgressMediaKey()
+                                val cardRequester = remember(card.key) {
+                                    cardFocusRequesters.getOrPut(card.key) { FocusRequester() }
+                                }
                                 val matchedCw = continueWatchingByCardKey[card.key]
                                 val unwatched = if (card.isShow) {
                                     state.unwatchedEpisodeCounts[mediaKey] ?: matchedCw?.unwatchedCount ?: 0
@@ -1218,6 +1367,7 @@ fun EmberHomeScreen(
                                 )
                                 EmberPosterCard(
                                     card = card,
+                                    modifier = Modifier.focusRequester(cardRequester),
                                     subtitleOverride = line2,
                                     unwatchedCount = unwatched,
                                     progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
@@ -1226,7 +1376,10 @@ fun EmberHomeScreen(
                                     compact = true,
                                     landscapeMode = false,
                                     onFocused = { onCardFocused(card) },
-                                    onClick = { onOpenTitle(card) },
+                                    onClick = {
+                                        if (onOpenTitleFromRail != null) onOpenTitleFromRail(currentTab.key, card)
+                                        else onOpenTitle(card)
+                                    },
                                     onLongPress = {
                                         if (onLongPressCard != null) onLongPressCard(card)
                                         else quickMenuCard = card
@@ -1469,31 +1622,18 @@ private fun QuickActionMenuRow(
 internal fun NaboFocusedHeroBanner(
     hero: FocusedMediaHeroUiModel?,
     modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null
+    @Suppress("UNUSED_PARAMETER") onClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val canvasBg = MaterialTheme.colorScheme.background
-    val heroInteraction = remember { MutableInteractionSource() }
-    val heroFocused by heroInteraction.collectIsFocusedAsState()
     val heroShape = RoundedCornerShape(10.dp)
 
-    val interactiveModifier = if (onClick != null && hero != null) {
-        Modifier
-            .clip(heroShape)
-            .tvFocusBorderOverlay(focused = heroFocused, shape = heroShape, focusScale = 1.0f)
-            .clickable(
-                interactionSource = heroInteraction,
-                indication = null,
-                onClick = onClick
-            )
-    } else {
-        Modifier
-    }
-
+    // Hero display banner is intentionally non-focusable and non-selectable so D-pad navigation
+    // flows smoothly between controls/rail pills and poster grids without trapping focus here.
     Box(
         modifier = modifier
+            .clip(heroShape)
             .background(canvasBg)
-            .then(interactiveModifier)
             .testTag("home_focused_hero_banner")
     ) {
         if (hero == null) {
