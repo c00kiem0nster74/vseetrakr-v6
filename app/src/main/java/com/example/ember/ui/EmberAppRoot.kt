@@ -276,7 +276,8 @@ fun EmberAppRoot(
                         it.card.key == currentActiveCard.key ||
                             it.card.toProgressMediaKey() == currentActiveCard.toProgressMediaKey()
                     },
-                    onRemoveFromContinueWatching = { viewModel.removeFromContinueWatching(currentActiveCard) }
+                    onRemoveFromContinueWatching = { viewModel.removeFromContinueWatching(currentActiveCard) },
+                    onSetPersonalRating = viewModel::setPersonalRating
                 )
             }
         } else {

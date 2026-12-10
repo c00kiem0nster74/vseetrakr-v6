@@ -151,6 +151,119 @@ class FirestoreSyncRepository(
         )
     }
 
+    fun observePersonalRatings(userId: String): Flow<List<PersonalRatingDoc>> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/personal_ratings"
+        emitAll(
+            db.collection("users").document(userId).collection("personal_ratings")
+                .snapshots()
+                .map { snap ->
+                    snap.documents.mapNotNull { doc ->
+                        val mediaKey = doc.getString("mediaKey")?.trim().orEmpty()
+                        val rating = doc.getLong("rating")?.toInt() ?: return@mapNotNull null
+                        if (mediaKey.isBlank() || rating !in 0..4) return@mapNotNull null
+                        PersonalRatingDoc(
+                            mediaKey = mediaKey,
+                            mediaType = doc.getString("mediaType").orEmpty().ifBlank { "MOVIE" },
+                            profileId = doc.getString("profileId").orEmpty().ifBlank { "prof_main" },
+                            tmdbId = (doc.getLong("tmdbId") ?: 0L).toInt(),
+                            title = doc.getString("title").orEmpty(),
+                            rating = rating,
+                            updatedAtMs = doc.getLong("updatedAtMs")
+                                ?: doc.getTimestamp("updatedAt")?.toDate()?.time
+                                ?: 0L
+                        )
+                    }
+                }
+                .catch { error ->
+                    handleStreamError(error, OperationType.LIST, path, userId)
+                    throw error
+                }
+        )
+    }
+
+    suspend fun upsertPersonalRating(
+        profileId: String,
+        mediaKey: String,
+        mediaType: String,
+        tmdbId: Int,
+        title: String,
+        rating: Int
+    ): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            require(rating in 0..4) { "Personal rating must be between 0 and 4." }
+            val safeProfile = profileId.trim().take(64).ifBlank { "prof_main" }
+            val safeKey = mediaKey.trim().take(100)
+            require(safeKey.isNotEmpty()) { "Media key cannot be empty." }
+            val docId = sanitizeDocId("${safeProfile}_$safeKey")
+            val ref = db.collection("users").document(uid).collection("personal_ratings").document(docId)
+            path = ref.path
+            val safeMediaType = if (mediaType.equals("SHOW", true) || mediaType.equals("tv", true)) "SHOW" else "MOVIE"
+            val safeTitle = title.trim().take(200).ifBlank { "Untitled" }
+            val nowMs = System.currentTimeMillis()
+            val exists = ref.get().await().exists()
+            if (exists) {
+                ref.update(
+                    mapOf(
+                        "rating" to rating.toLong(),
+                        "title" to safeTitle,
+                        "updatedAtMs" to nowMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "profileId" to safeProfile,
+                        "mediaKey" to safeKey,
+                        "mediaType" to safeMediaType,
+                        "tmdbId" to tmdbId.coerceAtLeast(0).toLong(),
+                        "title" to safeTitle,
+                        "rating" to rating.toLong(),
+                        "updatedAtMs" to nowMs,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePersonalRating(
+        profileId: String,
+        mediaKey: String
+    ): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            val safeProfile = profileId.trim().take(64).ifBlank { "prof_main" }
+            val safeKey = mediaKey.trim().take(100)
+            if (safeKey.isEmpty()) return Result.success(Unit)
+            val docId = sanitizeDocId("${safeProfile}_$safeKey")
+            val ref = db.collection("users").document(uid).collection("personal_ratings").document(docId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     private fun handleStreamError(error: Throwable, op: OperationType, path: String, expectedUid: String) {
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()
@@ -1550,6 +1663,16 @@ data class CloudProgressDoc(
     val isWatched: Boolean = false,
     val lastWatchedAtMs: Long? = null,
     val episodesJson: String = "[]",
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+data class PersonalRatingDoc(
+    val mediaKey: String,
+    val mediaType: String, // MOVIE | SHOW
+    val profileId: String = "prof_main",
+    val tmdbId: Int = 0,
+    val title: String = "",
+    val rating: Int = 0, // 0..4 personal rating scale
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 

@@ -115,7 +115,9 @@ internal fun MovieReferenceDetailLayout(
     onOpenWatchlistModal: () -> Unit,
     onToggleMovieWatched: () -> Unit,
     onRemoveFromContinueWatching: () -> Unit,
-    onOpenPersonProfile: (Int, String, String?) -> Unit
+    onOpenPersonProfile: (Int, String, String?) -> Unit,
+    personalRating: Int? = null,
+    onSetPersonalRating: (Int?) -> Unit = {}
 ) {
     val header = state.activeImdbHeaderBar
     val summary = state.activeWatchSummary
@@ -685,6 +687,14 @@ internal fun MovieReferenceDetailLayout(
                             )
                         }
                     }
+
+                    // 7. Personal 0–4 Rating Chip (Movie overview/detail level — persisted to Firebase)
+                    PersonalRatingChip(
+                        currentScore = personalRating,
+                        title = card.title,
+                        onSelectRating = onSetPersonalRating,
+                        testTag = "movie_personal_rating_chip"
+                    )
                 }
             }
         }
@@ -715,22 +725,35 @@ internal fun MovieReferenceDetailLayout(
 
         // 4. Bottom TMDB Reviews Strip (hidden cleanly when empty)
         if (movieReviews.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 16.dp),
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusGroup()
-                    .testTag("movie_reviews_row")
+                    .testTag("movie_tmdb_reviews_section")
             ) {
-                items(
-                    items = movieReviews,
-                    key = { "review_${it.id}" }
-                ) { review ->
-                    MovieReviewSnippetCard(
-                        review = review,
-                        onClick = { selectedReviewForDialog = review }
-                    )
+                Text(
+                    text = "TMDB Reviews",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .testTag("movie_reviews_row")
+                ) {
+                    items(
+                        items = movieReviews,
+                        key = { "review_${it.id}" }
+                    ) { review ->
+                        MovieReviewSnippetCard(
+                            review = review,
+                            onClick = { selectedReviewForDialog = review }
+                        )
+                    }
                 }
             }
         }
@@ -889,7 +912,7 @@ private fun MovieCastPortraitCard(
 }
 
 @Composable
-private fun MovieReviewSnippetCard(
+internal fun MovieReviewSnippetCard(
     review: UserReviewItem,
     onClick: () -> Unit
 ) {
@@ -999,7 +1022,7 @@ private fun MovieReviewSnippetCard(
 }
 
 @Composable
-private fun MovieReviewReaderDialog(
+internal fun MovieReviewReaderDialog(
     review: UserReviewItem,
     movieTitle: String,
     onDismiss: () -> Unit

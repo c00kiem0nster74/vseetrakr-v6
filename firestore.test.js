@@ -434,3 +434,128 @@ test("UserAccount telemetry merge, tier escalation protection, and read-only app
   );
 });
 
+test("PersonalRatings (0-4 scale): create, update, bounds, immutability, list, delete, and cross-user denial", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const past = new Date(Date.now() - 4000);
+
+  const movieRef = aliceDb.collection("users").doc(ALICE_UID).collection("personal_ratings").doc("prof_main_movie_550");
+  const showRef = aliceDb.collection("users").doc(ALICE_UID).collection("personal_ratings").doc("prof_main_tv_1399");
+
+  // Create with rating 0 (Hated it) and 4 (Loved it)
+  await assertSucceeds(
+    movieRef.set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      mediaKey: "movie_550",
+      mediaType: "MOVIE",
+      tmdbId: 550,
+      title: "Fight Club",
+      rating: 0,
+      updatedAtMs: Date.now() - 3000,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    showRef.set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      mediaKey: "tv_1399",
+      mediaType: "SHOW",
+      tmdbId: 1399,
+      title: "Game of Thrones",
+      rating: 4,
+      updatedAtMs: Date.now() - 3000,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Update rating anytime within 0..4
+  await assertSucceeds(
+    movieRef.update({
+      rating: 3,
+      title: "Fight Club",
+      updatedAtMs: Date.now() - 1000,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Reject out-of-bounds ratings (-1 and 5)
+  await assertFails(
+    movieRef.update({
+      rating: -1,
+      updatedAtMs: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    movieRef.update({
+      rating: 5,
+      updatedAtMs: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject invalid mediaType (individual episodes not allowed)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("personal_ratings").doc("prof_main_ep_1").set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      mediaKey: "ep_1",
+      mediaType: "EPISODE",
+      tmdbId: 1,
+      title: "Pilot",
+      rating: 3,
+      updatedAtMs: Date.now() - 500,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Reject ghost field
+  await assertFails(
+    movieRef.update({
+      rating: 2,
+      ghostField: "bad",
+      updatedAtMs: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject immutable field mutation
+  await assertFails(
+    movieRef.update({
+      mediaKey: "movie_999",
+      updatedAtMs: Date.now() - 500,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner can list & delete
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("personal_ratings").get()
+  );
+
+  // Cross-user and unauthenticated denied
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("personal_ratings").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("personal_ratings").doc("prof_main_movie_550").update({
+      rating: 1,
+      updatedAtMs: Date.now() - 200,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("personal_ratings").get()
+  );
+
+  await assertSucceeds(movieRef.delete());
+});
+
+

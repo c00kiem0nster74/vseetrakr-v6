@@ -147,10 +147,11 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
 
     @Test
     fun tvShowWatchedEvaluation_countsOnlyReleasedEpisodesAndIgnoresUndatedOrFutureSeasons() {
-        val today = "2026-12-10"
+        val today = java.time.LocalDate.of(2026, 12, 10)
         val episodes = listOf(
             // Released episodes (all watched)
             EpisodeWatchProgressEntity(
+                episodeKey = "tv_95396_s1_e1",
                 showMediaKey = "tv_95396",
                 seasonNumber = 1,
                 episodeNumber = 1,
@@ -159,6 +160,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
                 isAvailable = true
             ),
             EpisodeWatchProgressEntity(
+                episodeKey = "tv_95396_s1_e2",
                 showMediaKey = "tv_95396",
                 seasonNumber = 1,
                 episodeNumber = 2,
@@ -168,6 +170,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
             ),
             // Future episode (airDate > today) -> ignored
             EpisodeWatchProgressEntity(
+                episodeKey = "tv_95396_s1_e3",
                 showMediaKey = "tv_95396",
                 seasonNumber = 1,
                 episodeNumber = 3,
@@ -177,6 +180,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
             ),
             // Undated Season 2 TBA episode (airDate blank) -> ignored
             EpisodeWatchProgressEntity(
+                episodeKey = "tv_95396_s2_e1",
                 showMediaKey = "tv_95396",
                 seasonNumber = 2,
                 episodeNumber = 1,
@@ -186,6 +190,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
             ),
             // Partially watched show: 1 watched + 1 released unwatched + 1 undated
             EpisodeWatchProgressEntity(
+                episodeKey = "tv_55555_s1_e1",
                 showMediaKey = "tv_55555",
                 seasonNumber = 1,
                 episodeNumber = 1,
@@ -194,6 +199,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
                 isAvailable = true
             ),
             EpisodeWatchProgressEntity(
+                episodeKey = "tv_55555_s1_e2",
                 showMediaKey = "tv_55555",
                 seasonNumber = 1,
                 episodeNumber = 2,
@@ -202,6 +208,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
                 isAvailable = true
             ),
             EpisodeWatchProgressEntity(
+                episodeKey = "tv_55555_s2_e1",
                 showMediaKey = "tv_55555",
                 seasonNumber = 2,
                 episodeNumber = 1,
@@ -211,6 +218,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
             ),
             // Show with only undated episodes -> NOT marked watched
             EpisodeWatchProgressEntity(
+                episodeKey = "tv_77777_s1_e1",
                 showMediaKey = "tv_77777",
                 seasonNumber = 1,
                 episodeNumber = 1,
@@ -273,7 +281,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
                 homeWatchlistRails = listOf(recommendedRail, popularRail),
                 watchlistMediaKeys = setOf("tv_1001", "movie_2002"),
                 movieWatchedMap = mapOf("movie_2002" to true),
-                filters = EmberFilters()
+                filters = EmberFilters(type = null, watchedFilter = WatchedFilterMode.SHOW_WATCHED)
             )
         )
 
@@ -308,7 +316,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
 
         // Clear filter and switch rail to Popular Movies -> immediately renders Popular Movies list
         composeRule.runOnIdle {
-            uiState = uiState.copy(filters = EmberFilters())
+            uiState = uiState.copy(filters = EmberFilters(type = null, watchedFilter = WatchedFilterMode.SHOW_WATCHED))
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_rail_pill_${HomeRailConfigItem.BUILTIN_POPULAR_MOVIES}").performClick()
@@ -318,14 +326,14 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
     }
 
     @Test
-    fun comingSoon_populatesMoviesAndTvViaTmdbAndStrictlyExcludesReleasedAndHeatOrUltraCatalogItems() = runBlocking {
+    fun comingSoon_populatesMoviesAndTvViaTmdbAndStrictlyExcludesReleasedAndHeatOrUltraCatalogItems(): Unit = runBlocking {
         val today = "2026-12-10"
         val repo = MetadataRepository(
-            db = db,
             tmdbService = FakeCuratedFeedsTmdbService(),
             omdbService = DummyOmdbService(),
-            tmdbApiKey = "test_tmdb_key",
-            omdbApiKey = ""
+            omdbCacheDao = db.omdbCacheDao(),
+            tmdbApiKeyProvider = { "test_tmdb_key" },
+            omdbApiKeyProvider = { "" }
         )
 
         // Build local catalog index containing one movie in Heat VOD (com.google.heatvod) and one TV show in VOD Ultra (com.google.heatvodultra)
@@ -333,17 +341,57 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
             mediaKey = "movie_9102",
             title = "Already In Heat VOD Movie",
             mediaType = "MOVIE",
-            releaseYear = 2027,
             tmdbId = 9102,
-            vodAppsCsv = VSeeBoxCatalogCrossReferencer.HEAT_VOD_PACKAGE
+            traktId = 0,
+            imdbId = "",
+            slug = "already-in-heat-vod-movie",
+            overview = "",
+            posterUrl = null,
+            backdropUrl = null,
+            releaseYear = 2027,
+            releaseDate = "2027-02-20",
+            genresCsv = "",
+            contentRating = "",
+            tmdbRating = 7.9,
+            imdbRating = 0.0,
+            rtScore = 0,
+            runtimeMinutes = 120,
+            totalSeasons = 0,
+            totalEpisodes = 0,
+            vodAppsCsv = VSeeBoxCatalogCrossReferencer.HEAT_VOD_PACKAGE,
+            qualityBadgesCsv = "",
+            networksCsv = "",
+            deepLinkUrl = null,
+            nextAirDate = null,
+            nextEpisodeLabel = null
         )
         val cachedUltraShow = CachedMediaEntity(
             mediaKey = "tv_9202",
             title = "Already In VOD Ultra Show",
             mediaType = "SHOW",
-            releaseYear = 2027,
             tmdbId = 9202,
-            vodAppsCsv = VSeeBoxCatalogCrossReferencer.VOD_ULTRA_PACKAGE
+            traktId = 0,
+            imdbId = "",
+            slug = "already-in-vod-ultra-show",
+            overview = "",
+            posterUrl = null,
+            backdropUrl = null,
+            releaseYear = 2027,
+            releaseDate = "2027-01-25",
+            genresCsv = "",
+            contentRating = "",
+            tmdbRating = 8.0,
+            imdbRating = 0.0,
+            rtScore = 0,
+            runtimeMinutes = 45,
+            totalSeasons = 1,
+            totalEpisodes = 8,
+            vodAppsCsv = VSeeBoxCatalogCrossReferencer.VOD_ULTRA_PACKAGE,
+            qualityBadgesCsv = "",
+            networksCsv = "",
+            deepLinkUrl = null,
+            nextAirDate = null,
+            nextEpisodeLabel = null
         )
         val localCatalogIndex = VSeeBoxCatalogCrossReferencer.buildLocalVodCatalogIndex(
             catalogCards = emptyList(),
@@ -372,13 +420,13 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
     }
 
     @Test
-    fun popularItems_populatedGloballyViaTmdbAndRespectActiveFilters() = runBlocking {
+    fun popularItems_populatedGloballyViaTmdbAndRespectActiveFilters(): Unit = runBlocking {
         val repo = MetadataRepository(
-            db = db,
             tmdbService = FakeCuratedFeedsTmdbService(),
             omdbService = DummyOmdbService(),
-            tmdbApiKey = "test_tmdb_key",
-            omdbApiKey = ""
+            omdbCacheDao = db.omdbCacheDao(),
+            tmdbApiKeyProvider = { "test_tmdb_key" },
+            omdbApiKeyProvider = { "" }
         )
 
         val globalPopular = repo.fetchDiscoverCategory(
@@ -409,7 +457,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
     }
 
     @Test
-    fun seasonalList_usesNaboHolidayWindowsAndAutoPicksCurrentSeasonForToday() = runBlocking {
+    fun seasonalList_usesNaboHolidayWindowsAndAutoPicksCurrentSeasonForToday(): Unit = runBlocking {
         assertEquals(SeasonalHoliday.EASTER, SeasonalHoliday.currentForIsoDate("2026-04-01"))
         assertEquals(SeasonalHoliday.USA_PATRIOTIC, SeasonalHoliday.currentForIsoDate("2026-06-20"))
         assertEquals(SeasonalHoliday.HALLOWEEN_HORROR, SeasonalHoliday.currentForIsoDate("2026-10-20"))
@@ -418,11 +466,11 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
         assertEquals(SeasonalHoliday.HALLOWEEN_HORROR, SeasonalHoliday.currentForIsoDate("2026-08-10"))
 
         val repo = MetadataRepository(
-            db = db,
             tmdbService = FakeCuratedFeedsTmdbService(),
             omdbService = DummyOmdbService(),
-            tmdbApiKey = "test_tmdb_key",
-            omdbApiKey = ""
+            omdbCacheDao = db.omdbCacheDao(),
+            tmdbApiKeyProvider = { "test_tmdb_key" },
+            omdbApiKeyProvider = { "" }
         )
 
         val decemberPicks = repo.fetchDiscoverCategory(
@@ -462,6 +510,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
 
         composeRule.onNodeWithTag("discover_active_seasonal_pill").assertIsDisplayed()
         composeRule.onNodeWithTag("watchlist_badge_${decemberPicks.first().card.key}", useUnmergedTree = true).assertIsDisplayed()
+        Unit
     }
 
     @Test
@@ -475,6 +524,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
                     railId = HomeRailConfigItem.BUILTIN_POPULAR_TV,
                     name = "Popular TV Shows",
                     source = "curated",
+                    sourceLabel = "Curated",
                     itemCount = 2,
                     isEnabled = true,
                     isBuiltinCurated = true
@@ -514,11 +564,16 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
     }
 
     private class DummyOmdbService : OmdbRetrofitService {
-        override suspend fun getByImdbId(imdbId: String, plot: String): OmdbResponseDto =
+        override suspend fun getByImdbId(imdbId: String, apiKey: String, plot: String): OmdbResponseDto =
             OmdbResponseDto(response = "False")
 
-        override suspend fun getByTitle(title: String, year: String?, type: String?, plot: String): OmdbResponseDto =
-            OmdbResponseDto(response = "False")
+        override suspend fun getEpisodeBySeriesImdbId(
+            seriesImdbId: String,
+            season: Int,
+            episode: Int,
+            apiKey: String,
+            plot: String
+        ): OmdbResponseDto = OmdbResponseDto(response = "False")
     }
 
     private class FakeCuratedFeedsTmdbService : TmdbV3Service {

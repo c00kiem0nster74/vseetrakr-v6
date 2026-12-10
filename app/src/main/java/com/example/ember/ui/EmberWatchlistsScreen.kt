@@ -299,7 +299,10 @@ fun EmberWatchlistsScreen(
         val skipWatchedHide = activeSelectionMode == "curated" && selectedCuratedChip.isContinueWatching
         localFilters.copy(
             hideCam = localFilters.hideCam || state.filters.hideCam,
+            camFilter = localFilters.camFilter ?: state.filters.camFilter,
             services = (localFilters.services + state.filters.services).distinct(),
+            sort = localFilters.sort ?: state.filters.sort,
+            sortDirection = if (localFilters.sort != null) localFilters.sortDirection else state.filters.sortDirection,
             watchedFilter = if (skipWatchedHide) {
                 com.example.ember.WatchedFilterMode.SHOW_WATCHED
             } else {

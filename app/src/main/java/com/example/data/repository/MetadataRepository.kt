@@ -3461,6 +3461,7 @@ class MetadataRepository(
             year = year,
             poster = fullPoster,
             imdb = dto.voteAverage?.takeIf { it > 0.0 },
+            tmdbRating = dto.voteAverage?.takeIf { it > 0.0 },
             votes = dto.voteCount?.takeIf { it > 0 },
             genres = TmdbGenreCatalog.mapIds(dto.genreIds),
             isCam = isCam,

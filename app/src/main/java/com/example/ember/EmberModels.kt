@@ -37,7 +37,9 @@ data class EmberCard(
     @SerialName("added_at") val addedAt: String? = null,
     @SerialName("last_air_date") val lastAirDate: String? = null,
     val services: List<String> = emptyList(),
-    val networks: List<String> = emptyList()
+    val networks: List<String> = emptyList(),
+    @SerialName("tmdb_rating") val tmdbRating: Double? = null,
+    @SerialName("trakt_rating") val traktRating: Double? = null
 ) {
     /** "movie" or "show". */
     val kind: String get() = key.substringBefore('/')
@@ -761,20 +763,125 @@ enum class CamFilterMode(val key: String, val label: String) {
 }
 
 /**
+ * Personal 0–4 rating scale for Movies and TV Shows (not individual episodes).
+ * Persisted to Firebase Firestore and cached locally per household profile.
+ */
+enum class PersonalRatingLevel(
+    val score: Int,
+    val label: String,
+    val helpNote: String
+) {
+    HATED_IT(0, "Hated it", "Painful to sit through"),
+    DISLIKED_IT(1, "Disliked it", "Flawed or boring; wouldn't watch again"),
+    IT_WAS_OKAY(2, "It was okay", "Passable, forgettable, or just average"),
+    LIKED_IT(3, "Liked it", "Solid entertainment; glad I watched it"),
+    LOVED_IT(4, "Loved it", "Absolute favorite; instant rewatch");
+
+    val fullDescription: String get() = "$score: $label ($helpNote)"
+
+    companion object {
+        val ORDERED: List<PersonalRatingLevel> = listOf(
+            HATED_IT,
+            DISLIKED_IT,
+            IT_WAS_OKAY,
+            LIKED_IT,
+            LOVED_IT
+        )
+
+        fun fromScore(score: Int?): PersonalRatingLevel? =
+            score?.let { s -> ORDERED.firstOrNull { it.score == s } }
+    }
+}
+
+/**
+ * Sort direction for list sorting with visual arrow indicator and reversal on click.
+ */
+enum class EmberSortDirection(
+    val key: String,
+    val arrowSymbol: String,
+    val label: String
+) {
+    ASC("asc", "↑", "Ascending"),
+    DESC("desc", "↓", "Descending");
+
+    fun reversed(): EmberSortDirection = if (this == ASC) DESC else ASC
+
+    companion object {
+        fun fromKey(raw: String?): EmberSortDirection? = when (raw?.trim()?.lowercase(Locale.US)) {
+            "asc", "ascending" -> ASC
+            "desc", "descending" -> DESC
+            else -> null
+        }
+    }
+}
+
+/**
+ * Standard list sort options:
+ * - Alphabetical defaults to ASC;
+ * - Release Date, IMDb Rating, Rotten Tomatoes Score, and Meta Rating default to DESC.
+ */
+enum class EmberSortOption(
+    val key: String,
+    val label: String,
+    val shortLabel: String,
+    val defaultDirection: EmberSortDirection
+) {
+    RELEASE_DATE("release_date", "Release Date", "Release Date", EmberSortDirection.DESC),
+    ALPHABETICAL("title", "Alphabetical", "Alphabetical", EmberSortDirection.ASC),
+    IMDB_RATING("imdb", "IMDb Rating", "IMDb", EmberSortDirection.DESC),
+    ROTTEN_TOMATOES("rt", "Rotten Tomatoes Score", "Rotten Tomatoes", EmberSortDirection.DESC),
+    META_RATING("meta", "Meta Rating", "Meta", EmberSortDirection.DESC);
+
+    companion object {
+        val ORDERED: List<EmberSortOption> = listOf(
+            RELEASE_DATE,
+            ALPHABETICAL,
+            IMDB_RATING,
+            ROTTEN_TOMATOES,
+            META_RATING
+        )
+
+        fun fromKey(raw: String?): EmberSortOption? = when (raw?.trim()?.lowercase(Locale.US)) {
+            "release_date", "year", "year_desc", "year_asc", "release" -> RELEASE_DATE
+            "title", "title_asc", "title_desc", "alphabetical", "alpha" -> ALPHABETICAL
+            "imdb", "imdb_desc", "imdb_asc" -> IMDB_RATING
+            "rt", "rt_desc", "rt_asc", "rotten_tomatoes" -> ROTTEN_TOMATOES
+            "meta", "mc", "metascore", "meta_desc", "meta_asc" -> META_RATING
+            else -> null
+        }
+    }
+}
+
+/**
  * Canonical streaming service & broadcast network catalog with alias normalization and
  * multi-select OR matching used globally across Home, Discover, Watchlists/Smart Lists, and Calendar.
+ *
+ * Mainstream services are listed first in exact curated order, followed by a separate
+ * alphabetically sorted sub-list of remaining services discovered from loaded titles.
  */
 object StreamingServiceCatalog {
-    val MAJOR_US_STREAMERS: List<String> = listOf(
+    val MAINSTREAM_SERVICES: List<String> = listOf(
         "Netflix",
-        "Prime Video",
         "Disney+",
-        "Hulu",
-        "Max",
-        "Apple TV+",
+        "Prime",
+        "Crunchyroll",
         "Paramount+",
-        "Peacock"
+        "Apple",
+        "Peacock",
+        "Hulu",
+        "Showtime",
+        "Starz",
+        "Angel",
+        "CBS",
+        "NBC",
+        "ABC",
+        "ESPN",
+        "PBS",
+        "CW",
+        "Fox"
     )
+
+    val MAJOR_US_STREAMERS: List<String> = MAINSTREAM_SERVICES
 
     private val IGNORED_DYNAMIC_NAMES = setOf(
         "", "tba", "tbd", "unknown", "none", "n/a", "other"
@@ -787,32 +894,36 @@ object StreamingServiceCatalog {
             .replace(Regex("\\s+"), " ")
         return when (lower) {
             "netflix", "netflix basic with ads", "netflix standard with ads" -> "Netflix"
-            "amazon", "amazon prime", "amazon prime video", "prime", "prime video", "amazon studios" -> "Prime Video"
             "disney+", "disney plus", "disneyplus", "disney+ hotstar" -> "Disney+"
-            "hulu" -> "Hulu"
-            "max", "hbo max", "hbomax" -> "Max"
-            "apple tv", "apple tv+", "appletv+", "apple tv plus" -> "Apple TV+"
+            "amazon", "amazon prime", "amazon prime video", "prime", "prime video", "amazon studios", "amazon video" -> "Prime"
+            "crunchyroll", "crunchyroll amazon channel" -> "Crunchyroll"
             "paramount+", "paramount plus", "paramountplus", "paramount+ with showtime", "cbs all access" -> "Paramount+"
+            "apple", "apple tv", "apple tv+", "appletv+", "apple tv plus" -> "Apple"
             "peacock", "peacock premium", "peacock tv" -> "Peacock"
-            "usa", "usa netw", "usa network" -> "USA Network"
-            "hbo" -> "HBO"
+            "hulu" -> "Hulu"
+            "showtime", "sho" -> "Showtime"
+            "starz", "starz play" -> "Starz"
+            "angel", "angel studios" -> "Angel"
             "cbs" -> "CBS"
             "nbc" -> "NBC"
-            "fox" -> "FOX"
             "abc" -> "ABC"
+            "espn", "espn+", "espn plus" -> "ESPN"
+            "pbs", "pbs kids", "pbs masterpiece" -> "PBS"
+            "cw", "the cw" -> "CW"
+            "fox", "fox broadcasting", "fox broadcasting company" -> "Fox"
+            "max", "hbo max", "hbomax" -> "Max"
+            "hbo" -> "HBO"
+            "usa", "usa netw", "usa network" -> "USA Network"
             "fx" -> "FX"
             "fxx" -> "FXX"
             "amc" -> "AMC"
             "amc+" -> "AMC+"
             "syfy" -> "Syfy"
-            "showtime", "sho" -> "Showtime"
-            "starz" -> "Starz"
-            "cw", "the cw" -> "The CW"
             "tnt" -> "TNT"
             "tbs" -> "TBS"
             "bravo" -> "Bravo"
-            "espn", "espn+" -> if (lower == "espn+") "ESPN+" else "ESPN"
-            "bbc", "bbc one", "bbc two", "bbc america" -> if (lower == "bbc america") "BBC America" else "BBC"
+            "bbc", "bbc one", "bbc two" -> "BBC"
+            "bbc america" -> "BBC America"
             "hallmark", "hallmark channel" -> "Hallmark Channel"
             "mgm+", "epix" -> "MGM+"
             "tubi", "tubi tv" -> "Tubi"
@@ -829,20 +940,29 @@ object StreamingServiceCatalog {
             .trim('_')
 
     /**
-     * Combines the 8 major US streamers first, followed by sorted distinct canonical networks
-     * discovered from currently loaded catalog, Discover, and Calendar items.
+     * Splits streaming services into (mainstreamOrdered, remainingAlphabetical) so UI dropdowns
+     * display mainstream services first in exact curated order followed by an alphabetical sub-list.
      */
-    fun buildAvailableOptions(dynamicNames: Collection<String>): List<String> {
-        val majorLower = MAJOR_US_STREAMERS.map { it.lowercase(Locale.US) }.toSet()
+    fun splitAvailableOptions(dynamicNames: Collection<String>): Pair<List<String>, List<String>> {
+        val mainstreamLower = MAINSTREAM_SERVICES.map { it.lowercase(Locale.US) }.toSet()
         val extras = dynamicNames
             .map { canonicalize(it) }
             .filter { name ->
                 val low = name.lowercase(Locale.US)
-                name.isNotBlank() && low !in IGNORED_DYNAMIC_NAMES && low !in majorLower
+                name.isNotBlank() && low !in IGNORED_DYNAMIC_NAMES && low !in mainstreamLower
             }
             .distinctBy { it.lowercase(Locale.US) }
             .sortedBy { it.lowercase(Locale.US) }
-        return MAJOR_US_STREAMERS + extras
+        return MAINSTREAM_SERVICES to extras
+    }
+
+    /**
+     * Combines mainstream services first in exact curated order, followed by alphabetically sorted
+     * distinct canonical networks/services discovered from currently loaded catalog, Discover, and Calendar items.
+     */
+    fun buildAvailableOptions(dynamicNames: Collection<String>): List<String> {
+        val (mainstream, extras) = splitAvailableOptions(dynamicNames)
+        return mainstream + extras
     }
 
     /**
@@ -883,24 +1003,22 @@ object TraktFilterOptions {
     val WATCHED_OPTIONS: List<WatchedFilterMode> = WatchedFilterMode.ORDERED_OPTIONS
     val CAM_OPTIONS: List<CamFilterMode> = CamFilterMode.ORDERED_OPTIONS
 
-    val AVAILABILITY: List<Pair<String?, String>> = listOf(
-        null to "All",
-        "streaming_now" to "Streaming Now",
-        "heatvod" to "Heat",
-        "vod_ultra" to "Ultra",
-        "4k" to "4K Ultra HD",
-        "coming_soon" to "Coming Soon"
-    )
-
-    val DECADES: List<Triple<String?, String, Pair<Int?, Int?>>> = listOf(
+    /**
+     * Release Date presets:
+     * Any -> Recent (past 24 months) -> 2020s -> 2010s -> 2000s -> 1990s -> 1980s -> <1980
+     */
+    val RELEASE_DATES: List<Triple<String?, String, Pair<Int?, Int?>>> = listOf(
         Triple(null, "Any", null to null),
+        Triple("recent", "Recent", null to null),
         Triple("2020s", "2020s", 2020 to 2029),
         Triple("2010s", "2010s", 2010 to 2019),
         Triple("2000s", "2000s", 2000 to 2009),
         Triple("1990s", "1990s", 1990 to 1999),
         Triple("1980s", "1980s", 1980 to 1989),
-        Triple("classic", "Classic (<1980)", null to 1979)
+        Triple("classic", "<1980", null to 1979)
     )
+
+    val DECADES: List<Triple<String?, String, Pair<Int?, Int?>>> = RELEASE_DATES
 
     val RUNTIMES: List<Triple<String?, String, Pair<Int?, Int?>>> = listOf(
         Triple(null, "Any", null to null),
@@ -943,19 +1061,61 @@ object TraktFilterOptions {
     )
 
     fun decadeBounds(decadeKey: String?): Pair<Int?, Int?> =
-        DECADES.firstOrNull { it.first == decadeKey }?.third ?: (null to null)
+        RELEASE_DATES.firstOrNull { it.first == decadeKey }?.third ?: (null to null)
 
-    fun availabilityLabel(key: String?): String =
-        AVAILABILITY.firstOrNull { it.first == key }?.second ?: "All"
+    fun releaseDateLabel(key: String?): String =
+        RELEASE_DATES.firstOrNull { it.first == key }?.second ?: "Any"
 
-    fun decadeLabel(key: String?): String =
-        DECADES.firstOrNull { it.first == key }?.second ?: "Any"
+    fun decadeLabel(key: String?): String = releaseDateLabel(key)
 
     fun regionLabel(key: String?): String =
         REGIONS.firstOrNull { it.first == key }?.second ?: "Global"
 
     fun statusLabel(key: String?): String =
         STATUSES.firstOrNull { it.first == key }?.second ?: "Any"
+
+    /**
+     * Computes ISO YYYY-MM-DD cutoff date exactly 24 months prior to [todayIso].
+     */
+    fun recent24MonthsCutoffIso(todayIso: String = todayIsoDate()): String {
+        val parts = todayIso.take(10).split("-")
+        val y = parts.getOrNull(0)?.toIntOrNull() ?: return "2024-01-01"
+        val m = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 12) ?: 1
+        val d = parts.getOrNull(2)?.toIntOrNull()?.coerceIn(1, 31) ?: 1
+        val cutoffYear = y - 2
+        val maxDayInMonth = when (m) {
+            2 -> if ((cutoffYear % 4 == 0 && cutoffYear % 100 != 0) || cutoffYear % 400 == 0) 29 else 28
+            4, 6, 9, 11 -> 30
+            else -> 31
+        }
+        return String.format(Locale.US, "%04d-%02d-%02d", cutoffYear, m, d.coerceAtMost(maxDayInMonth))
+    }
+
+    fun isWithinRecent24Months(
+        releaseDateIso: String?,
+        year: Int?,
+        todayIso: String = todayIsoDate()
+    ): Boolean {
+        val cutoffIso = recent24MonthsCutoffIso(todayIso)
+        val cleanDate = releaseDateIso?.trim()?.take(10).orEmpty()
+        if (cleanDate.length == 10 && cleanDate[4] == '-' && cleanDate[7] == '-') {
+            return cleanDate >= cutoffIso && cleanDate <= todayIso
+        }
+        val cutoffYear = cutoffIso.take(4).toIntOrNull() ?: return false
+        val todayYear = todayIso.take(4).toIntOrNull() ?: return false
+        return year != null && year in cutoffYear..todayYear
+    }
+
+    fun todayIsoDate(): String {
+        val cal = java.util.Calendar.getInstance()
+        return String.format(
+            Locale.US,
+            "%04d-%02d-%02d",
+            cal.get(java.util.Calendar.YEAR),
+            cal.get(java.util.Calendar.MONTH) + 1,
+            cal.get(java.util.Calendar.DAY_OF_MONTH)
+        )
+    }
 }
 
 data class EmberFilters(
@@ -973,25 +1133,27 @@ data class EmberFilters(
     val rtMin: Int? = null,
     val votesMin: Int? = null,
     val fourK: Boolean = false,
-    val hideCam: Boolean = false,
+    val hideCam: Boolean = true,
     val sort: String? = null,
-    // Trakt Simple & Advanced Filter Extensions
+    val sortDirection: EmberSortDirection? = null,
+    // Simple & Advanced Filter Extensions
     val availability: String? = null,
-    val decade: String? = null,
+    val decade: String? = null, // Release Date preset ("recent", "2020s", ..., "classic")
     val runtimeMin: Int? = null,
     val runtimeMax: Int? = null,
     val certification: String? = null,
     val region: String? = null,
     val status: String? = null,
+    // 0–10 TMDB rating scale filter (legacy traktRatingMin/Max preserved for JSON fallback)
+    val tmdbRatingMin: Double? = null,
+    val tmdbRatingMax: Double? = null,
     val traktRatingMin: Double? = null,
     val traktRatingMax: Double? = null,
-    // Top Watched 3-option dropdown (Hide Watched, Show Watched, Show Only Watched)
-    // and DISPLAY section toggles (Watchlisted, CAM Releases via !hideCam).
-    // `showWatched` is retained for backwards compatibility with legacy callers/JSON.
-    val watchedFilter: WatchedFilterMode? = null,
-    val showWatched: Boolean = true,
+    // Default Watched filter: Hide Watched; Default CAM Releases filter: Hide CAM
+    val watchedFilter: WatchedFilterMode? = WatchedFilterMode.HIDE_WATCHED,
+    val showWatched: Boolean = false,
     val showWatchlisted: Boolean = true,
-    val camFilter: CamFilterMode? = null,
+    val camFilter: CamFilterMode? = CamFilterMode.HIDE_CAM,
     // PARENTAL GUIDANCE section: 5 dual-thumb sliders rated 0..10
     val pgSexNudity: ParentalGuidanceRange = ParentalGuidanceRange.ANY,
     val pgViolenceGore: ParentalGuidanceRange = ParentalGuidanceRange.ANY,
@@ -1005,6 +1167,18 @@ data class EmberFilters(
     val effectiveCamFilter: CamFilterMode
         get() = camFilter ?: if (hideCam) CamFilterMode.HIDE_CAM else CamFilterMode.SHOW_ALL
 
+    val effectiveTmdbRatingMin: Double?
+        get() = tmdbRatingMin ?: traktRatingMin
+
+    val effectiveTmdbRatingMax: Double?
+        get() = tmdbRatingMax ?: traktRatingMax
+
+    val activeSortOption: EmberSortOption?
+        get() = EmberSortOption.fromKey(sort)
+
+    val effectiveSortDirection: EmberSortDirection
+        get() = sortDirection ?: activeSortOption?.defaultDirection ?: EmberSortDirection.DESC
+
     fun withWatchedFilter(mode: WatchedFilterMode): EmberFilters = copy(
         watchedFilter = mode,
         showWatched = mode != WatchedFilterMode.HIDE_WATCHED
@@ -1014,6 +1188,26 @@ data class EmberFilters(
         camFilter = mode,
         hideCam = mode == CamFilterMode.HIDE_CAM
     )
+
+    /**
+     * Clicking an inactive sort selects it with its default direction (ASC for Alphabetical,
+     * DESC for all other sort options). Clicking the active sort reverses its direction.
+     */
+    fun toggleSort(option: EmberSortOption): EmberFilters =
+        if (activeSortOption == option) {
+            copy(
+                sort = option.key,
+                sortDirection = effectiveSortDirection.reversed()
+            )
+        } else {
+            copy(
+                sort = option.key,
+                sortDirection = option.defaultDirection
+            )
+        }
+
+    fun clearSort(): EmberFilters = copy(sort = null, sortDirection = null)
+
     val hasParentalGuidanceFilters: Boolean
         get() = pgSexNudity.isActive ||
             pgViolenceGore.isActive ||
@@ -1032,15 +1226,14 @@ data class EmberFilters(
             rtMin != null,
             votesMin != null,
             fourK,
-            effectiveCamFilter != CamFilterMode.SHOW_ALL,
-            sort != null,
-            availability != null,
+            effectiveCamFilter != CamFilterMode.HIDE_CAM,
+            activeSortOption != null,
             runtimeMin != null || runtimeMax != null,
             certification != null,
             region != null,
             status != null,
-            traktRatingMin != null || traktRatingMax != null,
-            effectiveWatchedFilter != WatchedFilterMode.SHOW_WATCHED,
+            effectiveTmdbRatingMin != null || effectiveTmdbRatingMax != null,
+            effectiveWatchedFilter != WatchedFilterMode.HIDE_WATCHED,
             !showWatchlisted,
             pgSexNudity.isActive,
             pgViolenceGore.isActive,
@@ -1060,6 +1253,7 @@ data class EmberFilters(
 
     fun effectiveYearBounds(): Pair<Int?, Int?> {
         if (yearMin != null || yearMax != null) return yearMin to yearMax
+        if (decade == "recent") return null to null
         return TraktFilterOptions.decadeBounds(decade)
     }
 
@@ -1069,7 +1263,9 @@ data class EmberFilters(
             "movie" -> add("Movies")
             else -> add("All")
         }
-        availability?.let { add(TraktFilterOptions.availabilityLabel(it)) }
+        activeSortOption?.let { opt ->
+            add("${opt.shortLabel} ${effectiveSortDirection.arrowSymbol}")
+        }
         if (services.isNotEmpty()) {
             add(
                 if (services.size <= 2) services.joinToString(", ")
@@ -1077,7 +1273,7 @@ data class EmberFilters(
             )
         }
         if (genres.isNotEmpty()) add(genres.joinToString(", "))
-        decade?.let { add(TraktFilterOptions.decadeLabel(it)) }
+        decade?.let { add(TraktFilterOptions.releaseDateLabel(it)) }
         if (yearMin != null || yearMax != null) {
             add("${yearMin ?: 1950}–${yearMax ?: 2026}")
         }
@@ -1087,21 +1283,27 @@ data class EmberFilters(
         certification?.let { add(it) }
         region?.let { add(it) }
         status?.let { add(TraktFilterOptions.statusLabel(it)) }
-        traktRatingMin?.let { min ->
-            val max = traktRatingMax
-            add(if (max != null && max < 10.0) "Trakt ${String.format(Locale.US, "%.1f–%.1f", min, max)}" else "Trakt ${String.format(Locale.US, "%.1f+", min)}")
+        effectiveTmdbRatingMin?.let { min ->
+            val max = effectiveTmdbRatingMax
+            add(
+                if (max != null && max < 10.0) {
+                    "TMDB ${String.format(Locale.US, "%.1f–%.1f", min, max)}"
+                } else {
+                    "TMDB ${String.format(Locale.US, "%.1f+", min)}"
+                }
+            )
         }
         imdbMin?.let { add("IMDb ${String.format(Locale.US, "%.1f+", it)}") }
         if (fourK) add("4K")
         when (effectiveCamFilter) {
-            CamFilterMode.HIDE_CAM -> add("No CAM")
+            CamFilterMode.HIDE_CAM -> add("Hide CAM")
             CamFilterMode.CAM_ONLY -> add("CAM Only")
-            CamFilterMode.SHOW_ALL -> Unit
+            CamFilterMode.SHOW_ALL -> add("Show CAM")
         }
         when (effectiveWatchedFilter) {
             WatchedFilterMode.HIDE_WATCHED -> add(WatchedFilterMode.HIDE_WATCHED.label)
             WatchedFilterMode.SHOW_ONLY_WATCHED -> add(WatchedFilterMode.SHOW_ONLY_WATCHED.label)
-            WatchedFilterMode.SHOW_WATCHED -> Unit
+            WatchedFilterMode.SHOW_WATCHED -> add(WatchedFilterMode.SHOW_WATCHED.label)
         }
         if (!showWatchlisted) add("Hide Watchlisted")
         if (hasParentalGuidanceFilters) add("Parental Guidance")
@@ -1123,19 +1325,19 @@ data class EmberFilters(
         rtMin?.let { obj.put("rtMin", it) }
         votesMin?.let { obj.put("votesMin", it) }
         obj.put("fourK", fourK)
-        obj.put("hideCam", hideCam)
+        obj.put("hideCam", effectiveCamFilter == CamFilterMode.HIDE_CAM)
         sort?.let { obj.put("sort", it) }
-        availability?.let { obj.put("availability", it) }
+        sortDirection?.let { obj.put("sortDirection", it.key) }
         decade?.let { obj.put("decade", it) }
         runtimeMin?.let { obj.put("runtimeMin", it) }
         runtimeMax?.let { obj.put("runtimeMax", it) }
         certification?.let { obj.put("certification", it) }
         region?.let { obj.put("region", it) }
         status?.let { obj.put("status", it) }
-        traktRatingMin?.let { obj.put("traktRatingMin", it) }
-        traktRatingMax?.let { obj.put("traktRatingMax", it) }
-        watchedFilter?.let { obj.put("watchedFilter", it.key) }
-        camFilter?.let { obj.put("camFilter", it.key) }
+        effectiveTmdbRatingMin?.let { obj.put("tmdbRatingMin", it) }
+        effectiveTmdbRatingMax?.let { obj.put("tmdbRatingMax", it) }
+        obj.put("watchedFilter", effectiveWatchedFilter.key)
+        obj.put("camFilter", effectiveCamFilter.key)
         obj.put("showWatched", effectiveWatchedFilter != WatchedFilterMode.HIDE_WATCHED)
         obj.put("showWatchlisted", showWatchlisted)
         fun putPg(key: String, r: ParentalGuidanceRange) {
@@ -1162,13 +1364,21 @@ data class EmberFilters(
         val (effYearMin, effYearMax) = effectiveYearBounds()
         effYearMin?.let { add("year_min" to it.toString()) }
         effYearMax?.let { add("year_max" to it.toString()) }
-        val effImdbMin = imdbMin ?: traktRatingMin
+        val effImdbMin = imdbMin ?: effectiveTmdbRatingMin
         effImdbMin?.let { add("imdb_min" to (if (it % 1.0 == 0.0) it.toInt().toString() else it.toString())) }
         rtMin?.let { add("rt_min" to it.toString()) }
         votesMin?.let { add("votes_min" to it.toString()) }
-        if (fourK || availability == "4k") add("quality" to "4k")
-        if (hideCam) add("hide_cam" to "1")
-        add("sort" to (sort ?: if (query.isBlank()) "popular" else "relevance"))
+        if (fourK) add("quality" to "4k")
+        if (effectiveCamFilter == CamFilterMode.HIDE_CAM) add("hide_cam" to "1")
+        val apiSort = when (activeSortOption) {
+            EmberSortOption.RELEASE_DATE -> "year"
+            EmberSortOption.ALPHABETICAL -> "title"
+            EmberSortOption.IMDB_RATING -> "imdb"
+            EmberSortOption.ROTTEN_TOMATOES -> "rt"
+            EmberSortOption.META_RATING -> "imdb"
+            null -> sort ?: if (query.isBlank()) "popular" else "relevance"
+        }
+        add("sort" to apiSort)
         if (page > 1) add("page" to page.toString())
     }
 
@@ -1200,17 +1410,21 @@ data class EmberFilters(
                 } else "show"
 
                 val parsedWatchedFilter = WatchedFilterMode.fromKey(optStrOrNull("watchedFilter"))
+                    ?: if (obj.has("showWatched")) {
+                        if (obj.optBoolean("showWatched", false)) WatchedFilterMode.SHOW_WATCHED else WatchedFilterMode.HIDE_WATCHED
+                    } else {
+                        WatchedFilterMode.HIDE_WATCHED
+                    }
                 val parsedCamFilter = CamFilterMode.fromKey(optStrOrNull("camFilter"))
-                val parsedHideCam = if (parsedCamFilter != null) {
-                    parsedCamFilter == CamFilterMode.HIDE_CAM
-                } else {
-                    obj.optBoolean("hideCam", false)
-                }
-                val parsedShowWatched = if (parsedWatchedFilter != null) {
-                    parsedWatchedFilter != WatchedFilterMode.HIDE_WATCHED
-                } else {
-                    obj.optBoolean("showWatched", true)
-                }
+                    ?: if (obj.has("hideCam")) {
+                        if (obj.optBoolean("hideCam", true)) CamFilterMode.HIDE_CAM else CamFilterMode.SHOW_ALL
+                    } else {
+                        CamFilterMode.HIDE_CAM
+                    }
+                val parsedHideCam = parsedCamFilter == CamFilterMode.HIDE_CAM
+                val parsedShowWatched = parsedWatchedFilter != WatchedFilterMode.HIDE_WATCHED
+                val parsedTmdbMin = optDoubleOrNull("tmdbRatingMin") ?: optDoubleOrNull("traktRatingMin")
+                val parsedTmdbMax = optDoubleOrNull("tmdbRatingMax") ?: optDoubleOrNull("traktRatingMax")
 
                 EmberFilters(
                     type = parsedType,
@@ -1229,15 +1443,18 @@ data class EmberFilters(
                     fourK = obj.optBoolean("fourK", false),
                     hideCam = parsedHideCam,
                     sort = optStrOrNull("sort"),
-                    availability = optStrOrNull("availability"),
+                    sortDirection = EmberSortDirection.fromKey(optStrOrNull("sortDirection")),
+                    availability = null,
                     decade = optStrOrNull("decade"),
                     runtimeMin = optIntOrNull("runtimeMin"),
                     runtimeMax = optIntOrNull("runtimeMax"),
                     certification = optStrOrNull("certification"),
                     region = optStrOrNull("region"),
                     status = optStrOrNull("status"),
-                    traktRatingMin = optDoubleOrNull("traktRatingMin"),
-                    traktRatingMax = optDoubleOrNull("traktRatingMax"),
+                    tmdbRatingMin = parsedTmdbMin,
+                    tmdbRatingMax = parsedTmdbMax,
+                    traktRatingMin = null,
+                    traktRatingMax = null,
                     watchedFilter = parsedWatchedFilter,
                     showWatched = parsedShowWatched,
                     showWatchlisted = obj.optBoolean("showWatchlisted", true),
@@ -1261,6 +1478,7 @@ data class EmberFilters(
             }.toMap()
             fun csv(k: String) = p[k]?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
             val hideCamRaw = p["hide_cam"]?.lowercase(Locale.ROOT)
+            val hideCam = if (hideCamRaw == null) true else (hideCamRaw == "1" || hideCamRaw == "true")
             return EmberFilters(
                 type = p["type"]?.takeIf { it == "movie" || it == "show" },
                 genres = csv("genre"),
@@ -1275,8 +1493,9 @@ data class EmberFilters(
                 rtMin = p["rt_min"]?.toIntOrNull(),
                 votesMin = p["votes_min"]?.toIntOrNull(),
                 fourK = p["quality"]?.lowercase(Locale.ROOT) == "4k",
-                hideCam = hideCamRaw == "1" || hideCamRaw == "true",
-                sort = p["sort"]?.takeIf { s -> EmberSorts.all.any { it.first == s } }
+                hideCam = hideCam,
+                camFilter = if (hideCam) CamFilterMode.HIDE_CAM else CamFilterMode.SHOW_ALL,
+                sort = p["sort"]?.takeIf { s -> EmberSortOption.fromKey(s) != null || EmberSorts.all.any { it.first == s } }
             )
         }
     }
@@ -1358,7 +1577,8 @@ object EmberCardFilterEngine {
         query: String = "",
         filters: EmberFilters = EmberFilters(),
         watchedKeys: Set<String> = emptySet(),
-        watchlistedKeys: Set<String> = emptySet()
+        watchlistedKeys: Set<String> = emptySet(),
+        todayIso: String = TraktFilterOptions.todayIsoDate()
     ): Boolean {
         if (!filters.matchesCamPolicy(card)) return false
 
@@ -1377,27 +1597,6 @@ object EmberCardFilterEngine {
         }
         if (!filters.showWatchlisted && (mediaKey in watchlistedKeys || card.key in watchlistedKeys)) {
             return false
-        }
-
-        // Availability filter
-        when (filters.availability) {
-            "streaming_now" -> {
-                val isStreaming = card.availableOnVseeBox ||
-                    card.catalogStatus.equals("Streaming Now", ignoreCase = true)
-                if (!isStreaming) return false
-            }
-            "coming_soon" -> {
-                if (!card.catalogStatus.equals("Coming Soon", ignoreCase = true)) return false
-            }
-            "4k" -> {
-                val q = card.quality.orEmpty().uppercase(Locale.US)
-                if (!q.contains("4K") && !q.contains("2160") && !q.contains("UHD")) return false
-            }
-            "heatvod", "vod_ultra" -> {
-                if (!card.availableOnVseeBox && !card.catalogStatus.equals("Streaming Now", ignoreCase = true)) {
-                    return false
-                }
-            }
         }
 
         val cleanQuery = query.trim().lowercase(Locale.US)
@@ -1442,15 +1641,21 @@ object EmberCardFilterEngine {
             }
         }
 
-        // Decade / Released year range
-        val (effYearMin, effYearMax) = filters.effectiveYearBounds()
-        effYearMin?.let { minY ->
-            val y = card.year ?: return false
-            if (y < minY) return false
-        }
-        effYearMax?.let { maxY ->
-            val y = card.year ?: return false
-            if (y > maxY) return false
+        // Release Date ("recent" = past 24 months) or Decade / Released year range
+        if (filters.decade == "recent" && filters.yearMin == null && filters.yearMax == null) {
+            if (!TraktFilterOptions.isWithinRecent24Months(card.releaseDate, card.year, todayIso)) {
+                return false
+            }
+        } else {
+            val (effYearMin, effYearMax) = filters.effectiveYearBounds()
+            effYearMin?.let { minY ->
+                val y = card.year ?: card.releaseDate?.take(4)?.toIntOrNull() ?: return false
+                if (y < minY) return false
+            }
+            effYearMax?.let { maxY ->
+                val y = card.year ?: card.releaseDate?.take(4)?.toIntOrNull() ?: return false
+                if (y > maxY) return false
+            }
         }
 
         // Runtime range (minutes)
@@ -1463,7 +1668,7 @@ object EmberCardFilterEngine {
             if (rt != null && rt > 0 && rt > maxRt) return false
         }
 
-        // Status filter (Released / Upcoming heuristics when catalogStatus is present)
+        // Status filter (Advanced Filters only)
         when (filters.status) {
             "upcoming" -> {
                 if (card.catalogStatus != null && !card.catalogStatus.equals("Coming Soon", ignoreCase = true)) {
@@ -1475,16 +1680,29 @@ object EmberCardFilterEngine {
             }
         }
 
-        // Ratings (IMDb + Trakt rating slider / dual-thumb range)
-        val effectiveMinRating = listOfNotNull(filters.imdbMin, filters.traktRatingMin).maxOrNull()
-        val effectiveMaxRating = listOfNotNull(filters.imdbMax, filters.traktRatingMax).minOrNull()
-        effectiveMinRating?.let { minRating ->
-            val rating = card.imdb ?: return false
+        // 0–10 TMDB Ratings filter (uses TMDB rating, falling back to card.imdb only when tmdbRating is absent)
+        val tmdbMin = filters.effectiveTmdbRatingMin
+        val tmdbMax = filters.effectiveTmdbRatingMax
+        val cardTmdbRating = card.tmdbRating?.takeIf { it > 0.0 } ?: card.imdb?.takeIf { it > 0.0 }
+        tmdbMin?.let { minRating ->
+            val rating = cardTmdbRating ?: return false
             if (rating < minRating) return false
         }
-        effectiveMaxRating?.let { maxRating ->
+        tmdbMax?.let { maxRating ->
             if (maxRating < 10.0) {
-                val rating = card.imdb ?: return false
+                val rating = cardTmdbRating ?: return false
+                if (rating > maxRating) return false
+            }
+        }
+
+        // Explicit IMDb range if set separately
+        filters.imdbMin?.let { minRating ->
+            val rating = card.imdb?.takeIf { it > 0.0 } ?: return false
+            if (rating < minRating) return false
+        }
+        filters.imdbMax?.let { maxRating ->
+            if (maxRating < 10.0) {
+                val rating = card.imdb?.takeIf { it > 0.0 } ?: return false
                 if (rating > maxRating) return false
             }
         }
@@ -1507,12 +1725,85 @@ object EmberCardFilterEngine {
         return true
     }
 
+    private fun normalizedReleaseDateKey(releaseDate: String?, year: Int?): String? {
+        val clean = releaseDate?.trim()?.take(10).orEmpty()
+        if (clean.length == 10 && clean[4] == '-' && clean[7] == '-') return clean
+        if (clean.length >= 4 && clean.take(4).all { it.isDigit() }) return "${clean.take(4)}-01-01"
+        return year?.takeIf { it > 0 }?.let { String.format(Locale.US, "%04d-01-01", it) }
+    }
+
+    /**
+     * Resolves sortable numeric score for IMDb, Rotten Tomatoes, or Meta Rating with strict fallback:
+     * 1. Primary score (> 0.0)
+     * 2. Trakt rating (> 0.0, scaled x10 for 0–100 RT/Meta scales)
+     * 3. null (always pushed to the bottom regardless of ASC/DESC direction)
+     */
+    internal fun resolveRatingScoreWithTraktFallback(
+        option: EmberSortOption,
+        imdb: Double?,
+        rt: Double?,
+        meta: Double?,
+        trakt: Double?
+    ): Double? {
+        val validTrakt = trakt?.takeIf { it > 0.0 }
+        return when (option) {
+            EmberSortOption.IMDB_RATING -> imdb?.takeIf { it > 0.0 } ?: validTrakt
+            EmberSortOption.ROTTEN_TOMATOES -> rt?.takeIf { it > 0.0 } ?: validTrakt?.times(10.0)
+            EmberSortOption.META_RATING -> meta?.takeIf { it > 0.0 } ?: validTrakt?.times(10.0)
+            else -> null
+        }
+    }
+
+    fun sortCards(
+        cards: List<EmberCard>,
+        option: EmberSortOption?,
+        direction: EmberSortDirection = option?.defaultDirection ?: EmberSortDirection.DESC
+    ): List<EmberCard> {
+        if (option == null || cards.size <= 1) return cards
+        val comparator: Comparator<EmberCard> = when (option) {
+            EmberSortOption.ALPHABETICAL -> {
+                val base = compareBy<EmberCard> { it.title.trim().lowercase(Locale.US) }
+                if (direction == EmberSortDirection.ASC) base else base.reversed()
+            }
+            EmberSortOption.RELEASE_DATE -> Comparator { a, b ->
+                val da = normalizedReleaseDateKey(a.releaseDate, a.year)
+                val db = normalizedReleaseDateKey(b.releaseDate, b.year)
+                when {
+                    da == null && db == null -> a.title.lowercase(Locale.US).compareTo(b.title.lowercase(Locale.US))
+                    da == null -> 1
+                    db == null -> -1
+                    else -> {
+                        val cmp = if (direction == EmberSortDirection.ASC) da.compareTo(db) else db.compareTo(da)
+                        if (cmp != 0) cmp else a.title.lowercase(Locale.US).compareTo(b.title.lowercase(Locale.US))
+                    }
+                }
+            }
+            EmberSortOption.IMDB_RATING,
+            EmberSortOption.ROTTEN_TOMATOES,
+            EmberSortOption.META_RATING -> Comparator { a, b ->
+                val sa = resolveRatingScoreWithTraktFallback(option, a.imdb, a.rt, a.mc, a.traktRating)
+                val sb = resolveRatingScoreWithTraktFallback(option, b.imdb, b.rt, b.mc, b.traktRating)
+                when {
+                    sa == null && sb == null -> a.title.lowercase(Locale.US).compareTo(b.title.lowercase(Locale.US))
+                    sa == null -> 1
+                    sb == null -> -1
+                    else -> {
+                        val cmp = if (direction == EmberSortDirection.ASC) sa.compareTo(sb) else sb.compareTo(sa)
+                        if (cmp != 0) cmp else a.title.lowercase(Locale.US).compareTo(b.title.lowercase(Locale.US))
+                    }
+                }
+            }
+        }
+        return cards.sortedWith(comparator)
+    }
+
     fun filterAndSort(
         cards: List<EmberCard>,
         query: String = "",
         filters: EmberFilters = EmberFilters(),
         watchedKeys: Set<String> = emptySet(),
-        watchlistedKeys: Set<String> = emptySet()
+        watchlistedKeys: Set<String> = emptySet(),
+        todayIso: String = TraktFilterOptions.todayIsoDate()
     ): List<EmberCard> {
         val filtered = cards.filter {
             matches(
@@ -1520,29 +1811,26 @@ object EmberCardFilterEngine {
                 query = query,
                 filters = filters,
                 watchedKeys = watchedKeys,
-                watchlistedKeys = watchlistedKeys
+                watchlistedKeys = watchlistedKeys,
+                todayIso = todayIso
             )
         }
-        return when (filters.sort) {
-            "imdb", "imdb_desc" -> filtered.sortedWith(compareByDescending<EmberCard> { it.imdb ?: -1.0 }.thenBy { it.title.lowercase(Locale.US) })
-            "rt" -> filtered.sortedWith(compareByDescending<EmberCard> { it.rt ?: -1.0 }.thenByDescending { it.imdb ?: -1.0 })
-            "year", "year_desc" -> filtered.sortedWith(compareByDescending<EmberCard> { it.year ?: 0 }.thenByDescending { it.releaseDate.orEmpty() })
-            "title", "title_asc" -> filtered.sortedBy { it.title.lowercase(Locale.US) }
-            else -> filtered
-        }
+        val sortOpt = filters.activeSortOption
+        return sortCards(filtered, sortOpt, filters.effectiveSortDirection)
     }
 
     /**
      * Unified Search & Filter pipeline for Discover and Curated Rail views (including
-     * "Recommended for You"), applying all [EmberFilters] predicates consistently alongside
-     * rich metadata text search (title, overview, genres, networks, director, top cast, reason).
+     * "Recommended"), applying all [EmberFilters] predicates consistently alongside
+     * rich metadata text search and full multi-metric sorting.
      */
     fun filterDiscoverItems(
         items: List<com.example.data.repository.CuratedDiscoverItem>,
         query: String = "",
         filters: EmberFilters = EmberFilters(),
         watchedKeys: Set<String> = emptySet(),
-        watchlistedKeys: Set<String> = emptySet()
+        watchlistedKeys: Set<String> = emptySet(),
+        todayIso: String = TraktFilterOptions.todayIsoDate()
     ): List<com.example.data.repository.CuratedDiscoverItem> {
         val cleanQuery = query.trim().lowercase(Locale.US)
         val filtered = items.filter { item ->
@@ -1553,7 +1841,6 @@ object EmberCardFilterEngine {
                 CamFilterMode.CAM_ONLY -> if (!itemIsCam) return@filter false
                 CamFilterMode.SHOW_ALL -> Unit
             }
-            // Apply all structured filters (type, CAM, streaming services, genres, year/decade, runtime, ratings, 4K, display toggles)
             val mergedNetworks = if (item.networks.isNotEmpty()) {
                 (card.networks + item.networks).distinct()
             } else {
@@ -1561,19 +1848,23 @@ object EmberCardFilterEngine {
             }
             val effectiveCard = card.copy(
                 isCam = itemIsCam || card.isCam,
-                networks = mergedNetworks
+                networks = mergedNetworks,
+                releaseDate = card.releaseDate?.takeIf { it.isNotBlank() } ?: item.releaseDate.takeIf { it.isNotBlank() },
+                imdb = card.imdb ?: item.imdbRating.toDoubleOrNull(),
+                rt = card.rt ?: item.rottenTomatoes.filter { it.isDigit() }.toDoubleOrNull(),
+                mc = card.mc ?: item.metascore.filter { it.isDigit() }.toDoubleOrNull()
             )
             if (!matches(
                     card = effectiveCard,
                     query = "",
                     filters = filters,
                     watchedKeys = watchedKeys,
-                    watchlistedKeys = watchlistedKeys
+                    watchlistedKeys = watchlistedKeys,
+                    todayIso = todayIso
                 )
             ) {
                 return@filter false
             }
-            // Certification filter (if set) against item.mpaaRating
             val targetCert = filters.certification?.trim()?.lowercase(Locale.US).orEmpty()
             if (targetCert.isNotEmpty() && item.mpaaRating.isNotBlank()) {
                 val cert = item.mpaaRating.trim().lowercase(Locale.US)
@@ -1581,7 +1872,6 @@ object EmberCardFilterEngine {
                     return@filter false
                 }
             }
-            // Rich query match across title, overview, genres, networks, director, cast, year, sourceReason
             if (cleanQuery.isNotEmpty()) {
                 val matchesText =
                     card.title.lowercase(Locale.US).contains(cleanQuery) ||
@@ -1596,39 +1886,66 @@ object EmberCardFilterEngine {
             }
             true
         }
-        return when (filters.sort) {
-            "imdb", "imdb_desc" -> filtered.sortedWith(
-                compareByDescending<com.example.data.repository.CuratedDiscoverItem> {
-                    it.card.imdb ?: it.imdbRating.toDoubleOrNull() ?: -1.0
-                }.thenBy { it.card.title.lowercase(Locale.US) }
-            )
-            "rt" -> filtered.sortedWith(
-                compareByDescending<com.example.data.repository.CuratedDiscoverItem> {
-                    it.card.rt ?: it.rottenTomatoes.filter { ch -> ch.isDigit() }.toDoubleOrNull() ?: -1.0
-                }.thenByDescending { it.card.imdb ?: -1.0 }
-            )
-            "year", "year_desc" -> filtered.sortedWith(
-                compareByDescending<com.example.data.repository.CuratedDiscoverItem> { it.card.year ?: 0 }
-                    .thenByDescending { it.releaseDate }
-            )
-            "title", "title_asc" -> filtered.sortedBy { it.card.title.lowercase(Locale.US) }
-            else -> filtered
+
+        val sortOpt = filters.activeSortOption ?: return filtered
+        val direction = filters.effectiveSortDirection
+        val comparator: Comparator<com.example.data.repository.CuratedDiscoverItem> = when (sortOpt) {
+            EmberSortOption.ALPHABETICAL -> {
+                val base = compareBy<com.example.data.repository.CuratedDiscoverItem> {
+                    it.card.title.trim().lowercase(Locale.US)
+                }
+                if (direction == EmberSortDirection.ASC) base else base.reversed()
+            }
+            EmberSortOption.RELEASE_DATE -> Comparator { a, b ->
+                val da = normalizedReleaseDateKey(a.card.releaseDate ?: a.releaseDate, a.card.year)
+                val db = normalizedReleaseDateKey(b.card.releaseDate ?: b.releaseDate, b.card.year)
+                when {
+                    da == null && db == null -> a.card.title.lowercase(Locale.US).compareTo(b.card.title.lowercase(Locale.US))
+                    da == null -> 1
+                    db == null -> -1
+                    else -> {
+                        val cmp = if (direction == EmberSortDirection.ASC) da.compareTo(db) else db.compareTo(da)
+                        if (cmp != 0) cmp else a.card.title.lowercase(Locale.US).compareTo(b.card.title.lowercase(Locale.US))
+                    }
+                }
+            }
+            EmberSortOption.IMDB_RATING,
+            EmberSortOption.ROTTEN_TOMATOES,
+            EmberSortOption.META_RATING -> Comparator { a, b ->
+                val sa = resolveRatingScoreWithTraktFallback(
+                    option = sortOpt,
+                    imdb = a.card.imdb ?: a.imdbRating.toDoubleOrNull(),
+                    rt = a.card.rt ?: a.rottenTomatoes.filter { it.isDigit() }.toDoubleOrNull(),
+                    meta = a.card.mc ?: a.metascore.filter { it.isDigit() }.toDoubleOrNull(),
+                    trakt = a.card.traktRating
+                )
+                val sb = resolveRatingScoreWithTraktFallback(
+                    option = sortOpt,
+                    imdb = b.card.imdb ?: b.imdbRating.toDoubleOrNull(),
+                    rt = b.card.rt ?: b.rottenTomatoes.filter { it.isDigit() }.toDoubleOrNull(),
+                    meta = b.card.mc ?: b.metascore.filter { it.isDigit() }.toDoubleOrNull(),
+                    trakt = b.card.traktRating
+                )
+                when {
+                    sa == null && sb == null -> a.card.title.lowercase(Locale.US).compareTo(b.card.title.lowercase(Locale.US))
+                    sa == null -> 1
+                    sb == null -> -1
+                    else -> {
+                        val cmp = if (direction == EmberSortDirection.ASC) sa.compareTo(sb) else sb.compareTo(sa)
+                        if (cmp != 0) cmp else a.card.title.lowercase(Locale.US).compareTo(b.card.title.lowercase(Locale.US))
+                    }
+                }
+            }
         }
+        return filtered.sortedWith(comparator)
     }
 }
 
 object EmberSorts {
-    val all = listOf(
-        "relevance" to "Best match",
-        "trending" to "Trending now",
-        "popular" to "Most popular",
-        "imdb" to "IMDb rating",
-        "rt" to "Rotten Tomatoes",
-        "year" to "Newest",
-        "title" to "Title A–Z"
-    )
+    val all: List<Pair<String, String>> = EmberSortOption.ORDERED.map { it.key to it.label }
 
-    fun label(key: String?): String = all.firstOrNull { it.first == key }?.second ?: "Most popular"
+    fun label(key: String?): String =
+        EmberSortOption.fromKey(key)?.label ?: "Default"
 }
 
 object EmberServices {

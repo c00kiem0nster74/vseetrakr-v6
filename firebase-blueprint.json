@@ -202,6 +202,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "sourceDeviceId", "sourceDeviceName", "status", "mediaKey", "mediaType", "title", "tmdbId", "imdbId", "slug", "watchOnVseeBoxUrl", "targetVodApp", "seasonNumber", "episodeNumber", "episodeTitle", "autoPlay", "createdAt", "updatedAt"]
+    },
+    "PersonalRating": {
+      "title": "PersonalRating",
+      "description": "Personal 0-4 rating for a movie or TV show synced across devices",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "profileId": { "type": "string" },
+        "mediaKey": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["MOVIE", "SHOW"] },
+        "tmdbId": { "type": "integer" },
+        "title": { "type": "string" },
+        "rating": { "type": "integer", "description": "Personal 0-4 rating scale (0=Hated it, 4=Loved it)" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "profileId", "mediaKey", "mediaType", "tmdbId", "title", "rating", "updatedAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -240,6 +258,10 @@
     "/users/{userId}/tv_commands/{commandId}": {
       "schema": { "$ref": "#/entities/TvLaunchCommand" },
       "description": "Real-time Play on TV launch commands beamed between linked devices"
+    },
+    "/users/{userId}/personal_ratings/{ratingId}": {
+      "schema": { "$ref": "#/entities/PersonalRating" },
+      "description": "Personal 0-4 ratings for movies and TV shows synced per profile"
     }
   }
 }

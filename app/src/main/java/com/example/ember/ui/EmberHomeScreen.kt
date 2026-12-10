@@ -752,6 +752,14 @@ fun EmberHomeScreen(
                 }
             }
 
+            // Sort picker pill button with ASC/DESC arrow indicator
+            EmberSortPickerButton(
+                filters = state.filters,
+                onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
+                onClearSort = { onUpdateFilters { it.clearSort() } },
+                testTag = "home_sort_picker_button"
+            )
+
             // Always-visible sleek Search Input Field filling remaining bar width
             val searchInteraction = remember { MutableInteractionSource() }
             val searchFocused by searchInteraction.collectIsFocusedAsState()

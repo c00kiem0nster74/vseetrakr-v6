@@ -161,7 +161,8 @@ fun EmberTitleOverlay(
     onOpenPersonProfile: (Int, String, String?) -> Unit = { _, _, _ -> },
     onFocusEpisode: (Int, Int, Int) -> Unit = { _, _, _ -> },
     isInContinueWatching: Boolean = false,
-    onRemoveFromContinueWatching: () -> Unit = {}
+    onRemoveFromContinueWatching: () -> Unit = {},
+    onSetPersonalRating: (EmberCard, Int?) -> Unit = { _, _ -> }
 ) {
     val card = state.activeCard ?: return
     val detail = state.activeDetail
@@ -445,7 +446,9 @@ fun EmberTitleOverlay(
                 },
                 onLaunchEpisodeHeatVod = { s, e -> onLaunchHeatVod(card, s, e) },
                 onLaunchEpisodeVodUltra = { s, e -> onLaunchVodUltra(card, s, e) },
-                onToggleEpisodeWatched = { sNum, eNum -> onToggleEpisodeWatched(card, sNum, eNum) }
+                onToggleEpisodeWatched = { sNum, eNum -> onToggleEpisodeWatched(card, sNum, eNum) },
+                personalRating = state.personalRatingFor(card),
+                onSetPersonalRating = { score -> onSetPersonalRating(card, score) }
             )
         } else if (!card.isShow) {
             MovieReferenceDetailLayout(
@@ -475,7 +478,9 @@ fun EmberTitleOverlay(
                 onOpenWatchlistModal = { showWatchlistModal = true },
                 onToggleMovieWatched = { onToggleMovieWatched(card) },
                 onRemoveFromContinueWatching = onRemoveFromContinueWatching,
-                onOpenPersonProfile = onOpenPersonProfile
+                onOpenPersonProfile = onOpenPersonProfile,
+                personalRating = state.personalRatingFor(card),
+                onSetPersonalRating = { score -> onSetPersonalRating(card, score) }
             )
         } else {
             // TV Show while seasons are still loading
@@ -536,7 +541,9 @@ fun EmberTitleOverlay(
             state = state,
             orderedMainCast = showOverviewMainCast,
             onOpenPersonProfile = onOpenPersonProfile,
-            onClose = { showShowOverviewPage = false }
+            onClose = { showShowOverviewPage = false },
+            personalRating = state.personalRatingFor(card),
+            onSetPersonalRating = { score -> onSetPersonalRating(card, score) }
         )
     }
 
@@ -702,9 +709,15 @@ private fun TvShowReferenceDetailLayout(
     onEpisodeFocused: (Int, Int) -> Unit,
     onLaunchEpisodeHeatVod: (EmberSeason, EmberEpisode) -> Unit,
     onLaunchEpisodeVodUltra: (EmberSeason, EmberEpisode) -> Unit,
-    onToggleEpisodeWatched: (Int, Int) -> Unit
+    onToggleEpisodeWatched: (Int, Int) -> Unit,
+    personalRating: Int? = null,
+    onSetPersonalRating: (Int?) -> Unit = {}
 ) {
     val header = state.activeImdbHeaderBar
+    var selectedShowReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
+    val showReviews = remember(header?.reviews) {
+        header?.reviews.orEmpty().filter { it.content.isNotBlank() }
+    }
     val showYearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
     val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
         ?: detail?.rated?.takeIf { it.isNotBlank() }
@@ -1328,6 +1341,15 @@ private fun TvShowReferenceDetailLayout(
                     }
                 }
 
+                // Show-level Personal 0–4 Rating Chip (never shown on individual episode rows)
+                PersonalRatingChip(
+                    currentScore = personalRating,
+                    title = card.title,
+                    onSelectRating = onSetPersonalRating,
+                    compact = true,
+                    testTag = "show_detail_personal_rating_chip"
+                )
+
                 val seasonChipShape = RoundedCornerShape(10.dp)
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1409,8 +1431,54 @@ private fun TvShowReferenceDetailLayout(
                         onToggleWatched = { onToggleEpisodeWatched(activeSeason.number, episode.episode) }
                     )
                 }
+
+                // TMDB Reviews strip on TV Show Detail screen (beneath episode list, tap to read full review)
+                if (showReviews.isNotEmpty()) {
+                    item(key = "show_detail_tmdb_reviews") {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp)
+                                .testTag("show_detail_reviews_section")
+                        ) {
+                            Text(
+                                text = "TMDB Reviews",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                contentPadding = PaddingValues(bottom = 8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusGroup()
+                                    .testTag("show_detail_reviews_row")
+                            ) {
+                                items(
+                                    items = showReviews,
+                                    key = { "show_review_${it.id}" }
+                                ) { review ->
+                                    MovieReviewSnippetCard(
+                                        review = review,
+                                        onClick = { selectedShowReview = review }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    selectedShowReview?.let { review ->
+        MovieReviewReaderDialog(
+            review = review,
+            movieTitle = card.title,
+            onDismiss = { selectedShowReview = null }
+        )
     }
 }
 

@@ -117,6 +117,7 @@ class UserPreferencesDataStore(private val context: Context) {
         const val DISMISSED_CONTINUE_WATCHING_JSON_NAME = "dismissed_continue_watching_json"
         const val GLOBAL_STREAMING_SERVICES_JSON_NAME = "global_streaming_services_json"
         const val LAST_VIEWED_HOME_RAIL_ID_NAME = "last_viewed_home_rail_id"
+        const val PERSONAL_RATINGS_JSON_NAME = "personal_ratings_json"
 
         val ALL_SCOPED_STRING_NAMES = listOf(
             TRAKT_ACCESS_TOKEN_NAME,
@@ -134,7 +135,8 @@ class UserPreferencesDataStore(private val context: Context) {
             THEATRE_REMINDERS_JSON_NAME,
             DISMISSED_CONTINUE_WATCHING_JSON_NAME,
             GLOBAL_STREAMING_SERVICES_JSON_NAME,
-            LAST_VIEWED_HOME_RAIL_ID_NAME
+            LAST_VIEWED_HOME_RAIL_ID_NAME,
+            PERSONAL_RATINGS_JSON_NAME
         )
         val ALL_SCOPED_LONG_NAMES = listOf(TRAKT_EXPIRES_AT_NAME)
         val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME, POSTER_SCALE_NAME, FONT_SCALE_NAME)
@@ -898,6 +900,75 @@ class UserPreferencesDataStore(private val context: Context) {
             }
             prefs[Keys.APP_CONFIG_ENFORCE_TIERS] = config.enforceTiers
         }
+    }
+
+    // ── Per-Profile Personal 0–4 Ratings Cache (Synced with Firebase) ─────
+
+    val personalRatingsMapFlow: Flow<Map<String, Int>> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        decodePersonalRatingsJson(prefs[stringKey(pid, Keys.PERSONAL_RATINGS_JSON_NAME)])
+    }
+
+    suspend fun getPersonalRatingsMap(): Map<String, Int> = personalRatingsMapFlow.first()
+
+    suspend fun setPersonalRating(mediaKey: String, rating: Int?) {
+        val cleanKey = mediaKey.trim()
+        if (cleanKey.isBlank()) return
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { prefs ->
+            val key = stringKey(pid, Keys.PERSONAL_RATINGS_JSON_NAME)
+            val current = decodePersonalRatingsJson(prefs[key]).toMutableMap()
+            if (rating == null) {
+                current.remove(cleanKey)
+            } else {
+                current[cleanKey] = rating.coerceIn(0, 4)
+            }
+            prefs[key] = encodePersonalRatingsJson(current)
+        }
+    }
+
+    suspend fun mergeRemotePersonalRatings(remote: Map<String, Int>) {
+        if (remote.isEmpty()) return
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { prefs ->
+            val key = stringKey(pid, Keys.PERSONAL_RATINGS_JSON_NAME)
+            val merged = decodePersonalRatingsJson(prefs[key]).toMutableMap()
+            remote.forEach { (k, v) ->
+                val cleanKey = k.trim()
+                if (cleanKey.isNotEmpty() && v in 0..4) {
+                    merged[cleanKey] = v
+                }
+            }
+            prefs[key] = encodePersonalRatingsJson(merged)
+        }
+    }
+
+    private fun decodePersonalRatingsJson(raw: String?): Map<String, Int> {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank() || !trimmed.startsWith("{")) return emptyMap()
+        return runCatching {
+            val obj = org.json.JSONObject(trimmed)
+            buildMap {
+                val iter = obj.keys()
+                while (iter.hasNext()) {
+                    val k = iter.next().trim()
+                    val score = obj.optInt(k, -1)
+                    if (k.isNotEmpty() && score in 0..4) {
+                        put(k, score)
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodePersonalRatingsJson(map: Map<String, Int>): String {
+        val obj = org.json.JSONObject()
+        map.forEach { (k, v) ->
+            if (k.isNotBlank() && v in 0..4) {
+                obj.put(k, v)
+            }
+        }
+        return obj.toString()
     }
 
     internal suspend fun clearAll() {

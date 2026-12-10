@@ -193,6 +193,19 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidPersonalRating(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 64 &&
+             data.mediaKey is string && data.mediaKey.size() >= 1 && data.mediaKey.size() <= 100 &&
+             data.mediaType is string && data.mediaType in ['MOVIE', 'SHOW'] &&
+             data.tmdbId is int && data.tmdbId >= 0 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.rating is int && data.rating >= 0 && data.rating <= 4 &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // Read-only Global App Config (inviteOnly, minVersionCode, bannerMessage, enforceTiers)
     match /app_config/global {
       allow get: if isSignedIn();
@@ -396,6 +409,31 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(commandId);
+      }
+
+      // Subcollection: Personal 0-4 Title Ratings (Movies & TV Shows)
+      match /personal_ratings/{ratingId} {
+        allow get: if isOwner(userId) && isValidId(ratingId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(ratingId) &&
+                         incoming().keys().hasAll(['userId', 'profileId', 'mediaKey', 'mediaType', 'tmdbId', 'title', 'rating', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'profileId', 'mediaKey', 'mediaType', 'tmdbId', 'title', 'rating', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
+                         isValidPersonalRating(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(ratingId) &&
+                         isValidPersonalRating(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().profileId == existing().profileId &&
+                         incoming().mediaKey == existing().mediaKey &&
+                         incoming().mediaType == existing().mediaType &&
+                         incoming().tmdbId == existing().tmdbId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'title', 'updatedAtMs', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(ratingId);
       }
     }
   }

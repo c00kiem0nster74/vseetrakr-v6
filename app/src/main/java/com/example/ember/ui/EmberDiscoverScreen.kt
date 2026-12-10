@@ -361,6 +361,15 @@ fun EmberDiscoverScreen(
                 }
             }
 
+            if (!isTheatreGuideMode) {
+                EmberSortPickerButton(
+                    filters = state.discoverFilters,
+                    onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
+                    onClearSort = { onUpdateFilters { it.clearSort() } },
+                    testTag = "discover_sort_picker_button"
+                )
+            }
+
             // Always-visible sleek Search input matching Home Screen
             val searchInteraction = remember { MutableInteractionSource() }
             val searchFocused by searchInteraction.collectIsFocusedAsState()

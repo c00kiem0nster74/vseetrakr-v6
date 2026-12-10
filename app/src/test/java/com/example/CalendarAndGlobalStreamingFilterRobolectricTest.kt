@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.UserPreferencesDataStore
 import com.example.data.repository.CuratedDiscoverItem
@@ -55,13 +56,13 @@ class CalendarAndGlobalStreamingFilterRobolectricTest {
 
     @Test
     fun `StreamingServiceCatalog canonicalizes aliases and filters Home Discover and Calendar with OR semantics`() {
-        assertEquals("Prime Video", StreamingServiceCatalog.canonicalize("Amazon Prime Video"))
+        assertEquals("Prime", StreamingServiceCatalog.canonicalize("Amazon Prime Video"))
         assertEquals("Max", StreamingServiceCatalog.canonicalize("HBO Max"))
-        assertEquals("Apple TV+", StreamingServiceCatalog.canonicalize("Apple TV"))
+        assertEquals("Apple", StreamingServiceCatalog.canonicalize("Apple TV"))
         assertEquals("USA Network", StreamingServiceCatalog.canonicalize("USA Netw"))
 
         val options = StreamingServiceCatalog.buildAvailableOptions(listOf("CBS", "USA Netw", "Netflix"))
-        assertTrue(options.take(8).containsAll(StreamingServiceCatalog.MAJOR_US_STREAMERS))
+        assertTrue(options.take(StreamingServiceCatalog.MAINSTREAM_SERVICES.size) == StreamingServiceCatalog.MAINSTREAM_SERVICES)
         assertTrue("CBS" in options)
         assertTrue("USA Network" in options)
 
@@ -69,7 +70,7 @@ class CalendarAndGlobalStreamingFilterRobolectricTest {
         val cbsCard = EmberCard(key = "show/1", type = "show", title = "Tracker", networks = listOf("CBS"))
         val primeCard = EmberCard(key = "movie/2", type = "movie", title = "Road House", services = listOf("Amazon Prime Video"))
         val huluCard = EmberCard(key = "show/3", type = "show", title = "The Bear", networks = listOf("Hulu"))
-        val multiFilter = EmberFilters(type = null, services = listOf("Prime Video", "CBS"))
+        val multiFilter = EmberFilters(type = null, services = listOf("Prime", "CBS"))
 
         assertTrue(EmberCardFilterEngine.matches(cbsCard, filters = multiFilter))
         assertTrue(EmberCardFilterEngine.matches(primeCard, filters = multiFilter))
@@ -128,7 +129,7 @@ class CalendarAndGlobalStreamingFilterRobolectricTest {
         val prefs = UserPreferencesDataStore(context)
 
         prefs.setGlobalStreamingServices(listOf("Netflix", "Amazon Prime Video", "CBS"))
-        assertEquals(listOf("Netflix", "Prime Video", "CBS"), prefs.getGlobalStreamingServices())
+        assertEquals(listOf("Netflix", "Prime", "CBS"), prefs.getGlobalStreamingServices())
 
         prefs.setGlobalStreamingServices(emptyList())
         assertEquals(emptyList<String>(), prefs.getGlobalStreamingServices())
@@ -291,7 +292,7 @@ class CalendarAndGlobalStreamingFilterRobolectricTest {
         composeRule.onNodeWithTag("calendar_focused_preview_panel").assertIsDisplayed()
         composeRule.onNodeWithTag("calendar_preview_poster").assertIsDisplayed()
         composeRule.onNodeWithTag("calendar_preview_parent_title").assertTextContains("TULSA KING")
-        composeRule.onNodeWithTag("calendar_preview_headline").assertTextContains("S01E09 Happy Trails")
+        composeRule.onNodeWithTag("calendar_preview_headline").assertTextContains("S01 : E09 Happy Trails")
         composeRule.onNodeWithTag("calendar_preview_cast_row").assertIsDisplayed()
 
         // Clicking a Main Cast chip opens Cast/Crew profile
@@ -343,9 +344,14 @@ class CalendarAndGlobalStreamingFilterRobolectricTest {
         composeRule.onNodeWithTag("trakt_filter_type_all").assertTextContains("All")
         composeRule.onNodeWithTag("trakt_filter_row_streaming_services").assertIsDisplayed()
 
-        // Multi-select Netflix + CBS
+        // Open Streaming Services dropdown popup and multi-select Netflix + CBS
+        composeRule.onNodeWithTag("trakt_filter_services_dropdown_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("streaming_services_popup_list").assertIsDisplayed()
         composeRule.onNodeWithTag("trakt_filter_service_netflix").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("streaming_services_popup_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("trakt_filter_service_cbs"))
         composeRule.onNodeWithTag("trakt_filter_service_cbs").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf("Netflix", "CBS"), currentFilters.services)

@@ -29,8 +29,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,23 +44,28 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ember.CamFilterMode
 import com.example.ember.EmberFacets
 import com.example.ember.EmberFilters
-import com.example.ember.EmberSorts
+import com.example.ember.EmberSortDirection
+import com.example.ember.EmberSortOption
+import com.example.ember.TraktFilterOptions
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 
 /**
- * Reusable 36.dp-aligned [All | Shows | Movies] segmented interactive pill group.
- * Styled with Metallic Silver Pill, brushed silver border, and Trakt Violet active pill.
+ * Reusable 34.dp-aligned [All | Shows | Movies] segmented interactive pill group.
  */
 @Composable
 fun MediaTypeSegmentedPills(
@@ -98,9 +109,308 @@ fun MediaTypeSegmentedPills(
 }
 
 /**
- * Shared Basic Filter segmented pills (`All`, `Shows`, `Movies`) paired with a consistent
- * white-tinted Filter Slider icon button right beside the pills, plus an expandable
- * Advanced Filters bar (Genre, Year, Rating, Sort Order, Availability, CAM Releases).
+ * Compact D-pad-friendly Sort picker button displaying the active sort metric and an
+ * ascending/descending arrow (`↑` / `↓`). Clicking opens a clean popup dialog where selecting
+ * any sort applies its default direction (ASC for Alphabetical, DESC for others) and clicking
+ * the active sort reverses its order immediately.
+ */
+@Composable
+fun EmberSortPickerButton(
+    filters: EmberFilters,
+    onToggleSort: (EmberSortOption) -> Unit,
+    onClearSort: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "list_sort_picker_button"
+) {
+    var showDialog by remember { mutableStateOf(false) }
+    val activeOption = filters.activeSortOption
+    val activeDir = filters.effectiveSortDirection
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val pillShape = RoundedCornerShape(50)
+
+    Surface(
+        onClick = { showDialog = true },
+        interactionSource = interaction,
+        shape = pillShape,
+        color = if (activeOption != null) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (activeOption != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ),
+        modifier = modifier
+            .height(34.dp)
+            .tvFocusBorderOverlay(focused = focused, shape = pillShape, focusScale = 1.0f)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Sort,
+                contentDescription = "Sort list",
+                tint = if (activeOption != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = activeOption?.shortLabel ?: "Sort",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (activeOption != null) {
+                Icon(
+                    imageVector = if (activeDir == EmberSortDirection.ASC) {
+                        Icons.Default.ArrowUpward
+                    } else {
+                        Icons.Default.ArrowDownward
+                    },
+                    contentDescription = activeDir.label,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .size(14.dp)
+                        .testTag("${testTag}_direction_${activeDir.key}")
+                )
+            }
+        }
+    }
+
+    if (showDialog) {
+        EmberSortPickerDialog(
+            activeOption = activeOption,
+            activeDirection = activeDir,
+            onSelectOption = { opt ->
+                onToggleSort(opt)
+            },
+            onResetDefault = {
+                onClearSort()
+                showDialog = false
+            },
+            onDismiss = { showDialog = false }
+        )
+    }
+}
+
+@Composable
+fun EmberSortPickerDialog(
+    activeOption: EmberSortOption?,
+    activeDirection: EmberSortDirection,
+    onSelectOption: (EmberSortOption) -> Unit,
+    onResetDefault: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Sort Titles",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Click an active sort again to reverse ascending / descending order.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusGroup()
+                    .testTag("sort_picker_dialog_list")
+            ) {
+                EmberSortOption.ORDERED.forEach { option ->
+                    val isSelected = activeOption == option
+                    val interaction = remember { MutableInteractionSource() }
+                    val focused by interaction.collectIsFocusedAsState()
+                    val rowShape = RoundedCornerShape(10.dp)
+                    val shownDir = if (isSelected) activeDirection else option.defaultDirection
+                    Surface(
+                        onClick = { onSelectOption(option) },
+                        interactionSource = interaction,
+                        shape = rowShape,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .tvFocusBorderOverlay(focused = focused, shape = rowShape, focusScale = 1.0f)
+                            .testTag("sort_dialog_option_${option.key}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (isSelected) shownDir.label else "Default: ${shownDir.label}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                                Icon(
+                                    imageVector = if (shownDir == EmberSortDirection.ASC) {
+                                        Icons.Default.ArrowUpward
+                                    } else {
+                                        Icons.Default.ArrowDownward
+                                    },
+                                    contentDescription = shownDir.label,
+                                    tint = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (activeOption != null) {
+                TextButton(
+                    onClick = onResetDefault,
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
+                        .testTag("sort_dialog_reset_default")
+                ) {
+                    Text("Default Order")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
+                    .testTag("sort_dialog_done")
+            ) {
+                Text("Done")
+            }
+        }
+    )
+}
+
+/**
+ * Horizontal chip strip for all 5 sort metrics with ascending/descending indicator arrow that
+ * reverses direction on click.
+ */
+@Composable
+fun EmberSortChipRow(
+    filters: EmberFilters,
+    onToggleSort: (EmberSortOption) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeOpt = filters.activeSortOption
+    val activeDir = filters.effectiveSortDirection
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .focusGroup()
+            .testTag("ember_sort_chip_row")
+    ) {
+        items(EmberSortOption.ORDERED, key = { it.key }) { option ->
+            val selected = activeOpt == option
+            FilterChip(
+                selected = selected,
+                onClick = { onToggleSort(option) },
+                label = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = if (activeDir == EmberSortDirection.ASC) {
+                                    Icons.Default.ArrowUpward
+                                } else {
+                                    Icons.Default.ArrowDownward
+                                },
+                                contentDescription = activeDir.label,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ),
+                modifier = Modifier
+                    .heightIn(min = 38.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
+                    .testTag("adv_sort_${option.key}")
+            )
+        }
+    }
+}
+
+/**
+ * Shared Basic Filter segmented pills (`All`, `Shows`, `Movies`) paired with a Sort picker,
+ * Filter button, and expandable inline filters bar (Sort, Genre, Release Date, TMDB Rating, CAM Releases).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -114,6 +424,7 @@ fun EmberBasicAndAdvancedFilterBar(
     showResetAction: Boolean = filters.advancedFilterCount > 0,
     showMediaPills: Boolean = true,
     showSliderButton: Boolean = true,
+    showSortButton: Boolean = true,
     modifier: Modifier = Modifier,
     trailingActions: @Composable RowScope.() -> Unit = {}
 ) {
@@ -126,29 +437,13 @@ fun EmberBasicAndAdvancedFilterBar(
             )
         }
     }
-    val yearChoices = remember {
-        listOf(
-            Triple("Any Year", null, null),
-            Triple("2025+", 2025, null),
-            Triple("2023+", 2023, null),
-            Triple("2020+", 2020, null),
-            Triple("2010–2019", 2010, 2019),
-            Triple("Classic (<2010)", null, 2009)
-        )
-    }
-    val ratingChoices = remember {
+    val tmdbRatingChoices = remember {
         listOf(
             null to "Any Rating",
-            6.0 to "IMDb 6.0+",
-            7.0 to "IMDb 7.0+",
-            8.0 to "IMDb 8.0+"
-        )
-    }
-    val availabilityChoices = remember {
-        listOf(
-            null to "Show All",
-            "streaming_now" to "Streaming Now",
-            "coming_soon" to "Coming Soon"
+            5.0 to "TMDB 5.0+",
+            6.0 to "TMDB 6.0+",
+            7.0 to "TMDB 7.0+",
+            8.0 to "TMDB 8.0+"
         )
     }
 
@@ -167,6 +462,14 @@ fun EmberBasicAndAdvancedFilterBar(
                 MediaTypeSegmentedPills(
                     selectedType = filters.type,
                     onSelectType = { chosen -> onUpdateFilters { it.copy(type = chosen) } }
+                )
+            }
+
+            if (showSortButton) {
+                EmberSortPickerButton(
+                    filters = filters,
+                    onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
+                    onClearSort = { onUpdateFilters { it.clearSort() } }
                 )
             }
 
@@ -194,7 +497,7 @@ fun EmberBasicAndAdvancedFilterBar(
                     ),
                     modifier = Modifier
                         .height(34.dp)
-                        .tvFocusBorderOverlay(focused = sliderFocused, shape = RoundedCornerShape(50))
+                        .tvFocusBorderOverlay(focused = sliderFocused, shape = RoundedCornerShape(50), focusScale = 1.0f)
                         .testTag("filter_slider_toggle_button")
                 ) {
                     Row(
@@ -232,7 +535,7 @@ fun EmberBasicAndAdvancedFilterBar(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                     modifier = Modifier
                         .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
                         .testTag("reset_filters_button")
                 ) {
                     Text(
@@ -247,7 +550,7 @@ fun EmberBasicAndAdvancedFilterBar(
             trailingActions()
         }
 
-        // Expandable Filters Bar (Sort, Genre, Year, Rating, Availability & CAM Releases — no third-party streaming service lists)
+        // Expandable Inline Filters Bar (Sort, Genre, Release Date, TMDB Rating, CAM Releases — no Availability provider list)
         AnimatedVisibility(
             visible = isAdvancedExpanded,
             enter = expandVertically() + fadeIn(),
@@ -270,20 +573,10 @@ fun EmberBasicAndAdvancedFilterBar(
                 ) {
                     // Row 1: Sort Order
                     AdvancedFilterSectionRow(title = "Sort") {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(EmberSorts.all, key = { it.first }) { (key, label) ->
-                                val selected = (filters.sort ?: "popular") == key
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { onUpdateFilters { it.copy(sort = key) } },
-                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                                    modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                        .testTag("adv_sort_$key")
-                                )
-                            }
-                        }
+                        EmberSortChipRow(
+                            filters = filters,
+                            onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } }
+                        )
                     }
 
                     // Row 2: Genre
@@ -295,8 +588,8 @@ fun EmberBasicAndAdvancedFilterBar(
                                     onClick = { onUpdateFilters { it.copy(genres = emptyList()) } },
                                     label = { Text("All Genres", style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                        .heightIn(min = 38.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
                                 )
                             }
                             items(genreChoices.take(16), key = { it }) { genre ->
@@ -312,14 +605,14 @@ fun EmberBasicAndAdvancedFilterBar(
                                     },
                                     label = { Text(genre, style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                        .heightIn(min = 38.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
                                 )
                             }
                         }
                     }
 
-                    // Row 3: Year + Rating
+                    // Row 3: Release Date + TMDB Rating (0–10)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -330,20 +623,29 @@ fun EmberBasicAndAdvancedFilterBar(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Year:",
+                                text = "Release Date:",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            yearChoices.forEach { (label, minY, maxY) ->
-                                val selected = filters.yearMin == minY && filters.yearMax == maxY
+                            TraktFilterOptions.RELEASE_DATES.forEach { (key, label, bounds) ->
+                                val selected = filters.decade == key &&
+                                    (key != null || (filters.yearMin == null && filters.yearMax == null))
                                 FilterChip(
                                     selected = selected,
-                                    onClick = { onUpdateFilters { it.copy(yearMin = minY, yearMax = maxY) } },
+                                    onClick = {
+                                        onUpdateFilters {
+                                            it.copy(
+                                                decade = key,
+                                                yearMin = bounds.first,
+                                                yearMax = bounds.second
+                                            )
+                                        }
+                                    },
                                     label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                                     modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                        .heightIn(min = 38.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
                                 )
                             }
                         }
@@ -353,52 +655,40 @@ fun EmberBasicAndAdvancedFilterBar(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Rating:",
+                                text = "TMDB Rating:",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            ratingChoices.forEach { (minScore, label) ->
+                            tmdbRatingChoices.forEach { (minScore, label) ->
                                 FilterChip(
-                                    selected = filters.imdbMin == minScore,
-                                    onClick = { onUpdateFilters { it.copy(imdbMin = minScore) } },
+                                    selected = filters.effectiveTmdbRatingMin == minScore,
+                                    onClick = {
+                                        onUpdateFilters {
+                                            it.copy(tmdbRatingMin = minScore, traktRatingMin = null)
+                                        }
+                                    },
                                     label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                                     modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                        .heightIn(min = 38.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
                                 )
                             }
                         }
                     }
 
-                    // Row 4: Availability + CAM Releases + 4K
-                    AdvancedFilterSectionRow(title = "Availability") {
+                    // Row 4: CAM Releases + 4K
+                    AdvancedFilterSectionRow(title = "Releases") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(availabilityChoices, key = { "avail_${it.first ?: "all"}" }) { (mode, label) ->
+                            items(TraktFilterOptions.CAM_OPTIONS, key = { "cam_${it.key}" }) { camOpt ->
                                 FilterChip(
-                                    selected = filters.availability == mode,
-                                    onClick = { onUpdateFilters { it.copy(availability = mode) } },
-                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                    selected = filters.effectiveCamFilter == camOpt,
+                                    onClick = { onUpdateFilters { it.withCamFilter(camOpt) } },
+                                    label = { Text(camOpt.label, style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                        .testTag("filter_avail_${mode ?: "all"}")
-                                )
-                            }
-                            item {
-                                FilterChip(
-                                    selected = filters.hideCam,
-                                    onClick = { onUpdateFilters { it.copy(hideCam = !it.hideCam) } },
-                                    label = {
-                                        Text(
-                                            if (filters.hideCam) "Hiding CAM" else "Hide CAM",
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                        .testTag("filter_hide_cam")
+                                        .heightIn(min = 38.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
+                                        .testTag("filter_cam_${camOpt.key}")
                                 )
                             }
                             item {
@@ -407,8 +697,8 @@ fun EmberBasicAndAdvancedFilterBar(
                                     onClick = { onUpdateFilters { it.copy(fourK = !it.fourK) } },
                                     label = { Text("4K Ultra HD", style = MaterialTheme.typography.labelMedium) },
                                     modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                        .heightIn(min = 38.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
                                         .testTag("filter_4k")
                                 )
                             }
@@ -477,7 +767,7 @@ private fun AdvancedFilterSectionRow(
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(78.dp)
+            modifier = Modifier.width(86.dp)
         )
         Box(modifier = Modifier.weight(1f)) {
             content()

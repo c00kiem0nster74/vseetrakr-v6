@@ -85,7 +85,7 @@ class TraktFiltersAndSmartListsRobolectricTest {
         val original = EmberFilters(
             type = "movie",
             genres = listOf("Sci-Fi", "Thriller"),
-            availability = "streaming_now",
+            availability = null,
             decade = "2020s",
             yearMin = 2020,
             yearMax = 2026,
@@ -94,8 +94,8 @@ class TraktFiltersAndSmartListsRobolectricTest {
             certification = "PG-13",
             region = "US",
             status = "released",
-            traktRatingMin = 7.5,
-            traktRatingMax = 9.5,
+            tmdbRatingMin = 7.5,
+            tmdbRatingMax = 9.5,
             imdbMin = 7.5,
             imdbMax = 9.5,
             fourK = true,
@@ -139,7 +139,7 @@ class TraktFiltersAndSmartListsRobolectricTest {
             type = null,
             genres = listOf("Drama"),
             hideCam = true,
-            traktRatingMin = 7.0,
+            tmdbRatingMin = 7.0,
             pgViolenceGore = ParentalGuidanceRange(0, 4)
         )
         prefs.saveDefaultFilter(defaultF)
@@ -308,10 +308,10 @@ class TraktFiltersAndSmartListsRobolectricTest {
             .assertIsDisplayed()
             .assertIsFocused()
 
-        // 1b. Open top Watched 3-option dropdown and verify all 3 exact options
+        // 1b. Open top Watched 3-option popup and verify all 3 exact options
         composeRule.onNodeWithTag("trakt_filter_watched_dropdown_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("trakt_filter_watched_dropdown_menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_filter_watched_option_dialog_list").assertIsDisplayed()
         composeRule.onNodeWithTag("trakt_filter_watched_option_hide_watched").assertIsDisplayed()
         composeRule.onNodeWithTag("trakt_filter_watched_option_show_watched").assertIsDisplayed()
         composeRule.onNodeWithTag("trakt_filter_watched_option_show_only_watched").assertIsDisplayed()
@@ -320,7 +320,7 @@ class TraktFiltersAndSmartListsRobolectricTest {
         assertEquals(WatchedFilterMode.HIDE_WATCHED, filters.effectiveWatchedFilter)
         assertFalse(filters.showWatched)
 
-        // Select "Show Only Watched" and then back to "Hide Watched"
+        // Select "Show Only Watched"
         composeRule.onNodeWithTag("trakt_filter_watched_dropdown_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("trakt_filter_watched_option_show_only_watched").performClick()
@@ -365,20 +365,29 @@ class TraktFiltersAndSmartListsRobolectricTest {
         composeRule.waitForIdle()
         assertEquals(listOf("Sci-Fi"), filters.genres)
 
-        // 5. Scroll to DISPLAY section: old Watched toggle is removed; Watchlisted & CAM Releases remain
+        // 5. Status is NOT shown in Simple Filters; Availability is removed; CAM Releases dropdown works
+        composeRule.onNodeWithTag("trakt_filter_row_status").assertDoesNotExist()
+        composeRule.onNodeWithTag("trakt_filter_row_availability").assertDoesNotExist()
+        composeRule.onNodeWithTag("trakt_filter_cam_dropdown_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("trakt_filter_cam_option_show_all").performClick()
+        composeRule.waitForIdle()
+        assertFalse(filters.hideCam)
+
+        // Scroll to DISPLAY section: old Watched toggle is removed; Watchlisted remains
         composeRule.onNodeWithTag("trakt_filters_rows_list")
             .performScrollToNode(hasTestTag("trakt_filter_display_section"))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("trakt_filter_toggle_watched").assertDoesNotExist()
         composeRule.onNodeWithTag("trakt_filter_toggle_watchlisted").assertIsDisplayed()
-        composeRule.onNodeWithTag("trakt_filter_toggle_cam").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertFalse(filters.hideCam)
 
-        // 6. Switch to Advanced Filters and verify all 5 Parental Guidance sliders (0..10)
+        // 6. Switch to Advanced Filters and verify Status + all 5 Parental Guidance sliders (0..10)
         composeRule.onNodeWithTag("trakt_filter_mode_advanced").performClick()
         composeRule.waitForIdle()
         assertEquals("advanced", mode)
+        composeRule.onNodeWithTag("trakt_filters_rows_list")
+            .performScrollToNode(hasTestTag("trakt_filter_row_status"))
+        composeRule.onNodeWithTag("trakt_filter_row_status").assertIsDisplayed()
 
         composeRule.onNodeWithTag("trakt_filters_rows_list")
             .performScrollToNode(hasTestTag("trakt_filter_adv_released_slider"))

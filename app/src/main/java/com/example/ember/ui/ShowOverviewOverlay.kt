@@ -34,7 +34,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,6 +71,8 @@ fun ShowOverviewOverlay(
     orderedMainCast: List<EpisodeCastMember>,
     onOpenPersonProfile: (Int, String, String?) -> Unit,
     onClose: () -> Unit,
+    personalRating: Int? = null,
+    onSetPersonalRating: (Int?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = true, onBack = onClose)
@@ -79,6 +84,7 @@ fun ShowOverviewOverlay(
     }
 
     val header = state.activeImdbHeaderBar
+    var selectedReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
     val yearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
     val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
         ?: detail?.rated?.takeIf { it.isNotBlank() }
@@ -295,6 +301,14 @@ fun ShowOverviewOverlay(
                         )
                     }
 
+                    // Personal 0–4 Rating Chip (Show overview level — persisted to Firebase)
+                    PersonalRatingChip(
+                        currentScore = personalRating,
+                        title = card.title,
+                        onSelectRating = onSetPersonalRating,
+                        testTag = "show_overview_personal_rating_chip"
+                    )
+
                     // Full Synopsis Card
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
@@ -396,8 +410,8 @@ fun ShowOverviewOverlay(
                 }
             }
 
-            // Viewer Reviews (when loaded)
-            val showReviews = header?.reviews.orEmpty()
+            // TMDB Reviews (when loaded)
+            val showReviews = header?.reviews.orEmpty().filter { it.content.isNotBlank() }
             if (showReviews.isNotEmpty()) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -406,55 +420,40 @@ fun ShowOverviewOverlay(
                         .testTag("show_overview_reviews_section")
                 ) {
                     Text(
-                        text = "Reviews",
+                        text = "TMDB Reviews",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    showReviews.take(4).forEach { review ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = review.author.ifBlank { "Viewer" },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    val ratingLabel = review.fiveStarScore.ifBlank { review.rating }.trim()
-                                    if (ratingLabel.isNotBlank()) {
-                                        Text(
-                                            text = "★ $ratingLabel",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = TitleImdbGold
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = review.content,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(bottom = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusGroup()
+                            .testTag("show_overview_reviews_row")
+                    ) {
+                        items(
+                            items = showReviews,
+                            key = { "show_overview_review_${it.id}" }
+                        ) { review ->
+                            MovieReviewSnippetCard(
+                                review = review,
+                                onClick = { selectedReview = review }
+                            )
                         }
                     }
                 }
             }
         }
+    }
+
+    selectedReview?.let { review ->
+        MovieReviewReaderDialog(
+            review = review,
+            movieTitle = card.title,
+            onDismiss = { selectedReview = null }
+        )
     }
 }
 

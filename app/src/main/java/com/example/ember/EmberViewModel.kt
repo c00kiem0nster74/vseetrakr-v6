@@ -251,6 +251,7 @@ data class EmberUiState(
     val showWatchedMap: Map<String, Boolean> = emptyMap(),
     val traktWatchedMovieKeys: Set<String> = emptySet(),
     val traktWatchedShowKeys: Set<String> = emptySet(),
+    val personalRatings: Map<String, Int> = emptyMap(),
     val activeImdbHeaderBar: ImdbHeaderBarUiModel? = null,
     val activeWatchSummary: WatchProgressSummary? = null,
     val focusedHomeCard: EmberCard? = null,
@@ -386,6 +387,11 @@ data class EmberUiState(
         val mediaKey = card.toProgressMediaKey()
         val watched = watchedMediaKeys()
         return mediaKey in watched || card.key in watched
+    }
+
+    fun personalRatingFor(card: EmberCard): Int? {
+        val mediaKey = card.toProgressMediaKey()
+        return personalRatings[mediaKey] ?: personalRatings[card.key]
     }
 
     /**
@@ -568,6 +574,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private var cloudAccountJob: Job? = null
     private var cloudWatchlistsJob: Job? = null
     private var cloudProgressJob: Job? = null
+    private var cloudPersonalRatingsJob: Job? = null
     private var localImportServer: LocalImportHttpServer? = null
     private var calendarLoadJob: Job? = null
     private var calendarPreviewHydrationJob: Job? = null
@@ -707,6 +714,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { state ->
                     if (state.lastViewedHomeRailId == savedRailId) state
                     else state.copy(lastViewedHomeRailId = savedRailId)
+                }
+            }
+        }
+        viewModelScope.launch {
+            prefs.personalRatingsMapFlow.collectLatest { ratingsMap ->
+                _uiState.update { state ->
+                    if (state.personalRatings == ratingsMap) state
+                    else state.copy(personalRatings = ratingsMap)
                 }
             }
         }
@@ -1131,8 +1146,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             updated.yearMin != previous.yearMin ||
             updated.yearMax != previous.yearMax ||
             updated.imdbMin != previous.imdbMin ||
+            updated.effectiveTmdbRatingMin != previous.effectiveTmdbRatingMin ||
+            updated.effectiveTmdbRatingMax != previous.effectiveTmdbRatingMax ||
             updated.fourK != previous.fourK ||
-            updated.availability != previous.availability ||
             updated.networks != previous.networks ||
             updated.networkGroups != previous.networkGroups
         if (needsCatalogReload) {
@@ -1141,11 +1157,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setHideCam(hide: Boolean) {
-        updateFilters { it.copy(hideCam = hide) }
+        updateFilters {
+            it.withCamFilter(if (hide) CamFilterMode.HIDE_CAM else CamFilterMode.SHOW_ALL)
+        }
     }
 
     fun resetFilters() {
-        val fallback = (_uiState.value.defaultFilters ?: EmberFilters()).copy(
+        val fallback = (_uiState.value.defaultFilters ?: EmberFilters(type = null)).copy(
             services = _uiState.value.globalStreamingServices
         )
         _uiState.update { it.copy(query = "", filters = fallback) }
@@ -1183,13 +1201,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearAllTraktFilters() {
-        val cleared = EmberFilters(type = null, hideCam = false, services = emptyList())
+        // Restore canonical defaults: Hide Watched + Hide CAM, all other filters cleared
+        val cleared = EmberFilters(type = null, services = emptyList())
         if (_uiState.value.traktFiltersDrawerContext == "discover") {
             _uiState.update { state ->
                 state.copy(
                     discoverQuery = "",
                     discoverFilters = cleared,
-                    filters = state.filters.copy(services = emptyList(), hideCam = false),
+                    filters = state.filters.copy(services = emptyList()).withCamFilter(CamFilterMode.HIDE_CAM),
                     globalStreamingServices = emptyList()
                 )
             }
@@ -1198,17 +1217,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 state.copy(
                     query = "",
                     filters = cleared,
-                    discoverFilters = state.discoverFilters.copy(services = emptyList(), hideCam = false),
+                    discoverFilters = state.discoverFilters.copy(services = emptyList()).withCamFilter(CamFilterMode.HIDE_CAM),
                     globalStreamingServices = emptyList()
                 )
             }
             loadCatalog(reset = true)
         }
         viewModelScope.launch {
-            prefs.setHideCam(false)
+            prefs.setHideCam(true)
             prefs.setGlobalStreamingServices(emptyList())
         }
-        showMessage("All filters cleared.")
+        showMessage("Filters reset to defaults.")
     }
 
     fun saveCurrentFiltersAsDefault() {
@@ -5825,6 +5844,60 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        cloudPersonalRatingsJob = viewModelScope.launch {
+            repo.observePersonalRatings(uid).collectLatest { docs ->
+                val activeProfile = _uiState.value.activeProfileId
+                val forProfile = docs
+                    .filter { it.profileId == activeProfile || it.profileId == "prof_main" }
+                    .associate { it.mediaKey to it.rating }
+                if (forProfile.isNotEmpty()) {
+                    runCatching { prefs.mergeRemotePersonalRatings(forProfile) }
+                    _uiState.update { state ->
+                        state.copy(personalRatings = state.personalRatings + forProfile)
+                    }
+                }
+            }
+        }
+    }
+
+    fun setPersonalRating(card: EmberCard, rating: Int?) {
+        val mediaKey = card.toProgressMediaKey()
+        val clamped = rating?.coerceIn(0, 4)
+        _uiState.update { state ->
+            val updated = state.personalRatings.toMutableMap()
+            if (clamped == null) {
+                updated.remove(mediaKey)
+                updated.remove(card.key)
+            } else {
+                updated[mediaKey] = clamped
+            }
+            state.copy(personalRatings = updated)
+        }
+        viewModelScope.launch {
+            prefs.setPersonalRating(mediaKey, clamped)
+            val repo = firestoreRepo
+            val profileId = _uiState.value.activeProfileId
+            if (repo != null && Firebase.auth.currentUser != null) {
+                if (clamped == null) {
+                    repo.deletePersonalRating(profileId = profileId, mediaKey = mediaKey)
+                } else {
+                    repo.upsertPersonalRating(
+                        profileId = profileId,
+                        mediaKey = mediaKey,
+                        mediaType = if (card.isShow) "SHOW" else "MOVIE",
+                        tmdbId = card.tmdbId,
+                        title = card.title,
+                        rating = clamped
+                    )
+                }
+            }
+        }
+        val level = PersonalRatingLevel.fromScore(clamped)
+        if (level != null) {
+            showMessage("Rated \"${card.title}\": ${level.score} — ${level.label}")
+        } else {
+            showMessage("Cleared personal rating for \"${card.title}\"")
+        }
     }
 
     private fun stopCloudSyncListeners() {
@@ -5834,6 +5907,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         cloudWatchlistsJob = null
         cloudProgressJob?.cancel()
         cloudProgressJob = null
+        cloudPersonalRatingsJob?.cancel()
+        cloudPersonalRatingsJob = null
     }
 
     fun syncAllCloudAndTraktNow() {
@@ -6830,20 +6905,23 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val currentType = if (allowsAll) "all" else _uiState.value.discoverMediaType
         val prevHideCam = _uiState.value.discoverFilters.hideCam
         val hadServices = _uiState.value.discoverFilters.services.isNotEmpty()
+        val cleared = EmberFilters(
+            type = if (currentType == "all") null else currentType,
+            services = emptyList()
+        )
         _uiState.update { state ->
             state.copy(
                 discoverQuery = "",
                 discoverMediaType = currentType,
-                discoverFilters = EmberFilters(type = if (currentType == "all") null else currentType, hideCam = false, services = emptyList()),
+                discoverFilters = cleared,
                 filters = state.filters.copy(
-                    hideCam = if (prevHideCam) false else state.filters.hideCam,
                     services = emptyList()
-                ),
+                ).withCamFilter(CamFilterMode.HIDE_CAM),
                 globalStreamingServices = emptyList()
             )
         }
-        if (prevHideCam) {
-            viewModelScope.launch { prefs.setHideCam(false) }
+        if (!prevHideCam) {
+            viewModelScope.launch { prefs.setHideCam(true) }
         }
         if (hadServices) {
             viewModelScope.launch { prefs.setGlobalStreamingServices(emptyList()) }
