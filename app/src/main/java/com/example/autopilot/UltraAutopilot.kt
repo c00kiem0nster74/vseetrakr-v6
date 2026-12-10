@@ -250,13 +250,37 @@ object UltraAutopilot {
                     autoPlay = autoPlay
                 )
             } else {
+                val steps = AutopilotController.buildKeyPressSteps(
+                    targetPackage = PACKAGE_NAME,
+                    title = cleanTitle,
+                    stage = AutopilotStage.LAUNCHING_APP,
+                    seasonNumber = seasonNumber,
+                    episodeNumber = episodeNumber
+                )
+                val restricted = AutopilotController.isRestrictedSettings(context)
+                AutopilotController.publishFallbackGuidance(
+                    AutopilotFallbackGuidance(
+                        targetPackage = PACKAGE_NAME,
+                        targetAppName = "Ultra",
+                        title = cleanTitle,
+                        seasonNumber = seasonNumber,
+                        episodeNumber = episodeNumber,
+                        reason = if (restricted) {
+                            "Android 14 Restricted Settings blocked Autopilot — follow remote steps in Ultra."
+                        } else {
+                            "Autopilot is OFF — follow remote steps in Ultra."
+                        },
+                        keyPressSteps = steps,
+                        restrictedSettingsBlocked = restricted
+                    )
+                )
                 val epHint = if (seasonNumber != null && episodeNumber != null) {
-                    " → S%02dE%02d".format(seasonNumber, episodeNumber)
+                    " → S%02d : E%02d".format(seasonNumber, episodeNumber)
                 } else ""
                 AutopilotController.copyAndShowManualGuidance(
                     context = context,
                     clipboardText = cleanTitle,
-                    remoteInstructions = "Autopilot is OFF — \"$cleanTitle\" copied to clipboard. Press Up → Search → Paste → OK$epHint in VOD Ultra."
+                    remoteInstructions = "Autopilot is OFF — \"$cleanTitle\" copied. Press Up → Left → OK (Search) → Paste → OK$epHint in Ultra."
                 )
             }
             context.startActivity(intent)

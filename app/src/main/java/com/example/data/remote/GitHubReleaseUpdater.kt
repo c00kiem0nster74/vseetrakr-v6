@@ -42,6 +42,7 @@ data class UpdateDownloadProgress(
 
 sealed interface ApkInstallLaunchResult {
     data object LaunchedInstaller : ApkInstallLaunchResult
+    data object LaunchedFileProviderInstaller : ApkInstallLaunchResult
     data object RequiresUnknownSourcesPermission : ApkInstallLaunchResult
     data class Conflict(val message: String) : ApkInstallLaunchResult
     data class Failed(val message: String) : ApkInstallLaunchResult
@@ -471,10 +472,79 @@ class GitHubReleaseUpdater(
     }
 
     /**
-     * Primary installer path: validates the APK (`> 1 MB` + `getPackageArchiveInfo`), then commits
-     * a session via Android's `PackageInstaller` (`createSession` -> `openWrite` -> `session.commit`)
-     * routed to [AppUpdateInstallStatusReceiver] so `STATUS_PENDING_USER_ACTION`, `STATUS_SUCCESS`,
-     * and `STATUS_FAILURE_CONFLICT` are handled explicitly.
+     * Off-main-thread installer path: validates the APK (`> 1 MB` + `getPackageArchiveInfo`),
+     * streams and commits a `PackageInstaller` session on [Dispatchers.IO], and falls back to
+     * `FileProvider` `ACTION_VIEW` if the session API fails on restricted Android TV ROMs.
+     */
+    suspend fun launchSessionInstallSuspend(
+        context: Context,
+        apkFile: File,
+        minValidBytes: Long = MIN_VALID_APK_BYTES,
+        onStage: ((String) -> Unit)? = null
+    ): ApkInstallLaunchResult = withContext(Dispatchers.IO) {
+        onStage?.invoke("Verifying update package…")
+        val verification = verifyDownloadedApk(context, apkFile, minValidBytes)
+        if (verification.isFailure) {
+            return@withContext ApkInstallLaunchResult.Failed(
+                verification.exceptionOrNull()?.message
+                    ?: "Downloaded update APK failed integrity verification."
+            )
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !context.packageManager.canRequestPackageInstalls()
+            ) {
+                withContext(Dispatchers.Main.immediate) {
+                    runCatching { context.startActivity(buildUnknownSourcesSettingsIntent(context)) }
+                }
+                return@withContext ApkInstallLaunchResult.RequiresUnknownSourcesPermission
+            }
+
+            onStage?.invoke("Launching Android Package Installer…")
+            val installer = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setSize(apkFile.length())
+                setAppPackageName(context.packageName)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                }
+            }
+            val sessionId = installer.createSession(params)
+            installer.openSession(sessionId).use { session ->
+                session.openWrite(UPDATE_APK_FILENAME, 0L, apkFile.length()).use { out ->
+                    apkFile.inputStream().use { input ->
+                        input.copyTo(out)
+                    }
+                    session.fsync(out)
+                }
+                val callbackIntent = Intent(context, AppUpdateInstallStatusReceiver::class.java).apply {
+                    action = AppUpdateInstallStatusReceiver.ACTION_INSTALL_SESSION_STATUS
+                    `package` = context.packageName
+                }
+                val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                } else {
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                }
+                val statusPendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    callbackIntent,
+                    piFlags
+                )
+                session.commit(statusPendingIntent.intentSender)
+            }
+            ApkInstallLaunchResult.LaunchedInstaller
+        } catch (_: Exception) {
+            // Fall back to FileProvider ACTION_VIEW if PackageInstaller session fails on restricted TV ROM
+            withContext(Dispatchers.Main.immediate) {
+                launchFileProviderInstall(context, apkFile)
+            }
+        }
+    }
+
+    /**
+     * Synchronous wrapper kept for direct/test callers; verifies APK and commits PackageInstaller session.
      */
     fun launchSessionInstall(
         context: Context,
@@ -514,6 +584,7 @@ class GitHubReleaseUpdater(
                 }
                 val callbackIntent = Intent(context, AppUpdateInstallStatusReceiver::class.java).apply {
                     action = AppUpdateInstallStatusReceiver.ACTION_INSTALL_SESSION_STATUS
+                    `package` = context.packageName
                 }
                 val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
@@ -529,8 +600,7 @@ class GitHubReleaseUpdater(
                 session.commit(statusPendingIntent.intentSender)
             }
             ApkInstallLaunchResult.LaunchedInstaller
-        } catch (sessionErr: Exception) {
-            // Fall back to FileProvider ACTION_VIEW if PackageInstaller session fails on restricted TV ROM
+        } catch (_: Exception) {
             launchFileProviderInstall(context, apkFile)
         }
     }
@@ -566,7 +636,7 @@ class GitHubReleaseUpdater(
             } else {
                 val installIntent = buildInstallIntent(context, apkFile)
                 context.startActivity(installIntent)
-                ApkInstallLaunchResult.LaunchedInstaller
+                ApkInstallLaunchResult.LaunchedFileProviderInstaller
             }
         } catch (e: Exception) {
             ApkInstallLaunchResult.Failed(e.message ?: "Unable to launch Android Package Installer.")

@@ -273,13 +273,8 @@ class HeatVodLaunchActivity : ComponentActivity() {
             return
         }
 
-        val id = intent.getStringExtra(EXTRA_ID)
-        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
-        if (id.isNullOrBlank()) {
-            if (title.isNotBlank()) HeatVodLauncher.searchInHeatVod(this, title)
-            finish()
-            return
-        }
+        val id = intent.getStringExtra(EXTRA_ID)?.trim()
+        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().trim()
         val show = intent.getBooleanExtra(EXTRA_SHOW, false)
         val year = intent.getIntExtra(EXTRA_YEAR, 0)
         val tmdbId = intent.getIntExtra(EXTRA_TMDB_ID, 0)
@@ -288,6 +283,67 @@ class HeatVodLaunchActivity : ComponentActivity() {
         val skipSplash = intent.getBooleanExtra(EXTRA_SKIP_SPLASH, false)
         val reqSeason = intent.getIntExtra(EXTRA_SEASON, 0).takeIf { it > 0 }
         val reqEpisode = intent.getIntExtra(EXTRA_EPISODE, 0).takeIf { it > 0 }
+        if (id.isNullOrBlank()) {
+            if (title.isNotBlank()) {
+                val autopilotReady = AutopilotController.serviceInstance != null || AutopilotController.isServiceEnabled(this)
+                if (autopilotReady) {
+                    val vodTitle = com.example.model.VodTitle(
+                        mediaKey = "${if (show) "tv" else "movie"}_${if (tmdbId > 0) tmdbId else title.hashCode()}",
+                        title = title,
+                        mediaType = if (show) com.example.model.MediaType.SHOW else com.example.model.MediaType.MOVIE,
+                        releaseYear = year,
+                        tmdbId = tmdbId,
+                        imdbId = imdbId,
+                        vodApps = listOf("Heat VOD")
+                    )
+                    if (show && reqSeason != null && reqEpisode != null) {
+                        AutopilotController.startShowEpisodeAutopilot(
+                            target = com.example.model.VodAppTarget.HEAT_VOD,
+                            item = vodTitle,
+                            season = reqSeason,
+                            episode = reqEpisode,
+                            autoPlay = autoPlay
+                        )
+                    } else {
+                        AutopilotController.startMovieAutopilot(
+                            target = com.example.model.VodAppTarget.HEAT_VOD,
+                            item = vodTitle,
+                            autoPlay = autoPlay
+                        )
+                    }
+                } else {
+                    val steps = AutopilotController.buildKeyPressSteps(
+                        targetPackage = HeatVodLauncher.HEAT_VOD,
+                        title = title,
+                        stage = AutopilotStage.OPENING_SEARCH,
+                        seasonNumber = reqSeason,
+                        episodeNumber = reqEpisode
+                    )
+                    AutopilotController.publishFallbackGuidance(
+                        AutopilotFallbackGuidance(
+                            targetPackage = HeatVodLauncher.HEAT_VOD,
+                            targetAppName = "Heat",
+                            title = title,
+                            seasonNumber = reqSeason,
+                            episodeNumber = reqEpisode,
+                            reason = "Autopilot is disabled — follow remote steps in Heat.",
+                            keyPressSteps = steps,
+                            restrictedSettingsBlocked = AutopilotController.isRestrictedSettings(this)
+                        )
+                    )
+                    AutopilotController.copyAndShowManualGuidance(
+                        context = this,
+                        clipboardText = title,
+                        remoteInstructions = steps.firstOrNull() ?: "Search for \"$title\" in Heat."
+                    )
+                }
+                if (!HeatVodLauncher.searchInHeatVod(this, title)) {
+                    runCatching { startActivity(HeatVodLauncher.heatVodSplash()) }
+                }
+            }
+            finish()
+            return
+        }
         val detail = HeatVodLauncher.heatVodDetail(id, title, show, year)
         val ids = intent.getStringArrayListExtra(EXTRA_EP_IDS)
         val titles = intent.getStringArrayListExtra(EXTRA_EP_TITLES)
@@ -321,25 +377,50 @@ class HeatVodLaunchActivity : ComponentActivity() {
         }
 
         val armEpisodeAutopilotIfNeeded: () -> Unit = {
-            if (show && !hasDirectEpisodePlayPayload && reqSeason != null && reqEpisode != null &&
-                AutopilotController.serviceInstance != null
-            ) {
-                AutopilotController.startShowEpisodeAutopilot(
-                    target = com.example.model.VodAppTarget.HEAT_VOD,
-                    item = com.example.model.VodTitle(
-                        mediaKey = "tv_${if (tmdbId > 0) tmdbId else id}",
+            if (show && !hasDirectEpisodePlayPayload && reqSeason != null && reqEpisode != null) {
+                if (AutopilotController.serviceInstance != null || AutopilotController.isServiceEnabled(this)) {
+                    AutopilotController.startShowEpisodeAutopilot(
+                        target = com.example.model.VodAppTarget.HEAT_VOD,
+                        item = com.example.model.VodTitle(
+                            mediaKey = "tv_${if (tmdbId > 0) tmdbId else id}",
+                            title = title,
+                            mediaType = com.example.model.MediaType.SHOW,
+                            releaseYear = year,
+                            tmdbId = tmdbId,
+                            imdbId = imdbId,
+                            vodApps = listOf("Heat VOD")
+                        ),
+                        season = reqSeason,
+                        episode = reqEpisode,
+                        episodeTitle = null,
+                        autoPlay = autoPlay
+                    )
+                } else {
+                    val steps = AutopilotController.buildKeyPressSteps(
+                        targetPackage = HeatVodLauncher.HEAT_VOD,
                         title = title,
-                        mediaType = com.example.model.MediaType.SHOW,
-                        releaseYear = year,
-                        tmdbId = tmdbId,
-                        imdbId = imdbId,
-                        vodApps = listOf("Heat VOD")
-                    ),
-                    season = reqSeason,
-                    episode = reqEpisode,
-                    episodeTitle = null,
-                    autoPlay = autoPlay
-                )
+                        stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                        seasonNumber = reqSeason,
+                        episodeNumber = reqEpisode
+                    )
+                    AutopilotController.publishFallbackGuidance(
+                        AutopilotFallbackGuidance(
+                            targetPackage = HeatVodLauncher.HEAT_VOD,
+                            targetAppName = "Heat",
+                            title = title,
+                            seasonNumber = reqSeason,
+                            episodeNumber = reqEpisode,
+                            reason = "Autopilot is OFF — select S%02d : E%02d with your remote.".format(reqSeason, reqEpisode),
+                            keyPressSteps = steps,
+                            restrictedSettingsBlocked = AutopilotController.isRestrictedSettings(this)
+                        )
+                    )
+                    AutopilotController.copyAndShowManualGuidance(
+                        context = this,
+                        clipboardText = title,
+                        remoteInstructions = steps.joinToString(" ")
+                    )
+                }
             }
         }
 

@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.autopilot.AutopilotController
+import com.example.autopilot.AutopilotStage
 import com.example.autopilot.EpisodeLaunchPayload
 import com.example.autopilot.HeatVodLauncher
 import com.example.autopilot.LiveLauncher
@@ -240,6 +241,7 @@ data class EmberUiState(
     val isLiveUltraInstalled: Boolean = false,
     val autoPlayOnLaunch: Boolean = true,
     val pendingVodUltraLaunch: PendingVodUltraLaunch? = null,
+    val autopilotFallbackGuidance: com.example.autopilot.AutopilotFallbackGuidance? = null,
 
     val snackbarMessage: String? = null,
 
@@ -265,6 +267,7 @@ data class EmberUiState(
     val isGoogleSigningIn: Boolean = false,
     val googleDeviceCode: GoogleDeviceCode? = null,
     val googleSignInError: String? = null,
+    val googleFallbackReason: String? = null,
     val showGoogleSignInDialog: Boolean = false,
     val isGoogleTvOAuthConfigured: Boolean = false,
     val isCloudSyncing: Boolean = false,
@@ -356,6 +359,8 @@ data class EmberUiState(
     val showAppUpdateDialog: Boolean = false,
     val isCheckingAppUpdate: Boolean = false,
     val isDownloadingAppUpdate: Boolean = false,
+    val isInstallingAppUpdate: Boolean = false,
+    val appUpdateStatusMessage: String? = null,
     val appUpdateDownloadProgress: Float = 0f,
     val appUpdateDownloadedBytes: Long = 0L,
     val appUpdateTotalBytes: Long = 0L,
@@ -740,7 +745,31 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(fontScale = scale) }
             }
         }
-        // Startup GitHub Releases check is coordinated by MainActivity via AppUpdateManager.
+        // Mirror AppUpdateManager state so Settings / root UI stay synchronized.
+        viewModelScope.launch {
+            appUpdateManager.state.collectLatest { updateState ->
+                _uiState.update {
+                    it.copy(
+                        availableAppUpdate = updateState.availableRelease,
+                        showAppUpdateDialog = updateState.showDialog,
+                        isCheckingAppUpdate = updateState.isChecking,
+                        isDownloadingAppUpdate = updateState.isDownloading,
+                        isInstallingAppUpdate = updateState.isInstalling,
+                        appUpdateStatusMessage = updateState.statusMessage,
+                        appUpdateDownloadProgress = updateState.downloadProgress,
+                        appUpdateDownloadedBytes = updateState.downloadedBytes,
+                        appUpdateTotalBytes = updateState.totalBytes,
+                        appUpdateError = updateState.errorMessage,
+                        downloadedApkPath = updateState.downloadedApkPath
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            AutopilotController.fallbackGuidance.collectLatest { guidance ->
+                _uiState.update { it.copy(autopilotFallbackGuidance = guidance) }
+            }
+        }
         viewModelScope.launch {
             prefs.showTraktHubFlow.collectLatest { show ->
                 _uiState.update { state ->
@@ -1843,22 +1872,49 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Strict Heat VOD & VOD Ultra Launching ----
 
+    fun dismissAutopilotFallbackGuidance() {
+        AutopilotController.clearFallbackGuidance()
+        _uiState.update { it.copy(autopilotFallbackGuidance = null) }
+    }
+
     fun launchOnHeatVod(card: EmberCard, season: EmberSeason? = null, episode: EmberEpisode? = null) {
         val currentState = _uiState.value
-        val detail = currentState.activeDetail
+        val matchedDetail = currentState.activeDetail?.takeIf {
+            currentState.activeCard?.key == card.key || currentState.activeCard?.tmdbId == card.tmdbId
+        }
+        val matchedSeasons = if (matchedDetail != null) currentState.activeSeasons else emptyList()
+        val matchedWatched = if (matchedDetail != null) currentState.watchedEpisodes else emptySet()
+        launchOnHeatVodInternal(
+            card = card,
+            season = season,
+            episode = episode,
+            detail = matchedDetail,
+            seasons = matchedSeasons,
+            watchedEpisodes = matchedWatched
+        )
+    }
+
+    private fun launchOnHeatVodInternal(
+        card: EmberCard,
+        season: EmberSeason?,
+        episode: EmberEpisode?,
+        detail: EmberTitleDetail?,
+        seasons: List<EmberSeason>,
+        watchedEpisodes: Set<Pair<Int, Int>>
+    ) {
         if (!EmberAvailability.hasHeatVod(detail)) {
             showMessage("${card.title} is not available on Heat.")
             return
         }
-        // When launching a TV show from the top "Watch Next on Heat" chip (season == null && episode == null),
+        // When launching a TV show from the top "Watch Next on Heat" chip or Quick Launch (season == null && episode == null),
         // automatically resolve the next unwatched available episode for zero-input Autopilot launch.
         val targetPair: Pair<EmberSeason, EmberEpisode>? = when {
             season != null && episode != null -> season to episode
-            card.isShow && currentState.activeSeasons.isNotEmpty() -> {
+            card.isShow && seasons.isNotEmpty() -> {
                 EmberAvailability.resolveNextAvailableUnwatchedEpisode(
                     detail = detail,
-                    seasons = currentState.activeSeasons,
-                    watchedEpisodes = currentState.watchedEpisodes,
+                    seasons = seasons,
+                    watchedEpisodes = watchedEpisodes,
                     targetApp = EmberWatchApp.HeatVod
                 ) ?: run {
                     showMessage("No unwatched available episodes left on Heat.")
@@ -1870,7 +1926,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val targetSeason = targetPair?.first ?: season
         val targetEpisode = targetPair?.second ?: episode
 
-        if (targetEpisode != null && !EmberAvailability.episodeAvailableOnHeatVod(detail, targetEpisode)) {
+        if (targetEpisode != null && targetEpisode.heatId.isNotBlank() &&
+            !EmberAvailability.episodeAvailableOnHeatVod(detail, targetEpisode)
+        ) {
             val code = com.example.ember.ui.EpisodeCodeFormatter.format(targetSeason?.number ?: 1, targetEpisode.episode)
             showMessage("$code is not available on Heat.")
             return
@@ -1894,38 +1952,74 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             } else null
         } else null
 
-        // If Heat VOD contentId or episode heat_id is missing, engage Heat VOD Autopilot for zero-input playback
-        val needsHeatAutopilot = card.contentId.isBlank() || (targetSeason != null && targetEpisode != null && epPayload == null)
-        if (needsHeatAutopilot && AutopilotController.isServiceEnabled(appContext)) {
-            val vodTitle = VodTitle(
-                mediaKey = card.key,
-                title = card.title,
-                mediaType = if (card.isShow) MediaType.SHOW else MediaType.MOVIE,
-                releaseYear = card.year ?: 0,
-                tmdbId = card.tmdbId,
-                vodApps = listOf("Heat VOD"),
-                isCam = card.isCamRelease
-            )
-            if (targetSeason != null && targetEpisode != null) {
-                AutopilotController.startShowEpisodeAutopilot(
-                    target = VodAppTarget.HEAT_VOD,
-                    item = vodTitle,
-                    season = targetSeason.number,
-                    episode = targetEpisode.episode,
-                    episodeTitle = targetEpisode.title,
-                    autoPlay = session.autoPlayOnLaunch
+        val autopilotOn = AutopilotController.isServiceEnabled(appContext)
+        val epSuffix = if (targetSeason != null && targetEpisode != null) {
+            " ${com.example.ember.ui.EpisodeCodeFormatter.format(targetSeason.number, targetEpisode.episode)}"
+        } else ""
+
+        // If Heat VOD contentId is missing, engage Heat VOD Autopilot (Search -> Select -> Season/Episode -> Play)
+        // so movies and TV shows still open cleanly with zero extra input.
+        if (card.contentId.isBlank()) {
+            if (autopilotOn) {
+                val vodTitle = VodTitle(
+                    mediaKey = card.key,
+                    title = card.title,
+                    mediaType = if (card.isShow) MediaType.SHOW else MediaType.MOVIE,
+                    releaseYear = card.year ?: 0,
+                    tmdbId = card.tmdbId,
+                    vodApps = listOf("Heat VOD"),
+                    isCam = card.isCamRelease
                 )
+                if (targetSeason != null && targetEpisode != null) {
+                    AutopilotController.startShowEpisodeAutopilot(
+                        target = VodAppTarget.HEAT_VOD,
+                        item = vodTitle,
+                        season = targetSeason.number,
+                        episode = targetEpisode.episode,
+                        episodeTitle = targetEpisode.title,
+                        autoPlay = session.autoPlayOnLaunch
+                    )
+                } else {
+                    AutopilotController.startMovieAutopilot(
+                        target = VodAppTarget.HEAT_VOD,
+                        item = vodTitle,
+                        autoPlay = session.autoPlayOnLaunch
+                    )
+                }
             } else {
-                AutopilotController.startMovieAutopilot(
-                    target = VodAppTarget.HEAT_VOD,
-                    item = vodTitle,
-                    autoPlay = session.autoPlayOnLaunch
+                val steps = AutopilotController.buildKeyPressSteps(
+                    targetPackage = HeatVodLauncher.HEAT_VOD,
+                    title = card.title,
+                    stage = AutopilotStage.OPENING_SEARCH,
+                    seasonNumber = targetSeason?.number,
+                    episodeNumber = targetEpisode?.episode
+                )
+                AutopilotController.publishFallbackGuidance(
+                    com.example.autopilot.AutopilotFallbackGuidance(
+                        targetPackage = HeatVodLauncher.HEAT_VOD,
+                        targetAppName = "Heat",
+                        title = card.title,
+                        seasonNumber = targetSeason?.number,
+                        episodeNumber = targetEpisode?.episode,
+                        reason = if (AutopilotController.isRestrictedSettings(appContext)) {
+                            "Android 14 Restricted Settings blocked Autopilot — follow remote steps in Heat."
+                        } else {
+                            "Autopilot is OFF — follow remote steps in Heat."
+                        },
+                        keyPressSteps = steps,
+                        restrictedSettingsBlocked = AutopilotController.isRestrictedSettings(appContext)
+                    )
+                )
+                AutopilotController.copyAndShowManualGuidance(
+                    context = appContext,
+                    clipboardText = card.title,
+                    remoteInstructions = steps.joinToString(" ")
                 )
             }
             val opened = HeatVodLauncher.searchInHeatVod(appContext, card.title) ||
                 runCatching { appContext.startActivity(HeatVodLauncher.heatVodSplash()) }.isSuccess
             if (!opened) {
-                AutopilotController.cancelJob("Could not open Heat")
+                if (autopilotOn) AutopilotController.cancelJob("Could not open Heat")
                 showMessage("Could not open Heat.")
                 return
             }
@@ -1937,14 +2031,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 targetPackage = HeatVodLauncher.HEAT_VOD,
                 episodeTitle = targetEpisode?.title.orEmpty()
             )
-            val epSuffix = if (targetSeason != null && targetEpisode != null) {
-                " ${com.example.ember.ui.EpisodeCodeFormatter.format(targetSeason.number, targetEpisode.episode)}"
-            } else ""
-            showMessage("Opening ${card.title}$epSuffix in Heat (Autopilot active)…")
+            showMessage(
+                if (autopilotOn) "Opening ${card.title}$epSuffix in Heat (Autopilot active)…"
+                else "Opening Heat — search for \"${card.title}\"$epSuffix."
+            )
             return
         }
 
-        val autopilotOn = AutopilotController.isServiceEnabled(appContext)
+        // Direct watchonvseebox trampoline launch: SplashActivity -> MainActivity -> PlayActivity (movie or
+        // direct episode payload) or DetailActivity + Heat VOD episode autopilot when epPayload is absent.
         val launched = HeatVodLauncher.openInHeatVod(
             context = appContext,
             contentId = card.contentId,
@@ -1972,11 +2067,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             targetPackage = HeatVodLauncher.HEAT_VOD,
             episodeTitle = targetEpisode?.title.orEmpty()
         )
-        val epSuffix = if (targetSeason != null && targetEpisode != null) {
-            " ${com.example.ember.ui.EpisodeCodeFormatter.format(targetSeason.number, targetEpisode.episode)}"
-        } else ""
-        if (!autopilotOn) {
-            val guidance = "Autopilot is OFF — \"${card.title}\" copied. If Heat opens to Home, press Search → Paste → OK$epSuffix."
+        if (!autopilotOn && epPayload == null && card.isShow && targetSeason != null && targetEpisode != null) {
+            val steps = AutopilotController.buildKeyPressSteps(
+                targetPackage = HeatVodLauncher.HEAT_VOD,
+                title = card.title,
+                stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                seasonNumber = targetSeason.number,
+                episodeNumber = targetEpisode.episode
+            )
+            val guidance = "Autopilot is OFF — \"${card.title}\" opened in Heat. ${steps.joinToString(" ")}"
             AutopilotController.copyAndShowManualGuidance(
                 context = appContext,
                 clipboardText = card.title,
@@ -2002,18 +2101,40 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestLaunchOnVodUltra(card: EmberCard, season: EmberSeason? = null, episode: EmberEpisode? = null) {
         val currentState = _uiState.value
-        val detail = currentState.activeDetail
+        val matchedDetail = currentState.activeDetail?.takeIf {
+            currentState.activeCard?.key == card.key || currentState.activeCard?.tmdbId == card.tmdbId
+        }
+        val matchedSeasons = if (matchedDetail != null) currentState.activeSeasons else emptyList()
+        val matchedWatched = if (matchedDetail != null) currentState.watchedEpisodes else emptySet()
+        requestLaunchOnVodUltraInternal(
+            card = card,
+            season = season,
+            episode = episode,
+            detail = matchedDetail,
+            seasons = matchedSeasons,
+            watchedEpisodes = matchedWatched
+        )
+    }
+
+    private fun requestLaunchOnVodUltraInternal(
+        card: EmberCard,
+        season: EmberSeason?,
+        episode: EmberEpisode?,
+        detail: EmberTitleDetail?,
+        seasons: List<EmberSeason>,
+        watchedEpisodes: Set<Pair<Int, Int>>
+    ) {
         if (!EmberAvailability.hasVodUltra(detail)) {
             showMessage("${card.title} is not available on Ultra.")
             return
         }
         val targetPair: Pair<EmberSeason, EmberEpisode>? = when {
             season != null && episode != null -> season to episode
-            card.isShow && currentState.activeSeasons.isNotEmpty() -> {
+            card.isShow && seasons.isNotEmpty() -> {
                 EmberAvailability.resolveNextAvailableUnwatchedEpisode(
                     detail = detail,
-                    seasons = currentState.activeSeasons,
-                    watchedEpisodes = currentState.watchedEpisodes,
+                    seasons = seasons,
+                    watchedEpisodes = watchedEpisodes,
                     targetApp = EmberWatchApp.VodUltra
                 ) ?: run {
                     showMessage("No unwatched available episodes left on Ultra.")
@@ -2025,7 +2146,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val targetSeason = targetPair?.first ?: season
         val targetEpisode = targetPair?.second ?: episode
 
-        if (targetSeason != null && !EmberAvailability.episodeAvailableOnVodUltra(detail, targetSeason)) {
+        if (targetSeason != null && targetSeason.sources.isNotEmpty() &&
+            !EmberAvailability.episodeAvailableOnVodUltra(detail, targetSeason)
+        ) {
             showMessage("Season ${targetSeason.number} is not available on Ultra.")
             return
         }
@@ -2078,6 +2201,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun executeVodUltraLaunch(pending: PendingVodUltraLaunch, withAutopilot: Boolean) {
         val card = pending.card
+        val epSuffix = if (pending.season != null && pending.episode != null) {
+            " ${com.example.ember.ui.EpisodeCodeFormatter.format(pending.season, pending.episode)}"
+        } else ""
         if (withAutopilot) {
             val vodTitle = VodTitle(
                 mediaKey = card.key,
@@ -2096,10 +2222,32 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 autoPlay = session.autoPlayOnLaunch
             )
         } else {
-            val epHint = if (pending.season != null && pending.episode != null) {
-                " → ${com.example.ember.ui.EpisodeCodeFormatter.format(pending.season, pending.episode)}"
-            } else ""
-            val guidance = "Autopilot is OFF — \"${card.title}\" copied. Press Up → Search → Paste → OK$epHint in Ultra."
+            val steps = AutopilotController.buildKeyPressSteps(
+                targetPackage = HeatVodLauncher.VOD_ULTRA,
+                title = card.title,
+                stage = AutopilotStage.LAUNCHING_APP,
+                seasonNumber = pending.season,
+                episodeNumber = pending.episode
+            )
+            val restricted = AutopilotController.isRestrictedSettings(appContext)
+            AutopilotController.publishFallbackGuidance(
+                com.example.autopilot.AutopilotFallbackGuidance(
+                    targetPackage = HeatVodLauncher.VOD_ULTRA,
+                    targetAppName = "Ultra",
+                    title = card.title,
+                    seasonNumber = pending.season,
+                    episodeNumber = pending.episode,
+                    reason = if (restricted) {
+                        "Android 14 Restricted Settings blocked Autopilot — use your remote in Ultra."
+                    } else {
+                        "Autopilot is OFF — follow remote steps in Ultra."
+                    },
+                    keyPressSteps = steps,
+                    restrictedSettingsBlocked = restricted
+                )
+            )
+            val epHint = if (epSuffix.isNotBlank()) " →$epSuffix" else ""
+            val guidance = "Autopilot is OFF — \"${card.title}\" copied. Press Up → Left → OK (Search) → Paste → OK$epHint in Ultra."
             AutopilotController.copyAndShowManualGuidance(
                 context = appContext,
                 clipboardText = card.title,
@@ -2122,8 +2270,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             targetPackage = HeatVodLauncher.VOD_ULTRA
         )
         showMessage(
-            if (withAutopilot) "Opening ${card.title} in Ultra (Autopilot active)…"
-            else "Opening Ultra — search for \"${card.title}\"."
+            if (withAutopilot) "Opening ${card.title}$epSuffix in Ultra (Autopilot active)…"
+            else "Opening Ultra — search for \"${card.title}\"$epSuffix."
         )
     }
 
@@ -2213,33 +2361,116 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun quickLaunchOnHeatVod(card: EmberCard) {
-        val cwItem = _uiState.value.continueWatchingItems.firstOrNull { it.card.key == card.key }
-        val season = cwItem?.seasonNumber?.let { sNum ->
-            EmberSeason(number = sNum, episodes = emptyList())
-        }
-        val episode = if (cwItem?.seasonNumber != null && cwItem.episodeNumber != null) {
-            EmberEpisode(
-                episode = cwItem.episodeNumber,
-                title = cwItem.episodeTitle.ifBlank { "Episode ${cwItem.episodeNumber}" },
-                minutes = cwItem.episodeRuntimeMinutes.takeIf { it > 0 }
-            )
-        } else null
-        launchOnHeatVod(card, season, episode)
+        quickLaunchResolved(card = card, targetApp = EmberWatchApp.HeatVod)
     }
 
     fun quickLaunchOnVodUltra(card: EmberCard) {
-        val cwItem = _uiState.value.continueWatchingItems.firstOrNull { it.card.key == card.key }
-        val season = cwItem?.seasonNumber?.let { sNum ->
-            EmberSeason(number = sNum, episodes = emptyList())
+        quickLaunchResolved(card = card, targetApp = EmberWatchApp.VodUltra)
+    }
+
+    /**
+     * Resolves title detail, available seasons/episodes, and watched history (Room + local + Trakt)
+     * when launching a Movie or TV Show directly from Home, Discover, or Watchlists so selecting
+     * any card opens the movie or the exact next unwatched available episode on Heat or Ultra
+     * with zero extra user input.
+     */
+    private fun quickLaunchResolved(card: EmberCard, targetApp: EmberWatchApp) {
+        val currentState = _uiState.value
+        val activeMatches = currentState.activeDetail != null &&
+            (currentState.activeCard?.key == card.key ||
+                (card.tmdbId > 0 && currentState.activeCard?.tmdbId == card.tmdbId))
+        if (activeMatches && (!card.isShow || currentState.activeSeasons.isNotEmpty())) {
+            if (targetApp == EmberWatchApp.HeatVod) {
+                launchOnHeatVodInternal(
+                    card = card,
+                    season = null,
+                    episode = null,
+                    detail = currentState.activeDetail,
+                    seasons = currentState.activeSeasons,
+                    watchedEpisodes = currentState.watchedEpisodes
+                )
+            } else {
+                requestLaunchOnVodUltraInternal(
+                    card = card,
+                    season = null,
+                    episode = null,
+                    detail = currentState.activeDetail,
+                    seasons = currentState.activeSeasons,
+                    watchedEpisodes = currentState.watchedEpisodes
+                )
+            }
+            return
         }
-        val episode = if (cwItem?.seasonNumber != null && cwItem.episodeNumber != null) {
-            EmberEpisode(
-                episode = cwItem.episodeNumber,
-                title = cwItem.episodeTitle.ifBlank { "Episode ${cwItem.episodeNumber}" },
-                minutes = cwItem.episodeRuntimeMinutes.takeIf { it > 0 }
-            )
-        } else null
-        requestLaunchOnVodUltra(card, season, episode)
+
+        val appLabel = if (targetApp == EmberWatchApp.HeatVod) "Heat" else "Ultra"
+        showMessage("Preparing ${card.title} for $appLabel…")
+        viewModelScope.launch {
+            val mediaKey = card.toProgressMediaKey()
+            val detailDeferred = async { runCatching { api.detail(card) }.getOrNull() }
+            val seasonsDeferred = async {
+                if (card.isShow) runCatching { api.episodes(card) }.getOrDefault(emptyList()) else emptyList()
+            }
+            val roomWatchedDeferred = async {
+                if (card.isShow) {
+                    runCatching {
+                        db.watchProgressDao().getShowEpisodes(mediaKey)
+                            .filter { it.isWatched }
+                            .map { it.seasonNumber to it.episodeNumber }
+                            .toSet()
+                    }.getOrDefault(emptySet())
+                } else emptySet()
+            }
+            val traktWatchedDeferred = async {
+                if (_uiState.value.isTraktConnected && card.isShow && card.tmdbId > 0) {
+                    runCatching { traktHub.fetchWatchedShowEpisodes(0, card.tmdbId) }.getOrDefault(emptySet())
+                } else emptySet()
+            }
+            val emberWatchedDeferred = async {
+                if (session.token != null && card.isShow) {
+                    runCatching { api.watched(card).map { it.season to it.episode }.toSet() }.getOrDefault(emptySet())
+                } else emptySet()
+            }
+
+            val detail = detailDeferred.await()
+            val seasons = seasonsDeferred.await().sortedBy { it.number }
+            val localWatched = if (card.isShow) EmberWatchedStore.loadLocal(appContext, card.key).keys else emptySet()
+            val watchedSet = localWatched + roomWatchedDeferred.await() + traktWatchedDeferred.await() + emberWatchedDeferred.await()
+
+            // Fallback hint from Continue Watching only when episodes API returned no rows
+            val cwItem = _uiState.value.continueWatchingItems.firstOrNull {
+                it.card.key == card.key || it.card.toProgressMediaKey() == mediaKey
+            }
+            val fallbackSeason = if (seasons.isEmpty()) {
+                cwItem?.seasonNumber?.let { EmberSeason(number = it, episodes = emptyList()) }
+            } else null
+            val fallbackEpisode = if (seasons.isEmpty() && cwItem?.seasonNumber != null && cwItem.episodeNumber != null) {
+                EmberEpisode(
+                    episode = cwItem.episodeNumber,
+                    title = cwItem.episodeTitle.ifBlank { "Episode ${cwItem.episodeNumber}" },
+                    minutes = cwItem.episodeRuntimeMinutes.takeIf { it > 0 }
+                )
+            } else null
+
+            if (targetApp == EmberWatchApp.HeatVod) {
+                launchOnHeatVodInternal(
+                    card = card,
+                    season = fallbackSeason,
+                    episode = fallbackEpisode,
+                    detail = detail,
+                    seasons = seasons,
+                    watchedEpisodes = watchedSet
+                )
+            } else {
+                requestLaunchOnVodUltraInternal(
+                    card = card,
+                    season = fallbackSeason,
+                    episode = fallbackEpisode,
+                    detail = detail,
+                    seasons = seasons,
+                    watchedEpisodes = watchedSet
+                )
+            }
+        }
     }
 
     fun playTrailer(youtubeId: String) {
@@ -5824,18 +6055,120 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     onGoogleSignedIn(res.user)
                 }
                 is GoogleSignInResult.FallbackToDeviceQr -> {
-                    _uiState.update { it.copy(isGoogleSigningIn = false, showGoogleSignInDialog = true) }
+                    _uiState.update {
+                        it.copy(
+                            isGoogleSigningIn = false,
+                            showGoogleSignInDialog = true,
+                            googleFallbackReason = res.reason,
+                            googleSignInError = null
+                        )
+                    }
                     startGoogleDeviceQrSignIn()
+                }
+                is GoogleSignInResult.FallbackToAlternativeAuth -> {
+                    _uiState.update {
+                        it.copy(
+                            isGoogleSigningIn = false,
+                            showGoogleSignInDialog = true,
+                            googleDeviceCode = null,
+                            googleFallbackReason = res.reason,
+                            googleSignInError = null
+                        )
+                    }
                 }
                 GoogleSignInResult.Cancelled -> {
                     _uiState.update { it.copy(isGoogleSigningIn = false) }
                 }
                 is GoogleSignInResult.Error -> {
-                    _uiState.update { it.copy(isGoogleSigningIn = false, googleSignInError = res.message) }
+                    _uiState.update {
+                        it.copy(
+                            isGoogleSigningIn = false,
+                            showGoogleSignInDialog = true,
+                            googleSignInError = res.message
+                        )
+                    }
                     showMessage(res.message)
                 }
             }
         }
+    }
+
+    fun openGoogleSignInFallback(reason: String? = null) {
+        googleDevicePollJob?.cancel()
+        val limited = GoogleAuthManager.isPlayServicesLimited(appContext)
+        val defaultReason = if (limited) {
+            "Google Play Services is limited on this box. Enter your Google email to sign in via TV Browser, or add an account in TV Settings."
+        } else {
+            "Enter your Google email (optional) to sign in via TV Browser, use TV QR, or add a Google account in Android TV Settings."
+        }
+        _uiState.update {
+            it.copy(
+                showGoogleSignInDialog = true,
+                isGoogleSigningIn = false,
+                googleDeviceCode = null,
+                googleSignInError = null,
+                googleFallbackReason = reason?.takeIf { r -> r.isNotBlank() } ?: defaultReason
+            )
+        }
+    }
+
+    fun signInWithGoogleWebOAuth(activityContext: Context, emailHint: String? = null) {
+        val manager = googleAuthManager ?: run {
+            _uiState.update { it.copy(googleSignInError = "Firebase Auth is not initialized on this device.") }
+            return
+        }
+        googleDevicePollJob?.cancel()
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    showGoogleSignInDialog = true,
+                    isGoogleSigningIn = true,
+                    googleSignInError = null
+                )
+            }
+            when (val res = manager.signInWithWebOAuth(activityContext, emailHint = emailHint)) {
+                is GoogleSignInResult.Success -> {
+                    onGoogleSignedIn(res.user)
+                }
+                GoogleSignInResult.Cancelled -> {
+                    _uiState.update {
+                        it.copy(
+                            isGoogleSigningIn = false,
+                            googleSignInError = "Browser sign-in was cancelled. You can retry or add a Google account in TV Settings."
+                        )
+                    }
+                }
+                is GoogleSignInResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isGoogleSigningIn = false,
+                            googleSignInError = res.message
+                        )
+                    }
+                    showMessage(res.message)
+                }
+                is GoogleSignInResult.FallbackToDeviceQr -> {
+                    _uiState.update { it.copy(isGoogleSigningIn = false, googleFallbackReason = res.reason) }
+                    startGoogleDeviceQrSignIn()
+                }
+                is GoogleSignInResult.FallbackToAlternativeAuth -> {
+                    _uiState.update {
+                        it.copy(
+                            isGoogleSigningIn = false,
+                            googleFallbackReason = res.reason
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun openAddGoogleAccountSettings(context: Context = appContext) {
+        val opened = GoogleAuthManager.openAddGoogleAccountSettings(context)
+        showMessage(
+            if (opened) "Opening Android TV Accounts — add your Google account, then return and tap Retry."
+            else "Could not open Android TV Account Settings on this device."
+        )
     }
 
     fun startGoogleDeviceQrSignIn() {
@@ -5905,7 +6238,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 showGoogleSignInDialog = false,
                 isGoogleSigningIn = false,
                 googleDeviceCode = null,
-                googleSignInError = null
+                googleSignInError = null,
+                googleFallbackReason = null
             )
         }
     }
@@ -5920,7 +6254,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     googleUser = null,
                     showGoogleSignInDialog = false,
                     googleDeviceCode = null,
-                    googleSignInError = null
+                    googleSignInError = null,
+                    googleFallbackReason = null
                 )
             }
             showMessage("Signed out of Google Cloud Sync")
@@ -5934,7 +6269,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 isGoogleSigningIn = false,
                 showGoogleSignInDialog = false,
                 googleDeviceCode = null,
-                googleSignInError = null
+                googleSignInError = null,
+                googleFallbackReason = null
             )
         }
         startCloudSyncListeners(user.uid)

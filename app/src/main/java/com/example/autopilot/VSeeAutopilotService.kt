@@ -64,6 +64,10 @@ class VSeeAutopilotService : AccessibilityService() {
         var seasonClickAttempts = 0
         var playAttempts = 0
         var homeSearchDpadAttempts = 0
+        var detailWaitTicks = 0
+        var splashWaitTicks = 0
+        var dpadActionFailures = 0
+        var keyActionRestricted = false
     }
 
     private var vodState: VodRunState? = null
@@ -71,6 +75,8 @@ class VSeeAutopilotService : AccessibilityService() {
     private var resumeTargetPackage: String? = null
     private val vodTick = Runnable { vodStep() }
     private val resumeTick = Runnable { resumeStep() }
+    private var guidanceOverlay: View? = null
+    private val hideGuidanceOverlayTick = Runnable { hideGuidanceOverlay() }
 
     // --- Live TV tuning state ---
     @Volatile
@@ -315,7 +321,10 @@ class VSeeAutopilotService : AccessibilityService() {
         resumeUntil = 0L
         resumeTargetPackage = null
         handler.removeCallbacksAndMessages(null)
-        handler.post { hideTuningOverlay() }
+        handler.post {
+            hideTuningOverlay()
+            hideGuidanceOverlay()
+        }
     }
 
     // --- PROGRAMMATIC D-PAD & KEY DISPATCH (Android 13+/14 vSeeBox V6 Plus) ---
@@ -329,9 +338,14 @@ class VSeeAutopilotService : AccessibilityService() {
                 DpadKey.RIGHT -> GLOBAL_ACTION_DPAD_RIGHT
                 DpadKey.CENTER -> GLOBAL_ACTION_DPAD_CENTER
             }
-            if (runCatching { performGlobalAction(action) }.getOrDefault(false)) {
+            val dispatched = runCatching { performGlobalAction(action) }.getOrDefault(false)
+            if (dispatched) {
+                vodState?.dpadActionFailures = 0
                 return true
             }
+            vodState?.let { it.dpadActionFailures++ }
+        } else {
+            vodState?.let { it.dpadActionFailures++ }
         }
         return false
     }
@@ -439,6 +453,102 @@ class VSeeAutopilotService : AccessibilityService() {
         }
     }
 
+    private fun showGuidanceOverlay(headline: String, steps: List<String>) {
+        handler.post {
+            hideGuidanceOverlay()
+            val wm = runCatching { getSystemService(WINDOW_SERVICE) as? WindowManager }.getOrNull()
+            if (wm == null) {
+                showToast("$headline — ${steps.firstOrNull().orEmpty()}")
+                return@post
+            }
+            val dp = resources.displayMetrics.density
+            val body = buildString {
+                append(headline)
+                steps.take(3).forEachIndexed { idx, step ->
+                    append('\n').append(idx + 1).append(". ").append(step)
+                }
+            }
+            val banner = TextView(this).apply {
+                text = body
+                setTextColor(Color.WHITE)
+                textSize = 15f
+                maxLines = 6
+                setLineSpacing(4f * dp, 1f)
+                setPadding((20 * dp).toInt(), (14 * dp).toInt(), (20 * dp).toInt(), (14 * dp).toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = 18 * dp
+                    setColor(Color.parseColor("#EE0B101A"))
+                    setStroke((2 * dp).toInt(), Color.parseColor("#F5C518"))
+                }
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                y = (36 * dp).toInt()
+            }
+            runCatching {
+                wm.addView(banner, params)
+                guidanceOverlay = banner
+                handler.removeCallbacks(hideGuidanceOverlayTick)
+                handler.postDelayed(hideGuidanceOverlayTick, GUIDANCE_OVERLAY_MS)
+            }.onFailure { err ->
+                Log.w(TAG, "autopilot: unable to show guidance overlay, falling back to toast", err)
+                showToast("$headline: ${steps.joinToString(" ")}")
+            }
+        }
+    }
+
+    private fun hideGuidanceOverlay() {
+        handler.removeCallbacks(hideGuidanceOverlayTick)
+        val v = guidanceOverlay ?: return
+        guidanceOverlay = null
+        runCatching {
+            (getSystemService(WINDOW_SERVICE) as? WindowManager)?.removeView(v)
+        }
+    }
+
+    private fun reportRestrictedKeyFallback(
+        state: VodRunState,
+        job: AutopilotJob,
+        stage: AutopilotStage,
+        reason: String
+    ) {
+        state.keyActionRestricted = true
+        copyToClipboard(job.title)
+        val steps = AutopilotController.buildKeyPressSteps(
+            targetPackage = job.targetPackage,
+            title = job.title,
+            stage = stage,
+            seasonNumber = job.seasonNumber,
+            episodeNumber = job.episodeNumber
+        )
+        val appLabel = if (job.targetPackage == HeatVodLauncher.HEAT_VOD) "Heat" else "Ultra"
+        val guidance = AutopilotFallbackGuidance(
+            targetPackage = job.targetPackage,
+            targetAppName = appLabel,
+            title = job.title,
+            seasonNumber = job.seasonNumber,
+            episodeNumber = job.episodeNumber,
+            reason = reason,
+            keyPressSteps = steps,
+            restrictedSettingsBlocked = AutopilotController.isRestrictedSettings(this),
+            clipboardCopied = true
+        )
+        Log.i(TAG, "autopilot: fallback guidance for \"${job.title}\" in $appLabel ($reason)")
+        if (vodState === state) vodState = null
+        handler.removeCallbacks(vodTick)
+        AutopilotController.publishFallbackGuidance(guidance)
+        AutopilotController.cancelJob(reason)
+        showGuidanceOverlay("Remote Handoff ($appLabel) — $reason", steps)
+    }
+
     // --- POST-PLAY RESUME CONFIRMATION (BOTH VOD ULTRA & HEAT VOD) ---
 
     private fun watchForResume(targetPackage: String) {
@@ -491,10 +601,12 @@ class VSeeAutopilotService : AccessibilityService() {
 
             if (System.currentTimeMillis() > job.deadlineMs) {
                 Log.i(TAG, "autopilot: timed out on \"${job.title}\" in ${job.targetDisplayName} at ${state.stage}")
-                vodState = null
-                handler.removeCallbacks(vodTick)
-                AutopilotController.cancelJob("Autopilot timed out — title copied to clipboard")
-                showToast("Autopilot timed out — title is on your clipboard")
+                reportRestrictedKeyFallback(
+                    state = state,
+                    job = job,
+                    stage = job.stage,
+                    reason = "Autopilot timed out — finish with your remote (title copied)"
+                )
                 return
             }
 
@@ -526,6 +638,7 @@ class VSeeAutopilotService : AccessibilityService() {
         // 1. Title detail page with episode list (for specific episode launches)
         if (epPair != null) {
             node(root, pkg, "vgv_episode")?.let { seasons ->
+                state.detailWaitTicks = 0
                 val pageTitle = node(root, pkg, "movie_name")?.text
                 if (state.stage != VodRunStage.Opened &&
                     AutopilotMatcher.normalizeTitle(pageTitle) != AutopilotMatcher.normalizeTitle(job.title)
@@ -536,9 +649,9 @@ class VSeeAutopilotService : AccessibilityService() {
                 AutopilotController.updateJob { it.copy(stage = AutopilotStage.SELECTING_SEASON_EPISODE) }
                 if (vodUltraEpisodeStep(root, seasons, state, job, epPair.first, epPair.second)) {
                     val msg = if (job.autoPlay) {
-                        "Playing '${job.title}' (S%02dE%02d) in VOD Ultra".format(epPair.first, epPair.second)
+                        "Playing '${job.title}' (S%02d : E%02d) in Ultra".format(epPair.first, epPair.second)
                     } else {
-                        "Ready: '${job.title}' (S%02dE%02d) in VOD Ultra".format(epPair.first, epPair.second)
+                        "Ready: '${job.title}' (S%02d : E%02d) in Ultra".format(epPair.first, epPair.second)
                     }
                     finishJobSuccess(msg, pkg, job.autoPlay)
                 }
@@ -552,12 +665,35 @@ class VSeeAutopilotService : AccessibilityService() {
             val titleMatches = state.stage == VodRunStage.Opened ||
                 AutopilotMatcher.normalizeTitle(pageTitle) == AutopilotMatcher.normalizeTitle(job.title)
             if (titleMatches) {
+                // For TV shows with a target episode, wait briefly for the season/episode grid
+                // (vgv_episode) to inflate instead of prematurely clicking generic Play (S01E01).
+                if (epPair != null && state.detailWaitTicks < DETAIL_EPISODE_WAIT_TICKS) {
+                    state.detailWaitTicks++
+                    return
+                }
+                if (epPair != null) {
+                    reportRestrictedKeyFallback(
+                        state = state,
+                        job = job,
+                        stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                        reason = "Episode list did not appear in Ultra — select S%02d : E%02d manually".format(epPair.first, epPair.second)
+                    )
+                    return
+                }
                 if (job.autoPlay) {
                     AutopilotController.updateJob { it.copy(stage = AutopilotStage.TRIGGERING_PLAYBACK) }
-                    activateNode(play)
-                    finishJobSuccess("Playing '${job.title}' in VOD Ultra", pkg, autoPlay = true)
+                    if (!activateNode(play) && state.dpadActionFailures >= 1) {
+                        reportRestrictedKeyFallback(
+                            state = state,
+                            job = job,
+                            stage = AutopilotStage.TRIGGERING_PLAYBACK,
+                            reason = "Android 14 restricted Play key action in Ultra"
+                        )
+                        return
+                    }
+                    finishJobSuccess("Playing '${job.title}' in Ultra", pkg, autoPlay = true)
                 } else {
-                    finishJobSuccess("Opened '${job.title}' in VOD Ultra", pkg, autoPlay = false)
+                    finishJobSuccess("Opened '${job.title}' in Ultra", pkg, autoPlay = false)
                 }
                 return
             }
@@ -578,35 +714,74 @@ class VSeeAutopilotService : AccessibilityService() {
             AutopilotController.updateJob { it.copy(stage = AutopilotStage.SELECTING_RESULT) }
             val match = bestResultById(root, pkg, "movie_name", job) ?: findBestResultGeneric(root, job)
             if (match != null) {
-                activateNode(match)
+                if (!activateNode(match) && state.dpadActionFailures >= 1) {
+                    reportRestrictedKeyFallback(
+                        state = state,
+                        job = job,
+                        stage = AutopilotStage.SELECTING_RESULT,
+                        reason = "Android 14 restricted remote OK key action in Ultra"
+                    )
+                    return
+                }
                 state.stage = VodRunStage.Opened
+                state.detailWaitTicks = 0
             } else if (SystemClock.elapsedRealtime() - state.searchedAt > SEARCH_NO_MATCH_MS) {
-                Log.i(TAG, "autopilot: no result matches \"${job.title}\" in VOD Ultra")
-                vodState = null
-                handler.removeCallbacks(vodTick)
-                AutopilotController.cancelJob("No exact match for '${job.title}' in VOD Ultra")
+                reportRestrictedKeyFallback(
+                    state = state,
+                    job = job,
+                    stage = AutopilotStage.SELECTING_RESULT,
+                    reason = "No automatic match for '${job.title}' in Ultra — pick with remote"
+                )
             }
             return
         }
 
-        // 4. Home screen: open Search (with D-pad fallback when Search icon lacks text/viewId)
+        // 4. Home screen: open Search (wait briefly for splash, then D-pad fallback with restriction detection)
         val searchNode = node(root, pkg, "iv_activity_main_search") ?: findSearchButtonGeneric(root)
         if (searchNode != null) {
             if (state.stage == VodRunStage.Waiting) {
                 AutopilotController.updateJob { it.copy(stage = AutopilotStage.OPENING_SEARCH) }
-                activateNode(searchNode)
+                if (!activateNode(searchNode) && state.dpadActionFailures >= 1) {
+                    reportRestrictedKeyFallback(
+                        state = state,
+                        job = job,
+                        stage = AutopilotStage.OPENING_SEARCH,
+                        reason = "Android 14 restricted Accessibility click/D-pad actions in Ultra"
+                    )
+                }
             }
             return
         }
-        if (state.stage == VodRunStage.Waiting && state.homeSearchDpadAttempts < 6) {
-            state.homeSearchDpadAttempts++
-            AutopilotController.updateJob { it.copy(stage = AutopilotStage.OPENING_SEARCH) }
-            when (state.homeSearchDpadAttempts) {
-                1, 2 -> pressDpad(DpadKey.UP)
-                3 -> pressDpad(DpadKey.LEFT)
-                4 -> pressDpad(DpadKey.CENTER)
-                5 -> pressDpad(DpadKey.RIGHT)
-                else -> pressDpad(DpadKey.CENTER)
+        if (state.stage == VodRunStage.Waiting) {
+            if (state.splashWaitTicks < 2) {
+                state.splashWaitTicks++
+                return
+            }
+            if (state.homeSearchDpadAttempts < 6) {
+                state.homeSearchDpadAttempts++
+                AutopilotController.updateJob { it.copy(stage = AutopilotStage.OPENING_SEARCH) }
+                val dispatched = when (state.homeSearchDpadAttempts) {
+                    1, 2 -> pressDpad(DpadKey.UP)
+                    3 -> pressDpad(DpadKey.LEFT)
+                    4 -> pressDpad(DpadKey.CENTER)
+                    5 -> pressDpad(DpadKey.RIGHT)
+                    else -> pressDpad(DpadKey.CENTER)
+                }
+                if (!dispatched && state.dpadActionFailures >= 2) {
+                    reportRestrictedKeyFallback(
+                        state = state,
+                        job = job,
+                        stage = AutopilotStage.OPENING_SEARCH,
+                        reason = "Android 14 restricted Accessibility D-pad key actions in Ultra"
+                    )
+                }
+            } else {
+                reportRestrictedKeyFallback(
+                    state = state,
+                    job = job,
+                    stage = AutopilotStage.OPENING_SEARCH,
+                    reason = "Could not open Search automatically in Ultra — use remote"
+                )
             }
         }
     }
@@ -727,7 +902,12 @@ class VSeeAutopilotService : AccessibilityService() {
         if (moved == 0) {
             val dpadOk = pressDpad(if (forward) DpadKey.RIGHT else DpadKey.LEFT)
             if (!dpadOk) {
-                giveUpOnEpisode(state, job, "episode $episode not found in season $season")
+                reportRestrictedKeyFallback(
+                    state = state,
+                    job = job,
+                    stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                    reason = "Android 14 restricted episode navigation keys in Ultra"
+                )
             }
         }
         return false
@@ -747,9 +927,9 @@ class VSeeAutopilotService : AccessibilityService() {
         if (epPair != null && (state.stage == VodRunStage.Opened || hasEpisodeUi(root))) {
             if (heatVodEpisodeStep(root, state, job, epPair.first, epPair.second)) {
                 val msg = if (job.autoPlay) {
-                    "Playing '${job.title}' (S%02dE%02d) in Heat VOD".format(epPair.first, epPair.second)
+                    "Playing '${job.title}' (S%02d : E%02d) in Heat".format(epPair.first, epPair.second)
                 } else {
-                    "Ready: '${job.title}' (S%02dE%02d) in Heat VOD".format(epPair.first, epPair.second)
+                    "Ready: '${job.title}' (S%02d : E%02d) in Heat".format(epPair.first, epPair.second)
                 }
                 finishJobSuccess(msg, pkg, job.autoPlay)
                 return
@@ -760,22 +940,49 @@ class VSeeAutopilotService : AccessibilityService() {
         // 2. Heat VOD Title Detail Page (Play / Watch button)
         val playButton = findHeatVodPlayButton(root, pkg)
         if (playButton != null && (state.stage == VodRunStage.Opened || pageContainsTitle(root, job.title))) {
-            // If it's a show with a target episode and episodes aren't visible yet, check if we need to click "Episodes"
+            // If it's a show with a target episode and episodes aren't visible yet, open Episodes/Season tab
+            // and wait for episode controls instead of clicking generic Play (which may start S01E01).
             if (epPair != null) {
                 val episodesTab = findNodeByExactLabels(root, listOf("Episodes", "Episode", "Seasons", "Season ${epPair.first}"))
                 if (episodesTab != null && state.seasonClickAttempts < 3) {
                     state.seasonClickAttempts++
                     AutopilotController.updateJob { it.copy(stage = AutopilotStage.SELECTING_SEASON_EPISODE) }
-                    activateNode(episodesTab)
+                    if (!activateNode(episodesTab) && state.dpadActionFailures >= 1) {
+                        reportRestrictedKeyFallback(
+                            state = state,
+                            job = job,
+                            stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                            reason = "Android 14 restricted episode tab selection in Heat"
+                        )
+                    }
                     return
                 }
+                if (state.detailWaitTicks < DETAIL_EPISODE_WAIT_TICKS) {
+                    state.detailWaitTicks++
+                    return
+                }
+                reportRestrictedKeyFallback(
+                    state = state,
+                    job = job,
+                    stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                    reason = "Select S%02d : E%02d with your remote in Heat".format(epPair.first, epPair.second)
+                )
+                return
             }
             if (job.autoPlay) {
                 AutopilotController.updateJob { it.copy(stage = AutopilotStage.TRIGGERING_PLAYBACK) }
-                activateNode(playButton)
-                finishJobSuccess("Playing '${job.title}' in Heat VOD", pkg, autoPlay = true)
+                if (!activateNode(playButton) && state.dpadActionFailures >= 1) {
+                    reportRestrictedKeyFallback(
+                        state = state,
+                        job = job,
+                        stage = AutopilotStage.TRIGGERING_PLAYBACK,
+                        reason = "Android 14 restricted Play key action in Heat"
+                    )
+                    return
+                }
+                finishJobSuccess("Playing '${job.title}' in Heat", pkg, autoPlay = true)
             } else {
-                finishJobSuccess("Opened '${job.title}' in Heat VOD", pkg, autoPlay = false)
+                finishJobSuccess("Opened '${job.title}' in Heat", pkg, autoPlay = false)
             }
             return
         }
@@ -802,13 +1009,24 @@ class VSeeAutopilotService : AccessibilityService() {
                 ?: bestResultById(root, pkg, "tv_name", job)
                 ?: findBestResultGeneric(root, job)
             if (match != null) {
-                activateNode(match)
+                if (!activateNode(match) && state.dpadActionFailures >= 1) {
+                    reportRestrictedKeyFallback(
+                        state = state,
+                        job = job,
+                        stage = AutopilotStage.SELECTING_RESULT,
+                        reason = "Android 14 restricted result selection key in Heat"
+                    )
+                    return
+                }
                 state.stage = VodRunStage.Opened
+                state.detailWaitTicks = 0
             } else if (SystemClock.elapsedRealtime() - state.searchedAt > SEARCH_NO_MATCH_MS) {
-                Log.i(TAG, "autopilot: no result matches \"${job.title}\" in Heat VOD")
-                vodState = null
-                handler.removeCallbacks(vodTick)
-                AutopilotController.cancelJob("No exact match for '${job.title}' in Heat VOD")
+                reportRestrictedKeyFallback(
+                    state = state,
+                    job = job,
+                    stage = AutopilotStage.SELECTING_RESULT,
+                    reason = "No automatic match for '${job.title}' in Heat — pick with remote"
+                )
             }
             return
         }
@@ -818,7 +1036,19 @@ class VSeeAutopilotService : AccessibilityService() {
             val searchBtn = findHeatVodSearchButton(root, pkg)
             if (searchBtn != null) {
                 AutopilotController.updateJob { it.copy(stage = AutopilotStage.OPENING_SEARCH) }
-                activateNode(searchBtn)
+                if (!activateNode(searchBtn) && state.dpadActionFailures >= 1) {
+                    if (!HeatVodLauncher.searchInHeatVod(this, AutopilotMatcher.sanitizeSearchQuery(job.title))) {
+                        reportRestrictedKeyFallback(
+                            state = state,
+                            job = job,
+                            stage = AutopilotStage.OPENING_SEARCH,
+                            reason = "Android 14 restricted Accessibility click/D-pad actions in Heat"
+                        )
+                    } else {
+                        state.stage = VodRunStage.Searched
+                        state.searchedAt = SystemClock.elapsedRealtime()
+                    }
+                }
             } else {
                 // Direct search intent shortcut supported by Heat VOD
                 AutopilotController.updateJob { it.copy(stage = AutopilotStage.OPENING_SEARCH) }
@@ -838,7 +1068,12 @@ class VSeeAutopilotService : AccessibilityService() {
         episode: Int
     ): Boolean {
         if (state.scrolls > MAX_SCROLLS) {
-            giveUpOnEpisode(state, job, "couldn't reach S$season E$episode in Heat VOD")
+            reportRestrictedKeyFallback(
+                state = state,
+                job = job,
+                stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                reason = "Couldn't scroll to S%02d : E%02d in Heat".format(season, episode)
+            )
             return false
         }
 
@@ -859,21 +1094,35 @@ class VSeeAutopilotService : AccessibilityService() {
                 defaultDescending = false
             )
             if (dir == Int.MIN_VALUE) {
-                giveUpOnEpisode(state, job, "season $season not listed in Heat VOD")
+                giveUpOnEpisode(state, job, "season $season not listed in Heat")
                 return false
             }
             state.scrolls++
             val container = findScrollableAncestor(seasonNodes.first().second)
             val action = if (dir > 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
             if (container?.performAction(action) != true) {
-                pressDpad(if (dir > 0) DpadKey.DOWN else DpadKey.UP)
+                if (!pressDpad(if (dir > 0) DpadKey.DOWN else DpadKey.UP)) {
+                    reportRestrictedKeyFallback(
+                        state = state,
+                        job = job,
+                        stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                        reason = "Android 14 restricted season scroll keys in Heat"
+                    )
+                }
             }
             return false
         }
         if (targetSeasonNode != null && !targetSeasonNode.isSelected && state.seasonClickAttempts < 2) {
             state.seasonClickAttempts++
             AutopilotController.updateJob { it.copy(stage = AutopilotStage.SELECTING_SEASON_EPISODE, seasonSelected = true) }
-            activateNode(targetSeasonNode)
+            if (!activateNode(targetSeasonNode) && state.dpadActionFailures >= 1) {
+                reportRestrictedKeyFallback(
+                    state = state,
+                    job = job,
+                    stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                    reason = "Android 14 restricted season selection key in Heat"
+                )
+            }
             return false
         }
 
@@ -899,7 +1148,15 @@ class VSeeAutopilotService : AccessibilityService() {
                 )
             }
             if (job.autoPlay) {
-                activateNode(epNode)
+                if (!activateNode(epNode) && state.dpadActionFailures >= 1) {
+                    reportRestrictedKeyFallback(
+                        state = state,
+                        job = job,
+                        stage = AutopilotStage.TRIGGERING_PLAYBACK,
+                        reason = "Android 14 restricted episode Play key in Heat"
+                    )
+                    return false
+                }
             } else {
                 focusCard(epNode)
             }
@@ -913,7 +1170,7 @@ class VSeeAutopilotService : AccessibilityService() {
             defaultDescending = false
         )
         if (dir == Int.MIN_VALUE) {
-            giveUpOnEpisode(state, job, "episode $episode not listed in Heat VOD season $season")
+            giveUpOnEpisode(state, job, "episode $episode not listed in Heat season $season")
             return false
         }
         state.scrolls++
@@ -921,7 +1178,12 @@ class VSeeAutopilotService : AccessibilityService() {
         val action = if (dir > 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
         if (epContainer?.performAction(action) != true) {
             if (!pressDpad(if (dir > 0) DpadKey.RIGHT else DpadKey.LEFT)) {
-                giveUpOnEpisode(state, job, "episode $episode not found in Heat VOD season $season")
+                reportRestrictedKeyFallback(
+                    state = state,
+                    job = job,
+                    stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                    reason = "Android 14 restricted episode scroll keys in Heat"
+                )
             }
         }
         return false
@@ -959,7 +1221,12 @@ class VSeeAutopilotService : AccessibilityService() {
         val action = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
         if (!seasons.performAction(action)) {
             if (!pressDpad(if (down) DpadKey.DOWN else DpadKey.UP)) {
-                giveUpOnEpisode(state, job, why)
+                reportRestrictedKeyFallback(
+                    state = state,
+                    job = job,
+                    stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+                    reason = "Android 14 restricted season scroll keys ($why)"
+                )
             }
         }
     }
@@ -969,9 +1236,30 @@ class VSeeAutopilotService : AccessibilityService() {
 
     private fun giveUpOnEpisode(state: VodRunState, job: AutopilotJob, why: String) {
         Log.i(TAG, "autopilot: \"${job.title}\": $why; leaving on title page")
+        val steps = AutopilotController.buildKeyPressSteps(
+            targetPackage = job.targetPackage,
+            title = job.title,
+            stage = AutopilotStage.SELECTING_SEASON_EPISODE,
+            seasonNumber = job.seasonNumber,
+            episodeNumber = job.episodeNumber
+        )
+        val appLabel = if (job.targetPackage == HeatVodLauncher.HEAT_VOD) "Heat" else "Ultra"
         if (vodState === state) vodState = null
         handler.removeCallbacks(vodTick)
-        AutopilotController.completeJob("Opened '${job.title}' in ${job.targetDisplayName} ($why)")
+        AutopilotController.publishFallbackGuidance(
+            AutopilotFallbackGuidance(
+                targetPackage = job.targetPackage,
+                targetAppName = appLabel,
+                title = job.title,
+                seasonNumber = job.seasonNumber,
+                episodeNumber = job.episodeNumber,
+                reason = "Opened '${job.title}' in $appLabel ($why)",
+                keyPressSteps = steps,
+                restrictedSettingsBlocked = AutopilotController.isRestrictedSettings(this)
+            )
+        )
+        AutopilotController.cancelJob("Opened '${job.title}' in $appLabel ($why)")
+        showGuidanceOverlay("Select Episode in $appLabel", steps)
     }
 
     private fun all(root: AccessibilityNodeInfo, pkg: String, id: String): List<AccessibilityNodeInfo> =
@@ -1176,6 +1464,8 @@ class VSeeAutopilotService : AccessibilityService() {
         private const val ROW_MOVES = 12
         private const val SETTLE_LOOKS = 6
         private const val FOCUS_TRIES = 4
+        private const val DETAIL_EPISODE_WAIT_TICKS = 3
+        private const val GUIDANCE_OVERLAY_MS = 9_000L
         private const val RESUME_WATCH_MS = 15_000L
         private const val SEARCH_NO_MATCH_MS = 8_000L
         internal const val VIDEO_PLAYBACK_THROTTLE_MS = 500L

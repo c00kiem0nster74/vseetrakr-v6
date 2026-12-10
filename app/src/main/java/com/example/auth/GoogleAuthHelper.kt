@@ -246,19 +246,33 @@ fun launchGoogleWebOAuth(
     context: Context,
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    scope: CoroutineScope
+    scope: CoroutineScope,
+    emailHint: String? = null
 ) {
+    val cleanEmail = emailHint?.trim().orEmpty()
+    if (cleanEmail.isNotEmpty() && !com.example.data.remote.GoogleAuthManager.isValidEmailFormat(cleanEmail)) {
+        onAuthError("Please enter a valid Google email address (e.g. name@gmail.com) or leave it blank.")
+        return
+    }
     val activity = context.findActivity()
     if (activity == null) {
         onAuthError("Unable to locate Activity to open Google browser sign-in.")
         return
     }
-    val provider = OAuthProvider.newBuilder("google.com")
+    val providerBuilder = OAuthProvider.newBuilder("google.com")
         .addCustomParameter("prompt", "select_account")
-        .build()
+    if (cleanEmail.isNotEmpty()) {
+        providerBuilder.addCustomParameter("login_hint", cleanEmail)
+    }
+    val provider = providerBuilder.build()
 
     scope.launch {
         try {
+            val pending = runCatching { Firebase.auth.pendingAuthResult?.await() }.getOrNull()
+            if (pending?.user != null || Firebase.auth.currentUser != null) {
+                onAuthSuccess()
+                return@launch
+            }
             val result = Firebase.auth
                 .startActivityForSignInWithProvider(activity, provider)
                 .await()
@@ -269,6 +283,10 @@ fun launchGoogleWebOAuth(
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: android.content.ActivityNotFoundException) {
+            onAuthError(
+                "No web browser was found on this TV box. Install a TV browser or open 'Add Google Account in TV Settings' below."
+            )
         } catch (e: Exception) {
             Log.e("Auth", "Google Web OAuth failed", e)
             onAuthError(
@@ -372,7 +390,8 @@ fun GoogleSignInButton(
 fun TvBrowserGoogleSignInButton(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    emailHint: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -391,7 +410,8 @@ fun TvBrowserGoogleSignInButton(
                     isLoading = false
                     onAuthError(msg)
                 },
-                scope = scope
+                scope = scope,
+                emailHint = emailHint
             )
         },
         enabled = !isLoading,

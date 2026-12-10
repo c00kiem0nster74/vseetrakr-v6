@@ -121,9 +121,11 @@ import java.util.Locale
 
 @Composable
 fun EmberAppRoot(
-    viewModel: EmberViewModel = viewModel()
+    viewModel: EmberViewModel = viewModel(),
+    renderUpdateDialog: Boolean = true
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val homeGridState = rememberLazyGridState()
     var isSidebarExpanded by rememberSaveable { mutableStateOf(false) }
@@ -454,12 +456,17 @@ fun EmberAppRoot(
         )
     }
 
-    // Optional Google TV Device Code + QR Sign-In Dialog
+    // Google Sign-In Fallback & TV Device Code + QR Dialog
     if (state.showGoogleSignInDialog) {
         GoogleDeviceQrDialog(
             isLoading = state.isGoogleSigningIn && state.googleDeviceCode == null,
             deviceCode = state.googleDeviceCode,
             error = state.googleSignInError,
+            fallbackReason = state.googleFallbackReason,
+            isTvOAuthConfigured = state.isGoogleTvOAuthConfigured,
+            onWebOAuthSignIn = { emailHint -> viewModel.signInWithGoogleWebOAuth(context, emailHint) },
+            onOpenAddAccount = { viewModel.openAddGoogleAccountSettings(context) },
+            onRetrySystemSignIn = { viewModel.signInWithGoogle(context) },
             onRetry = viewModel::startGoogleDeviceQrSignIn,
             onDismiss = viewModel::cancelGoogleSignIn
         )
@@ -476,33 +483,188 @@ fun EmberAppRoot(
         )
     }
 
-    // Ultra Accessibility Autopilot Prompt
+    // Ultra Accessibility Autopilot Prompt (with Android 14 Restricted Settings + Remote Key-Press Guide)
     state.pendingVodUltraLaunch?.let { pending ->
         val dialogBtnShape = RoundedCornerShape(20.dp)
+        val fallbackSteps = remember(pending) {
+            com.example.autopilot.AutopilotController.buildKeyPressSteps(
+                targetPackage = com.example.autopilot.HeatVodLauncher.VOD_ULTRA,
+                title = pending.card.title,
+                stage = com.example.autopilot.AutopilotStage.LAUNCHING_APP,
+                seasonNumber = pending.season,
+                episodeNumber = pending.episode
+            )
+        }
+        val epLabel = if (pending.season != null && pending.episode != null) {
+            " (${com.example.ember.ui.EpisodeCodeFormatter.format(pending.season, pending.episode)})"
+        } else ""
         AlertDialog(
             onDismissRequest = viewModel::dismissAutopilotPrompt,
+            modifier = Modifier.testTag("ultra_autopilot_prompt_dialog"),
             title = { Text("Enable Autopilot for Ultra?") },
             text = {
-                Text(
-                    "Turning on the vSeeTrakr Autopilot accessibility service lets the app automatically search for \"${pending.card.title}\" and start playback inside Ultra. Press Back at any time to cancel."
-                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = "Turn on vSeeTrakr Autopilot Accessibility to open \"${pending.card.title}\"$epLabel automatically inside Ultra with zero extra remote input.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (state.isAutopilotRestricted) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "Android 14 Restricted Settings detected: open App Info → Allow restricted settings first, then enable vSeeTrakr Autopilot in Accessibility.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(10.dp)
+                        ) {
+                            Text(
+                                text = "Manual Remote Key-Press Fallback:",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            fallbackSteps.forEachIndexed { idx, step ->
+                                Text(
+                                    text = "${idx + 1}. $step",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
             },
             dismissButton = {
-                TextButton(
-                    onClick = viewModel::launchPendingVodUltraWithoutAutopilot,
-                    shape = dialogBtnShape,
-                    modifier = Modifier.tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
-                ) {
-                    Text("Open Ultra Anyway", maxLines = 1, softWrap = false)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(
+                        onClick = viewModel::launchPendingVodUltraWithoutAutopilot,
+                        shape = dialogBtnShape,
+                        modifier = Modifier
+                            .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                            .testTag("ultra_autopilot_open_anyway_button")
+                    ) {
+                        Text("Open Ultra Anyway", maxLines = 1, softWrap = false)
+                    }
+                    if (state.isAutopilotRestricted) {
+                        OutlinedButton(
+                            onClick = viewModel::openAppInfoForAutopilot,
+                            shape = dialogBtnShape,
+                            modifier = Modifier
+                                .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                                .testTag("ultra_autopilot_app_info_button")
+                        ) {
+                            Text("Open App Info", maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = viewModel::openAccessibilitySettingsForAutopilot,
                     shape = dialogBtnShape,
-                    modifier = Modifier.tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                    modifier = Modifier
+                        .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                        .testTag("ultra_autopilot_open_accessibility_button")
                 ) {
-                    Text("Open Accessibility Settings", maxLines = 1, softWrap = false)
+                    Text("Accessibility Settings", maxLines = 1, softWrap = false)
+                }
+            }
+        )
+    }
+
+    // Android 14 Restricted-Key / Manual Remote Handoff Guidance Dialog
+    state.autopilotFallbackGuidance?.let { guidance ->
+        val dialogBtnShape = RoundedCornerShape(20.dp)
+        AlertDialog(
+            onDismissRequest = viewModel::dismissAutopilotFallbackGuidance,
+            modifier = Modifier.testTag("autopilot_fallback_guidance_dialog"),
+            title = { Text("Remote Handoff — ${guidance.targetAppName}") },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = guidance.reason,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (guidance.restrictedSettingsBlocked) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "Android 14 restricted Accessibility actions. Open App Info → Allow restricted settings, then re-enable vSeeTrakr Autopilot.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    guidance.keyPressSteps.forEachIndexed { idx, step ->
+                        Text(
+                            text = "${idx + 1}. $step",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (guidance.restrictedSettingsBlocked) {
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.dismissAutopilotFallbackGuidance()
+                                viewModel.openAppInfoForAutopilot()
+                            },
+                            shape = dialogBtnShape,
+                            modifier = Modifier
+                                .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                                .testTag("autopilot_guidance_app_info_button")
+                        ) {
+                            Text("App Info", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.dismissAutopilotFallbackGuidance()
+                            viewModel.openAccessibilitySettingsForAutopilot()
+                        },
+                        shape = dialogBtnShape,
+                        modifier = Modifier
+                            .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                            .testTag("autopilot_guidance_accessibility_button")
+                    ) {
+                        Text("Accessibility", maxLines = 1, softWrap = false)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::dismissAutopilotFallbackGuidance,
+                    shape = dialogBtnShape,
+                    modifier = Modifier
+                        .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                        .testTag("autopilot_guidance_dismiss_button")
+                ) {
+                    Text("Got It", maxLines = 1, softWrap = false)
                 }
             }
         )
@@ -582,12 +744,14 @@ fun EmberAppRoot(
         )
     }
 
-    // GitHub Releases Startup Auto-Updater Splash Dialog
-    if (state.showAppUpdateDialog) {
+    // GitHub Releases Startup Auto-Updater Splash Dialog (gated so MainActivity never stacks a duplicate)
+    if (renderUpdateDialog && state.showAppUpdateDialog) {
         state.availableAppUpdate?.let { release ->
             AppUpdateSplashDialog(
                 release = release,
                 isDownloading = state.isDownloadingAppUpdate,
+                isInstalling = state.isInstallingAppUpdate,
+                statusMessage = state.appUpdateStatusMessage,
                 downloadProgress = state.appUpdateDownloadProgress,
                 downloadedBytes = state.appUpdateDownloadedBytes,
                 totalBytes = state.appUpdateTotalBytes,
@@ -830,6 +994,7 @@ private fun EmberScreenHost(
             onSetWatchedThreshold = viewModel::setWatchedThreshold,
             onSignInGoogle = viewModel::signInWithGoogle,
             onStartGoogleDeviceQr = viewModel::startGoogleDeviceQrSignIn,
+            onOpenGoogleSignInFallback = viewModel::openGoogleSignInFallback,
             onSignOutGoogle = viewModel::signOutGoogle,
             onSyncCloudNow = viewModel::syncAllCloudAndTraktNow,
             onOpenImportOverlay = viewModel::openImportOverlay,
@@ -1403,40 +1568,62 @@ fun NaboClockDateOverlay(
 }
 
 @Composable
-private fun GoogleDeviceQrDialog(
+internal fun GoogleDeviceQrDialog(
     isLoading: Boolean,
     deviceCode: GoogleDeviceCode?,
     error: String?,
     onRetry: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    fallbackReason: String? = null,
+    isTvOAuthConfigured: Boolean = false,
+    onWebOAuthSignIn: (String?) -> Unit = {},
+    onOpenAddAccount: () -> Unit = {},
+    onRetrySystemSignIn: () -> Unit = {}
 ) {
+    var manualEmail by rememberSaveable { mutableStateOf("") }
+    var emailValidationError by remember { mutableStateOf<String?>(null) }
     val qrBitmap = remember(deviceCode?.verificationUrlComplete) {
         deviceCode?.verificationUrlComplete?.let { url ->
             QrCodeGenerator.generateQrBitmap(url, sizePx = 480)?.asImageBitmap()
         }
     }
+    val btnShape = RoundedCornerShape(20.dp)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("google_device_qr_dialog"),
-        title = { Text("Sign in with Google (TV QR)") },
+        title = {
+            Text(
+                if (deviceCode != null) "Sign in with Google (TV QR)"
+                else "Sign in with Google"
+            )
+        },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (!fallbackReason.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = fallbackReason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
                 when {
                     isLoading -> {
                         CircularProgressIndicator()
-                        Text("Requesting Google TV activation code…")
-                    }
-                    error != null -> {
-                        Text(
-                            text = error,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                        Text("Connecting to Google Sign-In…")
                     }
                     deviceCode != null -> {
                         Text(
@@ -1466,7 +1653,7 @@ private fun GoogleDeviceQrDialog(
                                     contentDescription = "Google TV sign-in QR code",
                                     modifier = Modifier
                                         .padding(14.dp)
-                                        .size(200.dp)
+                                        .size(180.dp)
                                 )
                             }
                         }
@@ -1477,20 +1664,127 @@ private fun GoogleDeviceQrDialog(
                         )
                     }
                 }
+
+                if (!error.isNullOrBlank()) {
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // Manual Google Account Entry + Alternative Browser / TV Settings Sign-In
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = "Manual / Browser Google Sign-In",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "No Google account on this box or limited Play Services? Enter your Google email (optional) to pre-fill browser sign-in, or add your Google account in TV Settings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedTextField(
+                            value = manualEmail,
+                            onValueChange = {
+                                manualEmail = it
+                                emailValidationError = null
+                            },
+                            label = { Text("Google Email (optional)") },
+                            placeholder = { Text("you@gmail.com") },
+                            singleLine = true,
+                            isError = emailValidationError != null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("google_fallback_email_input")
+                        )
+                        emailValidationError?.let { validationErr ->
+                            Text(
+                                text = validationErr,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                val trimmed = manualEmail.trim()
+                                if (trimmed.isNotEmpty() && !com.example.data.remote.GoogleAuthManager.isValidEmailFormat(trimmed)) {
+                                    emailValidationError = "Enter a valid Google email address or leave blank."
+                                } else {
+                                    emailValidationError = null
+                                    onWebOAuthSignIn(trimmed.takeIf { it.isNotEmpty() })
+                                }
+                            },
+                            enabled = !isLoading,
+                            shape = btnShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                                .testTag("google_fallback_web_signin_button")
+                        ) {
+                            Text("Sign in via Google Browser", maxLines = 1, softWrap = false)
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = onOpenAddAccount,
+                                shape = btnShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                                    .testTag("google_fallback_add_account_button")
+                            ) {
+                                Text("Add TV Account", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = onRetrySystemSignIn,
+                                enabled = !isLoading,
+                                shape = btnShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                                    .testTag("google_fallback_retry_system_button")
+                            ) {
+                                Text("Retry System", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
             }
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(20.dp))
-            ) { Text("Cancel") }
+                shape = btnShape,
+                modifier = Modifier
+                    .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                    .testTag("google_fallback_cancel_button")
+            ) { Text("Close", maxLines = 1, softWrap = false) }
         },
         confirmButton = {
-            if (error != null) {
-                Button(
+            if (isTvOAuthConfigured && deviceCode == null && !isLoading) {
+                OutlinedButton(
                     onClick = onRetry,
-                    modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                ) { Text("Retry") }
+                    shape = btnShape,
+                    modifier = Modifier
+                        .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                        .testTag("google_fallback_qr_button")
+                ) { Text("Use TV QR Code", maxLines = 1, softWrap = false) }
             }
         }
     )

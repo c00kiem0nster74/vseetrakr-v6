@@ -81,9 +81,21 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(appUpdateState.pendingConfirmIntent) {
+                val confirmIntent = appUpdateState.pendingConfirmIntent ?: return@LaunchedEffect
+                val launched = runCatching {
+                    startActivity(confirmIntent)
+                    true
+                }.getOrDefault(false)
+                appUpdateManager.onConfirmIntentHandled(
+                    launched = launched,
+                    fallbackError = if (launched) null else "Android could not open the Package Installer prompt. Select Install Update to retry."
+                )
+            }
+
             VSeeTrakrTheme(darkTheme = true) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    EmberAppRoot()
+                    EmberAppRoot(renderUpdateDialog = false)
 
                     crashBanner?.let { details ->
                         Surface(
@@ -135,6 +147,8 @@ class MainActivity : ComponentActivity() {
                             AppUpdateSplashDialog(
                                 release = release,
                                 isDownloading = appUpdateState.isDownloading,
+                                isInstalling = appUpdateState.isInstalling,
+                                statusMessage = appUpdateState.statusMessage,
                                 downloadProgress = appUpdateState.downloadProgress,
                                 downloadedBytes = appUpdateState.downloadedBytes,
                                 totalBytes = appUpdateState.totalBytes,
@@ -159,6 +173,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        runCatching {
+            AppUpdateManager.from(applicationContext).onHostActivityResumed(this)
         }
     }
 }

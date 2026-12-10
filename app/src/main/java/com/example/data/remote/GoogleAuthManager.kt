@@ -1,7 +1,12 @@
 package com.example.data.remote
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Bitmap
+import android.provider.Settings
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -14,6 +19,8 @@ import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.BuildConfig
 import com.example.R
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -21,6 +28,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +73,11 @@ sealed class GoogleSignInResult {
         val deviceCode: GoogleDeviceCode? = null,
         val qrBitmap: Bitmap? = null
     ) : GoogleSignInResult()
+    data class FallbackToAlternativeAuth(
+        val reason: String,
+        val isPlayServicesLimited: Boolean = false,
+        val deviceFlowConfigured: Boolean = false
+    ) : GoogleSignInResult()
     data object Cancelled : GoogleSignInResult()
     data class Error(val message: String) : GoogleSignInResult()
 }
@@ -89,10 +102,11 @@ sealed class GoogleDevicePollResult {
  *
  * 1. Primary: Jetpack Credential Manager (`GetGoogleIdOption` silent auto-sign-in,
  *    `GetSignInWithGoogleOption` interactive sign-in using `R.string.default_web_client_id`).
- * 2. TV Fallback: Google OAuth 2.0 Device Authorization Flow
- *    (`https://oauth2.googleapis.com/device/code` + `https://oauth2.googleapis.com/token`)
- *    paired with ZXing QR rendering so Android TV boxes like vSeeBox V6 Plus succeed reliably
- *    even if the Play Services account picker dialog is unavailable.
+ * 2. TV Fallback A: Firebase Google Web OAuth (`OAuthProvider("google.com")` with optional manual
+ *    `login_hint` email entry) so vSeeBox / limited Play Services devices can sign in without a
+ *    system Google account already provisioned on the box.
+ * 3. TV Fallback B: Google OAuth 2.0 Device Authorization Flow (QR code) when TV OAuth client
+ *    credentials are configured, plus direct Android TV "Add Google Account" settings launch.
  */
 class GoogleAuthManager(
     private val auth: FirebaseAuth = Firebase.auth,
@@ -110,6 +124,51 @@ class GoogleAuthManager(
         const val GOOGLE_DEVICE_CODE_URL = "https://oauth2.googleapis.com/device/code"
         const val GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
         private const val TV_OAUTH_SCOPES = "openid email profile"
+        private val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+
+        fun isValidEmailFormat(raw: String?): Boolean {
+            val trimmed = raw?.trim().orEmpty()
+            return trimmed.isNotEmpty() && trimmed.length <= 254 && EMAIL_REGEX.matches(trimmed)
+        }
+
+        /**
+         * Safely checks whether Google Play Services is missing, disabled, outdated, or limited
+         * on this Android TV box without throwing on stripped ROMs.
+         */
+        fun isPlayServicesLimited(context: Context): Boolean = runCatching {
+            val status = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+            status != ConnectionResult.SUCCESS
+        }.getOrDefault(true)
+
+        /**
+         * Builds ordered Android TV settings intents to let the user add a Google account on the box.
+         */
+        fun buildAddGoogleAccountIntents(): List<Intent> = listOf(
+            Intent(Settings.ACTION_ADD_ACCOUNT).apply {
+                putExtra(Settings.EXTRA_ACCOUNT_TYPES, arrayOf("com.google"))
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Settings.ACTION_ADD_ACCOUNT).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Settings.ACTION_SYNC_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+
+        fun openAddGoogleAccountSettings(context: Context): Boolean =
+            buildAddGoogleAccountIntents().any { intent ->
+                runCatching { context.startActivity(intent) }.isSuccess
+            }
+
+        private tailrec fun Context.findActivityOrNull(): Activity? = when (this) {
+            is Activity -> this
+            is ContextWrapper -> baseContext.findActivityOrNull()
+            else -> null
+        }
 
         fun parseDeviceCodeResponse(rawJson: String): GoogleDeviceCode? {
             return runCatching {
@@ -144,7 +203,7 @@ class GoogleAuthManager(
     }
 
     val currentUser: GoogleUserSummary?
-        get() = auth.currentUser?.let { toUserSummary(it) }
+        get() = runCatching { auth.currentUser?.let { toUserSummary(it) } }.getOrNull()
 
     fun isDeviceFlowConfigured(): Boolean {
         val id = tvClientIdProvider().trim()
@@ -152,11 +211,28 @@ class GoogleAuthManager(
     }
 
     /**
+     * Checks if a previous Firebase browser OAuth sign-in finished while the Activity was recreated.
+     */
+    suspend fun checkPendingWebAuthResult(): GoogleUserSummary? {
+        runCatching { auth.currentUser }.getOrNull()?.let { return toUserSummary(it) }
+        return try {
+            val pending = auth.pendingAuthResult?.awaitResult()
+            val user = pending?.user ?: auth.currentUser
+            user?.let { toUserSummary(it) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "Pending Firebase web auth result check failed: ${t.message}")
+            null
+        }
+    }
+
+    /**
      * Silent returning-user sign-in using `GetGoogleIdOption(filterByAuthorizedAccounts = true)`.
      * Never shows an intrusive prompt on TV launch.
      */
     suspend fun trySilentSignIn(activityContext: Context): GoogleUserSummary? {
-        auth.currentUser?.let { return toUserSummary(it) }
+        checkPendingWebAuthResult()?.let { return it }
         val webClientId = runCatching { activityContext.getString(R.string.default_web_client_id).trim() }
             .getOrDefault("")
         if (webClientId.isBlank()) return null
@@ -182,23 +258,30 @@ class GoogleAuthManager(
 
     /**
      * Interactive Sign in with Google via Jetpack Credential Manager (`GetSignInWithGoogleOption`).
-     * On Android TV boxes where Play Services credential picker is unsupported or returns
-     * `NoCredentialException`, returns `GoogleSignInResult.FallbackToDeviceQr` so the UI seamlessly
-     * opens the Google TV QR Device Authorization flow.
+     * On Android TV boxes where no Google account is signed into Android Settings or Google Play
+     * Services is limited, cleanly returns `FallbackToDeviceQr` (if TV QR OAuth is configured) or
+     * `FallbackToAlternativeAuth` so the UI immediately offers manual email / Google Browser OAuth
+     * and Android TV Add Account without hitting a dead-end error.
      */
     suspend fun signInWithCredentialManager(activityContext: Context): GoogleSignInResult {
+        checkPendingWebAuthResult()?.let { return GoogleSignInResult.Success(it) }
+
+        val playLimited = isPlayServicesLimited(activityContext)
         val webClientId = runCatching { activityContext.getString(R.string.default_web_client_id).trim() }
             .getOrDefault("")
         if (webClientId.isBlank()) {
-            return if (isDeviceFlowConfigured()) {
-                GoogleSignInResult.FallbackToDeviceQr(
-                    "Using TV QR sign-in because Play Services Web Client ID is not configured."
-                )
-            } else {
-                GoogleSignInResult.Error(
-                    "Google Sign-In is unavailable on this device. Watchlists, watch progress, and Trakt.tv sync continue working locally."
-                )
-            }
+            return buildFallbackResult(
+                reason = "Play Services sign-in is not available on this TV box. Sign in manually via Google Browser or TV QR below.",
+                isPlayServicesLimited = true
+            )
+        }
+
+        val activity = activityContext.findActivityOrNull()
+        if (activity == null) {
+            return buildFallbackResult(
+                reason = "System account picker could not attach to this window. Use Google Browser sign-in below.",
+                isPlayServicesLimited = playLimited
+            )
         }
 
         return try {
@@ -206,14 +289,20 @@ class GoogleAuthManager(
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(signInOption)
                 .build()
-            val response = CredentialManager.create(activityContext).getCredential(activityContext, request)
+            val response = CredentialManager.create(activity).getCredential(activity, request)
             val idToken = extractGoogleIdToken(response.credential)
-                ?: return GoogleSignInResult.Error("Google sign-in returned an unsupported credential.")
+                ?: return buildFallbackResult(
+                    reason = "Google account picker returned an unsupported credential. Use Google Browser sign-in below.",
+                    isPlayServicesLimited = playLimited
+                )
             val user = signInFirebaseWithTokens(idToken = idToken, accessToken = null)
             if (user != null) {
                 GoogleSignInResult.Success(user)
             } else {
-                GoogleSignInResult.Error("Firebase sign-in did not return an authenticated user.")
+                buildFallbackResult(
+                    reason = "Firebase could not verify the system account token. Try Google Browser sign-in below.",
+                    isPlayServicesLimited = playLimited
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -221,40 +310,102 @@ class GoogleAuthManager(
             GoogleSignInResult.Cancelled
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google credentials on TV box: ${e.message}")
-            if (isDeviceFlowConfigured()) {
-                GoogleSignInResult.FallbackToDeviceQr("No Google account picker available on this TV box — scan QR on your phone.")
-            } else {
-                GoogleSignInResult.Error("No Google account found on this TV box. Sign into a Google account in Android TV Settings, or continue using vSeeTrakr offline with Trakt.tv.")
-            }
+            buildFallbackResult(
+                reason = "No Google account found on this box. Enter your Google email to sign in via browser, or add an account in TV Settings.",
+                isPlayServicesLimited = playLimited
+            )
         } catch (e: GetCredentialUnsupportedException) {
             Log.w(TAG, "CredentialManager unsupported on TV: ${e.message}")
-            if (isDeviceFlowConfigured()) {
-                GoogleSignInResult.FallbackToDeviceQr("Credential Manager unsupported on this TV box — scan QR on your phone.")
-            } else {
-                GoogleSignInResult.Error("Google account picker is unsupported on this TV box. Continue offline or sync with Trakt.tv.")
-            }
+            buildFallbackResult(
+                reason = "Google Play Services account picker is limited on this box. Use Google Browser sign-in below.",
+                isPlayServicesLimited = true
+            )
         } catch (e: GetCredentialProviderConfigurationException) {
             Log.w(TAG, "CredentialManager provider missing on TV: ${e.message}")
-            if (isDeviceFlowConfigured()) {
-                GoogleSignInResult.FallbackToDeviceQr("Google credential provider unavailable on TV — scan QR on your phone.")
-            } else {
-                GoogleSignInResult.Error("Google credential provider is unavailable on this TV box. Continue offline or sync with Trakt.tv.")
-            }
+            buildFallbackResult(
+                reason = "Google credential provider is unavailable on this box. Use Google Browser sign-in below.",
+                isPlayServicesLimited = true
+            )
         } catch (e: GetCredentialException) {
             Log.w(TAG, "CredentialManager failed on TV: ${e.message}")
-            if (isDeviceFlowConfigured()) {
-                GoogleSignInResult.FallbackToDeviceQr("Google account picker unavailable on Android TV — scan QR on your phone.")
-            } else {
-                GoogleSignInResult.Error("Google account picker is unavailable on this TV box. Your watchlists and watch history stay saved locally and sync with Trakt.tv.")
-            }
+            buildFallbackResult(
+                reason = "Google account picker could not complete on this TV box. Use Google Browser sign-in or TV Settings below.",
+                isPlayServicesLimited = playLimited
+            )
         } catch (t: Throwable) {
             Log.w(TAG, "Unexpected CredentialManager error: ${t.message}")
-            if (isDeviceFlowConfigured()) {
-                GoogleSignInResult.FallbackToDeviceQr("Switching to Android TV QR code sign-in.")
+            buildFallbackResult(
+                reason = "System Google Sign-In is unavailable on this box. Use manual Google Browser sign-in below.",
+                isPlayServicesLimited = true
+            )
+        }
+    }
+
+    /**
+     * Alternative Google/Firebase sign-in flow using Firebase's hosted Google OAuth provider
+     * (`OAuthProvider("google.com")`) with optional manual `login_hint` email entry.
+     * Works on Android TV boxes with zero Google accounts installed and limited Play Services.
+     */
+    suspend fun signInWithWebOAuth(
+        activityContext: Context,
+        emailHint: String? = null
+    ): GoogleSignInResult {
+        checkPendingWebAuthResult()?.let { return GoogleSignInResult.Success(it) }
+
+        val cleanEmail = emailHint?.trim().orEmpty()
+        if (cleanEmail.isNotEmpty() && !isValidEmailFormat(cleanEmail)) {
+            return GoogleSignInResult.Error("Please enter a valid Google email address (e.g. name@gmail.com) or leave it blank.")
+        }
+
+        val activity = activityContext.findActivityOrNull()
+            ?: return GoogleSignInResult.Error("Unable to open browser sign-in from this screen. Please reopen Settings and try again.")
+
+        val providerBuilder = OAuthProvider.newBuilder("google.com")
+            .addCustomParameter("prompt", "select_account")
+        if (cleanEmail.isNotEmpty()) {
+            providerBuilder.addCustomParameter("login_hint", cleanEmail)
+        }
+
+        return try {
+            val result = auth.startActivityForSignInWithProvider(activity, providerBuilder.build()).awaitResult()
+            val user = result?.user ?: auth.currentUser
+            if (user != null) {
+                GoogleSignInResult.Success(toUserSummary(user))
             } else {
-                GoogleSignInResult.Error("Google Sign-In could not launch on this TV box. Continue offline or sync with Trakt.tv.")
+                GoogleSignInResult.Error("Google browser sign-in finished without an active session. Please retry.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: ActivityNotFoundException) {
+            GoogleSignInResult.Error(
+                "No web browser was found on this TV box. Install a TV browser or select 'Add Google Account in TV Settings' below."
+            )
+        } catch (t: Throwable) {
+            val raw = t.localizedMessage.orEmpty()
+            Log.w(TAG, "Google Web OAuth fallback failed: $raw", t)
+            if (raw.contains("canceled", ignoreCase = true) || raw.contains("cancelled", ignoreCase = true)) {
+                GoogleSignInResult.Cancelled
+            } else {
+                GoogleSignInResult.Error(
+                    raw.ifBlank {
+                        "Browser sign-in could not complete. Verify internet connectivity and a TV browser, or add a Google account in TV Settings."
+                    }
+                )
             }
         }
+    }
+
+    private fun buildFallbackResult(
+        reason: String,
+        isPlayServicesLimited: Boolean
+    ): GoogleSignInResult = if (isDeviceFlowConfigured()) {
+        GoogleSignInResult.FallbackToDeviceQr(reason = reason)
+    } else {
+        GoogleSignInResult.FallbackToAlternativeAuth(
+            reason = reason,
+            isPlayServicesLimited = isPlayServicesLimited,
+            deviceFlowConfigured = false
+        )
     }
 
     /**

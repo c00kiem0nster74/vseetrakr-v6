@@ -27,20 +27,29 @@ class AppUpdateInstallStatusReceiver : BroadcastReceiver() {
             intent.getParcelableExtra(Intent.EXTRA_INTENT)
         }
 
-        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION && confirmIntent != null) {
+        val launchedFromReceiver = if (status == PackageInstaller.STATUS_PENDING_USER_ACTION && confirmIntent != null) {
             runCatching {
                 confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(confirmIntent)
+                true
             }.onFailure { err ->
-                Log.w(TAG, "Failed to launch installer confirmation intent: ${err.message}")
-            }
+                Log.w(TAG, "Receiver confirmIntent launch deferred to foreground Activity: ${err.message}")
+            }.getOrDefault(false)
+        } else {
+            false
         }
 
         runCatching {
             AppUpdateManager.from(context).onInstallSessionStatus(
                 context = context,
                 status = status,
-                statusMessage = statusMessage
+                statusMessage = statusMessage,
+                confirmIntent = if (status == PackageInstaller.STATUS_PENDING_USER_ACTION && !launchedFromReceiver) {
+                    confirmIntent
+                } else {
+                    null
+                },
+                installerPromptOpened = launchedFromReceiver
             )
         }
     }

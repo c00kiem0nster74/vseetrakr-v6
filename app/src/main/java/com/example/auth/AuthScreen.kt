@@ -241,6 +241,17 @@ private fun SignInActionPanel(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val playServicesLimited = remember(context) {
+        com.example.data.remote.GoogleAuthManager.isPlayServicesLimited(context)
+    }
+    var manualGoogleEmail by remember { mutableStateOf("") }
+    var showManualFallback by remember { mutableStateOf(playServicesLimited || !errorMessage.isNullOrBlank()) }
+
+    LaunchedEffect(errorMessage) {
+        if (!errorMessage.isNullOrBlank()) showManualFallback = true
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -274,12 +285,74 @@ private fun SignInActionPanel(
         TvBrowserGoogleSignInButton(
             onAuthSuccess = onAuthSuccess,
             onAuthError = onAuthError,
+            emailHint = manualGoogleEmail.trim().takeIf { it.isNotEmpty() },
             modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(26.dp))
         )
 
+        Spacer(modifier = Modifier.height(8.dp))
+        TextButton(
+            onClick = { showManualFallback = !showManualFallback },
+            modifier = Modifier
+                .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
+                .testTag("auth_manual_fallback_toggle")
+        ) {
+            Text(
+                text = if (showManualFallback) "Hide Manual TV Sign-In Options" else "No Google Account on Box? Manual Sign-In",
+                style = MaterialTheme.typography.labelMedium
+            )
+        }
+
+        if (showManualFallback) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .testTag("auth_manual_fallback_panel")
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (playServicesLimited) {
+                            "Google Play Services is limited on this box. Enter your Google email below and select 'Sign in via TV Browser (Google)' to connect your Firebase account."
+                        } else {
+                            "Enter your Google email (optional) to pre-fill browser sign-in, or add a Google account in Android TV Settings."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = manualGoogleEmail,
+                        onValueChange = { manualGoogleEmail = it },
+                        label = { Text("Google Email (e.g. name@gmail.com)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_manual_google_email_input")
+                    )
+                    androidx.compose.material3.OutlinedButton(
+                        onClick = {
+                            if (!com.example.data.remote.GoogleAuthManager.openAddGoogleAccountSettings(context)) {
+                                onAuthError("Could not open Android TV Account Settings on this device.")
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("auth_add_google_account_button")
+                    ) {
+                        Text("Add Google Account in TV Settings")
+                    }
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "On Android TV / vSeeBox, use 'Sign in via TV Browser (Google)' if the system account prompt loops.",
+            text = "On Android TV / vSeeBox, use 'Sign in via TV Browser (Google)' if no Google account is signed into the box.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

@@ -61,10 +61,13 @@ fun AppUpdateSplashDialog(
     onDismiss: () -> Unit,
     isInstallConflict: Boolean = false,
     backupExportedPath: String? = null,
-    onCleanReinstall: (() -> Unit)? = null
+    onCleanReinstall: (() -> Unit)? = null,
+    isInstalling: Boolean = false,
+    statusMessage: String? = null
 ) {
     val promptTitle = "Update Available: ${release.displayVersion}. Download now?"
     val primaryActionFocusRequester = remember { FocusRequester() }
+    val isBusy = isDownloading || isInstalling
 
     AlertDialog(
         onDismissRequest = {
@@ -159,6 +162,21 @@ fun AppUpdateSplashDialog(
                             )
                         }
                     }
+                } else if (isInstalling) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = statusMessage?.takeIf { it.isNotBlank() } ?: "Verifying update package…",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("app_update_installing_status")
+                        )
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .testTag("app_update_installing_progress")
+                        )
+                    }
                 } else if (!downloadedApkPath.isNullOrBlank()) {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
@@ -168,8 +186,10 @@ fun AppUpdateSplashDialog(
                         val backupNote = if (!backupExportedPath.isNullOrBlank()) {
                             " Settings, profiles, watchlists, and Trakt tokens are backed up to Downloads/vSeeTrakr_Backup."
                         } else ""
+                        val readyText = statusMessage?.takeIf { it.isNotBlank() }
+                            ?: "APK ready to install. If Android reports a package conflict, select \"Conflict / Clean Reinstall\" below.$backupNote"
                         Text(
-                            text = "APK ready to install. If Android reports a package conflict, select \"Conflict / Clean Reinstall\" below.$backupNote",
+                            text = readyText,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(10.dp)
@@ -186,7 +206,7 @@ fun AppUpdateSplashDialog(
                     )
                 }
 
-                if (onCleanReinstall != null && (!downloadedApkPath.isNullOrBlank() || isInstallConflict) && !isDownloading) {
+                if (onCleanReinstall != null && (!downloadedApkPath.isNullOrBlank() || isInstallConflict) && !isBusy) {
                     OutlinedButton(
                         onClick = onCleanReinstall,
                         modifier = Modifier
@@ -204,8 +224,8 @@ fun AppUpdateSplashDialog(
             }
         },
         confirmButton = {
-            LaunchedEffect(isDownloading, downloadedApkPath) {
-                if (!isDownloading) {
+            LaunchedEffect(isBusy, downloadedApkPath) {
+                if (!isBusy) {
                     withFrameNanos { }
                     runCatching { primaryActionFocusRequester.requestFocus() }
                 }
@@ -213,25 +233,32 @@ fun AppUpdateSplashDialog(
             if (!downloadedApkPath.isNullOrBlank() && !isDownloading) {
                 Button(
                     onClick = onRetryInstall,
+                    enabled = !isInstalling,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .focusRequester(primaryActionFocusRequester)
                         .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                         .testTag("app_update_install_button")
                 ) {
-                    Text("Install Update")
+                    Text(if (isInstalling) "Launching Installer…" else "Install Update")
                 }
             } else {
                 Button(
                     onClick = onConfirmUpdate,
-                    enabled = !isDownloading,
+                    enabled = !isBusy,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .focusRequester(primaryActionFocusRequester)
                         .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                         .testTag("app_update_confirm_button")
                 ) {
-                    Text(if (isDownloading) "Downloading…" else "Yes, Update Now")
+                    Text(
+                        when {
+                            isDownloading -> "Downloading…"
+                            isInstalling -> "Launching Installer…"
+                            else -> "Yes, Update Now"
+                        }
+                    )
                 }
             }
         },
@@ -243,7 +270,7 @@ fun AppUpdateSplashDialog(
                     .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                     .testTag("app_update_dismiss_button")
             ) {
-                Text(if (isDownloading) "Cancel" else "No")
+                Text(if (isBusy) "Cancel" else "No")
             }
         }
     )

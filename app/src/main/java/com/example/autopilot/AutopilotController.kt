@@ -68,6 +68,23 @@ data class AutopilotDiagnostics(
 )
 
 /**
+ * Structured fallback remote-control guidance emitted when Accessibility is disabled,
+ * Android 14 restricts Accessibility D-pad/key actions, or Autopilot needs user handoff.
+ */
+data class AutopilotFallbackGuidance(
+    val targetPackage: String,
+    val targetAppName: String,
+    val title: String,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val reason: String,
+    val keyPressSteps: List<String>,
+    val restrictedSettingsBlocked: Boolean = false,
+    val clipboardCopied: Boolean = true,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
+/**
  * Pure, deterministic matching and list-navigation helpers shared by Heat VOD and VOD Ultra
  * Autopilot routines. Isolated here so matching, year disambiguation, and season/episode
  * scroll direction math can be exhaustively verified in JVM unit tests.
@@ -245,6 +262,9 @@ object AutopilotController {
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val _fallbackGuidance = MutableStateFlow<AutopilotFallbackGuidance?>(null)
+    val fallbackGuidance: StateFlow<AutopilotFallbackGuidance?> = _fallbackGuidance.asStateFlow()
 
     @Volatile
     internal var serviceInstance: VSeeAutopilotService? = null
@@ -528,6 +548,7 @@ object AutopilotController {
             startedAtMs = now,
             deadlineMs = now + timeoutMs
         )
+        _fallbackGuidance.value = null
         _activeJob.value = job
         _statusMessage.value = "Autopilot: Opening ${target.displayName}…"
         serviceInstance?.kickVodJob()
@@ -543,6 +564,7 @@ object AutopilotController {
 
     fun completeJob(message: String) {
         _activeJob.value = null
+        _fallbackGuidance.value = null
         _statusMessage.value = message
     }
 
@@ -552,9 +574,73 @@ object AutopilotController {
         serviceInstance?.cancelAllWork()
     }
 
+    fun publishFallbackGuidance(guidance: AutopilotFallbackGuidance) {
+        _fallbackGuidance.value = guidance
+        _statusMessage.value = guidance.reason
+    }
+
+    fun clearFallbackGuidance() {
+        _fallbackGuidance.value = null
+    }
+
     /**
-     * Graceful disabled-Autopilot fallback: copies [clipboardText] to system clipboard and displays
-     * an on-screen Android TV toast instructing the exact remote keys to press.
+     * Builds concise, deterministic Android TV D-pad remote key-press prompts tailored to
+     * Heat VOD (`com.google.heatvod`) or VOD Ultra (`com.google.heatvodultra`), current
+     * autopilot stage, and movie vs. TV episode target.
+     */
+    fun buildKeyPressSteps(
+        targetPackage: String,
+        title: String,
+        stage: AutopilotStage = AutopilotStage.LAUNCHING_APP,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ): List<String> {
+        val cleanTitle = title.trim().ifBlank { "the selected title" }
+        val isHeat = targetPackage == HeatVodLauncher.HEAT_VOD
+        val appLabel = if (isHeat) "Heat" else "Ultra"
+        val hasEpisode = seasonNumber != null && seasonNumber > 0 && episodeNumber != null && episodeNumber > 0
+        val epLabel = if (hasEpisode) {
+            "S%02d : E%02d".format(Locale.US, seasonNumber, episodeNumber)
+        } else null
+
+        val episodeOrPlaySteps = if (hasEpisode && epLabel != null) {
+            if (isHeat) {
+                listOf(
+                    "Use D-Pad Up/Down to select Season $seasonNumber and press OK.",
+                    "Use D-Pad Left/Right to highlight $epLabel and press OK to play."
+                )
+            } else {
+                listOf(
+                    "Press D-Pad Down to scroll to Season $seasonNumber.",
+                    "Press D-Pad Left/Right to highlight $epLabel and press OK to play."
+                )
+            }
+        } else {
+            listOf("Highlight Play and press OK to start \"$cleanTitle\".")
+        }
+
+        return when (stage) {
+            AutopilotStage.SELECTING_SEASON_EPISODE,
+            AutopilotStage.TRIGGERING_PLAYBACK -> episodeOrPlaySteps
+            AutopilotStage.SELECTING_RESULT -> buildList {
+                add("Use D-Pad to highlight \"$cleanTitle\" in $appLabel search results and press OK.")
+                addAll(episodeOrPlaySteps)
+            }
+            else -> buildList {
+                if (isHeat) {
+                    add("Press D-Pad Up/Left to open Search in Heat (title copied to clipboard).")
+                } else {
+                    add("Press D-Pad Up → Left → OK to open Search in Ultra (title copied to clipboard).")
+                }
+                add("Paste or enter \"$cleanTitle\", highlight the matching card, and press OK.")
+                addAll(episodeOrPlaySteps)
+            }
+        }
+    }
+
+    /**
+     * Graceful disabled-Autopilot or restricted-key fallback: copies [clipboardText] to system
+     * clipboard and displays an on-screen Android TV toast instructing the exact remote keys to press.
      */
     fun copyAndShowManualGuidance(
         context: Context,

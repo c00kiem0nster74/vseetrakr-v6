@@ -88,6 +88,7 @@ fun EmberSettingsScreen(
     modifier: Modifier = Modifier,
     onSetWatchedThreshold: (Float) -> Unit = {},
     onSignInGoogle: (Context) -> Unit = {},
+    onOpenGoogleSignInFallback: () -> Unit = {},
     onStartGoogleDeviceQr: () -> Unit = {},
     onSignOutGoogle: (Context) -> Unit = {},
     onSyncCloudNow: () -> Unit = {},
@@ -282,6 +283,16 @@ fun EmberSettingsScreen(
                             Icon(Icons.Default.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (state.isGoogleSigningIn) "Signing in…" else "Sign in with Google")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenGoogleSignInFallback,
+                            enabled = !state.isGoogleSigningIn,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                .testTag("settings_google_fallback_signin_button")
+                        ) {
+                            Text("Manual / Browser Sign-In")
                         }
                         if (state.isGoogleTvOAuthConfigured) {
                             OutlinedButton(
