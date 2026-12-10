@@ -167,19 +167,27 @@ fun EmberDiscoverScreen(
         state.traktWatchedShowKeys
     ) { state.watchedMediaKeys() }
 
+    val watchlistKeys = remember(
+        state.watchlistMediaKeys,
+        state.watchlistMembershipByKey,
+        state.vseeLists,
+        state.traktWatchlist,
+        state.traktCustomLists
+    ) { state.allWatchlistMediaKeys() }
+
     val filteredItems = remember(
         state.discoverItems,
         state.discoverQuery,
         state.discoverFilters,
         watchedKeys,
-        state.watchlistMediaKeys
+        watchlistKeys
     ) {
         com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
             items = state.discoverItems,
             query = state.discoverQuery,
             filters = state.discoverFilters,
             watchedKeys = watchedKeys,
-            watchlistedKeys = state.watchlistMediaKeys
+            watchlistedKeys = watchlistKeys
         )
     }
 
@@ -188,8 +196,13 @@ fun EmberDiscoverScreen(
             ?: filteredItems.firstOrNull()
     }
 
-    LaunchedEffect(state.discoverCategory, activeMediaType) {
+    LaunchedEffect(state.discoverCategory, activeMediaType, state.discoverFilters, state.discoverQuery) {
         runCatching { gridState.scrollToItem(0) }
+        val focusedStillVisible = state.focusedDiscoverItem != null &&
+            filteredItems.any { it.card.key == state.focusedDiscoverItem.card.key }
+        if (!focusedStillVisible && filteredItems.isNotEmpty()) {
+            onItemFocused(filteredItems.first())
+        }
     }
 
     LaunchedEffect(filteredItems.firstOrNull()?.card?.key, state.focusedDiscoverItem?.card?.key) {
@@ -613,7 +626,7 @@ fun EmberDiscoverScreen(
         // 4. Compact Focused-Item Quick Actions & Rating Badges Strip
         focusedItem?.let { item ->
             val mediaKey = item.card.toProgressMediaKey()
-            val isInWatchlist = mediaKey in state.watchlistMediaKeys
+            val isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys
             val resolvedMilestone = item.milestoneBadgeLabel
                 ?: state.episodeMilestonesByShowKey[mediaKey]?.primaryLabel
             val rtScoreText = item.rottenTomatoes.ifBlank {
@@ -842,6 +855,26 @@ fun EmberDiscoverScreen(
                     }
                 }
 
+                if (state.discoverCategory == DiscoverCategory.SEASONAL_PICKS) {
+                    val activeHoliday = item.holidayTag ?: state.activeSeasonalHoliday
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+                        modifier = Modifier.testTag("discover_active_seasonal_pill")
+                    ) {
+                        Text(
+                            text = "${activeHoliday.displayName} • ${activeHoliday.windowLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
                 Spacer(Modifier.weight(1f))
                 Text(
                     text = "${filteredItems.size} titles",
@@ -942,6 +975,7 @@ fun EmberDiscoverScreen(
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                 isWatched = mediaKey in watchedKeys || item.card.key in watchedKeys,
+                                isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
                                 compact = true,
                                 landscapeMode = false,
                                 milestoneBadgeText = milestoneLabel,

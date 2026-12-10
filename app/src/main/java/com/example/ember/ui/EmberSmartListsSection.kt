@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,15 +89,26 @@ fun EmberSmartListsSection(
         state.traktWatchedMovieKeys,
         state.traktWatchedShowKeys
     ) { state.watchedMediaKeys() }
-    val matchingCards = remember(activeSmartList, allCandidateCards, watchedKeys, state.watchlistMediaKeys) {
+    val watchlistKeys = remember(
+        state.watchlistMediaKeys,
+        state.watchlistMembershipByKey,
+        state.vseeLists,
+        state.traktWatchlist,
+        state.traktCustomLists
+    ) { state.allWatchlistMediaKeys() }
+    val gridState = rememberLazyGridState()
+    val matchingCards = remember(activeSmartList, allCandidateCards, watchedKeys, watchlistKeys) {
         if (activeSmartList == null) emptyList()
         else EmberCardFilterEngine.filterAndSort(
             cards = allCandidateCards,
             query = "",
             filters = activeSmartList.filters,
             watchedKeys = watchedKeys,
-            watchlistedKeys = state.watchlistMediaKeys
+            watchlistedKeys = watchlistKeys
         )
+    }
+    LaunchedEffect(activeSmartList?.id, activeSmartList?.filters) {
+        runCatching { gridState.scrollToItem(0) }
     }
 
     Column(
@@ -366,6 +379,7 @@ fun EmberSmartListsSection(
                 } else {
                     val posterScale = LocalPosterScale.current
                     LazyVerticalGrid(
+                        state = gridState,
                         columns = UiScalingConfig.cappedPosterGridCells(
                             legacyBaseDp = 112.dp,
                             posterScale = posterScale,
@@ -379,9 +393,14 @@ fun EmberSmartListsSection(
                             .fillMaxWidth()
                             .testTag("smart_list_results_grid")
                     ) {
-                        items(matchingCards, key = { it.key }) { card ->
+                        items(matchingCards, key = { "${current.id}_${it.key}" }) { card ->
+                            val mediaKey = card.toProgressMediaKey()
                             EmberPosterCard(
                                 card = card,
+                                unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
+                                progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
+                                isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
+                                isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys,
                                 compact = true,
                                 onClick = { onOpenTitle(card) },
                                 onLongPress = { onLongPressCard(card) }

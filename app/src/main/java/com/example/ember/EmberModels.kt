@@ -371,7 +371,7 @@ data class HomeRailConfigItem(
             CuratedHomeRailSpec(
                 railId = BUILTIN_POPULAR_MOVIES,
                 title = "Popular Movies",
-                sourceLabel = "CURATED • TMDB / TRAKT",
+                sourceLabel = "CURATED • TMDB",
                 defaultOrder = 8,
                 mediaTypeHint = "movie",
                 isDefaultEnabled = true,
@@ -380,7 +380,7 @@ data class HomeRailConfigItem(
             CuratedHomeRailSpec(
                 railId = BUILTIN_POPULAR_TV,
                 title = "Popular TV",
-                sourceLabel = "CURATED • TMDB / TRAKT",
+                sourceLabel = "CURATED • TMDB",
                 defaultOrder = 9,
                 mediaTypeHint = "show",
                 isDefaultEnabled = true,

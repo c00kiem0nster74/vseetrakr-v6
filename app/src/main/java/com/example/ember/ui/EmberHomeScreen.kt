@@ -210,12 +210,20 @@ fun EmberHomeScreen(
         state.traktWatchedShowKeys
     ) { state.watchedMediaKeys() }
 
+    val watchlistKeys = remember(
+        state.watchlistMediaKeys,
+        state.watchlistMembershipByKey,
+        state.vseeLists,
+        state.traktWatchlist,
+        state.traktCustomLists
+    ) { state.allWatchlistMediaKeys() }
+
     // Filter Continue Watching items according to media type, CAM policy, query, and active filters
     val filteredContinueWatching = remember(
         state.continueWatchingItems,
         state.query,
         state.filters,
-        state.watchlistMediaKeys
+        watchlistKeys
     ) {
         val cwFilters = state.filters.copy(watchedFilter = com.example.ember.WatchedFilterMode.SHOW_WATCHED)
         state.continueWatchingItems.filter { item ->
@@ -224,7 +232,7 @@ fun EmberHomeScreen(
                 query = state.query,
                 filters = cwFilters,
                 watchedKeys = emptySet(),
-                watchlistedKeys = state.watchlistMediaKeys
+                watchlistedKeys = watchlistKeys
             ).isNotEmpty()
         }
     }
@@ -264,7 +272,7 @@ fun EmberHomeScreen(
         state.cards,
         state.filters,
         watchedKeys,
-        state.watchlistMediaKeys,
+        watchlistKeys,
         isDefaultBrowseMode
     ) {
         if (isDefaultBrowseMode) emptyList()
@@ -273,7 +281,7 @@ fun EmberHomeScreen(
             query = "", // API already filtered catalog cards by state.query
             filters = state.filters,
             watchedKeys = watchedKeys,
-            watchlistedKeys = state.watchlistMediaKeys
+            watchlistedKeys = watchlistKeys
         )
     }
 
@@ -298,7 +306,7 @@ fun EmberHomeScreen(
         state.query,
         state.filters,
         watchedKeys,
-        state.watchlistMediaKeys,
+        watchlistKeys,
         state.isCatalogLoading,
         state.catalogError
     ) {
@@ -329,7 +337,7 @@ fun EmberHomeScreen(
                     query = state.query,
                     filters = state.filters,
                     watchedKeys = watchedKeys,
-                    watchlistedKeys = state.watchlistMediaKeys
+                    watchlistedKeys = watchlistKeys
                 )
                 if (rail.isBuiltinCurated || filteredItems.isNotEmpty() || state.query.isBlank()) {
                     add(
@@ -357,7 +365,7 @@ fun EmberHomeScreen(
                         query = state.query,
                         filters = effectiveFilters,
                         watchedKeys = watchedKeys,
-                        watchlistedKeys = state.watchlistMediaKeys
+                        watchlistedKeys = watchlistKeys
                     )
                     add(
                         HomeRailTab(
@@ -425,14 +433,21 @@ fun EmberHomeScreen(
             ?: railTabs.firstOrNull()
     }
 
-    // Reset grid scroll & preview first item in hero whenever the selected rail changes
-    LaunchedEffect(activeTab?.key) {
+    // Reset grid scroll & preview first item in hero whenever the selected rail, filters, or search query change
+    LaunchedEffect(activeTab?.key, state.filters, state.query) {
         val tab = activeTab ?: return@LaunchedEffect
         runCatching { gridState.scrollToItem(0) }
+        val focusedKey = state.focusedHomeHero?.cardKey ?: state.focusedHomeCard?.key
         if (tab.isContinueWatching) {
-            tab.continueWatchingItems.firstOrNull()?.let { onContinueWatchingFocused(it) }
+            val stillPresent = focusedKey != null && tab.continueWatchingItems.any { it.card.key == focusedKey }
+            if (!stillPresent) {
+                tab.continueWatchingItems.firstOrNull()?.let { onContinueWatchingFocused(it) }
+            }
         } else {
-            tab.cards.firstOrNull()?.let { onCardFocused(it) }
+            val stillPresent = focusedKey != null && tab.cards.any { it.key == focusedKey }
+            if (!stillPresent) {
+                tab.cards.firstOrNull()?.let { onCardFocused(it) }
+            }
         }
     }
 
@@ -1166,6 +1181,7 @@ fun EmberHomeScreen(
                                         unwatchedCount = unwatched,
                                         progressFraction = progress,
                                         isWatched = false,
+                                        isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
                                         compact = true,
                                         landscapeMode = false,
                                         onFocused = { onContinueWatchingFocused(item) },
@@ -1198,6 +1214,7 @@ fun EmberHomeScreen(
                                     unwatchedCount = unwatched,
                                     progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                     isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
+                                    isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys,
                                     compact = true,
                                     landscapeMode = false,
                                     onFocused = { onCardFocused(card) },
@@ -1244,7 +1261,7 @@ fun EmberHomeScreen(
     quickMenuCard?.let { selectedCard ->
         val mediaKey = selectedCard.toProgressMediaKey()
         val isWatched = mediaKey in watchedKeys || selectedCard.key in watchedKeys
-        val isInWatchlist = mediaKey in state.watchlistMediaKeys || selectedCard.key in state.watchlistMediaKeys
+        val isInWatchlist = mediaKey in watchlistKeys || selectedCard.key in watchlistKeys
         PosterQuickActionsDialog(
             card = selectedCard,
             isWatched = isWatched,

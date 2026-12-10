@@ -31,15 +31,18 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
@@ -79,6 +82,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -91,6 +95,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import com.example.data.repository.CuratedDiscoverItem
 import com.example.data.repository.TheatreAvailabilityStatus
 import com.example.ember.EmberCard
@@ -248,11 +254,26 @@ fun EmberTheatreGuideScreen(
             )
         }
 
+        val watchlistKeys = remember(
+            state.watchlistMediaKeys,
+            state.watchlistMembershipByKey,
+            state.vseeLists,
+            state.traktWatchlist,
+            state.traktCustomLists
+        ) { state.allWatchlistMediaKeys() }
+        val watchedKeys = remember(
+            state.movieWatchedMap,
+            state.showWatchedMap,
+            state.traktWatchedMovieKeys,
+            state.traktWatchedShowKeys
+        ) { state.watchedMediaKeys() }
+
         // ── Nabo Theatrical Details Hero Panel (Updates live on D-pad focus) ──
         if (activeFocused != null) {
+            val focusedMediaKey = activeFocused.card.toProgressMediaKey()
             TheatreGuideHeroPanel(
                 item = activeFocused,
-                isInWatchlist = activeFocused.card.toProgressMediaKey() in state.watchlistMediaKeys,
+                isInWatchlist = focusedMediaKey in watchlistKeys || activeFocused.card.key in watchlistKeys,
                 isReminderSet = activeFocused.card.tmdbId in state.theatreReminderTmdbIds,
                 onPlayTrailer = {
                     if (!activeFocused.youtubeTrailerKey.isNullOrBlank()) {
@@ -326,7 +347,12 @@ fun EmberTheatreGuideScreen(
                 }
                 else -> {
                     val posterScale = LocalPosterScale.current
+                    val theatreGridState = rememberLazyGridState()
+                    LaunchedEffect(state.theatreGuideFilter, state.discoverQuery, state.discoverFilters) {
+                        runCatching { theatreGridState.scrollToItem(0) }
+                    }
                     LazyVerticalGrid(
+                        state = theatreGridState,
                         columns = UiScalingConfig.cappedPosterGridCells(
                             legacyBaseDp = 152.dp,
                             posterScale = posterScale,
@@ -341,10 +367,13 @@ fun EmberTheatreGuideScreen(
                             .testTag("discover_poster_grid")
                     ) {
                         items(filteredItems, key = { it.card.key }) { item ->
+                            val mediaKey = item.card.toProgressMediaKey()
                             TheatreGuidePosterCard(
                                 item = item,
                                 isSelected = activeFocused?.card?.key == item.card.key,
                                 isReminderSet = item.card.tmdbId in state.theatreReminderTmdbIds,
+                                isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
+                                isWatched = mediaKey in watchedKeys || item.card.key in watchedKeys,
                                 onFocused = { onItemFocused(item) },
                                 onClick = { onOpenTitle(item.card) },
                                 onLongPress = { onLongPressCard(item.card) }
@@ -1107,10 +1136,13 @@ private fun TheatreGuidePosterCard(
     item: CuratedDiscoverItem,
     isSelected: Boolean,
     isReminderSet: Boolean,
+    isInWatchlist: Boolean = false,
+    isWatched: Boolean = false,
     onFocused: () -> Unit,
     onClick: () -> Unit,
     onLongPress: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
     val card = item.card
@@ -1140,8 +1172,18 @@ private fun TheatreGuidePosterCard(
         Box(modifier = Modifier.fillMaxSize()) {
             val posterUrl = card.posterAt(342)
             if (!posterUrl.isNullOrBlank()) {
+                val imageRequest = remember(posterUrl) {
+                    ImageRequest.Builder(context)
+                        .data(posterUrl)
+                        .memoryCacheKey(posterUrl)
+                        .diskCacheKey(posterUrl)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .crossfade(false)
+                        .build()
+                }
                 AsyncImage(
-                    model = posterUrl,
+                    model = imageRequest,
                     contentDescription = card.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -1197,27 +1239,76 @@ private fun TheatreGuidePosterCard(
                 }
             }
 
-            // Availability status badge on top-right
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = if (isStreaming) Color(0xDD065F46) else Color(0xDD78350F),
-                border = BorderStroke(
-                    1.dp,
-                    if (isStreaming) TheatreStreamingGreen else TheatreOnlyAmber
-                ),
+            // Availability status badge + clean icon-only Watchlist / Watched badges on top-right
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(7.dp)
-                    .testTag("theatre_card_status_${card.key}")
+                    .padding(7.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = if (isStreaming) "Streaming Now" else "In Theaters Only",
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (isStreaming) Color(0xDD065F46) else Color(0xDD78350F),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isStreaming) TheatreStreamingGreen else TheatreOnlyAmber
+                    ),
+                    modifier = Modifier.testTag("theatre_card_status_${card.key}")
+                ) {
+                    Text(
+                        text = if (isStreaming) "Streaming Now" else "In Theaters Only",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                if (isInWatchlist || isWatched) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isInWatchlist) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .testTag("watchlist_badge_${card.key}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Bookmark,
+                                        contentDescription = "In Watchlist",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (isWatched) {
+                            Surface(
+                                color = Color(0xFF16A34A),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .testTag("watched_badge_${card.key}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Watched",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // Bottom info strip: title, release date, IMDb, trailer & reminder indicators

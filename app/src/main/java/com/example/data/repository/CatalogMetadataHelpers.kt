@@ -238,6 +238,15 @@ enum class SeasonalHoliday(
                 else -> CHRISTMAS
             }
         }
+
+        /**
+         * Automatically resolves the current Nabo seasonal holiday window for [isoDate]:
+         * returns the active holiday when today falls inside one of the 4 Nabo windows
+         * (Easter Mar 1–May 1, USA Patriotic May 30–Jul 15, Halloween/Horror Sep 15–Nov 3,
+         * Christmas Nov 5–Jan 15), or automatically selects the next upcoming season otherwise.
+         */
+        fun currentForIsoDate(isoDate: String = WatchProgressRepository.todayIsoDate()): SeasonalHoliday =
+            activeForIsoDate(isoDate) ?: nearestForIsoDate(isoDate)
     }
 }
 

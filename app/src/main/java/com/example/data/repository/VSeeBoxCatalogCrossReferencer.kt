@@ -187,6 +187,156 @@ object VSeeBoxCatalogCrossReferencer {
         return STATUS_STREAMING_NOW
     }
 
+    const val HEAT_VOD_PACKAGE = "com.google.heatvod"
+    const val VOD_ULTRA_PACKAGE = "com.google.heatvodultra"
+
+    fun isHeatOrUltraVodApp(raw: String): Boolean {
+        val norm = raw.trim().lowercase(Locale.US)
+        if (norm.isBlank()) return false
+        return norm == HEAT_VOD_PACKAGE ||
+            norm == VOD_ULTRA_PACKAGE ||
+            norm.contains("heatvod") ||
+            norm.contains("heat vod") ||
+            norm == "heat" ||
+            norm.contains("vodultra") ||
+            norm.contains("vod ultra") ||
+            norm == "ultra"
+    }
+
+    /**
+     * Builds a unified local catalog index combining live vSeeBox catalog cards and Room-cached
+     * local Heat VOD (`com.google.heatvod`) / VOD Ultra (`com.google.heatvodultra`) entries.
+     */
+    fun buildLocalVodCatalogIndex(
+        catalogCards: Collection<EmberCard>,
+        cachedMedia: Collection<com.example.data.local.CachedMediaEntity> = emptyList()
+    ): CatalogIndex {
+        if (cachedMedia.isEmpty()) return buildIndex(catalogCards)
+        val combined = ArrayList<EmberCard>(catalogCards.size + cachedMedia.size)
+        combined.addAll(catalogCards)
+        cachedMedia.forEach { entity ->
+            val apps = entity.vodAppsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            val hasHeatOrUltra = apps.any { isHeatOrUltraVodApp(it) } ||
+                entity.deepLinkUrl?.lowercase(Locale.US)?.let { url ->
+                    url.contains("heatvod") || url.contains("vodultra") || url.contains("vseebox")
+                } == true
+            if (hasHeatOrUltra) {
+                val isShow = entity.mediaType.equals("show", ignoreCase = true) ||
+                    entity.mediaType.equals("tv", ignoreCase = true) ||
+                    entity.mediaKey.startsWith("tv_", ignoreCase = true) ||
+                    entity.mediaKey.startsWith("show/", ignoreCase = true)
+                val normalizedKey = when {
+                    entity.tmdbId > 0 -> "${if (isShow) "show" else "movie"}/${entity.tmdbId}"
+                    entity.mediaKey.startsWith("tv_") -> "show/${entity.mediaKey.removePrefix("tv_")}"
+                    entity.mediaKey.startsWith("movie_") -> "movie/${entity.mediaKey.removePrefix("movie_")}"
+                    else -> entity.mediaKey
+                }
+                combined.add(
+                    EmberCard(
+                        key = normalizedKey,
+                        type = if (isShow) "show" else "movie",
+                        title = entity.title,
+                        year = entity.releaseYear.takeIf { it > 1900 },
+                        poster = entity.posterUrl,
+                        imdb = entity.imdbRating.takeIf { it > 0.0 },
+                        imdbId = entity.imdbId.takeIf { it.isNotBlank() },
+                        genres = entity.genresCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                        isCam = entity.isCam,
+                        releaseDate = entity.releaseDate.takeIf { it.isNotBlank() },
+                        availableOnVseeBox = true,
+                        catalogStatus = STATUS_STREAMING_NOW
+                    )
+                )
+            }
+        }
+        return buildIndex(combined)
+    }
+
+    fun isPresentInCatalog(card: EmberCard, index: CatalogIndex): Boolean =
+        findMatch(card, index) != null
+
+    /**
+     * Returns true when [card] is already released/available on or before [todayIso]
+     * (or marked Streaming Now / available on vSeeBox).
+     */
+    fun isReleasedOrAvailable(
+        card: EmberCard,
+        releaseDateIso: String? = card.releaseDate,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): Boolean {
+        if (card.availableOnVseeBox) return true
+        if (card.catalogStatus.equals(STATUS_STREAMING_NOW, ignoreCase = true)) return true
+        val cleanDate = WatchProgressRepository.normalizeValidIsoDate(releaseDateIso ?: card.releaseDate)
+        if (cleanDate != null) {
+            return cleanDate <= todayIso
+        }
+        val todayYear = todayIso.take(4).toIntOrNull()
+        val cardYear = card.year
+        if (cardYear != null && todayYear != null) {
+            return cardYear <= todayYear
+        }
+        return true
+    }
+
+    /**
+     * Strict Coming Soon eligibility predicate:
+     * returns true ONLY when the item has a future release date (`releaseDate > todayIso`),
+     * is NOT already marked released/available, and is NOT present in the local
+     * Heat VOD (`com.google.heatvod`) or VOD Ultra (`com.google.heatvodultra`) catalog index.
+     */
+    fun isEligibleForComingSoon(
+        card: EmberCard,
+        index: CatalogIndex?,
+        releaseDateIso: String? = card.releaseDate,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): Boolean {
+        if (isReleasedOrAvailable(card = card, releaseDateIso = releaseDateIso, todayIso = todayIso)) {
+            return false
+        }
+        if (index != null && isPresentInCatalog(card, index)) {
+            return false
+        }
+        return true
+    }
+
+    fun filterComingSoonCards(
+        cards: List<EmberCard>,
+        index: CatalogIndex?,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): List<EmberCard> = cards.filter { card ->
+        isEligibleForComingSoon(
+            card = card,
+            index = index,
+            releaseDateIso = card.releaseDate,
+            todayIso = todayIso
+        )
+    }.map { card ->
+        card.copy(availableOnVseeBox = false, catalogStatus = STATUS_COMING_SOON)
+    }
+
+    fun filterComingSoonItems(
+        items: List<CuratedDiscoverItem>,
+        index: CatalogIndex?,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): List<CuratedDiscoverItem> = items.filter { item ->
+        val dateIso = item.releaseDate.takeIf { it.isNotBlank() } ?: item.card.releaseDate
+        isEligibleForComingSoon(
+            card = item.card,
+            index = index,
+            releaseDateIso = dateIso,
+            todayIso = todayIso
+        )
+    }.map { item ->
+        val dateIso = item.releaseDate.takeIf { it.isNotBlank() } ?: item.card.releaseDate.orEmpty()
+        item.copy(
+            card = item.card.copy(
+                releaseDate = dateIso.takeIf { it.isNotBlank() },
+                availableOnVseeBox = false,
+                catalogStatus = STATUS_COMING_SOON
+            )
+        )
+    }
+
     private fun normalizeTitleKey(title: String, isShow: Boolean): String {
         val norm = title.lowercase(Locale.US)
             .replace(Regex("[^a-z0-9]"), "")

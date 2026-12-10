@@ -367,6 +367,7 @@ fun EmberTraktScreen(
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                 isWatched = state.isCardWatched(item.emberCard),
+                                isInWatchlist = true,
                                 onClick = { onOpenCard(item.emberCard, item.media.traktId) },
                                 onLongPress = { onLongPressCard(item.emberCard) }
                             )
@@ -412,6 +413,7 @@ fun EmberTraktScreen(
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                 isWatched = state.isCardWatched(item.emberCard),
+                                isInWatchlist = true,
                                 onClick = { onOpenCard(item.emberCard, item.media.traktId) },
                                 onLongPress = { onLongPressCard(item.emberCard) }
                             )

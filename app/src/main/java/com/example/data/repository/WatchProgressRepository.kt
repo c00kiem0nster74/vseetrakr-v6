@@ -273,6 +273,28 @@ class WatchProgressRepository(
         }
 
         /**
+         * Evaluates unwatched released/available episode counts per show using the exact same
+         * release-date rule (`airDate != null && airDate <= today && isAvailable == true`),
+         * preferring main seasons (`>= 1`) when present so undated/future seasons or bonus
+         * specials never mask a fully watched TV show.
+         */
+        fun evaluateUnwatchedAiredCounts(
+            allEpisodes: List<EpisodeWatchProgressEntity>,
+            today: LocalDate = LocalDate.now()
+        ): Map<String, Int> {
+            if (allEpisodes.isEmpty()) return emptyMap()
+            val todayIso = today.toString()
+            return allEpisodes
+                .groupBy { it.showMediaKey }
+                .mapValues { (_, eps) ->
+                    val airedAvailable = eps.filter { isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
+                    val mainAired = airedAvailable.filter { it.seasonNumber >= 1 }
+                    val effectiveAired = mainAired.ifEmpty { airedAvailable }
+                    effectiveAired.count { !it.isWatched }
+                }
+        }
+
+        /**
          * Expands any movie or TV show key into all canonical key aliases (`tv_123`, `show/123`,
          * `show_123`, `movie_123`, `movie/123`) so watched checks match across Home, Discover,
          * Lists, Search, Smart Lists, and catalog cards.
@@ -1050,7 +1072,9 @@ class WatchProgressRepository(
         fallbackFirstAirDate: String? = null
     ): WatchProgressSummary {
         val ordered = episodes.sortedWith(compareBy<EpisodeWatchProgressEntity> { it.seasonNumber }.thenBy { it.episodeNumber })
-        val airedAvailable = ordered.filter { isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
+        val airedAvailableAll = ordered.filter { isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
+        val mainAired = airedAvailableAll.filter { it.seasonNumber >= 1 }
+        val airedAvailable = mainAired.ifEmpty { airedAvailableAll }
         val watchedAired = airedAvailable.filter { it.isWatched }
         val unwatchedAired = airedAvailable.filter { !it.isWatched }
 

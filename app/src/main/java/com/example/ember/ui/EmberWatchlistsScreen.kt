@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -273,9 +275,10 @@ fun EmberWatchlistsScreen(
         selectedPersonalList?.cleanName ?: "Watchlist"
     }
 
-    // Home-aligned compact filters (All | Shows | Movies + Advanced Filters including Hide CAM)
+    // Home-aligned compact filters (All | Shows | Movies + Advanced Filters including Hide CAM & global Services)
     var localFilters by remember { mutableStateOf(EmberFilters(type = null, hideCam = state.filters.hideCam)) }
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
 
     val watchedKeys = remember(
         state.movieWatchedMap,
@@ -284,38 +287,39 @@ fun EmberWatchlistsScreen(
         state.traktWatchedShowKeys
     ) { state.watchedMediaKeys() }
 
-    val filteredCards = remember(rawSelectedCards, localFilters, state.filters.effectiveWatchedFilter, watchedKeys, activeSelectionMode, selectedCuratedChip) {
+    val watchlistKeys = remember(
+        state.watchlistMediaKeys,
+        state.watchlistMembershipByKey,
+        state.vseeLists,
+        state.traktWatchlist,
+        state.traktCustomLists
+    ) { state.allWatchlistMediaKeys() }
+
+    val effectiveFilters = remember(localFilters, state.filters, activeSelectionMode, selectedCuratedChip) {
         val skipWatchedHide = activeSelectionMode == "curated" && selectedCuratedChip.isContinueWatching
-        val base = rawSelectedCards.filter { card ->
-            val mediaKey = card.toProgressMediaKey()
-            val isWatched = mediaKey in watchedKeys || card.key in watchedKeys
-            val matchesWatched = if (skipWatchedHide) {
-                true
+        localFilters.copy(
+            hideCam = localFilters.hideCam || state.filters.hideCam,
+            services = (localFilters.services + state.filters.services).distinct(),
+            watchedFilter = if (skipWatchedHide) {
+                com.example.ember.WatchedFilterMode.SHOW_WATCHED
             } else {
-                when (state.filters.effectiveWatchedFilter) {
-                    com.example.ember.WatchedFilterMode.HIDE_WATCHED -> !isWatched
-                    com.example.ember.WatchedFilterMode.SHOW_ONLY_WATCHED -> isWatched
-                    com.example.ember.WatchedFilterMode.SHOW_WATCHED -> true
-                }
+                state.filters.effectiveWatchedFilter
             }
-            val matchesType = when (localFilters.type) {
-                "show" -> card.isShow
-                "movie" -> !card.isShow
-                else -> true
-            }
-            val matchesCam = localFilters.matchesCamPolicy(card)
-            val matchesImdb = localFilters.imdbMin == null || (card.imdb ?: 0.0) >= localFilters.imdbMin!!
-            val matchesYearFrom = localFilters.yearMin == null || (card.year ?: Int.MAX_VALUE) >= localFilters.yearMin!!
-            val matchesYearTo = localFilters.yearMax == null || (card.year ?: 0) <= localFilters.yearMax!!
-            val matchesFourK = !localFilters.fourK || card.quality?.equals("4k", ignoreCase = true) == true
-            matchesWatched && matchesType && matchesCam && matchesImdb && matchesYearFrom && matchesYearTo && matchesFourK
-        }
-        when (localFilters.sort) {
-            "imdb_desc" -> base.sortedByDescending { it.imdb ?: 0.0 }
-            "year_desc" -> base.sortedByDescending { it.year ?: 0 }
-            "title_asc" -> base.sortedBy { it.title.lowercase(Locale.US) }
-            else -> base
-        }
+        )
+    }
+
+    val filteredCards = remember(rawSelectedCards, effectiveFilters, watchedKeys, watchlistKeys) {
+        com.example.ember.EmberCardFilterEngine.filterAndSort(
+            cards = rawSelectedCards,
+            query = "",
+            filters = effectiveFilters,
+            watchedKeys = watchedKeys,
+            watchlistedKeys = watchlistKeys
+        )
+    }
+
+    LaunchedEffect(activeSelectionMode, selectedCuratedChip.id, selectedPersonalId, effectiveFilters) {
+        runCatching { gridState.scrollToItem(0) }
     }
 
     Column(
@@ -536,7 +540,13 @@ fun EmberWatchlistsScreen(
             else -> {
                 val posterScale = LocalPosterScale.current
                 val isContinueWatchingActive = activeSelectionMode == "curated" && selectedCuratedChip.isContinueWatching
+                val activeListKey = if (activeSelectionMode == "curated") {
+                    selectedCuratedChip.id
+                } else {
+                    selectedPersonalId ?: "personal"
+                }
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = UiScalingConfig.cappedPosterGridCells(
                         legacyBaseDp = 72.dp,
                         posterScale = posterScale,
@@ -550,7 +560,7 @@ fun EmberWatchlistsScreen(
                         .fillMaxWidth()
                         .testTag("unified_watchlists_grid")
                 ) {
-                    items(filteredCards, key = { it.key }) { card ->
+                    items(filteredCards, key = { "${activeListKey}_${it.key}" }) { card ->
                         val mediaKey = card.toProgressMediaKey()
                         val cwItem: ContinueWatchingRailItem? = if (isContinueWatchingActive) {
                             continueWatchingByKey[card.key]
@@ -564,7 +574,8 @@ fun EmberWatchlistsScreen(
                                 cwItem?.progressFraction ?: 0f,
                                 state.movieProgressMap[mediaKey] ?: 0f
                             ),
-                            isWatched = !isContinueWatchingActive && state.isCardWatched(card),
+                            isWatched = !isContinueWatchingActive && (mediaKey in watchedKeys || card.key in watchedKeys),
+                            isInWatchlist = activeSelectionMode == "personal" || mediaKey in watchlistKeys || card.key in watchlistKeys,
                             compact = true,
                             onClick = { onOpenTitle(card) },
                             onLongPress = { onLongPressCard(card) }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Tv
@@ -54,6 +56,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.ember.EmberCard
 import com.example.ui.components.tvFocusBorderOverlay
@@ -86,6 +89,7 @@ fun EmberPosterCard(
     unwatchedCount: Int = 0,
     progressFraction: Float = 0f,
     isWatched: Boolean = false,
+    isInWatchlist: Boolean = false,
     compact: Boolean = false,
     milestoneBadgeText: String? = null,
     onFocused: (() -> Unit)? = null,
@@ -209,6 +213,10 @@ fun EmberPosterCard(
                     val request = remember(context, artworkUrl) {
                         ImageRequest.Builder(context)
                             .data(artworkUrl)
+                            .memoryCacheKey(artworkUrl)
+                            .diskCacheKey(artworkUrl)
+                            .memoryCachePolicy(CachePolicy.ENABLED)
+                            .diskCachePolicy(CachePolicy.ENABLED)
                             .crossfade(true)
                             .build()
                     }
@@ -371,44 +379,67 @@ fun EmberPosterCard(
                     }
                 }
 
-                // Element 2: Top-Right Available-Only Unwatched Episode Count Pill OR Watched Checkmark
-                if (card.isShow && unwatchedCount > 0) {
-                    Surface(
-                        color = UnwatchedBadgeGold,
-                        shape = RoundedCornerShape(6.dp),
-                        shadowElevation = 2.dp,
+                // Element 2: Top-Right Watchlist Icon Badge (icon only, no count) + Watched Checkmark / Unwatched Aired Pill
+                val showUnwatchedPill = !isWatched && card.isShow && unwatchedCount > 0
+                if (isInWatchlist || isWatched || showUnwatchedPill) {
+                    Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(if (compact) 4.dp else 6.dp)
-                            .testTag("unwatched_badge_${card.key}")
+                            .padding(if (compact) 4.dp else 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (unwatchedCount > 99) "99+" else unwatchedCount.toString(),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = if (compact) 8.5.sp else 10.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            color = UnwatchedBadgeInk,
-                            modifier = Modifier.padding(horizontal = if (compact) 5.dp else 7.dp, vertical = 1.dp)
-                        )
-                    }
-                } else if (isWatched) {
-                    Surface(
-                        color = WatchedBadgeEmerald.copy(alpha = 0.94f),
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(if (compact) 4.dp else 6.dp)
-                            .testTag("watched_badge_${card.key}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = "Watched",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .padding(if (compact) 2.5.dp else 4.dp)
-                                .size(if (compact) 10.dp else 14.dp)
-                        )
+                        if (isInWatchlist) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                                shape = RoundedCornerShape(6.dp),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier.testTag("watchlist_badge_${card.key}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Bookmark,
+                                    contentDescription = "In Watchlist",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier
+                                        .padding(if (compact) 2.5.dp else 4.dp)
+                                        .size(if (compact) 10.dp else 14.dp)
+                                )
+                            }
+                        }
+                        if (isWatched) {
+                            Surface(
+                                color = WatchedBadgeEmerald.copy(alpha = 0.94f),
+                                shape = RoundedCornerShape(6.dp),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier.testTag("watched_badge_${card.key}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Watched",
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .padding(if (compact) 2.5.dp else 4.dp)
+                                        .size(if (compact) 10.dp else 14.dp)
+                                )
+                            }
+                        } else if (showUnwatchedPill) {
+                            Surface(
+                                color = UnwatchedBadgeGold,
+                                shape = RoundedCornerShape(6.dp),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier.testTag("unwatched_badge_${card.key}")
+                            ) {
+                                Text(
+                                    text = if (unwatchedCount > 99) "99+" else unwatchedCount.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = if (compact) 8.5.sp else 10.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    color = UnwatchedBadgeInk,
+                                    modifier = Modifier.padding(horizontal = if (compact) 5.dp else 7.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
