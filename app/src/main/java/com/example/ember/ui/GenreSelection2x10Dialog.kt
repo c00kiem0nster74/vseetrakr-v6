@@ -55,7 +55,10 @@ import com.example.ember.EmberFilters
 import com.example.ember.TraktGenreGridSpec
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.TrakrStyle
 import java.util.Locale
+
+internal val GENRE_CHIP_UNIFORM_HEIGHT = 34.dp
 
 /**
  * Exact 2-column by 10-row NON-SCROLLING Android TV Genre Selection Dialog.
@@ -84,19 +87,19 @@ fun GenreSelection2x10Dialog(
     ) {
         BackHandler { onDismiss() }
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = Color(0xFF0E1525),
+            shape = TrakrStyle.DialogShape,
+            color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
             shadowElevation = 16.dp,
             modifier = Modifier
                 .widthIn(min = 520.dp, max = 640.dp)
-                .padding(horizontal = 24.dp, vertical = 14.dp)
+                .padding(horizontal = 24.dp, vertical = 12.dp)
                 .testTag("genre_selection_2x10_dialog")
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
                     .focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -121,7 +124,7 @@ fun GenreSelection2x10Dialog(
                                 text = "Select Genres",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = if (selectedGenres.isEmpty()) {
@@ -145,18 +148,18 @@ fun GenreSelection2x10Dialog(
                             onClick = onSelectAll,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
-                                .heightIn(min = 34.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                .heightIn(min = 32.dp)
+                                .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
                                 .testTag("genre_dialog_reset_all")
                         ) {
-                            Text("Reset", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text("Reset", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                         }
                         Button(
                             onClick = onDismiss,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                             modifier = Modifier
-                                .heightIn(min = 34.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                .heightIn(min = 32.dp)
+                                .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
                                 .testTag("genre_dialog_done")
                         ) {
                             Icon(
@@ -170,14 +173,34 @@ fun GenreSelection2x10Dialog(
                     }
                 }
 
-                // Exact 2-column by 10-row NON-SCROLLING grid (no LazyColumn / verticalScroll)
+                // Balanced NON-SCROLLING Genre Grid:
+                // Row 1: Full-width "All" spanning across both columns
+                // Rows 2..10: 9 balanced 2-column rows (18 genres, uniform 34dp height, zero empty spacer)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("genre_2x10_grid_container"),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    TraktGenreGridSpec.GRID_ROWS.forEachIndexed { rowIndex, (leftGenre, rightGenre) ->
+                    // Full-width "All" row spanning both columns
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("genre_grid_row_all")
+                    ) {
+                        GenreGridTileButton(
+                            label = TraktGenreGridSpec.ALL_GENRE_LABEL,
+                            selected = selectedGenres.isEmpty(),
+                            onClick = onSelectAll,
+                            centerContent = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(firstFocusRequester)
+                        )
+                    }
+
+                    // 9 balanced 2-column rows for all 18 genres
+                    TraktGenreGridSpec.BALANCED_GENRE_ROWS.forEachIndexed { rowIndex, (leftGenre, rightGenre) ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -185,43 +208,21 @@ fun GenreSelection2x10Dialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val leftSelected = if (leftGenre == TraktGenreGridSpec.ALL_GENRE_LABEL) {
-                                selectedGenres.isEmpty()
-                            } else {
-                                selectedGenres.any { it.equals(leftGenre, ignoreCase = true) }
-                            }
+                            val leftSelected = selectedGenres.any { it.equals(leftGenre, ignoreCase = true) }
                             GenreGridTileButton(
                                 label = leftGenre,
                                 selected = leftSelected,
-                                onClick = {
-                                    if (leftGenre == TraktGenreGridSpec.ALL_GENRE_LABEL) onSelectAll()
-                                    else onToggleGenre(leftGenre)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .then(
-                                        if (rowIndex == 0) Modifier.focusRequester(firstFocusRequester)
-                                        else Modifier
-                                    )
+                                onClick = { onToggleGenre(leftGenre) },
+                                modifier = Modifier.weight(1f)
                             )
 
-                            if (rightGenre != null) {
-                                val rightSelected = selectedGenres.any { it.equals(rightGenre, ignoreCase = true) }
-                                GenreGridTileButton(
-                                    label = rightGenre,
-                                    selected = rightSelected,
-                                    onClick = { onToggleGenre(rightGenre) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            } else {
-                                // Row 10, Column 2: Exact non-focusable Empty Spacer
-                                Spacer(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(40.dp)
-                                        .testTag("genre_grid_empty_spacer")
-                                )
-                            }
+                            val rightSelected = selectedGenres.any { it.equals(rightGenre, ignoreCase = true) }
+                            GenreGridTileButton(
+                                label = rightGenre,
+                                selected = rightSelected,
+                                onClick = { onToggleGenre(rightGenre) },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
@@ -235,11 +236,12 @@ private fun GenreGridTileButton(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    centerContent: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(9.dp)
+    val shape = TrakrStyle.ChipShape
     val tagSlug = label.lowercase(Locale.US).replace("-", "_").replace(" ", "_")
 
     Surface(
@@ -249,19 +251,19 @@ private fun GenreGridTileButton(
         color = when {
             selected -> MaterialTheme.colorScheme.primary
             focused -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            else -> Color(0xFF1A2338)
+            else -> MaterialTheme.colorScheme.surfaceVariant
         },
         border = BorderStroke(
             width = if (selected || focused) 1.5.dp else 1.dp,
             color = when {
+                focused -> Color.Transparent
                 selected -> MaterialTheme.colorScheme.primary
-                focused -> Color.White
-                else -> Color.White.copy(alpha = 0.14f)
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
             }
         ),
         modifier = modifier
-            .height(40.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape)
+            .height(GENRE_CHIP_UNIFORM_HEIGHT)
+            .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
             .testTag("genre_grid_btn_$tagSlug")
     ) {
         Row(
@@ -269,13 +271,13 @@ private fun GenreGridTileButton(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = if (centerContent) Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally) else Arrangement.SpaceBetween
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
                 fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -284,7 +286,7 @@ private fun GenreGridTileButton(
                     imageVector = Icons.Default.Check,
                     contentDescription = "$label selected",
                     tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
@@ -317,8 +319,9 @@ fun SaveSmartListDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF111829),
-        titleContentColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = TrakrStyle.DialogShape,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.testTag("save_smart_list_dialog"),
         icon = {
@@ -352,7 +355,7 @@ fun SaveSmartListDialog(
                 )
                 if (summary.isNotBlank()) {
                     Surface(
-                        color = Color(0xFF1B2438),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {

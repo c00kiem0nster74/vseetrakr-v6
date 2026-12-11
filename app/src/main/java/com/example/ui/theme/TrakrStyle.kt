@@ -1,0 +1,744 @@
+package com.example.ui.theme
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.view.inputmethod.InputMethodManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ember.ui.GlobalClockOverlayTopPadding
+import com.example.ember.ui.GlobalClockPillHeight
+import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.tvSelectionOutline
+import kotlinx.coroutines.delay
+
+/**
+ * Centralized `@trakrstyle` design library defining consistent vSeeTrakr spacing, heights,
+ * shapes, and shared TV-optimized components across all screens so every top bar, icon chip,
+ * dropdown, hero banner, and filter dialog shares unified branding and pixel-aligned geometry.
+ */
+object TrakrStyle {
+    const val BRAND_NAME = "vSeeTrakr"
+    const val RELEASE_TAG = "v06.2612.12"
+
+    /** Exact top offset matching `NaboClockDateOverlay` so top-row chips sit dead-inline with the clock. */
+    val TopBarTopPadding: Dp = GlobalClockOverlayTopPadding // 12.dp
+    /** Exact row height matching `NaboClockDateOverlay` (`38.dp`). */
+    val TopBarHeight: Dp = GlobalClockPillHeight // 38.dp
+    /** Standard control height inside top rows (`34.dp`), centered vertically inside `38.dp`. */
+    val TopBarControlHeight: Dp = 34.dp
+    /** Standard compact chip/button height for secondary rows and detail hero actions. */
+    val CompactChipHeight: Dp = 32.dp
+    /** Standard horizontal page inset for top-level TV screens. */
+    val ScreenHorizontalPadding: Dp = 14.dp
+    /** Fixed hero height on Home & Discover so layout never shifts when synopsis lines vary. */
+    val HeroBannerFixedHeight: Dp = 158.dp
+    /** Fixed hero height on Calendar screen so plot length never shifts control bar or grid. */
+    val CalendarHeroFixedHeight: Dp = 148.dp
+    /** Fixed control strip height on Calendar screen so vertical grid anchors never jump. */
+    val CalendarControlStripFixedHeight: Dp = 46.dp
+
+    val PillShape: RoundedCornerShape = RoundedCornerShape(50)
+    val ChipShape: RoundedCornerShape = RoundedCornerShape(10.dp)
+    val CardShape: RoundedCornerShape = RoundedCornerShape(12.dp)
+    val DialogShape: RoundedCornerShape = RoundedCornerShape(16.dp)
+    val BadgeShape: RoundedCornerShape = RoundedCornerShape(6.dp)
+}
+
+/**
+ * `@trakrstyle` Icon-Only Chip used for `@info`, `@filter`, `@trailer`, and `@sync`.
+ * Never renders redundant text labels; preserves an optional numeric count badge (e.g. active filter count)
+ * and a shape-matched `tvFocusBorderOverlay`.
+ */
+@Composable
+fun TrakrIconOnlyChip(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "",
+    badgeCount: Int = 0,
+    badgeTestTag: String? = null,
+    enabled: Boolean = true,
+    isActive: Boolean = false,
+    isLoading: Boolean = false,
+    size: Dp = TrakrStyle.TopBarControlHeight,
+    iconSize: Dp = 16.dp,
+    shape: Shape = CircleShape,
+    containerColor: Color = if (isActive) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    },
+    contentColor: Color = if (isActive) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    },
+    borderColor: Color = if (isActive) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val effectiveShape = if (badgeCount > 0 && shape == CircleShape) TrakrStyle.PillShape else shape
+    val disabledAlpha = if (enabled) 1f else 0.45f
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interaction,
+        shape = effectiveShape,
+        color = containerColor.copy(alpha = containerColor.alpha * disabledAlpha),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (focused) Color.Transparent else borderColor.copy(alpha = borderColor.alpha * disabledAlpha)
+        ),
+        modifier = modifier
+            .then(
+                if (badgeCount > 0) {
+                    Modifier
+                        .height(size)
+                        .widthIn(min = size)
+                } else {
+                    Modifier.size(size)
+                }
+            )
+            .tvFocusBorderOverlay(focused = focused, shape = effectiveShape, focusScale = 1.0f)
+            .semantics { this.contentDescription = contentDescription }
+            .then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = if (badgeCount > 0) 9.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    strokeWidth = 1.8.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(iconSize - 2.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor.copy(alpha = disabledAlpha),
+                    modifier = Modifier.size(iconSize)
+                )
+            }
+            if (badgeCount > 0) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    shape = CircleShape,
+                    modifier = Modifier.then(
+                        if (!badgeTestTag.isNullOrBlank()) Modifier.testTag(badgeTestTag) else Modifier
+                    )
+                ) {
+                    Text(
+                        text = badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * `@trakrstyle` Collapsible Search Control for top bars:
+ * - Collapsed by default as a single circular magnifying-glass icon button (Clear and Mic icons
+ *   are NOT shown in the top bar while collapsed).
+ * - Focusing the circular search icon NEVER expands the input and NEVER triggers the soft keyboard.
+ * - Clicking/selecting the search icon expands the inline search bar containing the text field,
+ *   Clear (`X`) icon, and Microphone icon, and opens the soft keyboard.
+ */
+@Composable
+fun TrakrCollapsibleSearchControl(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onVoiceMessage: (String) -> Unit,
+    placeholder: String = "Search",
+    voicePrompt: String = "Say a movie or TV show title",
+    onClearWhenEmpty: (() -> Unit)? = null,
+    triggerTestTag: String = "trakr_search_icon_button",
+    inputTestTag: String = "ember_search_input",
+    clearTestTag: String = "ember_search_clear_button",
+    micTestTag: String = "ember_voice_search_button",
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val inputFocusRequester = remember { FocusRequester() }
+    val triggerFocusRequester = remember { FocusRequester() }
+    var isExpanded by remember { mutableStateOf(false) }
+    var keyboardLaunchToken by remember { mutableIntStateOf(0) }
+
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val spoken = result.data
+            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+            ?.trim()
+        if (!spoken.isNullOrBlank()) {
+            isExpanded = true
+            onQueryChange(spoken)
+        }
+    }
+
+    fun showTvKeyboardExplicitly() {
+        keyboardController?.show()
+        val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    // Only request text-field focus & show keyboard when explicitly opened via user click.
+    LaunchedEffect(keyboardLaunchToken) {
+        if (keyboardLaunchToken > 0 && isExpanded) {
+            delay(40)
+            runCatching { inputFocusRequester.requestFocus() }
+            showTvKeyboardExplicitly()
+        }
+    }
+
+    val expandedNow = isExpanded || query.isNotEmpty()
+
+    if (!expandedNow) {
+        val triggerInteraction = remember { MutableInteractionSource() }
+        val triggerFocused by triggerInteraction.collectIsFocusedAsState()
+        Surface(
+            onClick = {
+                isExpanded = true
+                keyboardLaunchToken++
+            },
+            interactionSource = triggerInteraction,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (triggerFocused) Color.Transparent else MaterialTheme.colorScheme.outline
+            ),
+            modifier = modifier
+                .size(TrakrStyle.TopBarControlHeight)
+                .focusRequester(triggerFocusRequester)
+                .tvFocusBorderOverlay(focused = triggerFocused, shape = CircleShape, focusScale = 1.0f)
+                .testTag(triggerTestTag)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = placeholder,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    } else {
+        val inputInteraction = remember { MutableInteractionSource() }
+        val inputFocused by inputInteraction.collectIsFocusedAsState()
+        val searchShape = RoundedCornerShape(18.dp)
+        Surface(
+            shape = searchShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (inputFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+            ),
+            modifier = modifier
+                .height(TrakrStyle.TopBarControlHeight)
+                .widthIn(min = 210.dp, max = 340.dp)
+                .tvFocusBorderOverlay(focused = inputFocused, shape = searchShape, focusScale = 1.0f)
+                .testTag("${triggerTestTag}_expanded")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 10.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    interactionSource = inputInteraction,
+                    textStyle = MaterialTheme.typography.labelMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { keyboardController?.hide() }
+                    ),
+                    decorationBox = { innerTextField ->
+                        Box(
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (query.isEmpty()) {
+                                Text(
+                                    text = placeholder,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(inputFocusRequester)
+                        .onPreviewKeyEvent { ev ->
+                            when {
+                                ev.type == KeyEventType.KeyDown && ev.key == Key.Back -> {
+                                    keyboardController?.hide()
+                                    if (query.isEmpty()) {
+                                        isExpanded = false
+                                    }
+                                    false
+                                }
+                                ev.type == KeyEventType.KeyDown &&
+                                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter) -> {
+                                    showTvKeyboardExplicitly()
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        .testTag(inputTestTag)
+                )
+
+                // Embedded Clear (X) icon inside expanded search bar
+                val clearInteraction = remember { MutableInteractionSource() }
+                val clearFocused by clearInteraction.collectIsFocusedAsState()
+                Surface(
+                    onClick = {
+                        if (query.isNotEmpty()) {
+                            onQueryChange("")
+                        } else {
+                            onClearWhenEmpty?.invoke()
+                            isExpanded = false
+                        }
+                        keyboardController?.hide()
+                    },
+                    interactionSource = clearInteraction,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .tvFocusBorderOverlay(focused = clearFocused, shape = CircleShape, focusScale = 1.0f)
+                        .testTag(clearTestTag)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                // Embedded Microphone icon inside expanded search bar
+                val micInteraction = remember { MutableInteractionSource() }
+                val micFocused by micInteraction.collectIsFocusedAsState()
+                Surface(
+                    onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(
+                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                            )
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, voicePrompt)
+                        }
+                        try {
+                            voiceLauncher.launch(intent)
+                        } catch (_: ActivityNotFoundException) {
+                            onVoiceMessage("Voice search is not available on this device.")
+                        }
+                    },
+                    interactionSource = micInteraction,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .tvFocusBorderOverlay(focused = micFocused, shape = CircleShape, focusScale = 1.0f)
+                        .testTag(micTestTag)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = "Voice search",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Option entry for [TrakrDropdownSelector].
+ */
+data class TrakrDropdownOption(
+    val id: String,
+    val label: String,
+    val subtitle: String? = null,
+    val count: Int? = null,
+    val leadingIcon: ImageVector? = null
+)
+
+/**
+ * `@trakrstyle` D-pad-friendly TV Dropdown selector:
+ * - Renders a clean pill button showing the currently selected option + chevron.
+ * - Clicking opens a modal selection list; **focusing options never mutates state** —
+ *   selection only updates when the user explicitly clicks/selects an option.
+ */
+@Composable
+fun TrakrDropdownSelector(
+    dialogTitle: String,
+    selectedLabel: String,
+    options: List<TrakrDropdownOption>,
+    selectedId: String?,
+    onSelect: (TrakrDropdownOption) -> Unit,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    isHighlighted: Boolean = false,
+    height: Dp = TrakrStyle.TopBarControlHeight,
+    shape: Shape = TrakrStyle.ChipShape,
+    triggerTestTag: String = "trakr_dropdown_trigger",
+    dialogTestTag: String = "trakr_dropdown_dialog",
+    optionTestTagPrefix: String = "trakr_dropdown_option",
+    focusRequester: FocusRequester? = null
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val triggerInteraction = remember { MutableInteractionSource() }
+    val triggerFocused by triggerInteraction.collectIsFocusedAsState()
+
+    Surface(
+        onClick = { if (options.isNotEmpty()) expanded = true },
+        interactionSource = triggerInteraction,
+        shape = shape,
+        color = if (isHighlighted) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                triggerFocused -> Color.Transparent
+                isHighlighted -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outline
+            }
+        ),
+        modifier = modifier
+            .height(height)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .tvFocusBorderOverlay(focused = triggerFocused, shape = shape, focusScale = 1.0f)
+            .testTag(triggerTestTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Text(
+                text = selectedLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = "Open $dialogTitle",
+                tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+
+    if (expanded) {
+        val optionFocusRequesters = remember(options) {
+            options.associate { it.id to FocusRequester() }
+        }
+        LaunchedEffect(expanded) {
+            delay(30)
+            val targetId = selectedId?.takeIf { id -> options.any { it.id == id } }
+                ?: options.firstOrNull()?.id
+            if (targetId != null) {
+                runCatching { optionFocusRequesters[targetId]?.requestFocus() }
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { expanded = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = TrakrStyle.DialogShape,
+            modifier = Modifier.testTag(dialogTestTag),
+            title = {
+                Text(
+                    text = dialogTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            },
+            text = {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .focusGroup()
+                ) {
+                    items(options, key = { it.id }) { option ->
+                        val isSelected = option.id == selectedId
+                        val rowInteraction = remember { MutableInteractionSource() }
+                        val rowFocused by rowInteraction.collectIsFocusedAsState()
+                        val rowShape = TrakrStyle.ChipShape
+                        Surface(
+                            onClick = {
+                                expanded = false
+                                onSelect(option)
+                            },
+                            interactionSource = rowInteraction,
+                            shape = rowShape,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = when {
+                                    rowFocused -> Color.Transparent
+                                    isSelected -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 42.dp)
+                                .then(
+                                    optionFocusRequesters[option.id]?.let {
+                                        Modifier.focusRequester(it)
+                                    } ?: Modifier
+                                )
+                                .tvFocusBorderOverlay(focused = rowFocused, shape = rowShape, focusScale = 1.0f)
+                                .testTag("${optionTestTagPrefix}_${option.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    option.leadingIcon?.let { icon ->
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        val displayText = if (option.count != null && option.count > 0) {
+                                            "${option.label} (${option.count})"
+                                        } else {
+                                            option.label
+                                        }
+                                        Text(
+                                            text = displayText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (!option.subtitle.isNullOrBlank()) {
+                                            Text(
+                                                text = option.subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { expanded = false },
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .tvSelectionOutline(shape = TrakrStyle.ChipShape, focusScale = 1.0f)
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+}
+
+/**
+ * `@trakrstyle` badge displaying the originating streaming service / broadcast network
+ * (e.g., Disney+, CBS, Hulu, Hallmark) across hero bars and the Calendar item info pane.
+ */
+@Composable
+fun TrakrOriginatingServiceBadge(
+    serviceName: String,
+    modifier: Modifier = Modifier,
+    testTag: String = "originating_service_badge"
+) {
+    val clean = serviceName.trim()
+    if (clean.isEmpty()) return
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+        shape = TrakrStyle.BadgeShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)),
+        modifier = modifier.testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.LiveTv,
+                contentDescription = "Originating service",
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = clean,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

@@ -103,6 +103,25 @@ data class TmdbNetworkDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class TmdbWatchProviderItemDto(
+    @param:Json(name = "provider_id") val providerId: Int = 0,
+    @param:Json(name = "provider_name") val providerName: String = "",
+    @param:Json(name = "display_priority") val displayPriority: Int = 999
+)
+
+@JsonClass(generateAdapter = true)
+data class TmdbWatchProviderRegionDto(
+    @param:Json(name = "flatrate") val flatrate: List<TmdbWatchProviderItemDto> = emptyList(),
+    @param:Json(name = "free") val free: List<TmdbWatchProviderItemDto> = emptyList(),
+    @param:Json(name = "ads") val ads: List<TmdbWatchProviderItemDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class TmdbWatchProvidersWrapperDto(
+    @param:Json(name = "results") val results: Map<String, TmdbWatchProviderRegionDto> = emptyMap()
+)
+
+@JsonClass(generateAdapter = true)
 data class TmdbMovieDetailDto(
     @param:Json(name = "id") val id: Int = 0,
     @param:Json(name = "title") val title: String = "",
@@ -118,7 +137,8 @@ data class TmdbMovieDetailDto(
     @param:Json(name = "release_dates") val releaseDates: TmdbReleaseDatesWrapperDto? = null,
     @param:Json(name = "reviews") val reviews: TmdbReviewsResponseDto? = null,
     @param:Json(name = "videos") val videos: TmdbVideosResponseDto? = null,
-    @param:Json(name = "credits") val credits: TmdbEpisodeCreditsDto? = null
+    @param:Json(name = "credits") val credits: TmdbEpisodeCreditsDto? = null,
+    @param:Json(name = "watch/providers") val watchProviders: TmdbWatchProvidersWrapperDto? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -143,7 +163,8 @@ data class TmdbTvDetailDto(
     @param:Json(name = "content_ratings") val contentRatings: TmdbContentRatingsWrapperDto? = null,
     @param:Json(name = "reviews") val reviews: TmdbReviewsResponseDto? = null,
     @param:Json(name = "videos") val videos: TmdbVideosResponseDto? = null,
-    @param:Json(name = "credits") val credits: TmdbEpisodeCreditsDto? = null
+    @param:Json(name = "credits") val credits: TmdbEpisodeCreditsDto? = null,
+    @param:Json(name = "watch/providers") val watchProviders: TmdbWatchProvidersWrapperDto? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -301,13 +322,13 @@ interface TmdbV3Service {
     @GET("movie/{movie_id}")
     suspend fun getMovieDetails(
         @Path("movie_id") movieId: Int,
-        @Query("append_to_response") appendToResponse: String = "external_ids,release_dates,reviews,credits,videos"
+        @Query("append_to_response") appendToResponse: String = "external_ids,release_dates,reviews,credits,videos,watch/providers"
     ): TmdbMovieDetailDto
 
     @GET("tv/{tv_id}")
     suspend fun getTvDetails(
         @Path("tv_id") tvId: Int,
-        @Query("append_to_response") appendToResponse: String = "external_ids,content_ratings,reviews,credits,videos"
+        @Query("append_to_response") appendToResponse: String = "external_ids,content_ratings,reviews,credits,videos,watch/providers"
     ): TmdbTvDetailDto
 
     @GET("tv/{tv_id}/season/{season_number}")

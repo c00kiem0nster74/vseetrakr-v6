@@ -96,8 +96,12 @@ import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.FocusedMediaFocusMode
 import com.example.ember.FocusedMediaHeroUiModel
+import com.example.ember.StreamingServiceCatalog
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.TrakrCollapsibleSearchControl
+import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrStyle
 import kotlinx.coroutines.yield
 import java.util.Locale
 
@@ -255,7 +259,11 @@ fun EmberDiscoverScreen(
                     },
                     posterUrl = card.posterAt(342),
                     focusMode = if (card.isShow) FocusedMediaFocusMode.TOP_LEVEL_SHOW else FocusedMediaFocusMode.MOVIE,
-                    focusKey = "discover:${card.key}"
+                    focusKey = "discover:${card.key}",
+                    originatingService = StreamingServiceCatalog.resolveOriginatingService(
+                        services = card.services,
+                        networks = item.networks + card.networks
+                    )
                 )
             }
         }
@@ -278,18 +286,22 @@ fun EmberDiscoverScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(
+                start = TrakrStyle.ScreenHorizontalPadding,
+                end = TrakrStyle.ScreenHorizontalPadding,
+                top = TrakrStyle.TopBarTopPadding,
+                bottom = 6.dp
+            )
             .testTag("ember_discover_screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Single-Row Home-Matched Top Bar:
-        // [All | Shows | Movies]  [Filters (N)]  [Search_____]  (X) (Mic) (Refresh)   [Clock overlay]
-        val pillShape = RoundedCornerShape(50)
+        // 1. Single-Row Top Bar aligned inline with GlobalClockOverlay (top=12.dp, height=38.dp):
+        val pillShape = TrakrStyle.PillShape
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(TrakrStyle.TopBarHeight)
                 .padding(end = GlobalClockHeaderClearanceEnd)
                 .focusGroup()
                 .testTag("discover_top_bar"),
@@ -309,90 +321,28 @@ fun EmberDiscoverScreen(
                 }
             )
 
-            // Filters button with active count badge (matches Home pill)
+            // Icon-only @filter chip with active count badge (no "Filters" text label)
+            val activeFilterCount = state.discoverFilters.activeFilterCount
             if (onOpenTraktFilters != null) {
-                val filterInteraction = remember { MutableInteractionSource() }
-                val filterFocused by filterInteraction.collectIsFocusedAsState()
-                val activeCount = state.discoverFilters.activeFilterCount
-                Surface(
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Tune,
+                    contentDescription = "Open Filters",
                     onClick = onOpenTraktFilters,
-                    interactionSource = filterInteraction,
-                    shape = pillShape,
-                    color = if (activeCount > 0) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (activeCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    ),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .tvFocusBorderOverlay(focused = filterFocused, shape = pillShape, focusScale = 1.0f)
-                        .testTag("open_trakt_filters_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = "Open Filters",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (activeCount > 0) "Filters ($activeCount)" else "Filters",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
+                    badgeCount = activeFilterCount,
+                    badgeTestTag = "discover_filter_count_badge",
+                    isActive = activeFilterCount > 0,
+                    testTag = "open_trakt_filters_button"
+                )
             } else {
-                val sliderInteraction = remember { MutableInteractionSource() }
-                val sliderFocused by sliderInteraction.collectIsFocusedAsState()
-                val activeCount = state.discoverFilters.activeFilterCount
-                val sliderActive = isAdvancedFiltersExpanded || activeCount > 0
-                Surface(
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Tune,
+                    contentDescription = if (isAdvancedFiltersExpanded) "Hide filters" else "Show filters",
                     onClick = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
-                    interactionSource = sliderInteraction,
-                    shape = pillShape,
-                    color = if (sliderActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(
-                        1.dp,
-                        if (sliderActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    ),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .tvFocusBorderOverlay(focused = sliderFocused, shape = pillShape, focusScale = 1.0f)
-                        .testTag("filter_slider_toggle_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = if (isAdvancedFiltersExpanded) "Hide filters" else "Show filters",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (activeCount > 0) "Filters ($activeCount)" else "Filters",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
+                    badgeCount = activeFilterCount,
+                    badgeTestTag = "discover_filter_count_badge",
+                    isActive = isAdvancedFiltersExpanded || activeFilterCount > 0,
+                    testTag = "filter_slider_toggle_button"
+                )
             }
 
             if (!isTheatreGuideMode) {
@@ -404,173 +354,31 @@ fun EmberDiscoverScreen(
                 )
             }
 
-            // Always-visible sleek Search input matching Home Screen
-            val searchInteraction = remember { MutableInteractionSource() }
-            val searchFocused by searchInteraction.collectIsFocusedAsState()
-            val searchShape = RoundedCornerShape(10.dp)
-            Surface(
-                shape = searchShape,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (searchFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .tvFocusBorderOverlay(focused = searchFocused, shape = searchShape, focusScale = 1.0f)
-                    .testTag("discover_search_trigger")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search Discover",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    BasicTextField(
-                        value = state.discoverQuery,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        interactionSource = searchInteraction,
-                        textStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = { keyboardController?.hide() }
-                        ),
-                        decorationBox = { innerTextField ->
-                            Box(
-                                contentAlignment = Alignment.CenterStart,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                if (state.discoverQuery.isEmpty()) {
-                                    Text(
-                                        text = "Search Discover",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(searchFocusRequester)
-                            .onPreviewKeyEvent { ev ->
-                                when {
-                                    ev.type == KeyEventType.KeyDown && ev.key == Key.Back -> {
-                                        keyboardController?.hide()
-                                        false
-                                    }
-                                    ev.type == KeyEventType.KeyDown &&
-                                        (ev.key == Key.DirectionCenter || ev.key == Key.Enter) -> {
-                                        showTvKeyboard()
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            }
-                            .testTag("discover_search_input")
-                    )
-                }
-            }
+            Spacer(Modifier.weight(1f))
 
-            // Clear (X) circular icon button
-            val clearInteraction = remember { MutableInteractionSource() }
-            val clearFocused by clearInteraction.collectIsFocusedAsState()
-            Surface(
-                onClick = {
-                    if (state.discoverQuery.isNotEmpty()) {
-                        onQueryChange("")
-                    } else if (state.discoverFilters.advancedFilterCount > 0) {
-                        onResetFilters()
-                    }
-                    keyboardController?.hide()
+            // Collapsible circular search icon: opens expanded bar + Clear + Mic + keyboard ONLY on click
+            TrakrCollapsibleSearchControl(
+                query = state.discoverQuery,
+                onQueryChange = onQueryChange,
+                onVoiceMessage = onShowMessage,
+                placeholder = "Search Discover",
+                voicePrompt = "Say a title to filter Discover",
+                onClearWhenEmpty = {
+                    if (state.discoverFilters.advancedFilterCount > 0) onResetFilters()
                 },
-                interactionSource = clearInteraction,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .size(34.dp)
-                    .tvFocusBorderOverlay(focused = clearFocused, shape = CircleShape, focusScale = 1.0f)
-                    .testTag("discover_search_clear_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Clear,
-                        contentDescription = "Clear search",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            // Voice Mic circular icon button
-            val voiceInteraction = remember { MutableInteractionSource() }
-            val voiceFocused by voiceInteraction.collectIsFocusedAsState()
-            Surface(
-                onClick = {
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a title to filter Discover")
-                    }
-                    try {
-                        voiceLauncher.launch(intent)
-                    } catch (_: ActivityNotFoundException) {
-                        onShowMessage("Voice search is not available on this device.")
-                    }
-                },
-                interactionSource = voiceInteraction,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .size(34.dp)
-                    .tvFocusBorderOverlay(focused = voiceFocused, shape = CircleShape, focusScale = 1.0f)
-                    .testTag("discover_voice_search_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Mic,
-                        contentDescription = "Voice search",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+                triggerTestTag = "discover_search_trigger",
+                inputTestTag = "discover_search_input",
+                clearTestTag = "discover_search_clear_button",
+                micTestTag = "discover_voice_search_button"
+            )
 
             // Refresh circular icon button
-            val refreshInteraction = remember { MutableInteractionSource() }
-            val refreshFocused by refreshInteraction.collectIsFocusedAsState()
-            Surface(
+            TrakrIconOnlyChip(
+                icon = Icons.Default.Refresh,
+                contentDescription = "Refresh",
                 onClick = onRefresh,
-                interactionSource = refreshInteraction,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .size(34.dp)
-                    .tvFocusBorderOverlay(focused = refreshFocused, shape = CircleShape, focusScale = 1.0f)
-                    .testTag("discover_refresh_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+                testTag = "discover_refresh_button"
+            )
         }
 
         if (isAdvancedFiltersExpanded && !isTheatreGuideMode) {
@@ -657,13 +465,12 @@ fun EmberDiscoverScreen(
             return
         }
 
-        // 3. Fixed Ambient Hero Info Zone (non-selectable display banner matching Home Screen)
+        // 3. Fixed Ambient Hero Info Zone (fixed height matching Home Screen)
         NaboFocusedHeroBanner(
             hero = resolvedHero,
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.26f)
-                .heightIn(min = 136.dp, max = 172.dp)
+                .height(TrakrStyle.HeroBannerFixedHeight)
         )
 
         // 4. Compact Focused-Item Quick Actions & Rating Badges Strip (actionable chips remain focusable)
@@ -722,76 +529,29 @@ fun EmberDiscoverScreen(
                     }
                 }
 
-                val openInteraction = remember { MutableInteractionSource() }
-                val openFocused by openInteraction.collectIsFocusedAsState()
-                Surface(
+                // Icon-only @info chip (no text label)
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Info,
+                    contentDescription = "Info",
                     onClick = { onOpenTitle(item.card) },
-                    interactionSource = openInteraction,
-                    shape = pillShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .tvFocusBorderOverlay(focused = openFocused, shape = pillShape, focusScale = 1.0f)
-                        .testTag("discover_open_details_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = "Details",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Details",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
+                    size = TrakrStyle.CompactChipHeight,
+                    iconSize = 15.dp,
+                    testTag = "discover_open_details_button"
+                )
 
+                // Icon-only @trailer chip (no text label)
                 if (showTrailerBtn) {
-                    val trailerInteraction = remember { MutableInteractionSource() }
-                    val trailerFocused by trailerInteraction.collectIsFocusedAsState()
-                    Surface(
+                    TrakrIconOnlyChip(
+                        icon = Icons.Default.PlayArrow,
+                        contentDescription = "Trailer",
                         onClick = { onPlayTrailer(item) },
-                        interactionSource = trailerInteraction,
-                        shape = pillShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .height(32.dp)
-                            .tvFocusBorderOverlay(focused = trailerFocused, shape = pillShape, focusScale = 1.0f)
-                            .testTag("discover_play_trailer_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Trailer",
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Trailer",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+                        size = TrakrStyle.CompactChipHeight,
+                        iconSize = 16.dp,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f),
+                        testTag = "discover_play_trailer_button"
+                    )
                 }
 
                 if (rtScoreText.isNotBlank()) {

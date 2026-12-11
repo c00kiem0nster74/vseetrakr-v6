@@ -48,7 +48,9 @@ data class ImdbHeaderBarUiModel(
     val trailerKey: String = "",
     val reviews: List<UserReviewItem> = emptyList(),
     val releaseDateFormatted: String = "",
-    val runtimeMinutes: Int = 0
+    val runtimeMinutes: Int = 0,
+    val originatingService: String = "",
+    val usStreamingServices: List<String> = emptyList()
 ) {
     val hasAnyScore: Boolean
         get() = imdbRating.isNotBlank() || rottenTomatoes.isNotBlank() || metascore.isNotBlank() || tmdbRating.isNotBlank()
@@ -213,7 +215,9 @@ data class HeroMetadataEnrichment(
     val episodeName: String = "",
     val episodeOverview: String = "",
     val episodeRuntimeMinutes: Int = 0,
-    val episodeAirDateIso: String = ""
+    val episodeAirDateIso: String = "",
+    val originatingService: String = "",
+    val usStreamingServices: List<String> = emptyList()
 )
 
 data class ResolvedPosterResult(
@@ -234,7 +238,9 @@ data class PreviewMetadataSnapshot(
     val overview: String = "",
     val posterUrl: String? = null,
     val runtimeMinutes: Int = 0,
-    val voteAverage: Double = 0.0
+    val voteAverage: Double = 0.0,
+    val originatingService: String = "",
+    val usStreamingServices: List<String> = emptyList()
 )
 
 class MetadataRepository(
@@ -516,9 +522,23 @@ class MetadataRepository(
         cached to (cached != null)
     }
 
+    private fun extractUsStreamingProviders(
+        wrapper: com.example.data.remote.TmdbWatchProvidersWrapperDto?
+    ): List<String> {
+        val us = wrapper?.results?.get("US") ?: wrapper?.results?.get("us") ?: return emptyList()
+        val ordered = (us.flatrate + us.free + us.ads)
+            .sortedBy { it.displayPriority }
+            .map { it.providerName.trim() }
+            .filter { com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
+            .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+            .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
+            .distinctBy { it.lowercase(Locale.US) }
+        return ordered
+    }
+
     /**
      * Lightweight on-demand TMDB hydration for Calendar preview panel: fetches billing-ordered
-     * Main Cast (excluding crew) plus synopsis & poster fallback without extra OMDb/review calls.
+     * Main Cast (excluding crew), synopsis, originating streaming service, and US availability.
      */
     suspend fun fetchPreviewCastAndSynopsis(
         tmdbId: Int,
@@ -527,27 +547,45 @@ class MetadataRepository(
         if (!isTmdbConfigured() || tmdbId <= 0) return@withContext null
         if (isShow) {
             val dto = runCatching {
-                tmdbService.getTvDetails(tvId = tmdbId, appendToResponse = "credits")
+                tmdbService.getTvDetails(tvId = tmdbId, appendToResponse = "credits,watch/providers")
             }.getOrNull() ?: return@withContext null
             val cast = extractOrderedMainCast(dto.credits?.cast.orEmpty(), limit = 12)
+            val usServices = extractUsStreamingProviders(dto.watchProviders)
+            val networkNames = dto.networks.map { it.name }.filter { it.isNotBlank() }
+            val originating = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
+                services = usServices,
+                networks = networkNames
+            )
             PreviewMetadataSnapshot(
                 mainCast = cast,
                 overview = dto.overview.trim(),
                 posterUrl = EmberCard.resolvePosterUrl(dto.posterPath, width = 342),
                 runtimeMinutes = dto.episodeRunTime.firstOrNull { it > 0 } ?: 0,
-                voteAverage = dto.voteAverage ?: 0.0
+                voteAverage = dto.voteAverage ?: 0.0,
+                originatingService = originating,
+                usStreamingServices = (networkNames + usServices)
+                    .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+                    .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
+                    .distinctBy { it.lowercase(Locale.US) }
             )
         } else {
             val dto = runCatching {
-                tmdbService.getMovieDetails(movieId = tmdbId, appendToResponse = "credits")
+                tmdbService.getMovieDetails(movieId = tmdbId, appendToResponse = "credits,watch/providers")
             }.getOrNull() ?: return@withContext null
             val cast = extractOrderedMainCast(dto.credits?.cast.orEmpty(), limit = 12)
+            val usServices = extractUsStreamingProviders(dto.watchProviders)
+            val originating = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
+                services = usServices,
+                networks = emptyList()
+            )
             PreviewMetadataSnapshot(
                 mainCast = cast,
                 overview = dto.overview.trim(),
                 posterUrl = EmberCard.resolvePosterUrl(dto.posterPath, width = 342),
                 runtimeMinutes = dto.runtime ?: 0,
-                voteAverage = dto.voteAverage ?: 0.0
+                voteAverage = dto.voteAverage ?: 0.0,
+                originatingService = originating,
+                usStreamingServices = usServices
             )
         }
     }
@@ -616,6 +654,8 @@ class MetadataRepository(
         var resolvedTrailerKey = ""
         var resolvedReviews = emptyList<UserReviewItem>()
         var resolvedReleaseDate = ""
+        var resolvedOriginatingService = ""
+        var resolvedUsServices = emptyList<String>()
 
         if (isTmdbConfigured() && tmdbId > 0) {
             if (isShow) {
@@ -644,6 +684,16 @@ class MetadataRepository(
                         .filter { it.content.isNotBlank() }
                         .take(12)
                         .map { mapReview(it) }
+                    val usProviders = extractUsStreamingProviders(tv.watchProviders)
+                    val networkNames = tv.networks.map { it.name }.filter { it.isNotBlank() }
+                    resolvedOriginatingService = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
+                        services = usProviders,
+                        networks = networkNames
+                    )
+                    resolvedUsServices = (networkNames + usProviders)
+                        .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+                        .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
+                        .distinctBy { it.lowercase(Locale.US) }
                 }
             } else {
                 runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull()?.let { movie ->
@@ -677,6 +727,12 @@ class MetadataRepository(
                         .filter { it.content.isNotBlank() }
                         .take(12)
                         .map { mapReview(it) }
+                    val usProviders = extractUsStreamingProviders(movie.watchProviders)
+                    resolvedOriginatingService = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
+                        services = usProviders,
+                        networks = emptyList()
+                    )
+                    resolvedUsServices = usProviders
                 }
             }
         }
@@ -719,7 +775,9 @@ class MetadataRepository(
             trailerKey = resolvedTrailerKey,
             reviews = resolvedReviews,
             releaseDateFormatted = resolvedReleaseDate,
-            runtimeMinutes = finalRuntimeMinutes
+            runtimeMinutes = finalRuntimeMinutes,
+            originatingService = resolvedOriginatingService,
+            usStreamingServices = resolvedUsServices
         )
     }
 
@@ -1376,6 +1434,17 @@ class MetadataRepository(
                 cachePoster(tmdbId, "show", resolvedImdbId, fullPoster, fullBackdrop)
             }
 
+            val usProviders = extractUsStreamingProviders(tv.watchProviders)
+            val networkNames = tv.networks.map { it.name }.filter { it.isNotBlank() }
+            val originating = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
+                services = usProviders,
+                networks = networkNames
+            )
+            val combinedUs = (networkNames + usProviders)
+                .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+                .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
+                .distinctBy { it.lowercase(Locale.US) }
+
             HeroMetadataEnrichment(
                 yearDisplay = yearRange,
                 contentRating = usRating,
@@ -1393,7 +1462,9 @@ class MetadataRepository(
                 episodeName = epDto?.name.orEmpty(),
                 episodeOverview = epDto?.overview.orEmpty(),
                 episodeRuntimeMinutes = epDto?.runtime ?: 0,
-                episodeAirDateIso = epDto?.airDate?.takeIf { it.isNotBlank() && !it.equals("null", true) }.orEmpty()
+                episodeAirDateIso = epDto?.airDate?.takeIf { it.isNotBlank() && !it.equals("null", true) }.orEmpty(),
+                originatingService = originating,
+                usStreamingServices = combinedUs
             )
         } else {
             val movie = runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull() ?: return@withContext null
@@ -1418,6 +1489,11 @@ class MetadataRepository(
             if (!fullPoster.isNullOrBlank()) {
                 cachePoster(tmdbId, "movie", resolvedImdbId, fullPoster, fullBackdrop)
             }
+            val usProviders = extractUsStreamingProviders(movie.watchProviders)
+            val originating = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
+                services = usProviders,
+                networks = emptyList()
+            )
             HeroMetadataEnrichment(
                 yearDisplay = movie.releaseDate?.take(4).orEmpty().ifBlank { cachedOmdb?.year.orEmpty() },
                 contentRating = usCert,
@@ -1428,7 +1504,9 @@ class MetadataRepository(
                 runtimeText = formatRuntimeCompact(runMin, cachedOmdb?.runtime.orEmpty()),
                 originalAirDateIso = movie.releaseDate.orEmpty(),
                 posterUrl = fullPoster,
-                backdropUrl = fullBackdrop
+                backdropUrl = fullBackdrop,
+                originatingService = originating,
+                usStreamingServices = usProviders
             )
         }
     }
@@ -1668,7 +1746,8 @@ class MetadataRepository(
         catalogFallbackCards: List<EmberCard> = emptyList(),
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         limit: Int = DEFAULT_DISCOVER_LIMIT,
-        excludedCatalogIndex: VSeeBoxCatalogCrossReferencer.CatalogIndex? = null
+        excludedCatalogIndex: VSeeBoxCatalogCrossReferencer.CatalogIndex? = null,
+        excludedWatchedKeys: Set<String> = emptySet()
     ): List<CuratedDiscoverItem> = when (category) {
         DiscoverCategory.FULL_CATALOG -> {
             val baseCards = (catalogFallbackCards + catalogNewCards)
@@ -1712,7 +1791,8 @@ class MetadataRepository(
             hideCam = hideCam,
             geminiProvider = geminiProvider,
             catalogFallbackCards = catalogFallbackCards,
-            limit = limit
+            limit = limit,
+            excludedWatchedKeys = excludedWatchedKeys
         )
         DiscoverCategory.NEWLY_AVAILABLE -> fetchNewlyAvailable(
             mediaType = mediaType,
@@ -1757,8 +1837,9 @@ class MetadataRepository(
     }
 
     /**
-     * Top 20 Recommended For You curated from watch history + optional Gemini AI provider,
-     * with seamless TMDB recommendation fallback when Gemini is not configured.
+     * Top 20 Recommended titles curated from user watchlists + items with personal rating >= 3
+     * (passed via [watchHistory] seeds) + optional Gemini AI provider, while strictly excluding
+     * items already marked as watched ([excludedWatchedKeys] and seed keys).
      */
     suspend fun fetchRecommendedForYou(
         watchHistory: List<WatchHistorySeed>,
@@ -1766,15 +1847,30 @@ class MetadataRepository(
         hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         geminiProvider: GeminiRecommendationProvider? = null,
         catalogFallbackCards: List<EmberCard> = emptyList(),
-        limit: Int = DEFAULT_DISCOVER_LIMIT
+        limit: Int = DEFAULT_DISCOVER_LIMIT,
+        excludedWatchedKeys: Set<String> = emptySet()
     ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
         val cappedLimit = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
         val includeTv = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
         val includeMovies = mediaType == null || mediaType.equals("movie", true)
-        val watchedKeys = watchHistory.map { seed ->
-            "${if (seed.isShow) "show" else "movie"}/${seed.tmdbId}"
+        val seedKeys = watchHistory.flatMap { seed ->
+            val cardKey = "${if (seed.isShow) "show" else "movie"}/${seed.tmdbId}"
+            WatchProgressRepository.expandWatchedMediaKeyAliases(cardKey)
         }.toSet()
-        val watchedTitles = watchHistory.map { it.title.trim().lowercase(Locale.US) }.toSet()
+        val expandedExcludedKeys = buildSet {
+            addAll(seedKeys)
+            excludedWatchedKeys.forEach { k ->
+                addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(k))
+            }
+        }
+        val seedTitles = watchHistory.map { it.title.trim().lowercase(Locale.US) }.filter { it.isNotBlank() }.toSet()
+
+        fun isExcluded(cardKey: String, title: String): Boolean {
+            val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(cardKey)
+            if (aliases.any { it in expandedExcludedKeys }) return true
+            val lowTitle = title.trim().lowercase(Locale.US)
+            return lowTitle.isNotBlank() && lowTitle in seedTitles
+        }
 
         val collected = LinkedHashMap<String, CuratedDiscoverItem>()
 
@@ -1795,7 +1891,7 @@ class MetadataRepository(
                     ) ?: continue
                     val resolvedIsShow = resolved.mediaType.equals("show", true)
                     val key = "${if (resolvedIsShow) "show" else "movie"}/${resolved.tmdbId}"
-                    if (key in watchedKeys || resolved.title.lowercase(Locale.US) in watchedTitles) continue
+                    if (isExcluded(key, resolved.title)) continue
                     val isCam = CamVideoDetector.isCam(title = resolved.title)
                     if (hideCam && isCam) continue
                     collected.putIfAbsent(
@@ -1815,18 +1911,18 @@ class MetadataRepository(
                             imdbRating = formatRatingOneDecimal(resolved.rating),
                             categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
                             isCam = isCam,
-                            sourceReason = "Curated with Gemini AI"
+                            sourceReason = "Recommended for you"
                         )
                     )
                 }
             }
 
-            // 2. TMDB recommendations fallback seeded from recent watch history
-            val recentSeeds = watchHistory
+            // 2. TMDB recommendations seeded from watchlists & titles with personal rating >= 3
+            val activeSeeds = watchHistory
                 .filter { it.tmdbId > 0 }
                 .sortedByDescending { it.lastWatchedAtMs }
-                .take(5)
-            for (seed in recentSeeds) {
+                .take(6)
+            for (seed in activeSeeds) {
                 if (collected.size >= cappedLimit) break
                 if (seed.isShow && includeTv) {
                     val recs = runCatching { tmdbService.getTvRecommendations(seed.tmdbId, page = 1) }.getOrNull()
@@ -1836,12 +1932,9 @@ class MetadataRepository(
                             dto = dto,
                             isShow = true,
                             categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
-                            sourceReason = "Because you watched ${seed.title}"
+                            sourceReason = "Because you liked ${seed.title}"
                         )
-                        if (item.card.key !in watchedKeys &&
-                            item.card.title.lowercase(Locale.US) !in watchedTitles &&
-                            (!hideCam || !item.isCam)
-                        ) {
+                        if (!isExcluded(item.card.key, item.card.title) && (!hideCam || !item.isCam)) {
                             collected.putIfAbsent(item.card.key, item)
                         }
                     }
@@ -1853,19 +1946,16 @@ class MetadataRepository(
                             dto = dto,
                             isShow = false,
                             categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
-                            sourceReason = "Because you watched ${seed.title}"
+                            sourceReason = "Because you liked ${seed.title}"
                         )
-                        if (item.card.key !in watchedKeys &&
-                            item.card.title.lowercase(Locale.US) !in watchedTitles &&
-                            (!hideCam || !item.isCam)
-                        ) {
+                        if (!isExcluded(item.card.key, item.card.title) && (!hideCam || !item.isCam)) {
                             collected.putIfAbsent(item.card.key, item)
                         }
                     }
                 }
             }
 
-            // 3. Cold-start / fill fallback using top-rated popular TMDB discover
+            // 3. Cold-start / fill fallback using top-rated popular TMDB discover (excluding watched)
             if (collected.size < cappedLimit) {
                 if (includeTv) {
                     runCatching {
@@ -1883,7 +1973,7 @@ class MetadataRepository(
                             categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
                             sourceReason = "Top Picks on TMDB"
                         )
-                        if (item.card.key !in watchedKeys && (!hideCam || !item.isCam)) {
+                        if (!isExcluded(item.card.key, item.card.title) && (!hideCam || !item.isCam)) {
                             collected.putIfAbsent(item.card.key, item)
                         }
                     }
@@ -1904,7 +1994,7 @@ class MetadataRepository(
                             categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
                             sourceReason = "Top Picks on TMDB"
                         )
-                        if (item.card.key !in watchedKeys && (!hideCam || !item.isCam)) {
+                        if (!isExcluded(item.card.key, item.card.title) && (!hideCam || !item.isCam)) {
                             collected.putIfAbsent(item.card.key, item)
                         }
                     }
@@ -1915,9 +2005,7 @@ class MetadataRepository(
         // 4. Live vSeeBox catalog fallback (excludes already watched)
         if (collected.isEmpty() && catalogFallbackCards.isNotEmpty()) {
             ResilientCuratedFallbackCatalog.fromCatalogCards(
-                catalogCards = catalogFallbackCards.filter {
-                    it.key !in watchedKeys && it.title.trim().lowercase(Locale.US) !in watchedTitles
-                },
+                catalogCards = catalogFallbackCards.filterNot { isExcluded(it.key, it.title) },
                 mediaType = mediaType,
                 hideCam = hideCam,
                 categoryTag = DiscoverCategory.RECOMMENDED_FOR_YOU.label,
@@ -1926,14 +2014,14 @@ class MetadataRepository(
             ).forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
-        // 5. Resilient curated fallback so Recommended for You is never empty
+        // 5. Resilient curated fallback so Recommended is never empty (excludes already watched)
         if (collected.isEmpty()) {
             ResilientCuratedFallbackCatalog.forRail(
                 railId = com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU,
                 mediaType = mediaType,
                 hideCam = hideCam,
                 limit = cappedLimit
-            ).filter { it.card.key !in watchedKeys && it.card.title.trim().lowercase(Locale.US) !in watchedTitles }
+            ).filterNot { isExcluded(it.card.key, it.card.title) }
                 .forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
@@ -3195,7 +3283,8 @@ class MetadataRepository(
         catalogFallbackCards: List<EmberCard> = emptyList(),
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         limit: Int = DEFAULT_DISCOVER_LIMIT,
-        excludedCatalogIndex: VSeeBoxCatalogCrossReferencer.CatalogIndex? = null
+        excludedCatalogIndex: VSeeBoxCatalogCrossReferencer.CatalogIndex? = null,
+        excludedWatchedKeys: Set<String> = emptySet()
     ): List<CuratedDiscoverItem> = when (railId) {
         com.example.ember.HomeRailConfigItem.BUILTIN_SEASONAL_PICKS -> fetchSeasonalPicks(
             holiday = null,
@@ -3206,9 +3295,13 @@ class MetadataRepository(
             allowNearestHolidayFallback = true
         )
         com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU -> {
+            val expandedWatched = buildSet {
+                excludedWatchedKeys.forEach { addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(it)) }
+            }
             val collected = LinkedHashMap<String, CuratedDiscoverItem>()
             traktRecommendations.forEach { card ->
-                if (CamVideoDetector.shouldInclude(card.isCamRelease, hideCam)) {
+                val isWatched = card.toProgressMediaKey() in expandedWatched || card.key in expandedWatched
+                if (!isWatched && CamVideoDetector.shouldInclude(card.isCamRelease, hideCam)) {
                     collected.putIfAbsent(
                         card.key,
                         CuratedDiscoverItem(
@@ -3228,7 +3321,8 @@ class MetadataRepository(
                     mediaType = null,
                     hideCam = hideCam,
                     catalogFallbackCards = catalogFallbackCards,
-                    limit = limit
+                    limit = limit,
+                    excludedWatchedKeys = excludedWatchedKeys
                 ).forEach { item ->
                     if (collected.size < limit) {
                         collected.putIfAbsent(item.card.key, item)

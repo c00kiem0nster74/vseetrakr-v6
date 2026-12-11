@@ -73,8 +73,12 @@ import com.example.data.repository.UserReviewItem
 import com.example.ember.EmberCard
 import com.example.ember.EmberTitleDetail
 import com.example.ember.EmberUiState
+import com.example.ember.StreamingServiceCatalog
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrOriginatingServiceBadge
+import com.example.ui.theme.TrakrStyle
 import java.util.Locale
 
 private val VodUltraLightBg = Color(0xFFD5DAE5)
@@ -219,18 +223,32 @@ internal fun MovieReferenceDetailLayout(
         header?.reviews.orEmpty().filter { it.content.isNotBlank() }
     }
 
+    val resolvedOriginatingService = remember(header?.originatingService, header?.usStreamingServices, detail?.services, card) {
+        header?.originatingService?.takeIf { it.isNotBlank() }
+            ?: StreamingServiceCatalog.resolveOriginatingService(
+                networks = emptyList(),
+                services = header?.usStreamingServices.orEmpty() + detail?.services.orEmpty() + card.services
+            ).ifBlank { card.originatingService() }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(
+                start = 20.dp,
+                end = 20.dp,
+                top = TrakrStyle.TopBarTopPadding,
+                bottom = 12.dp
+            )
             .testTag("movie_detail_layout"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Top Header Bar (padded on right using GlobalClockHeaderClearanceEnd)
+        // 1. Top Header Bar aligned inline with GlobalClockOverlay
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = TrakrStyle.TopBarHeight)
                 .padding(end = GlobalClockHeaderClearanceEnd)
                 .focusGroup()
                 .testTag("title_imdb_info_row"),
@@ -240,25 +258,31 @@ internal fun MovieReferenceDetailLayout(
             IconButton(
                 onClick = onClose,
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(38.dp)
                     .focusRequester(backFocusRequester)
-                    .tvSelectionOutline(shape = CircleShape)
+                    .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
                     .testTag("title_back_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
-                    tint = Color.White
+                    tint = MaterialTheme.colorScheme.onBackground
                 )
             }
             Text(
                 text = card.title,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (resolvedOriginatingService.isNotBlank()) {
+                TrakrOriginatingServiceBadge(
+                    serviceName = resolvedOriginatingService,
+                    testTag = "movie_detail_originating_service"
+                )
+            }
 
             var addedMeta = false
             yearText?.let {
@@ -487,43 +511,20 @@ internal fun MovieReferenceDetailLayout(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // 1. Trailer pill button
-                    OutlinedButton(
+                    // 1. Icon-only Trailer chip (@trailer, no text label)
+                    TrakrIconOnlyChip(
+                        icon = Icons.Default.PlayArrow,
+                        contentDescription = "Play Trailer",
                         onClick = onOpenTrailer,
                         enabled = !resolvedTrailerKey.isNullOrBlank(),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = ShowCardSurface,
-                            contentColor = Color(0xFFC4B5FD),
-                            disabledContainerColor = ShowCardSurface.copy(alpha = 0.55f),
-                            disabledContentColor = Color.White.copy(alpha = 0.35f)
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            if (!resolvedTrailerKey.isNullOrBlank()) Color.White.copy(alpha = 0.16f)
-                            else Color.White.copy(alpha = 0.08f)
-                        ),
-                        shape = RoundedCornerShape(24.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                            .testTag("watch_trailer_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayCircleOutline,
-                            contentDescription = null,
-                            tint = if (!resolvedTrailerKey.isNullOrBlank()) ShowVioletAccent else Color.White.copy(alpha = 0.35f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Trailer",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                        testTag = "watch_trailer_button",
+                        size = 46.dp,
+                        iconSize = 22.dp,
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
 
                     // 2. Circular Watchlist Bookmark button (opens multi-watchlist selector modal)
                     Surface(

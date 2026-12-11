@@ -26,7 +26,7 @@ android {
     val ghVersionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() }
     val currentYm = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"))
     versionCode = ghRunNumber ?: 100
-    versionName = ghVersionName ?: "v06.$currentYm.01"
+    versionName = ghVersionName ?: "v06.2612.12"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

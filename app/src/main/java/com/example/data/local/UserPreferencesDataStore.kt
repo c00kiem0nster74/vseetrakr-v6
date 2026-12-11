@@ -116,6 +116,7 @@ class UserPreferencesDataStore(private val context: Context) {
         const val THEATRE_REMINDERS_JSON_NAME = "theatre_reminders_json"
         const val DISMISSED_CONTINUE_WATCHING_JSON_NAME = "dismissed_continue_watching_json"
         const val GLOBAL_STREAMING_SERVICES_JSON_NAME = "global_streaming_services_json"
+        const val FAVORITE_STREAMING_SERVICES_JSON_NAME = "favorite_streaming_services_json"
         const val LAST_VIEWED_HOME_RAIL_ID_NAME = "last_viewed_home_rail_id"
         const val PERSONAL_RATINGS_JSON_NAME = "personal_ratings_json"
 
@@ -135,6 +136,7 @@ class UserPreferencesDataStore(private val context: Context) {
             THEATRE_REMINDERS_JSON_NAME,
             DISMISSED_CONTINUE_WATCHING_JSON_NAME,
             GLOBAL_STREAMING_SERVICES_JSON_NAME,
+            FAVORITE_STREAMING_SERVICES_JSON_NAME,
             LAST_VIEWED_HOME_RAIL_ID_NAME,
             PERSONAL_RATINGS_JSON_NAME
         )
@@ -969,6 +971,51 @@ class UserPreferencesDataStore(private val context: Context) {
             }
         }
         return obj.toString()
+    }
+
+    // ── Per-Profile Favorite Streaming Services (Long-Press OK Add / Remove) ──
+
+    val favoriteStreamingServicesFlow: Flow<List<String>> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        val raw = prefs[stringKey(pid, Keys.FAVORITE_STREAMING_SERVICES_JSON_NAME)]
+        if (raw == null) {
+            com.example.ember.StreamingServiceCatalog.DEFAULT_FAVORITE_SERVICES
+        } else {
+            decodeIdListJson(raw)
+                .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+                .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
+                .distinctBy { it.lowercase() }
+                .sortedBy { it.lowercase() }
+        }
+    }
+
+    suspend fun getFavoriteStreamingServices(): List<String> = favoriteStreamingServicesFlow.first()
+
+    suspend fun setFavoriteStreamingServices(services: Collection<String>) {
+        val pid = getActiveProfileId()
+        val normalized = services
+            .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+            .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
+            .distinctBy { it.lowercase() }
+            .sortedBy { it.lowercase() }
+        context.vseeDataStore.edit { prefs ->
+            prefs[stringKey(pid, Keys.FAVORITE_STREAMING_SERVICES_JSON_NAME)] = encodeIdListJson(normalized)
+        }
+    }
+
+    suspend fun addFavoriteStreamingService(service: String) {
+        val canonical = com.example.ember.StreamingServiceCatalog.canonicalize(service)
+        if (canonical.isBlank() || !com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(canonical)) return
+        val current = getFavoriteStreamingServices()
+        if (current.any { it.equals(canonical, ignoreCase = true) }) return
+        setFavoriteStreamingServices(current + canonical)
+    }
+
+    suspend fun removeFavoriteStreamingService(service: String) {
+        val canonical = com.example.ember.StreamingServiceCatalog.canonicalize(service)
+        if (canonical.isBlank()) return
+        val current = getFavoriteStreamingServices()
+        setFavoriteStreamingServices(current.filterNot { it.equals(canonical, ignoreCase = true) })
     }
 
     internal suspend fun clearAll() {

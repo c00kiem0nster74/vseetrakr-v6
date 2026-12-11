@@ -91,7 +91,13 @@ import com.example.ember.EmberSeason
 import com.example.ember.EmberTitleDetail
 import com.example.ember.EmberUiState
 import com.example.ember.EmberWatchApp
+import com.example.ember.StreamingServiceCatalog
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.TrakrDropdownOption
+import com.example.ui.theme.TrakrDropdownSelector
+import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrOriginatingServiceBadge
+import com.example.ui.theme.TrakrStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -285,9 +291,7 @@ fun EmberTitleOverlay(
     var appliedInitialSeasonFocus by remember(card.key) { mutableStateOf(false) }
 
     val seasonNumbersKey = remember(state.activeSeasons) { state.activeSeasons.map { it.number } }
-    val seasonFocusRequesters = remember(card.key, seasonNumbersKey) {
-        seasonNumbersKey.associateWith { FocusRequester() }
-    }
+    val seasonDropdownFocusRequester = remember(card.key) { FocusRequester() }
 
     val isShowWithEpisodes = card.isShow && state.activeSeasons.isNotEmpty()
 
@@ -312,7 +316,7 @@ fun EmberTitleOverlay(
     }
 
     // Detail-Shows initial season selection & D-pad focus:
-    // Focus first season with an unwatched episode; if all or none watched, focus Season 1.
+    // Default selected season to the earliest season with an unwatched episode (falling back to Season 1 if all or none watched).
     LaunchedEffect(card.key, seasonNumbersKey, state.watchedEpisodes) {
         if (card.isShow && state.activeSeasons.isNotEmpty() && !appliedInitialSeasonFocus) {
             val targetSeason = resolveInitialDetailSeasonNumber(state.activeSeasons, state.watchedEpisodes)
@@ -322,9 +326,7 @@ fun EmberTitleOverlay(
             }
             withFrameNanos { }
             withFrameNanos { }
-            val focusedSeason = targetSeason?.let { num ->
-                runCatching { seasonFocusRequesters[num]?.requestFocus() }.isSuccess
-            } ?: false
+            val focusedSeason = runCatching { seasonDropdownFocusRequester.requestFocus() }.isSuccess
             if (!focusedSeason) {
                 runCatching { backFocusRequester.requestFocus() }
             }
@@ -417,7 +419,7 @@ fun EmberTitleOverlay(
                 focusedEpisodeSnapshot = focusedEpisodeSnapshot,
                 backFocusRequester = backFocusRequester,
                 primaryActionFocusRequester = infoActionFocusRequester,
-                seasonFocusRequesters = seasonFocusRequesters,
+                seasonDropdownFocusRequester = seasonDropdownFocusRequester,
                 onClose = onClose,
                 onClearFocusedEpisode = { focusedEpisodePair = null },
                 onSelectSeason = { seasonNum ->
@@ -573,14 +575,15 @@ fun EmberTitleOverlay(
         val seasonLabel = if (activeSeason.number == 0) "Specials" else "Season ${activeSeason.number}"
         AlertDialog(
             onDismissRequest = { showSeasonBatchDialog = false },
-            containerColor = ShowCardSurface,
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = TrakrStyle.DialogShape,
             modifier = Modifier.testTag("season_batch_dialog"),
             title = {
                 Text(
                     text = "$seasonLabel & Show Actions",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             },
             text = {
@@ -696,7 +699,7 @@ private fun TvShowReferenceDetailLayout(
     focusedEpisodeSnapshot: com.example.data.repository.PreviewMetadataSnapshot? = null,
     backFocusRequester: FocusRequester,
     primaryActionFocusRequester: FocusRequester,
-    seasonFocusRequesters: Map<Int, FocusRequester>,
+    seasonDropdownFocusRequester: FocusRequester,
     onClose: () -> Unit,
     onClearFocusedEpisode: () -> Unit,
     onSelectSeason: (Int) -> Unit,
@@ -768,19 +771,33 @@ private fun TvShowReferenceDetailLayout(
 
     val activeYearOrAirText = focusedEpAirDate ?: showYearText
 
+    val resolvedOriginatingService = remember(header?.originatingService, header?.usStreamingServices, detail?.services, card) {
+        header?.originatingService?.takeIf { it.isNotBlank() }
+            ?: StreamingServiceCatalog.resolveOriginatingService(
+                networks = emptyList(),
+                services = header?.usStreamingServices.orEmpty() + detail?.services.orEmpty() + card.services
+            ).ifBlank { card.originatingService() }
+    }
+
     val posterColumnWidth = 104.dp
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .padding(
+                start = 20.dp,
+                end = 20.dp,
+                top = TrakrStyle.TopBarTopPadding,
+                bottom = 10.dp
+            )
             .testTag("tv_show_detail_layout"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1. Top Header Bar: Back Arrow + Show Title + Inline Metadata Pills (reacts to focused episode)
+        // 1. Top Header Bar aligned inline with GlobalClockOverlay: Back Arrow + Show Title + Inline Metadata Pills
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = TrakrStyle.TopBarHeight)
                 .padding(end = GlobalClockHeaderClearanceEnd)
                 .focusGroup()
                 .testTag("show_detail_header_bar"),
@@ -790,26 +807,32 @@ private fun TvShowReferenceDetailLayout(
             IconButton(
                 onClick = onClose,
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(38.dp)
                     .focusRequester(backFocusRequester)
                     .onFocusChanged { if (it.isFocused) onClearFocusedEpisode() }
-                    .tvSelectionOutline(shape = CircleShape)
+                    .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
                     .testTag("title_back_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Back",
-                    tint = Color.White
+                    tint = MaterialTheme.colorScheme.onBackground
                 )
             }
             Text(
                 text = card.title,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (resolvedOriginatingService.isNotBlank()) {
+                TrakrOriginatingServiceBadge(
+                    serviceName = resolvedOriginatingService,
+                    testTag = "show_detail_originating_service"
+                )
+            }
 
             // Active focused episode badge in ratings bar when focusing an episode pill
             if (!focusedEpCode.isNullOrBlank()) {
@@ -1217,7 +1240,7 @@ private fun TvShowReferenceDetailLayout(
             }
         }
 
-        // 4. Info Chip directly above Trailer Pill (below poster) + Watchlist Bookmark Circle + Season Selector Strip
+        // 4. Icon-Only Info (@info) & Trailer (@trailer) + Watchlist Bookmark + Personal Rating + Season Dropdown
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1226,8 +1249,7 @@ private fun TvShowReferenceDetailLayout(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Left: Stacked Info chip directly above Trailer chip under the 2:3 Poster
-            val posterPillShape = RoundedCornerShape(18.dp)
+            // Left: Icon-only @info directly above icon-only @trailer centered beneath the 2:3 Poster
             Column(
                 modifier = Modifier
                     .width(posterColumnWidth)
@@ -1235,77 +1257,35 @@ private fun TvShowReferenceDetailLayout(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                OutlinedButton(
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Info,
+                    contentDescription = "Show Info",
                     onClick = onOpenShowOverview,
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
-                    shape = posterPillShape,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 34.dp)
-                        .tvSelectionOutline(shape = posterPillShape, focusScale = 1.0f)
-                        .testTag("show_overview_info_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = "Info",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                    testTag = "show_overview_info_button",
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                )
 
-                OutlinedButton(
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.PlayArrow,
+                    contentDescription = "Play Trailer",
                     onClick = onOpenTrailer,
                     enabled = !resolvedTrailerKey.isNullOrBlank(),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        disabledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (!resolvedTrailerKey.isNullOrBlank()) MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                    ),
-                    shape = posterPillShape,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 34.dp)
-                        .tvSelectionOutline(shape = posterPillShape, focusScale = 1.0f)
-                        .testTag("watch_trailer_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayCircleOutline,
-                        contentDescription = null,
-                        tint = if (!resolvedTrailerKey.isNullOrBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = "Trailer",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
+                    testTag = "watch_trailer_button",
+                    size = 36.dp,
+                    iconSize = 18.dp,
+                    shape = CircleShape,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                )
             }
 
-            // Right: Watchlist Bookmark Circle + Season 1..N Tabs
+            // Right: Watchlist Bookmark Circle + Personal Rating + Season Dropdown Selector
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -1350,51 +1330,42 @@ private fun TvShowReferenceDetailLayout(
                     testTag = "show_detail_personal_rating_chip"
                 )
 
-                val seasonChipShape = RoundedCornerShape(10.dp)
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .weight(1f)
-                        .requiredHeightIn(min = 44.dp)
-                        .testTag("season_tabs_row")
-                ) {
-                    items(state.activeSeasons, key = { it.number }) { season ->
-                        val selected = season.number == activeSeason?.number
-                        val requesterMod = seasonFocusRequesters[season.number]?.let {
-                            Modifier.focusRequester(it)
-                        } ?: Modifier
-                        Surface(
-                            onClick = { onSelectSeason(season.number) },
-                            shape = seasonChipShape,
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(
-                                width = if (selected) 1.4.dp else 1.dp,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                            ),
-                            modifier = Modifier
-                                .requiredHeightIn(min = 38.dp)
-                                .then(requesterMod)
-                                .tvSelectionOutline(shape = seasonChipShape, focusScale = 1.0f)
-                                .testTag("season_chip_${season.number}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                            ) {
-                                Text(
-                                    text = if (season.number == 0) "Specials" else "Season ${season.number}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
+                // Season Dropdown Selector (replaces individual Season 1..N horizontal chips)
+                val seasonOptions = remember(state.activeSeasons, state.watchedEpisodes) {
+                    state.activeSeasons.map { season ->
+                        val label = if (season.number == 0) "Specials" else "Season ${season.number}"
+                        val watchedInSeason = season.episodes.count { (season.number to it.episode) in state.watchedEpisodes }
+                        val totalInSeason = season.episodes.size
+                        val subtitle = if (totalInSeason > 0) "$watchedInSeason / $totalInSeason watched" else null
+                        TrakrDropdownOption(
+                            id = season.number.toString(),
+                            label = label,
+                            subtitle = subtitle,
+                            count = totalInSeason.takeIf { it > 0 }
+                        )
                     }
                 }
+                val activeSeasonLabel = activeSeason?.let { s ->
+                    if (s.number == 0) "Specials" else "Season ${s.number}"
+                } ?: "Season 1"
+
+                TrakrDropdownSelector(
+                    dialogTitle = "Select Season",
+                    selectedLabel = activeSeasonLabel,
+                    options = seasonOptions,
+                    selectedId = activeSeason?.number?.toString(),
+                    onSelect = { chosen ->
+                        chosen.id.toIntOrNull()?.let { onSelectSeason(it) }
+                    },
+                    isHighlighted = true,
+                    height = 38.dp,
+                    shape = TrakrStyle.ChipShape,
+                    triggerTestTag = "season_dropdown_trigger",
+                    dialogTestTag = "season_dropdown_dialog",
+                    optionTestTagPrefix = "season_chip",
+                    focusRequester = seasonDropdownFocusRequester,
+                    modifier = Modifier.testTag("season_tabs_row")
+                )
             }
         }
 

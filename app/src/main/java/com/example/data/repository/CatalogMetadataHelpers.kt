@@ -255,7 +255,7 @@ enum class SeasonalHoliday(
  */
 enum class DiscoverCategory(val key: String, val label: String) {
     FULL_CATALOG("full_catalog", "Full Catalog"),
-    RECOMMENDED_FOR_YOU("recommended_for_you", "Recommended For You"),
+    RECOMMENDED_FOR_YOU("recommended_for_you", "Recommended"),
     NEWLY_AVAILABLE("newly_available", "Newly Available"),
     POPULAR("popular", "Popular"),
     COMING_SOON("coming_soon", "Coming Soon"),

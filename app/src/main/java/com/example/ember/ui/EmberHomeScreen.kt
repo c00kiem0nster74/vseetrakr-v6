@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -113,6 +114,12 @@ import com.example.ember.ContinueWatchingRailItem
 import com.example.ember.ContinueWatchingSorter
 import com.example.ember.DrillDownReturnTarget
 import com.example.ember.EmberCard
+import com.example.ui.theme.TrakrCollapsibleSearchControl
+import com.example.ui.theme.TrakrDropdownOption
+import com.example.ui.theme.TrakrDropdownSelector
+import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrOriginatingServiceBadge
+import com.example.ui.theme.TrakrStyle
 import com.example.ember.EmberCardFilterEngine
 import com.example.ember.EmberFilters
 import com.example.ember.EmberScreen
@@ -470,6 +477,8 @@ fun EmberHomeScreen(
         previousQueryBlank = nowBlank
     }
 
+    val watchlistDropdownFocusRequester = remember { FocusRequester() }
+
     LaunchedEffect(
         state.filters.type,
         state.lastViewedHomeRailId,
@@ -516,7 +525,7 @@ fun EmberHomeScreen(
             }
             if (!hasManualRailChoiceForType) {
                 yield()
-                runCatching { railFocusRequesters[desired]?.requestFocus() }
+                runCatching { watchlistDropdownFocusRequester.requestFocus() }
             }
         }
     }
@@ -565,7 +574,7 @@ fun EmberHomeScreen(
             }
         } else {
             yield()
-            runCatching { railFocusRequesters[tab.key]?.requestFocus() }
+            runCatching { watchlistDropdownFocusRequester.requestFocus() }
         }
         onConsumeReturnTarget()
     }
@@ -694,7 +703,19 @@ fun EmberHomeScreen(
                 progressPercent = pct,
                 progressFraction = fraction,
                 posterUrl = card.posterAt(342),
-                focusMode = focusMode
+                focusMode = focusMode,
+                originatingService = card.originatingService()
+            )
+        }
+    }
+
+    val watchlistDropdownOptions = remember(railTabs) {
+        railTabs.map { tab ->
+            TrakrDropdownOption(
+                id = tab.key,
+                label = tab.title,
+                count = tab.count.takeIf { it > 0 },
+                leadingIcon = if (tab.isContinueWatching) Icons.Default.PlayCircle else null
             )
         }
     }
@@ -702,17 +723,22 @@ fun EmberHomeScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(
+                start = TrakrStyle.ScreenHorizontalPadding,
+                end = TrakrStyle.ScreenHorizontalPadding,
+                top = TrakrStyle.TopBarTopPadding,
+                bottom = 6.dp
+            )
             .testTag("ember_home_screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Single-Row Top Action & Search Bar:
-        // [All | Shows | Movies]  [Manage Lists]  [Sync]  [Filters (N)]  [Sort]  [Search_____]  (X) (Mic) (Refresh)
+        // 1. Single-Row Top Bar aligned inline with GlobalClockOverlay (top=12.dp, height=38.dp):
+        // [All | Shows | Movies]  [Watchlist Dropdown]  [Manage Lists]  [@sync]  [@filter(N)]  [Sort]  [Search Icon/Bar]  (Refresh)
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .height(TrakrStyle.TopBarHeight)
                 .padding(end = GlobalClockHeaderClearanceEnd)
                 .focusGroup()
                 .testTag("ember_home_top_bar"),
@@ -724,10 +750,42 @@ fun EmberHomeScreen(
                 onSelectType = { chosen -> onUpdateFilters { it.copy(type = chosen) } }
             )
 
+            // Watchlist / List Dropdown (replaces horizontal watchlist chips; grid ONLY changes on selection, never on focus)
+            if (watchlistDropdownOptions.isNotEmpty()) {
+                val activeLabel = activeTab?.let { tab ->
+                    if (tab.count > 0) "${tab.title} (${tab.count})" else tab.title
+                } ?: "Lists"
+                TrakrDropdownSelector(
+                    dialogTitle = "Select List",
+                    selectedLabel = activeLabel,
+                    options = watchlistDropdownOptions,
+                    selectedId = activeTab?.key,
+                    onSelect = { chosen ->
+                        hasManualRailChoiceForType = true
+                        selectedRailKey = chosen.id
+                        val matchedTab = railTabs.firstOrNull { it.key == chosen.id }
+                        if (matchedTab != null && !matchedTab.isSearchResults) {
+                            onSelectHomeRail(chosen.id)
+                        }
+                    },
+                    leadingIcon = if (activeTab?.isContinueWatching == true) Icons.Default.PlayCircle else null,
+                    isHighlighted = true,
+                    height = TrakrStyle.TopBarControlHeight,
+                    shape = TrakrStyle.PillShape,
+                    triggerTestTag = "home_watchlist_dropdown_trigger",
+                    dialogTestTag = "home_watchlist_dropdown_dialog",
+                    optionTestTagPrefix = "home_rail_pill",
+                    focusRequester = watchlistDropdownFocusRequester,
+                    modifier = Modifier
+                        .widthIn(min = 128.dp, max = 230.dp)
+                        .testTag("home_rail_selector_strip")
+                )
+            }
+
             // Manage Lists primary pill button
             val manageInteraction = remember { MutableInteractionSource() }
             val manageFocused by manageInteraction.collectIsFocusedAsState()
-            val pillShape = RoundedCornerShape(50)
+            val pillShape = TrakrStyle.PillShape
             Surface(
                 onClick = onOpenManageLists,
                 interactionSource = manageInteraction,
@@ -735,12 +793,12 @@ fun EmberHomeScreen(
                 color = MaterialTheme.colorScheme.primary,
                 border = BorderStroke(1.dp, if (manageFocused) Color.Transparent else MaterialTheme.colorScheme.primary),
                 modifier = Modifier
-                    .height(34.dp)
+                    .height(TrakrStyle.TopBarControlHeight)
                     .tvFocusBorderOverlay(focused = manageFocused, shape = pillShape, focusScale = 1.0f)
                     .testTag("home_manage_lists_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -761,134 +819,39 @@ fun EmberHomeScreen(
                 }
             }
 
-            // Sync compact pill button (triggers full Trakt + Firestore + catalog refresh)
-            val syncInteraction = remember { MutableInteractionSource() }
-            val syncFocused by syncInteraction.collectIsFocusedAsState()
-            Surface(
+            // Icon-only @sync chip
+            TrakrIconOnlyChip(
+                icon = Icons.Default.Sync,
+                contentDescription = "Sync",
                 onClick = onSyncNow,
-                interactionSource = syncInteraction,
-                shape = pillShape,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .height(34.dp)
-                    .tvFocusBorderOverlay(focused = syncFocused, shape = pillShape, focusScale = 1.0f)
-                    .testTag("home_sync_now_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    if (state.isCloudSyncing) {
-                        CircularProgressIndicator(
-                            strokeWidth = 1.8.dp,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Sync,
-                            contentDescription = "Sync",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    Text(
-                        text = "Sync",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
+                isLoading = state.isCloudSyncing,
+                contentColor = MaterialTheme.colorScheme.primary,
+                containerColor = MaterialTheme.colorScheme.surface,
+                testTag = "home_sync_now_button"
+            )
 
-            // Filters button with active count badge
+            // Icon-only @filter chip with active count badge (no "Filters" text label)
+            val activeFilterCount = state.filters.activeFilterCount
             if (onOpenTraktFilters != null) {
-                val filterInteraction = remember { MutableInteractionSource() }
-                val filterFocused by filterInteraction.collectIsFocusedAsState()
-                val activeCount = state.filters.activeFilterCount
-                Surface(
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Tune,
+                    contentDescription = "Open Filters",
                     onClick = onOpenTraktFilters,
-                    interactionSource = filterInteraction,
-                    shape = pillShape,
-                    color = if (activeCount > 0) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (activeCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    ),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .tvFocusBorderOverlay(focused = filterFocused, shape = pillShape, focusScale = 1.0f)
-                        .testTag("open_trakt_filters_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = "Open Filters",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (activeCount > 0) "Filters ($activeCount)" else "Filters",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
+                    badgeCount = activeFilterCount,
+                    badgeTestTag = "home_filter_count_badge",
+                    isActive = activeFilterCount > 0,
+                    testTag = "open_trakt_filters_button"
+                )
             } else {
-                val sliderInteraction = remember { MutableInteractionSource() }
-                val sliderFocused by sliderInteraction.collectIsFocusedAsState()
-                val activeCount = state.filters.activeFilterCount
-                val sliderActive = isAdvancedFiltersExpanded || activeCount > 0
-                Surface(
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Tune,
+                    contentDescription = if (isAdvancedFiltersExpanded) "Hide filters" else "Show filters",
                     onClick = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
-                    interactionSource = sliderInteraction,
-                    shape = pillShape,
-                    color = if (sliderActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(
-                        1.dp,
-                        if (sliderActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    ),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .tvFocusBorderOverlay(focused = sliderFocused, shape = pillShape, focusScale = 1.0f)
-                        .testTag("filter_slider_toggle_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = if (isAdvancedFiltersExpanded) "Hide filters" else "Show filters",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (activeCount > 0) "Filters ($activeCount)" else "Filters",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
+                    badgeCount = activeFilterCount,
+                    badgeTestTag = "home_filter_count_badge",
+                    isActive = isAdvancedFiltersExpanded || activeFilterCount > 0,
+                    testTag = "filter_slider_toggle_button"
+                )
             }
 
             // Sort picker pill button with ASC/DESC arrow indicator
@@ -899,172 +862,31 @@ fun EmberHomeScreen(
                 testTag = "home_sort_picker_button"
             )
 
-            // Always-visible sleek Search Input Field filling remaining bar width
-            val searchInteraction = remember { MutableInteractionSource() }
-            val searchFocused by searchInteraction.collectIsFocusedAsState()
-            val searchShape = RoundedCornerShape(10.dp)
-            Surface(
-                shape = searchShape,
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (searchFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .tvFocusBorderOverlay(focused = searchFocused, shape = searchShape, focusScale = 1.0f)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    BasicTextField(
-                        value = state.query,
-                        onValueChange = onQueryChange,
-                        singleLine = true,
-                        interactionSource = searchInteraction,
-                        textStyle = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(
-                            onSearch = { keyboardController?.hide() }
-                        ),
-                        decorationBox = { innerTextField ->
-                            Box(
-                                contentAlignment = Alignment.CenterStart,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                if (state.query.isEmpty()) {
-                                    Text(
-                                        text = "Search",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                                innerTextField()
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(searchFocusRequester)
-                            .onPreviewKeyEvent { ev ->
-                                when {
-                                    ev.type == KeyEventType.KeyDown && ev.key == Key.Back -> {
-                                        keyboardController?.hide()
-                                        false
-                                    }
-                                    ev.type == KeyEventType.KeyDown &&
-                                        (ev.key == Key.DirectionCenter || ev.key == Key.Enter) -> {
-                                        showTvKeyboard()
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            }
-                            .testTag("ember_search_input")
-                    )
-                }
-            }
+            Spacer(Modifier.weight(1f))
 
-            // Clear (X) circular icon button
-            val clearInteraction = remember { MutableInteractionSource() }
-            val clearFocused by clearInteraction.collectIsFocusedAsState()
-            Surface(
-                onClick = {
-                    if (state.query.isNotEmpty()) {
-                        onQueryChange("")
-                    } else if (state.filters.advancedFilterCount > 0) {
-                        onResetFilters()
-                    }
-                    keyboardController?.hide()
+            // Collapsible circular search icon: opens expanded bar + Clear + Mic + keyboard ONLY on click
+            TrakrCollapsibleSearchControl(
+                query = state.query,
+                onQueryChange = onQueryChange,
+                onVoiceMessage = onShowMessage,
+                placeholder = "Search",
+                voicePrompt = "Say a movie or TV show title",
+                onClearWhenEmpty = {
+                    if (state.filters.advancedFilterCount > 0) onResetFilters()
                 },
-                interactionSource = clearInteraction,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, if (clearFocused) Color.Transparent else MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .size(34.dp)
-                    .tvFocusBorderOverlay(focused = clearFocused, shape = CircleShape, focusScale = 1.0f)
-                    .testTag("ember_search_clear_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Clear,
-                        contentDescription = "Clear search",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
-            // Voice Mic circular icon button
-            val voiceInteraction = remember { MutableInteractionSource() }
-            val voiceFocused by voiceInteraction.collectIsFocusedAsState()
-            Surface(
-                onClick = {
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a movie or TV show title")
-                    }
-                    try {
-                        voiceLauncher.launch(intent)
-                    } catch (_: ActivityNotFoundException) {
-                        onShowMessage("Voice search is not available on this device.")
-                    }
-                },
-                interactionSource = voiceInteraction,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, if (voiceFocused) Color.Transparent else MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .size(34.dp)
-                    .tvFocusBorderOverlay(focused = voiceFocused, shape = CircleShape, focusScale = 1.0f)
-                    .testTag("ember_voice_search_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Mic,
-                        contentDescription = "Voice search",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+                triggerTestTag = "home_search_icon_button",
+                inputTestTag = "ember_search_input",
+                clearTestTag = "ember_search_clear_button",
+                micTestTag = "ember_voice_search_button"
+            )
 
             // Refresh circular icon button
-            val refreshInteraction = remember { MutableInteractionSource() }
-            val refreshFocused by refreshInteraction.collectIsFocusedAsState()
-            Surface(
+            TrakrIconOnlyChip(
+                icon = Icons.Default.Refresh,
+                contentDescription = "Refresh catalog",
                 onClick = onRefresh,
-                interactionSource = refreshInteraction,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, if (refreshFocused) Color.Transparent else MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .size(34.dp)
-                    .tvFocusBorderOverlay(focused = refreshFocused, shape = CircleShape, focusScale = 1.0f)
-                    .testTag("ember_refresh_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Refresh catalog",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+                testTag = "ember_refresh_button"
+            )
         }
 
         if (isAdvancedFiltersExpanded) {
@@ -1080,102 +902,14 @@ fun EmberHomeScreen(
                 showResetAction = false
             )
         }
+        } // end LocalMinimumInteractiveComponentSize for top bar
 
-        // 2. Horizontal Rail Selector Strip (directly below top bar):
-        // Focusing or clicking a rail pill switches the multi-row 2:3 poster grid below.
-        LazyRow(
-            state = railStripListState,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(36.dp)
-                .focusGroup()
-                .testTag("home_rail_selector_strip")
-        ) {
-            items(railTabs, key = { it.key }) { tab ->
-                val isSelected = activeTab?.key == tab.key
-                val pillInteraction = remember { MutableInteractionSource() }
-                val pillFocused by pillInteraction.collectIsFocusedAsState()
-                val pillShape = RoundedCornerShape(10.dp)
-                val railRequester = remember(tab.key) {
-                    railFocusRequesters.getOrPut(tab.key) { FocusRequester() }
-                }
-                val labelText = if (tab.count > 0) "${tab.title} (${tab.count})" else tab.title
-
-                Surface(
-                    onClick = {
-                        hasManualRailChoiceForType = true
-                        selectedRailKey = tab.key
-                        if (!tab.isSearchResults) onSelectHomeRail(tab.key)
-                    },
-                    interactionSource = pillInteraction,
-                    shape = pillShape,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = when {
-                            pillFocused -> Color.Transparent
-                            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                        }
-                    ),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .focusRequester(railRequester)
-                        .onFocusChanged { focusState ->
-                            if (focusState.isFocused || focusState.hasFocus) {
-                                if (selectedRailKey != tab.key) {
-                                    hasManualRailChoiceForType = true
-                                    selectedRailKey = tab.key
-                                    if (!tab.isSearchResults) onSelectHomeRail(tab.key)
-                                } else if (programmaticTargetKey == tab.key) {
-                                    programmaticTargetKey = null
-                                }
-                            }
-                        }
-                        .tvFocusBorderOverlay(focused = pillFocused, shape = pillShape, focusScale = 1.0f)
-                        .testTag("home_rail_pill_${tab.key}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (tab.isContinueWatching) {
-                            Icon(
-                                imageVector = Icons.Default.PlayCircle,
-                                contentDescription = null,
-                                tint = if (isSelected || pillFocused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-                        Text(
-                            text = labelText,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected || pillFocused) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-        } // end LocalMinimumInteractiveComponentSize for top bar + rail selector strip
-
-        // 3. Fixed Ambient Hero Info Zone (non-selectable display banner so D-pad glides cleanly
-        // between the rail strip and poster grid below).
+        // 2. Fixed Ambient Hero Info Zone (fixed height so description length never shifts grid)
         NaboFocusedHeroBanner(
             hero = resolvedHero,
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.28f)
-                .heightIn(min = 144.dp, max = 180.dp)
+                .height(TrakrStyle.HeroBannerFixedHeight)
         )
 
         if (state.isCatalogLoading) {
@@ -1800,6 +1534,12 @@ internal fun NaboFocusedHeroBanner(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
+                    }
+                    if (hero.originatingService.isNotBlank()) {
+                        TrakrOriginatingServiceBadge(
+                            serviceName = hero.originatingService,
+                            testTag = "hero_originating_service_badge"
+                        )
                     }
                     if (hero.imdbRating.isNotBlank()) {
                         Row(

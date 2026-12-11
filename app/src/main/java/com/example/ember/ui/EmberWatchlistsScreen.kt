@@ -21,9 +21,17 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import com.example.ui.theme.TrakrDropdownOption
+import com.example.ui.theme.TrakrDropdownSelector
+import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrStyle
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -388,18 +396,44 @@ fun EmberWatchlistsScreen(
         runCatching { gridState.scrollToItem(0) }
     }
 
+    val personalDropdownOptions = remember(enabledPersonalLists) {
+        enabledPersonalLists.map { wl ->
+            TrakrDropdownOption(
+                id = wl.id,
+                label = wl.cleanName,
+                count = wl.itemCount
+            )
+        }
+    }
+    val curatedDropdownOptions = remember(enabledCuratedChips) {
+        enabledCuratedChips.map { c ->
+            TrakrDropdownOption(
+                id = c.id,
+                label = c.label,
+                count = c.count.takeIf { it > 0 },
+                leadingIcon = if (c.isContinueWatching) Icons.Default.PlayCircle else null
+            )
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(
+                start = 16.dp,
+                end = 16.dp,
+                top = TrakrStyle.TopBarTopPadding,
+                bottom = 6.dp
+            )
             .testTag("ember_watchlists_screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Top Row: Unified Watchlists title + side-by-side "Manage Lists" & "Sync" compact action chips
+        // 1. Top Row aligned inline with GlobalClockOverlay: Watchlists title, dropdown selectors, Manage Lists, icon-only @sync
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(TrakrStyle.TopBarHeight)
                 .padding(end = GlobalClockHeaderClearanceEnd)
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
@@ -412,14 +446,69 @@ fun EmberWatchlistsScreen(
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1
             )
+
+            // Personal Watchlists Dropdown (grid only updates on explicit selection, never on focus)
+            if (personalDropdownOptions.isNotEmpty()) {
+                val personalLabel = selectedPersonalList?.let { "${it.cleanName} (${it.itemCount})" }
+                    ?: "Personal Lists"
+                TrakrDropdownSelector(
+                    dialogTitle = "Personal Watchlists",
+                    selectedLabel = personalLabel,
+                    options = personalDropdownOptions,
+                    selectedId = if (activeSelectionMode == "personal") selectedPersonalId else null,
+                    onSelect = { chosen ->
+                        activeSelectionMode = "personal"
+                        onSelectSyncedList(chosen.id)
+                        enabledPersonalLists.firstOrNull { it.id == chosen.id }?.vseeListId?.let {
+                            onSelectList(it)
+                        }
+                    },
+                    leadingIcon = Icons.Default.Bookmarks,
+                    isHighlighted = activeSelectionMode == "personal",
+                    height = TrakrStyle.TopBarControlHeight,
+                    shape = TrakrStyle.PillShape,
+                    triggerTestTag = "personal_watchlists_chip_row",
+                    dialogTestTag = "personal_watchlists_dropdown_dialog",
+                    optionTestTagPrefix = "watchlist_chip",
+                    modifier = Modifier.widthIn(min = 120.dp, max = 230.dp)
+                )
+            }
+
+            // Curated Watchlists Dropdown (grid only updates on explicit selection, never on focus)
+            if (curatedDropdownOptions.isNotEmpty()) {
+                val curatedLabel = if (selectedCuratedChip.count > 0) {
+                    "${selectedCuratedChip.label} (${selectedCuratedChip.count})"
+                } else {
+                    selectedCuratedChip.label
+                }
+                TrakrDropdownSelector(
+                    dialogTitle = "Curated Lists",
+                    selectedLabel = curatedLabel,
+                    options = curatedDropdownOptions,
+                    selectedId = if (activeSelectionMode == "curated") selectedCuratedChip.id else null,
+                    onSelect = { chosen ->
+                        activeSelectionMode = "curated"
+                        selectedCuratedId = chosen.id
+                    },
+                    leadingIcon = if (selectedCuratedChip.isContinueWatching) Icons.Default.PlayCircle else null,
+                    isHighlighted = activeSelectionMode == "curated",
+                    height = TrakrStyle.TopBarControlHeight,
+                    shape = TrakrStyle.PillShape,
+                    triggerTestTag = "curated_watchlists_chip_row",
+                    dialogTestTag = "curated_watchlists_dropdown_dialog",
+                    optionTestTagPrefix = "watchlist_curated_chip",
+                    modifier = Modifier.widthIn(min = 120.dp, max = 230.dp)
+                )
+            }
+
             Spacer(Modifier.weight(1f))
-            val headerBtnShape = RoundedCornerShape(18.dp)
+            val headerBtnShape = TrakrStyle.PillShape
             Button(
                 onClick = onOpenManageLists,
                 shape = headerBtnShape,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 modifier = Modifier
-                    .heightIn(min = 34.dp)
+                    .height(TrakrStyle.TopBarControlHeight)
                     .tvSelectionOutline(shape = headerBtnShape, focusScale = 1.0f)
                     .testTag("watchlists_manage_lists_button")
             ) {
@@ -437,102 +526,20 @@ fun EmberWatchlistsScreen(
                     softWrap = false
                 )
             }
-            OutlinedButton(
+            // Icon-only @sync chip
+            TrakrIconOnlyChip(
+                icon = Icons.Default.Sync,
+                contentDescription = "Sync",
                 onClick = {
                     onSyncCloudNow()
                     onRefresh()
                 },
                 enabled = !state.isCloudSyncing,
-                shape = headerBtnShape,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier
-                    .heightIn(min = 34.dp)
-                    .tvSelectionOutline(shape = headerBtnShape, focusScale = 1.0f)
-                    .testTag("watchlists_sync_now_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = if (state.isCloudSyncing) "Syncing…" else "Sync",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+                isLoading = state.isCloudSyncing,
+                contentColor = MaterialTheme.colorScheme.primary,
+                testTag = "watchlists_sync_now_button"
+            )
         }
-        }
-
-        // 2. Row 1: Personal Watchlists Enabled as Watchlist Rows
-        if (enabledPersonalLists.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(vertical = 2.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusGroup()
-                    .testTag("personal_watchlists_chip_row")
-            ) {
-                items(enabledPersonalLists, key = { "personal_${it.id}" }) { wl ->
-                    val isSelected = activeSelectionMode == "personal" && wl.id == selectedPersonalId
-                    TvSelectableChip(
-                        label = "${wl.cleanName} (${wl.itemCount})",
-                        selected = isSelected,
-                        onClick = {
-                            activeSelectionMode = "personal"
-                            onSelectSyncedList(wl.id)
-                            if (wl.vseeListId != null) {
-                                onSelectList(wl.vseeListId)
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        minHeight = 32.dp,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                        modifier = Modifier.testTag("watchlist_chip_${wl.id}")
-                    )
-                }
-            }
-        }
-
-        // 3. Row 2 (New line below): Curated Watchlists Enabled as Watchlist Rows
-        if (enabledCuratedChips.isNotEmpty()) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(vertical = 2.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusGroup()
-                    .testTag("curated_watchlists_chip_row")
-            ) {
-                items(enabledCuratedChips, key = { "curated_${it.id}" }) { curated ->
-                    val isSelected = activeSelectionMode == "curated" && selectedCuratedChip.id == curated.id
-                    TvSelectableChip(
-                        label = if (curated.count > 0) "${curated.label} (${curated.count})" else curated.label,
-                        selected = isSelected,
-                        onClick = {
-                            activeSelectionMode = "curated"
-                            selectedCuratedId = curated.id
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        minHeight = 32.dp,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                        leadingIcon = if (curated.isContinueWatching) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Default.PlayCircle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        } else null,
-                        modifier = Modifier.testTag("watchlist_curated_chip_${curated.id}")
-                    )
-                }
-            }
         }
 
         // 4. Compact Media Filter Bar (All | Shows | Movies)

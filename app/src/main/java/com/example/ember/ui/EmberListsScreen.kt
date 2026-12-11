@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrStyle
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -157,7 +160,13 @@ fun EmberListsScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = GlobalClockHeaderClearanceEnd, top = 10.dp, bottom = 2.dp)
+                .padding(
+                    start = 16.dp,
+                    end = GlobalClockHeaderClearanceEnd,
+                    top = TrakrStyle.TopBarTopPadding,
+                    bottom = 2.dp
+                )
+                .height(TrakrStyle.TopBarHeight)
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -218,29 +227,16 @@ fun EmberListsScreen(
                 (selectedSection == "watchlists" || selectedSection == "smart_lists")
             if (showListsHeaderFilters) {
                 Spacer(Modifier.weight(1f))
-                val filterBtnShape = RoundedCornerShape(18.dp)
-                OutlinedButton(
+                val activeFilterCount = state.filters.activeFilterCount
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Tune,
+                    contentDescription = "Open Filters",
                     onClick = onOpenTraktFilters,
-                    shape = filterBtnShape,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .heightIn(min = 34.dp)
-                        .tvSelectionOutline(shape = filterBtnShape, focusScale = 1.0f)
-                        .testTag("lists_open_filters_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = "Filters",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
-                    )
-                }
+                    badgeCount = activeFilterCount,
+                    badgeTestTag = "lists_filter_count_badge",
+                    isActive = activeFilterCount > 0,
+                    testTag = "lists_open_filters_button"
+                )
             }
         }
         }

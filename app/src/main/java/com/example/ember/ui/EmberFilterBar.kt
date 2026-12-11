@@ -66,6 +66,8 @@ import com.example.ember.EmberSortOption
 import com.example.ember.TraktFilterOptions
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrStyle
 
 /**
  * Reusable 34.dp-aligned [All | Shows | Movies] segmented interactive pill group.
@@ -480,59 +482,16 @@ fun EmberBasicAndAdvancedFilterBar(
             }
 
             if (showSliderButton) {
-                val sliderInteraction = remember { MutableInteractionSource() }
-                val sliderFocused by sliderInteraction.collectIsFocusedAsState()
-                val activeAdvCount = filters.advancedFilterCount
-                val sliderActive = isAdvancedExpanded || activeAdvCount > 0
-                Surface(
+                val activeAdvCount = filters.activeFilterCount
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Tune,
+                    contentDescription = if (isAdvancedExpanded) "Hide filters" else "Show filters",
                     onClick = onToggleAdvanced,
-                    interactionSource = sliderInteraction,
-                    shape = RoundedCornerShape(50),
-                    color = if (sliderActive) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (sliderActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.outline
-                        }
-                    ),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .tvFocusBorderOverlay(focused = sliderFocused, shape = RoundedCornerShape(50), focusScale = 1.0f)
-                        .testTag("filter_slider_toggle_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = if (isAdvancedExpanded) "Hide filters" else "Show filters",
-                            tint = Color.White,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        if (activeAdvCount > 0) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = CircleShape
-                            ) {
-                                Text(
-                                    text = activeAdvCount.toString(),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 0.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+                    badgeCount = activeAdvCount,
+                    badgeTestTag = "filter_slider_count_badge",
+                    isActive = isAdvancedExpanded || activeAdvCount > 0,
+                    testTag = "filter_slider_toggle_button"
+                )
             }
 
             if (showResetAction) {

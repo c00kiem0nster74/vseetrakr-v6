@@ -66,6 +66,10 @@ data class EmberCard(
 
     fun posterAt(width: Int = 342): String? = resolvePosterUrl(poster, width)
 
+    /** Resolves the primary English-language originating streaming service / broadcast network when available. */
+    fun originatingService(): String =
+        StreamingServiceCatalog.resolveOriginatingService(services = services, networks = networks)
+
     companion object {
         private val TMDB_SIZE_REGEX = Regex("/t/p/(w\\d+|original)/")
 
@@ -153,7 +157,8 @@ data class FocusedMediaHeroUiModel(
         episodeCode.isNotBlank() || episodeName.isNotBlank() -> FocusedMediaFocusMode.SPECIFIC_EPISODE
         else -> FocusedMediaFocusMode.TOP_LEVEL_SHOW
     },
-    val focusKey: String = cardKey
+    val focusKey: String = cardKey,
+    val originatingService: String = ""
 )
 
 /**
@@ -668,43 +673,46 @@ data class ParentalGuidanceRange(
 }
 
 /**
- * Exact 2-column by 10-row non-scrolling TV Genre Selection grid specification (20 slots total:
- * 19 genre choices + 1 empty spacer in Row 10, Column 2).
+ * Balanced TV Genre Selection grid specification:
+ * - Top full-width "All" chip spanning both columns
+ * - 18 genre chips arranged in 9 balanced rows × 2 equal columns (zero empty spacer)
  */
 object TraktGenreGridSpec {
     const val COLUMNS = 2
     const val ROWS = 10
+    const val GENRE_ONLY_ROWS = 9
     const val ALL_GENRE_LABEL = "All"
 
     /**
-     * Exact 10 rows of `(leftLabel, rightLabelOrNull)` matching the required 2x10 non-scrolling grid:
-     * Row 1:  [ All ]         | [ Action ]
-     * Row 2:  [ Adventure ]   | [ Animation ]
-     * Row 3:  [ Comedy ]      | [ Crime ]
-     * Row 4:  [ Documentary ] | [ Drama ]
-     * Row 5:  [ Family ]      | [ Fantasy ]
-     * Row 6:  [ History ]     | [ Horror ]
-     * Row 7:  [ Music ]       | [ Mystery ]
-     * Row 8:  [ Romance ]     | [ Sci-Fi ]
-     * Row 9:  [ Thriller ]    | [ War ]
-     * Row 10: [ Western ]     | [ (Empty Spacer) ]
+     * 9 balanced rows of `(leftLabel, rightLabel)` rendered directly beneath the full-width "All" chip:
+     * Row 1: [ Action ]      | [ Adventure ]
+     * Row 2: [ Animation ]   | [ Comedy ]
+     * Row 3: [ Crime ]       | [ Documentary ]
+     * Row 4: [ Drama ]       | [ Family ]
+     * Row 5: [ Fantasy ]     | [ History ]
+     * Row 6: [ Horror ]      | [ Music ]
+     * Row 7: [ Mystery ]     | [ Romance ]
+     * Row 8: [ Sci-Fi ]      | [ Thriller ]
+     * Row 9: [ War ]         | [ Western ]
      */
-    val GRID_ROWS: List<Pair<String, String?>> = listOf(
-        "All" to "Action",
-        "Adventure" to "Animation",
-        "Comedy" to "Crime",
-        "Documentary" to "Drama",
-        "Family" to "Fantasy",
-        "History" to "Horror",
-        "Music" to "Mystery",
-        "Romance" to "Sci-Fi",
-        "Thriller" to "War",
-        "Western" to null
+    val BALANCED_GENRE_ROWS: List<Pair<String, String>> = listOf(
+        "Action" to "Adventure",
+        "Animation" to "Comedy",
+        "Crime" to "Documentary",
+        "Drama" to "Family",
+        "Fantasy" to "History",
+        "Horror" to "Music",
+        "Mystery" to "Romance",
+        "Sci-Fi" to "Thriller",
+        "War" to "Western"
     )
 
-    val ALL_SELECTABLE_GENRES: List<String> = GRID_ROWS
-        .flatMap { listOfNotNull(it.first, it.second) }
-        .filter { it != ALL_GENRE_LABEL }
+    /** Backward-compatible 10-row view (Row 1 = full-width "All", Rows 2..10 = balanced 2-column pairs). */
+    val GRID_ROWS: List<Pair<String, String?>> = listOf(ALL_GENRE_LABEL to null) +
+        BALANCED_GENRE_ROWS.map { (left, right) -> left to right }
+
+    val ALL_SELECTABLE_GENRES: List<String> = BALANCED_GENRE_ROWS
+        .flatMap { listOf(it.first, it.second) }
 }
 
 /**
@@ -853,81 +861,175 @@ enum class EmberSortOption(
 }
 
 /**
- * Canonical streaming service & broadcast network catalog with alias normalization and
- * multi-select OR matching used globally across Home, Discover, Watchlists/Smart Lists, and Calendar.
- *
- * Mainstream services are listed first in exact curated order, followed by a separate
- * alphabetically sorted sub-list of remaining services discovered from loaded titles.
+ * Canonical streaming service & broadcast network catalog with alias normalization,
+ * Hallmark family aggregation, English-primary filtering, user-managed Favorites,
+ * and multi-select OR matching used globally across Home, Discover, Watchlists, and Calendar.
  */
 object StreamingServiceCatalog {
-    val MAINSTREAM_SERVICES: List<String> = listOf(
-        "Netflix",
-        "Disney+",
-        "Prime",
-        "Crunchyroll",
-        "Paramount+",
-        "Apple",
-        "Peacock",
-        "Hulu",
-        "Showtime",
-        "Starz",
-        "Angel",
-        "CBS",
-        "NBC",
+    /**
+     * Default Favorite streaming services (English-primary, sorted alphabetically, including Hallmark).
+     */
+    val DEFAULT_FAVORITE_SERVICES: List<String> = listOf(
         "ABC",
-        "ESPN",
-        "PBS",
+        "Angel",
+        "Apple",
+        "CBS",
+        "Crunchyroll",
         "CW",
-        "Fox"
-    )
+        "Disney+",
+        "ESPN",
+        "Fox",
+        "Hallmark",
+        "Hulu",
+        "NBC",
+        "Netflix",
+        "Paramount+",
+        "PBS",
+        "Peacock",
+        "Prime",
+        "Showtime",
+        "Starz"
+    ).sortedBy { it.lowercase(Locale.US) }
 
-    val MAJOR_US_STREAMERS: List<String> = MAINSTREAM_SERVICES
+    /** Compatibility aliases pointing to alphabetical Favorites. */
+    val MAINSTREAM_SERVICES: List<String> = DEFAULT_FAVORITE_SERVICES
+    val MAJOR_US_STREAMERS: List<String> = DEFAULT_FAVORITE_SERVICES
+
+    /** All Hallmark family networks/services aggregated under the single "Hallmark" Favorite entry. */
+    val HALLMARK_FAMILY_ALIASES: Set<String> = setOf(
+        "hallmark",
+        "hallmark channel",
+        "hallmark mystery",
+        "hallmark movies & mysteries",
+        "hallmark movies and mysteries",
+        "hallmark movies",
+        "hallmark movies now",
+        "hallmark family",
+        "hallmark drama",
+        "hallmark+",
+        "hallmark plus",
+        "hallmark tv"
+    )
 
     private val IGNORED_DYNAMIC_NAMES = setOf(
         "", "tba", "tbd", "unknown", "none", "n/a", "other"
     )
+
+    /**
+     * Non-English primary streaming services and international broadcast networks excluded
+     * from the English-primary Streaming Services filter and originating service badges.
+     */
+    private val NON_ENGLISH_PRIMARY_EXACT = setOf(
+        "telemundo", "univision", "vix", "vix+", "vix gratis", "pantaya", "unimas", "unimás",
+        "galavision", "galavisión", "estrellatv", "estrella tv", "azteca", "tv azteca", "azteca uno",
+        "caracol", "caracol tv", "rcn", "canal+", "canal plus", "tf1", "france 2", "france 3",
+        "france 4", "france 5", "france.tv", "arte", "m6", "6play", "molotov", "ocs",
+        "rai", "raiplay", "mediaset", "mediaset infinity", "canale 5", "italia 1", "la7",
+        "zdf", "ard", "rtl", "rtl+", "prosieben", "sat.1", "joyn", "magenta tv", "wow",
+        "globo", "globoplay", "tv globo", "recordtv", "sbt", "band", "telefe", "eltrece",
+        "antena 3", "atresplayer", "telecinco", "cuatro", "la sexta", "movistar+", "movistar plus+",
+        "rtve", "rtve play", "flou", "mitele", "filmin",
+        "sonyliv", "zee5", "voot", "jiocinema", "altbalaji", "mx player", "eros now", "hoichoi",
+        "sun nxt", "aha", "shemaroo", "shemaroome", "manoramamax", "chaupal", "dangal play",
+        "tvb", "iqiyi", "youku", "tencent video", "wetv", "mango tv", "bilibili", "viu",
+        "viki", "rakuten viki", "kocowa", "wavve", "tving", "coupang play", "watcha",
+        "nhk", "fuji tv", "tv asahi", "nippon tv", "tv tokyo", "abema", "u-next", "dmm tv", "hulu japan",
+        "shahid", "shahid vip", "osn", "osn+", "starzplay arabia", "watch it", "jawwy tv",
+        "blutv", "exxen", "tod", "gain", "puhutv", "trt", "atv", "kanal d", "star tv",
+        "viaplay", "svt", "svt play", "tv4", "nrk", "nrk tv", "dr", "drtv", "yle", "yle areena",
+        "nos", "npo", "npo start", "videoland", "rtl xl", "vrt", "vtm", "streamz",
+        "tou.tv", "ici tou.tv", "club illico", "tva", "tva+", "canal vie", "noovo",
+        "canela", "canela.tv", "prensario", "blim", "claro video", "mercado play",
+        "cine.ar", "dgo", "directv go", "las estrellas", "canal 5", "imagen television",
+        "polsat", "tvn", "player.pl", "tvp", "ceska televize", "novaplus", "voyo", "kinopoisk", "ivi", "okko"
+    )
+
+    private val NON_ENGLISH_PRIMARY_KEYWORDS = listOf(
+        "español", "espanol", "latino", "français", "francais", "deutsch", "italiano",
+        "português", "portugues", "hindi", "tamil", "telugu", "malayalam", "punjabi",
+        "bengali", "marathi", "arabic", "turkish", "korean", "japanese", "mandarin",
+        "cantonese", "thai", "vietnamese", "russian", "polish", "dutch", "swedish",
+        "norwegian", "danish", "finnish", "greek", "hebrew", "telemundo", "univision",
+        "globoplay", "atresplayer", "movistar", "raiplay", "shahid", "zee5", "sonyliv"
+    )
+
+    fun isEnglishPrimaryService(rawName: String): Boolean {
+        val cleaned = rawName.trim()
+        if (cleaned.isEmpty()) return false
+        val low = cleaned.lowercase(Locale.US).replace(Regex("\\s+"), " ")
+        if (low in IGNORED_DYNAMIC_NAMES) return false
+        // Exclude non-Latin script network/service names (CJK, Cyrillic, Arabic, Devanagari, Hangul, Thai, etc.)
+        if (cleaned.any { ch -> ch.code > 0x024F && ch != '’' && ch != '‘' && ch != '–' && ch != '—' && ch != '•' }) {
+            return false
+        }
+        if (low in NON_ENGLISH_PRIMARY_EXACT) return false
+        if (NON_ENGLISH_PRIMARY_KEYWORDS.any { kw -> low.contains(kw) }) return false
+        return true
+    }
 
     fun canonicalize(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
         val lower = trimmed.lowercase(Locale.US)
             .replace(Regex("\\s+"), " ")
+        if (lower in HALLMARK_FAMILY_ALIASES || lower.startsWith("hallmark")) {
+            return "Hallmark"
+        }
         return when (lower) {
-            "netflix", "netflix basic with ads", "netflix standard with ads" -> "Netflix"
-            "disney+", "disney plus", "disneyplus", "disney+ hotstar" -> "Disney+"
-            "amazon", "amazon prime", "amazon prime video", "prime", "prime video", "amazon studios", "amazon video" -> "Prime"
+            "netflix", "netflix basic with ads", "netflix standard with ads", "netflix kids" -> "Netflix"
+            "disney+", "disney plus", "disneyplus", "disney+ hotstar", "disney channel", "disney xd" -> "Disney+"
+            "amazon", "amazon prime", "amazon prime video", "prime", "prime video", "amazon studios", "amazon video", "amazon prime video with ads" -> "Prime"
             "crunchyroll", "crunchyroll amazon channel" -> "Crunchyroll"
-            "paramount+", "paramount plus", "paramountplus", "paramount+ with showtime", "cbs all access" -> "Paramount+"
+            "paramount+", "paramount plus", "paramountplus", "paramount+ with showtime", "paramount+ amazon channel", "paramount plus apple tv channel", "cbs all access" -> "Paramount+"
             "apple", "apple tv", "apple tv+", "appletv+", "apple tv plus" -> "Apple"
-            "peacock", "peacock premium", "peacock tv" -> "Peacock"
+            "peacock", "peacock premium", "peacock premium plus", "peacock tv" -> "Peacock"
             "hulu" -> "Hulu"
-            "showtime", "sho" -> "Showtime"
-            "starz", "starz play" -> "Starz"
+            "showtime", "sho", "showtime amazon channel", "showtime apple tv channel" -> "Showtime"
+            "starz", "starz play", "starz amazon channel", "starz apple tv channel" -> "Starz"
             "angel", "angel studios" -> "Angel"
             "cbs" -> "CBS"
             "nbc" -> "NBC"
             "abc" -> "ABC"
             "espn", "espn+", "espn plus" -> "ESPN"
-            "pbs", "pbs kids", "pbs masterpiece" -> "PBS"
+            "pbs", "pbs kids", "pbs masterpiece", "pbs amazon channel" -> "PBS"
             "cw", "the cw" -> "CW"
             "fox", "fox broadcasting", "fox broadcasting company" -> "Fox"
-            "max", "hbo max", "hbomax" -> "Max"
+            "max", "hbo max", "hbomax", "max amazon channel" -> "Max"
             "hbo" -> "HBO"
             "usa", "usa netw", "usa network" -> "USA Network"
             "fx" -> "FX"
             "fxx" -> "FXX"
             "amc" -> "AMC"
-            "amc+" -> "AMC+"
+            "amc+", "amc plus", "amc+ amazon channel" -> "AMC+"
             "syfy" -> "Syfy"
             "tnt" -> "TNT"
             "tbs" -> "TBS"
             "bravo" -> "Bravo"
             "bbc", "bbc one", "bbc two" -> "BBC"
             "bbc america" -> "BBC America"
-            "hallmark", "hallmark channel" -> "Hallmark Channel"
-            "mgm+", "epix" -> "MGM+"
+            "mgm+", "mgm plus", "epix", "mgm+ amazon channel" -> "MGM+"
             "tubi", "tubi tv" -> "Tubi"
             "roku", "the roku channel" -> "The Roku Channel"
+            "pluto", "pluto tv" -> "Pluto TV"
+            "freevee", "amazon freevee" -> "Freevee"
+            "plex", "plex channel" -> "Plex"
+            "shudder", "shudder amazon channel" -> "Shudder"
+            "britbox", "britbox amazon channel" -> "BritBox"
+            "acorn", "acorn tv", "acorn tv amazon channel" -> "Acorn TV"
+            "discovery+", "discovery plus", "discovery+ amazon channel" -> "Discovery+"
+            "lifetime", "lifetime movie club" -> "Lifetime"
+            "a&e", "ae" -> "A&E"
+            "history", "history channel" -> "History"
+            "freeform" -> "Freeform"
+            "comedy central" -> "Comedy Central"
+            "nickelodeon", "nick" -> "Nickelodeon"
+            "cartoon network", "adult swim" -> "Cartoon Network"
+            "bet", "bet+" -> "BET+"
+            "ifc", "ifc films unlimited" -> "IFC"
+            "sundance", "sundance now" -> "Sundance Now"
+            "mubi" -> "MUBI"
+            "criterion", "criterion channel" -> "Criterion Channel"
+            "great american family", "great american pure flix", "pure flix" -> "Great American Family"
             else -> trimmed
         }
     }
@@ -940,34 +1042,79 @@ object StreamingServiceCatalog {
             .trim('_')
 
     /**
-     * Splits streaming services into (mainstreamOrdered, remainingAlphabetical) so UI dropdowns
-     * display mainstream services first in exact curated order followed by an alphabetical sub-list.
+     * Resolves the single primary English-language originating streaming service or broadcast network
+     * for display on hero bars and the Calendar item info pane.
      */
-    fun splitAvailableOptions(dynamicNames: Collection<String>): Pair<List<String>, List<String>> {
-        val mainstreamLower = MAINSTREAM_SERVICES.map { it.lowercase(Locale.US) }.toSet()
-        val extras = dynamicNames
-            .map { canonicalize(it) }
-            .filter { name ->
-                val low = name.lowercase(Locale.US)
-                name.isNotBlank() && low !in IGNORED_DYNAMIC_NAMES && low !in mainstreamLower
+    fun resolveOriginatingService(
+        services: Collection<String>,
+        networks: Collection<String> = emptyList()
+    ): String {
+        val orderedCandidates = buildList {
+            addAll(networks)
+            addAll(services)
+        }
+        for (raw in orderedCandidates) {
+            if (!isEnglishPrimaryService(raw)) continue
+            val canonical = canonicalize(raw)
+            if (canonical.isNotBlank() && isEnglishPrimaryService(canonical)) {
+                return canonical
             }
-            .distinctBy { it.lowercase(Locale.US) }
-            .sortedBy { it.lowercase(Locale.US) }
-        return MAINSTREAM_SERVICES to extras
+        }
+        return ""
     }
 
     /**
-     * Combines mainstream services first in exact curated order, followed by alphabetically sorted
-     * distinct canonical networks/services discovered from currently loaded catalog, Discover, and Calendar items.
+     * Splits English-primary streaming services into `(favoritesAlphabetical, othersAlphabetical)`
+     * using the active profile's user-managed [favoriteServices] list (defaulting to
+     * [DEFAULT_FAVORITE_SERVICES]). Both lists are strictly alphabetical and exclude
+     * non-English primary services.
      */
-    fun buildAvailableOptions(dynamicNames: Collection<String>): List<String> {
-        val (mainstream, extras) = splitAvailableOptions(dynamicNames)
-        return mainstream + extras
+    fun splitFavoritesAndOthers(
+        dynamicNames: Collection<String>,
+        favoriteServices: Collection<String> = DEFAULT_FAVORITE_SERVICES
+    ): Pair<List<String>, List<String>> {
+        val normalizedFavorites = favoriteServices
+            .map { canonicalize(it) }
+            .filter { it.isNotBlank() && isEnglishPrimaryService(it) }
+            .distinctBy { it.lowercase(Locale.US) }
+            .sortedBy { it.lowercase(Locale.US) }
+
+        val favLower = normalizedFavorites.map { it.lowercase(Locale.US) }.toSet()
+
+        val extras = dynamicNames
+            .filter { isEnglishPrimaryService(it) }
+            .map { canonicalize(it) }
+            .filter { name ->
+                val low = name.lowercase(Locale.US)
+                name.isNotBlank() &&
+                    isEnglishPrimaryService(name) &&
+                    low !in IGNORED_DYNAMIC_NAMES &&
+                    low !in favLower
+            }
+            .distinctBy { it.lowercase(Locale.US) }
+            .sortedBy { it.lowercase(Locale.US) }
+
+        return normalizedFavorites to extras
+    }
+
+    /**
+     * Compatibility helper delegating to [splitFavoritesAndOthers] with [DEFAULT_FAVORITE_SERVICES].
+     */
+    fun splitAvailableOptions(dynamicNames: Collection<String>): Pair<List<String>, List<String>> =
+        splitFavoritesAndOthers(dynamicNames = dynamicNames, favoriteServices = DEFAULT_FAVORITE_SERVICES)
+
+    fun buildAvailableOptions(
+        dynamicNames: Collection<String>,
+        favoriteServices: Collection<String> = DEFAULT_FAVORITE_SERVICES
+    ): List<String> {
+        val (favorites, extras) = splitFavoritesAndOthers(dynamicNames, favoriteServices)
+        return favorites + extras
     }
 
     /**
      * Multi-select OR predicate: returns true if [selectedServices] is empty, or if any entry
-     * in [itemServices] or [itemNetworks] matches any selected canonical service.
+     * in [itemServices] or [itemNetworks] (originating service + US availability) matches ANY
+     * selected canonical service (including full Hallmark family aggregation).
      */
     fun matchesAny(
         itemServices: Collection<String>,

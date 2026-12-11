@@ -324,12 +324,12 @@ object ResilientCuratedFallbackCatalog {
     }
 
     fun recommendedForYou(): List<CuratedDiscoverItem> = listOf(
-        curatedShow(95396, "Severance", 2022, 8.7, listOf("Drama", "Mystery", "Sci-Fi"), "Recommended", "Recommended for You", runtime = 50, overview = "Mark leads a team of office workers whose memories have been surgically divided between their work and personal lives."),
-        curatedShow(100088, "The Last of Us", 2023, 8.7, listOf("Drama", "Action", "Sci-Fi"), "Recommended for You", "Recommended for You", runtime = 58, overview = "Twenty years after modern civilization has been destroyed, Joel is hired to smuggle Ellie out of an oppressive quarantine zone."),
-        curatedShow(136315, "The Bear", 2022, 8.6, listOf("Drama", "Comedy"), "Recommended for You", "Recommended for You", runtime = 34, overview = "A young chef from the fine dining world returns to Chicago to run his family's sandwich shop."),
-        curatedMovie(157336, "Interstellar", 2014, 8.7, listOf("Sci-Fi", "Adventure", "Drama"), "Recommended for You", "Recommended for You", runtime = 169, overview = "A team of explorers travel through a wormhole in space in an attempt to ensure humanity's survival."),
-        curatedMovie(872585, "Oppenheimer", 2023, 8.3, listOf("Drama", "Thriller"), "Recommended for You", "Recommended for You", runtime = 180, overview = "The story of American scientist J. Robert Oppenheimer and his role in the development of the atomic bomb."),
-        curatedMovie(603692, "John Wick: Chapter 4", 2023, 7.7, listOf("Action", "Thriller", "Crime"), "Recommended for You", "Recommended for You", runtime = 169, overview = "John Wick uncovers a path to defeating The High Table while facing a new enemy with powerful alliances.")
+        curatedShow(95396, "Severance", 2022, 8.7, listOf("Drama", "Mystery", "Sci-Fi"), "Recommended", "Recommended", runtime = 50, overview = "Mark leads a team of office workers whose memories have been surgically divided between their work and personal lives."),
+        curatedShow(100088, "The Last of Us", 2023, 8.7, listOf("Drama", "Action", "Sci-Fi"), "Recommended", "Recommended", runtime = 58, overview = "Twenty years after modern civilization has been destroyed, Joel is hired to smuggle Ellie out of an oppressive quarantine zone."),
+        curatedShow(136315, "The Bear", 2022, 8.6, listOf("Drama", "Comedy"), "Recommended", "Recommended", runtime = 34, overview = "A young chef from the fine dining world returns to Chicago to run his family's sandwich shop."),
+        curatedMovie(157336, "Interstellar", 2014, 8.7, listOf("Sci-Fi", "Adventure", "Drama"), "Recommended", "Recommended", runtime = 169, overview = "A team of explorers travel through a wormhole in space in an attempt to ensure humanity's survival."),
+        curatedMovie(872585, "Oppenheimer", 2023, 8.3, listOf("Drama", "Thriller"), "Recommended", "Recommended", runtime = 180, overview = "The story of American scientist J. Robert Oppenheimer and his role in the development of the atomic bomb."),
+        curatedMovie(603692, "John Wick: Chapter 4", 2023, 7.7, listOf("Action", "Thriller", "Crime"), "Recommended", "Recommended", runtime = 169, overview = "John Wick uncovers a path to defeating The High Table while facing a new enemy with powerful alliances.")
     )
 
     fun newlyAvailable(todayIso: String = WatchProgressRepository.todayIsoDate()): List<CuratedDiscoverItem> {
