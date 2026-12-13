@@ -108,6 +108,16 @@ object WatchSessionTracker {
     private val _livePercentWatchedFlow = MutableStateFlow(0f)
     val livePercentWatchedFlow: StateFlow<Float> = _livePercentWatchedFlow.asStateFlow()
 
+    private val lastCompletedEpisodeByCardKey = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Int>>()
+
+    fun getLastCompletedEpisode(cardKey: String): Pair<Int, Int>? = lastCompletedEpisodeByCardKey[cardKey]
+
+    internal fun recordCompletedEpisode(cardKey: String, season: Int, episode: Int) {
+        if (cardKey.isNotBlank() && season >= 0 && episode > 0) {
+            lastCompletedEpisodeByCardKey[cardKey] = season to episode
+        }
+    }
+
     /**
      * Resolves exact runtime in minutes, defaulting to 45 min for TV episodes and 100 min for movies
      * whenever TMDB/Trakt metadata omits runtime.
@@ -389,6 +399,19 @@ object WatchSessionTracker {
             WatchExitAction.STOP_AND_MARK_WATCHED -> {
                 if (repo != null) {
                     persistProgressToRoom(finalized, maxOf(pct, finalized.watchedThreshold), repo)
+                }
+                if (finalized.isShow && finalized.seasonNumber != null && finalized.episodeNumber != null) {
+                    recordCompletedEpisode(finalized.cardKey, finalized.seasonNumber, finalized.episodeNumber)
+                    if (ctx != null) {
+                        runCatching {
+                            com.example.ember.EmberWatchedStore.markLocal(
+                                context = ctx,
+                                cardKey = finalized.cardKey,
+                                season = finalized.seasonNumber,
+                                episode = finalized.episodeNumber
+                            )
+                        }
+                    }
                 }
                 if (finalized.shouldScrobbleTrakt) {
                     val stopPct = percentDouble.coerceIn(finalized.watchedThreshold * 100.0, 100.0)

@@ -345,7 +345,7 @@ class TraktCalendarWeeklyAgendaRobolectricTest {
         composeRule.onNodeWithTag("calendar_today").assertIsDisplayed()
         composeRule.onNodeWithTag("calendar_next_week").assertIsDisplayed()
         composeRule.onNodeWithTag("calendar_active_range").assertIsDisplayed()
-        composeRule.onNodeWithTag("calendar_cam_filtered_badge").assertIsDisplayed()
+        composeRule.onNodeWithTag("calendar_cam_filtered_badge").assertDoesNotExist()
 
         // 2. 7-Column Weekly Grid (Mon..Sun) with watched checkmark, Heat VOD / VOD Ultra badges, and CAM excluded
         composeRule.onNodeWithTag("calendar_weekly_grid").assertIsDisplayed()

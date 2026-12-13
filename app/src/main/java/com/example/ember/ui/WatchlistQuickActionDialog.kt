@@ -3,9 +3,11 @@ package com.example.ember.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,12 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.BookmarkAdded
-import androidx.compose.material.icons.filled.BookmarkRemove
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RemoveCircleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +37,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -58,6 +57,9 @@ import com.example.ember.EmberCard
 import com.example.ember.UnifiedWatchlistSummary
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.TrakrIcons
+import com.example.ui.theme.TrakrStyle
+import kotlinx.coroutines.delay
 
 private const val GLOBAL_OK_LONG_PRESS_THRESHOLD_MS = 450L
 
@@ -119,6 +121,11 @@ fun Modifier.tvLongPressOk(
  * Global D-pad Quick-Action & Watchlist Picker Dialog invoked by long-pressing OK on any
  * media item across Home, Watchlists, Smart Lists, Calendar, Discover, Theatre Guide, Trakt,
  * or Cast & Crew filmography screens.
+ *
+ * Opens with NO option pre-selected/highlighted or pre-checked by default, holding focus on a
+ * neutral anchor until the user presses a D-pad direction key. Primary order:
+ * 1) "Add to Watchlist" (or "Remove from Watchlist")
+ * 2) "Mark as watched" (or "Mark as unwatched")
  */
 @Composable
 fun GlobalWatchlistQuickActionDialog(
@@ -136,9 +143,19 @@ fun GlobalWatchlistQuickActionDialog(
     isInContinueWatching: Boolean = false,
     onRemoveFromContinueWatching: () -> Unit = {}
 ) {
+    val neutralFocusRequester = remember { FocusRequester() }
+    val firstOptionFocusRequester = remember { FocusRequester() }
+    var hasUserDpadInput by remember(card.key) { mutableStateOf(false) }
+
+    LaunchedEffect(card.key) {
+        delay(20)
+        runCatching { neutralFocusRequester.requestFocus() }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
+        shape = TrakrStyle.DialogShape,
         modifier = Modifier.testTag("poster_quick_actions_dialog"),
         title = {
             Row(
@@ -178,88 +195,128 @@ fun GlobalWatchlistQuickActionDialog(
             }
         },
         text = {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp)
-                    .focusGroup()
-                    .testTag("global_watchlist_quick_actions_list"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item(key = "quick_toggle_primary_watchlist") {
-                    GlobalQuickActionRow(
-                        label = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist",
-                        icon = if (isInWatchlist) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
-                        accent = !isInWatchlist,
-                        testTag = "quick_action_toggle_watchlist",
-                        onClick = onToggleDefaultWatchlist
-                    )
-                }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Neutral initial focus holder so NO menu option is pre-selected or pre-highlighted on open.
+                Box(
+                    modifier = Modifier
+                        .size(1.dp)
+                        .focusRequester(neutralFocusRequester)
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (ev.key) {
+                                Key.DirectionDown, Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight -> {
+                                    hasUserDpadInput = true
+                                    runCatching { firstOptionFocusRequester.requestFocus() }
+                                    true
+                                }
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                    // Swallow accidental OK before any option is highlighted
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        .focusable()
+                        .testTag("quick_action_neutral_focus_anchor")
+                )
 
-                if (unifiedWatchlists.isNotEmpty()) {
-                    item(key = "watchlist_picker_header") {
-                        Text(
-                            text = "ADD / TOGGLE IN SPECIFIC WATCHLIST",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                    }
-                    items(unifiedWatchlists, key = { "wl_pick_${it.id}" }) { wl ->
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown &&
+                                (ev.key == Key.DirectionDown || ev.key == Key.DirectionUp ||
+                                    ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)
+                            ) {
+                                hasUserDpadInput = true
+                            }
+                            false
+                        }
+                        .focusGroup()
+                        .testTag("global_watchlist_quick_actions_list"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // 1st Option: Add to Watchlist / Remove from Watchlist
+                    item(key = "quick_toggle_primary_watchlist") {
                         GlobalQuickActionRow(
-                            label = "${wl.cleanName} (${wl.itemCount})",
-                            icon = Icons.Default.BookmarkAdded,
-                            accent = false,
-                            testTag = "quick_action_watchlist_${wl.id}",
-                            onClick = { onToggleSpecificWatchlist(wl.id) }
+                            label = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist",
+                            icon = if (isInWatchlist) TrakrIcons.WatchlistRemove else TrakrIcons.WatchlistAdd,
+                            showFocusHighlight = hasUserDpadInput,
+                            testTag = "quick_action_toggle_watchlist",
+                            modifier = Modifier.focusRequester(firstOptionFocusRequester),
+                            onClick = onToggleDefaultWatchlist
                         )
                     }
-                }
 
-                item(key = "quick_actions_divider") {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(vertical = 2.dp)
-                    )
-                }
-
-                item(key = "quick_mark_watched") {
-                    GlobalQuickActionRow(
-                        label = if (isWatched) "Watched" else "Mark Watched",
-                        icon = Icons.Default.CheckCircle,
-                        testTag = "quick_action_mark_watched",
-                        onClick = onMarkWatched
-                    )
-                }
-                if (isInContinueWatching) {
-                    item(key = "quick_remove_continue_watching") {
+                    // 2nd Option: Mark as watched / Mark as unwatched
+                    item(key = "quick_mark_watched") {
                         GlobalQuickActionRow(
-                            label = "Remove from Continue Watching",
-                            icon = Icons.Default.RemoveCircleOutline,
-                            accent = false,
-                            testTag = "quick_action_remove_continue_watching",
-                            onClick = onRemoveFromContinueWatching
+                            label = if (isWatched) "Mark as unwatched" else "Mark as watched",
+                            icon = if (isWatched) TrakrIcons.Watched else TrakrIcons.Unwatched,
+                            showFocusHighlight = hasUserDpadInput,
+                            testTag = "quick_action_mark_watched",
+                            onClick = onMarkWatched
                         )
                     }
-                }
-                item(key = "quick_heat_vod") {
-                    GlobalQuickActionRow(
-                        label = "Watch on Heat",
-                        icon = Icons.Default.PlayArrow,
-                        accent = true,
-                        testTag = "quick_action_watch_heat_vod",
-                        onClick = onWatchHeatVod
-                    )
-                }
-                item(key = "quick_vod_ultra") {
-                    GlobalQuickActionRow(
-                        label = "Watch on Ultra",
-                        icon = Icons.Default.LiveTv,
-                        accent = true,
-                        testTag = "quick_action_watch_vod_ultra",
-                        onClick = onWatchVodUltra
-                    )
+
+                    if (isInContinueWatching) {
+                        item(key = "quick_remove_continue_watching") {
+                            GlobalQuickActionRow(
+                                label = "Remove from Continue Watching",
+                                icon = Icons.Default.RemoveCircleOutline,
+                                showFocusHighlight = hasUserDpadInput,
+                                testTag = "quick_action_remove_continue_watching",
+                                onClick = onRemoveFromContinueWatching
+                            )
+                        }
+                    }
+
+                    item(key = "quick_heat_vod") {
+                        GlobalQuickActionRow(
+                            label = "Watch on Heat",
+                            icon = TrakrIcons.Play,
+                            showFocusHighlight = hasUserDpadInput,
+                            testTag = "quick_action_watch_heat_vod",
+                            onClick = onWatchHeatVod
+                        )
+                    }
+                    item(key = "quick_vod_ultra") {
+                        GlobalQuickActionRow(
+                            label = "Watch on Ultra",
+                            icon = TrakrIcons.Service,
+                            showFocusHighlight = hasUserDpadInput,
+                            testTag = "quick_action_watch_vod_ultra",
+                            onClick = onWatchVodUltra
+                        )
+                    }
+
+                    if (unifiedWatchlists.isNotEmpty()) {
+                        item(key = "quick_actions_divider") {
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
+                        item(key = "watchlist_picker_header") {
+                            Text(
+                                text = "ADD / TOGGLE IN SPECIFIC WATCHLIST",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                        items(unifiedWatchlists, key = { "wl_pick_${it.id}" }) { wl ->
+                            GlobalQuickActionRow(
+                                label = "${wl.cleanName} (${wl.itemCount})",
+                                icon = TrakrIcons.Watchlist,
+                                showFocusHighlight = hasUserDpadInput,
+                                testTag = "quick_action_watchlist_${wl.id}",
+                                onClick = { onToggleSpecificWatchlist(wl.id) }
+                            )
+                        }
+                    }
                 }
             }
         },
@@ -296,24 +353,26 @@ private fun GlobalQuickActionRow(
     icon: ImageVector,
     testTag: String,
     onClick: () -> Unit,
-    accent: Boolean = false
+    showFocusHighlight: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val effectiveFocused = focused && showFocusHighlight
     val shape = RoundedCornerShape(12.dp)
     Surface(
         onClick = onClick,
         interactionSource = interaction,
         shape = shape,
-        color = if (accent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(
             width = 1.dp,
-            color = if (accent) MaterialTheme.colorScheme.primary.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outline
+            color = if (effectiveFocused) Color.Transparent else MaterialTheme.colorScheme.outline
         ),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 46.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape)
+            .tvFocusBorderOverlay(focused = effectiveFocused, shape = shape, focusScale = 1.0f)
             .testTag(testTag)
     ) {
         Row(
@@ -326,14 +385,14 @@ private fun GlobalQuickActionRow(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = Color.White,
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

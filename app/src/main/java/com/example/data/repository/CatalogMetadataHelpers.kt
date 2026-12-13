@@ -28,7 +28,7 @@ object CamVideoDetector {
     )
 
     private val CAM_TITLE_TAG_REGEX = Regex(
-        """(?i)(?:[\(\[\{]\s*(?:hd[\s\-_]?cam|hq[\s\-_]?cam|cam[\s\-_]?rip|cam|hd[\s\-_]?ts|ts|telesync|telecine|screener|bootleg)\s*[\)\]\}]|(?:^|[\s\-_.])(?:hdcam|hd-cam|camrip|cam-rip|telesync|telecine|hdts|dvdscr)(?:$|[\s\-_.])|\s-\s*(?:cam|hdcam|ts)\s*$)"""
+        """(?i)(?:[\(\[\{]\s*(?:hd[\s\-_]?cam|hq[\s\-_]?cam|cam[\s\-_]?rip|cam|hd[\s\-_]?ts|ts|telesync|telecine|screener|bootleg)(?:\s+(?:rip|release|version|copy|v\d+))?\s*[\)\]\}]|(?:^|[\s\-_.\(\[\{])(?:hdcam|hd-cam|hqcam|hq-cam|camrip|cam-rip|telesync|telecine|hdts|dvdscr)(?:$|[\s\-_.\)\]\}])|\s-\s*(?:cam|hdcam|ts)\s*$)"""
     )
 
     fun isCamQuality(raw: String?): Boolean {

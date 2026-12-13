@@ -2,15 +2,17 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Metallic Slate, Gunmetal Grey & Brushed Silver Dark Palette + Trakt Violet (#8B5CF6) Accent
-val MetallicSlateCanvas = Color(0xFF10131A)
-val MetallicSlateSurface = Color(0xFF1B202B)
-val MetallicSilverPill = Color(0xFF272E3B)
-val MetallicSilverBorder = Color(0x2ECBD5E1) // 18% brushed silver hairline border
-val MetallicSilverAccent = Color(0xFFC8D2E0)
+// @vseetrakr Obsidian Slate, Brushed Silver, Trakt Violet (#8B5CF6) & Cohesive Teal-Cyan Secondary Palette
+val MetallicSlateCanvas = Color(0xFF0C1118)
+val MetallicSlateSurface = Color(0xFF151C27)
+val MetallicSilverPill = Color(0xFF212A38)
+val MetallicSilverBorder = Color(0x33CBD5E1) // 20% brushed silver hairline border
+val MetallicSilverAccent = Color(0xFF5EEAD4) // Cohesive cool teal-silver secondary accent from @vseetrakr palette
+val VSeeSecondaryContainer = Color(0xFF16323B)
+val VSeeOnSecondaryContainer = Color(0xFFD6F7F2)
 val TraktViolet = Color(0xFF8B5CF6)
 val TraktVioletDeep = Color(0xFF6D28D9)
-val TraktVioletContainer = Color(0xFF312264)
+val TraktVioletContainer = Color(0xFF2E215E)
 
 val CharcoalCanvas = MetallicSlateCanvas
 val CharcoalElevatedSurface = MetallicSlateSurface
@@ -20,15 +22,15 @@ val CharcoalPillBorder = MetallicSilverBorder
 val AmberGold = Color(0xFFFFB300)
 val EmeraldWatched = Color(0xFF34D399)
 val CoralError = Color(0xFFFB7185)
-val TextPrimaryDark = Color(0xFFF4F6FA)
-val TextSecondaryDark = Color(0xFFA8B3C4)
+val TextPrimaryDark = Color(0xFFF4F7FB)
+val TextSecondaryDark = Color(0xFFA7B5C8)
 val BorderSubtleDark = MetallicSilverBorder
 
-// Backward-compatible semantic aliases mapped to the Metallic Slate & Silver palette
+// Backward-compatible semantic aliases mapped to the @vseetrakr palette
 val ObsidianBg = MetallicSlateCanvas
 val ObsidianSurface = MetallicSlateSurface
 val ObsidianSurfaceVariant = MetallicSilverPill
-val ObsidianCardElevated = Color(0xFF313949)
+val ObsidianCardElevated = Color(0xFF2A3446)
 val ElectricCyan = TraktViolet
 val DeepCyan = TraktVioletDeep
 
@@ -37,12 +39,14 @@ val DaylightBg = Color(0xFFF4F7FB)
 val DaylightSurface = Color(0xFFFFFFFF)
 val DaylightSurfaceVariant = Color(0xFFE9EFF7)
 val DaylightPrimary = Color(0xFF7C3AED)
-val DaylightSecondary = Color(0xFFD97706)
+val DaylightSecondary = Color(0xFF0D9488)
 val TextPrimaryLight = Color(0xFF0F172A)
 val TextSecondaryLight = Color(0xFF475569)
 val BorderSubtleLight = Color(0xFFCBD5E1)
 
-// High-Visibility TV Remote Focus & Selection Outline (crisp 2.dp Color.White ring)
+// High-Visibility TV Remote Focus & Selection Outline (high-contrast bright green #00E676)
+val FocusBrightGreen = Color(0xFF00E676)
+val FocusGreenLight = Color(0xFF00A854)
 val FocusWhite = Color.White
-val FocusYellowDark = FocusWhite
-val FocusYellowLight = Color(0xFF111827)
+val FocusYellowDark = FocusBrightGreen
+val FocusYellowLight = FocusGreenLight

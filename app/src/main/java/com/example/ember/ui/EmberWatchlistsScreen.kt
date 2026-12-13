@@ -230,6 +230,7 @@ fun EmberWatchlistsScreen(
         }
     }
     val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    var lastOpenedCardIndex by remember { mutableStateOf(-1) }
 
     // Default curated chip: Continue Watching (or restored selection mode when returning from a title drill-down)
     var activeSelectionMode by remember {
@@ -381,12 +382,19 @@ fun EmberWatchlistsScreen(
                 return@LaunchedEffect
             }
         }
-        val idx = filteredCards.indexOfFirst { it.key == target.cardKey }
-        if (idx >= 0) {
-            runCatching { gridState.scrollToItem(idx) }
+        val cardKeys = filteredCards.map { it.key }
+        val prevIdx = if (target.itemIndex >= 0) target.itemIndex else lastOpenedCardIndex
+        val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
+            cardKeys = cardKeys,
+            targetCardKey = target.cardKey,
+            previousIndex = prevIdx
+        )
+        if (resolvedIdx >= 0) {
+            val resolvedKey = cardKeys[resolvedIdx]
+            runCatching { gridState.scrollToItem(resolvedIdx) }
             yield()
             withFrameNanos { }
-            runCatching { cardFocusRequesters[target.cardKey]?.requestFocus() }
+            runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
         }
         onConsumeReturnTarget()
     }
@@ -657,6 +665,7 @@ fun EmberWatchlistsScreen(
                             isInWatchlist = activeSelectionMode == "personal" || mediaKey in watchlistKeys || card.key in watchlistKeys,
                             compact = true,
                             onClick = {
+                                lastOpenedCardIndex = filteredCards.indexOfFirst { it.key == card.key }
                                 if (onOpenTitleFromWatchlist != null) {
                                     onOpenTitleFromWatchlist(activeSelectionMode, activeListKey, card)
                                 } else {

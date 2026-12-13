@@ -166,8 +166,8 @@ class CharcoalThemeHeroAndWatchTrackerRobolectricTest {
         composeRule.onNodeWithTag("poster_card_${cwCard.key}").performTouchInput { longClick() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("poster_quick_actions_dialog").assertIsDisplayed()
-        composeRule.onNodeWithText("Mark Watched").assertIsDisplayed()
-        composeRule.onNodeWithText("+ Watchlist").assertIsDisplayed()
+        composeRule.onNodeWithText("Add to Watchlist").assertIsDisplayed()
+        composeRule.onNodeWithText("Mark as watched").assertIsDisplayed()
         composeRule.onNodeWithText("Watch on Heat VOD").assertIsDisplayed()
         composeRule.onNodeWithText("Watch on VOD Ultra").assertIsDisplayed()
 

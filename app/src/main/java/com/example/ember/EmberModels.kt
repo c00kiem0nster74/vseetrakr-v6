@@ -2194,44 +2194,134 @@ object EmberAvailability {
     }
 
     /**
-     * Resolves the next unwatched, aired, and platform-available episode for [targetApp]
-     * (prioritizing regular seasons 1..N in order, then Season 0 specials if present).
-     * Returns null when 0 unwatched available episodes remain for [targetApp].
+     * Resolves the next unwatched, aired, and platform-available episode for [targetApp] in strict
+     * ascending `(season, episode)` order (regular seasons 1..N first, then Season 0 specials).
+     *
+     * Always advances forward past [afterEpisode] (or the highest watched episode in [watchedEpisodes])
+     * so "Watch Next" / "Play Next" never regresses to an earlier/previous episode when earlier
+     * episodes were unmarked or watched on another device. Returns `null` when 0 unwatched
+     * available episodes remain ahead.
      */
     fun resolveNextAvailableUnwatchedEpisode(
         detail: EmberTitleDetail?,
         seasons: List<EmberSeason>,
         watchedEpisodes: Set<Pair<Int, Int>>,
         targetApp: EmberWatchApp,
-        todayIso: String = com.example.data.repository.WatchProgressRepository.todayIsoDate()
+        todayIso: String = com.example.data.repository.WatchProgressRepository.todayIsoDate(),
+        afterEpisode: Pair<Int, Int>? = null
     ): Pair<EmberSeason, EmberEpisode>? {
-        val orderedSeasons = seasons.sortedWith(
-            compareBy<EmberSeason> { it.number == 0 }.thenBy { it.number }
-        )
+        val orderedSeasons = seasons
+            .distinctBy { it.number }
+            .sortedWith(compareBy<EmberSeason> { it.number == 0 }.thenBy { it.number })
+
+        val orderedAvailable = mutableListOf<Pair<EmberSeason, EmberEpisode>>()
         for (season in orderedSeasons) {
             val seasonUltra = targetApp == EmberWatchApp.VodUltra && episodeAvailableOnVodUltra(detail, season)
-            val orderedEps = season.episodes.sortedBy { it.episode }
+            val orderedEps = season.episodes
+                .distinctBy { it.episode }
+                .sortedBy { it.episode }
             for (ep in orderedEps) {
-                if ((season.number to ep.episode) in watchedEpisodes) continue
                 val availableOnTarget = when (targetApp) {
                     EmberWatchApp.HeatVod -> episodeAvailableOnHeatVod(detail, ep)
                     EmberWatchApp.VodUltra -> seasonUltra
                 }
                 if (!availableOnTarget) continue
                 val cleanAir = ep.airDate.takeIf { it.isNotBlank() }
-                // Treat aired episodes (or episodes with no air date metadata yet but explicitly carrying a playable stream on the platform) as available,
-                // while strictly excluding future air dates.
                 val notFuture = cleanAir == null || com.example.data.repository.WatchProgressRepository.isAiredAndAvailable(
                     airDate = cleanAir,
                     isAvailable = true,
                     todayIso = todayIso
                 )
                 if (notFuture) {
-                    return season to ep
+                    orderedAvailable += (season to ep)
                 }
             }
         }
-        return null
+        if (orderedAvailable.isEmpty()) return null
+
+        val episodeComparator = compareBy<Pair<Int, Int>> { it.first == 0 }
+            .thenBy { it.first }
+            .thenBy { it.second }
+
+        val highestWatched = watchedEpisodes
+            .filter { it.first >= 0 && it.second > 0 }
+            .maxWithOrNull(episodeComparator)
+
+        val anchor: Pair<Int, Int>? = listOfNotNull(afterEpisode, highestWatched)
+            .maxWithOrNull(episodeComparator)
+
+        if (anchor != null) {
+            return orderedAvailable.firstOrNull { (season, ep) ->
+                val coord = season.number to ep.episode
+                coord !in watchedEpisodes && episodeComparator.compare(coord, anchor) > 0
+            }
+        }
+
+        return orderedAvailable.firstOrNull { (season, ep) ->
+            (season.number to ep.episode) !in watchedEpisodes
+        }
+    }
+
+    /**
+     * Builds a strictly ascending Heat VOD [com.example.autopilot.EpisodeLaunchPayload] for
+     * `(targetSeasonNumber, targetEpisodeNumber)`.
+     *
+     * Deduplicates and sorts episodes ascending within each season (and appends subsequent seasons'
+     * aired playable episodes in ascending `(season, episode)` order) so Heat VOD's built-in
+     * "Play Next" (`episodeIndex + 1`) always advances forward to the next episode in sequence
+     * rather than playing the previous episode when source APIs return descending episode arrays.
+     */
+    fun buildHeatVodEpisodePayload(
+        seasons: List<EmberSeason>,
+        targetSeasonNumber: Int,
+        targetEpisodeNumber: Int,
+        todayIso: String = com.example.data.repository.WatchProgressRepository.todayIsoDate()
+    ): com.example.autopilot.EpisodeLaunchPayload? {
+        val orderedSeasons = seasons
+            .distinctBy { it.number }
+            .sortedWith(compareBy<EmberSeason> { it.number == 0 }.thenBy { it.number })
+        val targetSeasonIdx = orderedSeasons.indexOfFirst { it.number == targetSeasonNumber }
+        if (targetSeasonIdx < 0) return null
+
+        val playlist = mutableListOf<Triple<Int, EmberEpisode, String>>()
+        for (sIdx in targetSeasonIdx until orderedSeasons.size) {
+            val season = orderedSeasons[sIdx]
+            // Don't auto-chain from regular seasons into Season 0 specials
+            if (targetSeasonNumber > 0 && season.number == 0) continue
+            val sortedEps = season.episodes
+                .filter { it.heatId.isNotBlank() }
+                .distinctBy { it.episode }
+                .sortedBy { it.episode }
+            for (ep in sortedEps) {
+                val isExactTarget = season.number == targetSeasonNumber && ep.episode == targetEpisodeNumber
+                val cleanAir = ep.airDate.takeIf { it.isNotBlank() }
+                val notFuture = cleanAir == null || com.example.data.repository.WatchProgressRepository.isAiredAndAvailable(
+                    airDate = cleanAir,
+                    isAvailable = true,
+                    todayIso = todayIso
+                )
+                if (!isExactTarget && !notFuture) continue
+                val titleLabel = if (season.number == targetSeasonNumber) {
+                    "${ep.episode}. ${ep.title.ifBlank { "Episode ${ep.episode}" }}"
+                } else {
+                    "S%02dE%02d · %s".format(season.number, ep.episode, ep.title.ifBlank { "Episode ${ep.episode}" })
+                }
+                playlist += Triple(season.number, ep, titleLabel)
+            }
+        }
+
+        val targetIndex = playlist.indexOfFirst { (sNum, ep, _) ->
+            sNum == targetSeasonNumber && ep.episode == targetEpisodeNumber
+        }
+        if (targetIndex < 0) return null
+
+        return com.example.autopilot.EpisodeLaunchPayload(
+            season = targetSeasonNumber,
+            episode = targetEpisodeNumber,
+            index = targetIndex,
+            ids = ArrayList(playlist.map { it.second.heatId }),
+            titles = ArrayList(playlist.map { it.third })
+        )
     }
 
     fun isInstalled(context: Context, app: EmberWatchApp): Boolean =
@@ -2239,8 +2329,9 @@ object EmberAvailability {
 }
 
 /**
- * Preserves the exact source screen, selected watchlist/list/rail, and focused item card key
- * when the user drills into [EmberTitleOverlay] so returning restores both list selection and card focus.
+ * Preserves the exact source screen, selected watchlist/list/rail, focused item card key, and
+ * list index when the user drills into [EmberTitleOverlay] so returning restores list selection
+ * and card focus (or focuses the immediately preceding item if the card was removed from the list).
  */
 data class DrillDownReturnTarget(
     val screen: EmberScreen,
@@ -2248,8 +2339,31 @@ data class DrillDownReturnTarget(
     val cardKey: String,
     val mediaType: String? = null,
     val selectionMode: String? = null,
+    val itemIndex: Int = -1,
     val token: Long = System.nanoTime()
 )
+
+/**
+ * Resolves which index in [cardKeys] should receive D-pad focus after closing a detail screen:
+ * 1. Exact index of [targetCardKey] if it is still present in the list.
+ * 2. The item immediately before its previous position (`(previousIndex - 1).coerceIn(0, cardKeys.lastIndex)`)
+ *    if [targetCardKey] is no longer present in the list.
+ * 3. `-1` if [cardKeys] is empty.
+ */
+fun resolveReturnFocusIndex(
+    cardKeys: List<String>,
+    targetCardKey: String,
+    previousIndex: Int
+): Int {
+    if (cardKeys.isEmpty()) return -1
+    val exactIdx = cardKeys.indexOf(targetCardKey)
+    if (exactIdx >= 0) return exactIdx
+    return if (previousIndex >= 0) {
+        (previousIndex - 1).coerceIn(0, cardKeys.lastIndex)
+    } else {
+        0
+    }
+}
 
 /**
  * Lightweight per-key TTL cache & in-flight throttle for automatic list and calendar syncs

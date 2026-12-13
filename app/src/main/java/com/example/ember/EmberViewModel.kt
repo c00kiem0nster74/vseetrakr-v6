@@ -1586,7 +1586,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         listKey: String? = null,
         selectionMode: String? = null,
         initialSeason: Int? = null,
-        knownTraktId: Int = 0
+        knownTraktId: Int = 0,
+        itemIndex: Int = -1
     ) {
         val current = _uiState.value
         activeDrillDownOrigin = DrillDownReturnTarget(
@@ -1594,7 +1595,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             listKey = listKey,
             cardKey = card.key,
             mediaType = current.filters.type,
-            selectionMode = selectionMode
+            selectionMode = selectionMode,
+            itemIndex = itemIndex
         )
         openTitle(card = card, initialSeason = initialSeason, knownTraktId = knownTraktId)
     }
@@ -1917,14 +1919,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         // When launching a TV show from the top "Watch Next on Heat" chip or Quick Launch (season == null && episode == null),
         // automatically resolve the next unwatched available episode for zero-input Autopilot launch.
+        val lastCompleted = WatchSessionTracker.getLastCompletedEpisode(card.key)
+        val mergedWatched = if (lastCompleted != null) watchedEpisodes + lastCompleted else watchedEpisodes
         val targetPair: Pair<EmberSeason, EmberEpisode>? = when {
             season != null && episode != null -> season to episode
             card.isShow && seasons.isNotEmpty() -> {
                 EmberAvailability.resolveNextAvailableUnwatchedEpisode(
                     detail = detail,
                     seasons = seasons,
-                    watchedEpisodes = watchedEpisodes,
-                    targetApp = EmberWatchApp.HeatVod
+                    watchedEpisodes = mergedWatched,
+                    targetApp = EmberWatchApp.HeatVod,
+                    afterEpisode = lastCompleted
                 ) ?: run {
                     showMessage("No unwatched available episodes left on Heat.")
                     return
@@ -1948,17 +1953,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val epPayload = if (targetSeason != null && targetEpisode != null) {
-            val playable = targetSeason.episodes.filter { it.heatId.isNotBlank() }
-            val idx = playable.indexOfFirst { it.episode == targetEpisode.episode }
-            if (idx >= 0) {
-                EpisodeLaunchPayload(
-                    season = targetSeason.number,
-                    episode = targetEpisode.episode,
-                    index = idx,
-                    ids = ArrayList(playable.map { it.heatId }),
-                    titles = ArrayList(playable.map { "${it.episode}. ${it.title.ifBlank { "Episode ${it.episode}" }}" })
-                )
-            } else null
+            EmberAvailability.buildHeatVodEpisodePayload(
+                seasons = if (seasons.isNotEmpty()) seasons else listOf(targetSeason),
+                targetSeasonNumber = targetSeason.number,
+                targetEpisodeNumber = targetEpisode.episode
+            )
         } else null
 
         val autopilotOn = AutopilotController.isServiceEnabled(appContext)
@@ -2137,14 +2136,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             showMessage("${card.title} is not available on Ultra.")
             return
         }
+        val lastCompleted = WatchSessionTracker.getLastCompletedEpisode(card.key)
+        val mergedWatched = if (lastCompleted != null) watchedEpisodes + lastCompleted else watchedEpisodes
         val targetPair: Pair<EmberSeason, EmberEpisode>? = when {
             season != null && episode != null -> season to episode
             card.isShow && seasons.isNotEmpty() -> {
                 EmberAvailability.resolveNextAvailableUnwatchedEpisode(
                     detail = detail,
                     seasons = seasons,
-                    watchedEpisodes = watchedEpisodes,
-                    targetApp = EmberWatchApp.VodUltra
+                    watchedEpisodes = mergedWatched,
+                    targetApp = EmberWatchApp.VodUltra,
+                    afterEpisode = lastCompleted
                 ) ?: run {
                     showMessage("No unwatched available episodes left on Ultra.")
                     return
@@ -2296,6 +2298,27 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onAppResumedFromExternalPlayer() {
         WatchSessionTracker.finalizeIfReturnedToApp(appContext.packageName)
+        val activeCard = _uiState.value.activeCard ?: return
+        if (!activeCard.isShow) return
+        viewModelScope.launch {
+            val localWatched = EmberWatchedStore.loadLocal(appContext, activeCard.key).keys
+            val roomWatched = runCatching {
+                db.watchProgressDao()
+                    .getShowEpisodes(activeCard.toProgressMediaKey())
+                    .filter { it.isWatched }
+                    .map { it.seasonNumber to it.episodeNumber }
+                    .toSet()
+            }.getOrDefault(emptySet())
+            val lastCompleted = WatchSessionTracker.getLastCompletedEpisode(activeCard.key)
+            val refreshed = localWatched + roomWatched + listOfNotNull(lastCompleted)
+            if (refreshed.isNotEmpty()) {
+                _uiState.update { state ->
+                    if (state.activeCard?.key == activeCard.key) {
+                        state.copy(watchedEpisodes = state.watchedEpisodes + refreshed)
+                    } else state
+                }
+            }
+        }
     }
 
     fun toggleCardWatchedFromQuickMenu(card: EmberCard) {

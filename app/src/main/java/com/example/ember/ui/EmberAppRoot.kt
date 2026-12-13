@@ -74,6 +74,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -113,6 +115,8 @@ import com.example.ember.SmartFilterList
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.screens.LiveTvScreen
+import com.example.ui.theme.TrakrIcons
+import com.example.ui.theme.TrakrStyle
 import com.example.ui.theme.VSeeTrakrTheme
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -130,6 +134,8 @@ fun EmberAppRoot(
     val homeGridState = rememberLazyGridState()
     var isSidebarExpanded by rememberSaveable { mutableStateOf(false) }
     var globalQuickActionCard by remember { mutableStateOf<com.example.ember.EmberCard?>(null) }
+    var showHomeExitDialog by remember { mutableStateOf(false) }
+    val homeDoubleBackTracker = remember { HomeDoubleBackExitTracker() }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
@@ -153,16 +159,36 @@ fun EmberAppRoot(
         viewModel.clearMessage()
     }
 
+    val noOverlayActive = !state.showTraktFiltersDrawer &&
+        !state.showManageListsOverlay &&
+        !state.showImportOverlay &&
+        state.selectedPersonProfile == null &&
+        state.selectedEpisodeDetail == null &&
+        state.activeCard == null &&
+        globalQuickActionCard == null &&
+        !state.showProfilePickerOverlay &&
+        state.pendingPinProfile == null
+
+    LaunchedEffect(state.currentScreen, noOverlayActive) {
+        if (state.currentScreen != EmberScreen.Home || !noOverlayActive) {
+            homeDoubleBackTracker.reset()
+        }
+    }
+
     BackHandler(
-        enabled = !state.showTraktFiltersDrawer &&
-            !state.showManageListsOverlay &&
-            !state.showImportOverlay &&
-            state.selectedPersonProfile == null &&
-            state.selectedEpisodeDetail == null &&
-            state.activeCard == null &&
-            state.currentScreen != EmberScreen.Home
+        enabled = noOverlayActive && state.currentScreen != EmberScreen.Home
     ) {
         viewModel.navigateTo(EmberScreen.Home)
+    }
+
+    BackHandler(
+        enabled = noOverlayActive && state.currentScreen == EmberScreen.Home && !showHomeExitDialog
+    ) {
+        if (homeDoubleBackTracker.onBackPressed(android.os.SystemClock.elapsedRealtime())) {
+            showHomeExitDialog = true
+        } else {
+            viewModel.showMessage("Press Back again to exit")
+        }
     }
 
     val baseDensity = LocalDensity.current
@@ -744,6 +770,20 @@ fun EmberAppRoot(
                 viewModel.openTitle(selectedCard)
             },
             onDismiss = { globalQuickActionCard = null }
+        )
+    }
+
+    // Double-Back Exit Confirmation Dialog on Home Screen ("Exit: Yes / No" with "No" focused by default)
+    if (showHomeExitDialog) {
+        HomeExitConfirmationDialog(
+            onConfirmExit = {
+                showHomeExitDialog = false
+                (context as? android.app.Activity)?.finish()
+            },
+            onDismiss = {
+                showHomeExitDialog = false
+                homeDoubleBackTracker.reset()
+            }
         )
     }
 
@@ -1820,4 +1860,123 @@ private fun EmberAppRootWidescreenPreview() {
     VSeeTrakrTheme(darkTheme = true) {
         EmberAppRoot()
     }
+}
+
+/**
+ * Deterministic double-back detector for the Home screen.
+ * Returns `true` only when a second Back press occurs within [windowMs] of the first press.
+ */
+class HomeDoubleBackExitTracker(
+    private val windowMs: Long = DEFAULT_DOUBLE_BACK_WINDOW_MS
+) {
+    private var lastBackPressMs: Long = Long.MIN_VALUE
+
+    fun onBackPressed(nowMs: Long): Boolean {
+        val elapsed = nowMs - lastBackPressMs
+        return if (lastBackPressMs != Long.MIN_VALUE && elapsed in 0L..windowMs) {
+            lastBackPressMs = Long.MIN_VALUE
+            true
+        } else {
+            lastBackPressMs = nowMs
+            false
+        }
+    }
+
+    fun reset() {
+        lastBackPressMs = Long.MIN_VALUE
+    }
+
+    companion object {
+        const val DEFAULT_DOUBLE_BACK_WINDOW_MS = 2_000L
+    }
+}
+
+/**
+ * D-pad friendly exit confirmation prompt opened when double-clicking Back on the Home screen.
+ * Focuses "No" by default so accidental OK presses never close vSeeTrakr unintentionally.
+ */
+@Composable
+fun HomeExitConfirmationDialog(
+    onConfirmExit: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val noFocusRequester = remember { FocusRequester() }
+    val btnShape = TrakrStyle.ChipShape
+
+    LaunchedEffect(Unit) {
+        delay(30)
+        runCatching { noFocusRequester.requestFocus() }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = TrakrStyle.DialogShape,
+        modifier = Modifier.testTag("home_exit_confirm_dialog"),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = TrakrIcons.Exit,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = "Exit ${TrakrStyle.BRAND_NAME}?",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        },
+        text = {
+            Text(
+                text = "Exit: Yes / No",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("home_exit_confirm_message")
+            )
+        },
+        confirmButton = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onConfirmExit,
+                    shape = btnShape,
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                        .testTag("home_exit_yes_button")
+                ) {
+                    Text(
+                        text = "Yes",
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+                Button(
+                    onClick = onDismiss,
+                    shape = btnShape,
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .focusRequester(noFocusRequester)
+                        .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                        .testTag("home_exit_no_button")
+                ) {
+                    Text(
+                        text = "No",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    )
 }

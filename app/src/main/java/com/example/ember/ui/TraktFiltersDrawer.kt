@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -87,6 +89,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.ember.CamFilterMode
 import com.example.ember.EmberFilters
 import com.example.ember.EmberSortDirection
@@ -97,6 +101,7 @@ import com.example.ember.TraktFilterOptions
 import com.example.ember.WatchedFilterMode
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.TrakrIcons
 import com.example.ui.theme.TrakrStyle
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -1544,16 +1549,17 @@ private fun SingleChoiceFilterPopupDialog(
 }
 
 /**
- * Multi-select Streaming Services popup:
+ * Multi-select Streaming Services 2-column grid dialog (styled after GenreSelection2x10Dialog):
+ * - Organizes Favorites and More Services (A–Z) into a spacious 2-column TV grid.
  * - Lists English-primary services strictly alphabetically under "FAVORITES" (including "Hallmark"
  *   aggregating Hallmark Channel, Hallmark Mystery, Hallmark Family, and Hallmark+) followed by
- *   an alphabetical "More Services (A–Z)" sub-list.
- * - Includes an inline search input inside the popup to filter services live (click-to-open keyboard).
+ *   an expandable alphabetical 2-column "More Services (A–Z)" sub-list.
+ * - Includes an inline search input inside the dialog to filter services live (click-to-open keyboard).
  * - Long-Press OK on a non-favorite service adds it to Favorites; Long-Press OK on a favorited
  *   service opens a "Remove From Favorites" confirmation dialog.
  */
 @Composable
-private fun StreamingServicesPopupDialog(
+internal fun StreamingServicesPopupDialog(
     favoriteServicesAlphabetical: List<String>,
     otherServicesAlphabetical: List<String>,
     selectedServices: List<String>,
@@ -1582,6 +1588,8 @@ private fun StreamingServicesPopupDialog(
         if (trimmedQuery.isEmpty()) otherServicesAlphabetical
         else otherServicesAlphabetical.filter { it.contains(trimmedQuery, ignoreCase = true) }
     }
+    val favoriteRows = remember(filteredFavorites) { filteredFavorites.chunked(2) }
+    val otherRows = remember(filteredOthers) { filteredOthers.chunked(2) }
     val effectiveMoreExpanded = moreExpanded || trimmedQuery.isNotEmpty()
 
     LaunchedEffect(searchEditing) {
@@ -1591,35 +1599,110 @@ private fun StreamingServicesPopupDialog(
         }
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = TrakrStyle.DialogShape,
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = if (selectedServices.isEmpty()) {
-                        "Streaming Services"
-                    } else {
-                        "Streaming Services (${selectedServices.size})"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Long-press OK to add or remove a service from Favorites.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
-        text = {
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
+        BackHandler { onDismiss() }
+        Surface(
+            shape = TrakrStyle.DialogShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .widthIn(min = 560.dp, max = 680.dp)
+                .padding(horizontal = 24.dp, vertical = 12.dp)
+                .testTag("streaming_services_2col_dialog")
+        ) {
             Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                    .focusGroup(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Inline Search Input inside Streaming Services popup (click to open keyboard; focus never triggers keyboard)
+                // Header matching GenreSelection2x10Dialog
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = TrakrIcons.Filter,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = if (selectedServices.isEmpty()) {
+                                    "Streaming Services"
+                                } else {
+                                    "Streaming Services (${selectedServices.size})"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Long-press OK to add or remove a service from Favorites.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (selectedServices.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = onClearAll,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 32.dp)
+                                    .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                                    .testTag("trakt_filter_services_clear_button")
+                            ) {
+                                Text(
+                                    text = "Clear All",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onDismiss,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 32.dp)
+                                .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                                .testTag("streaming_services_popup_done")
+                        ) {
+                            Icon(
+                                imageVector = TrakrIcons.Clear,
+                                contentDescription = "Close streaming services",
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Done", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+
+                // Inline Search Input inside Streaming Services dialog (click to open keyboard; focus never triggers keyboard)
                 if (!searchEditing && searchQuery.isEmpty()) {
                     val searchTriggerInteraction = remember { MutableInteractionSource() }
                     val searchTriggerFocused by searchTriggerInteraction.collectIsFocusedAsState()
@@ -1635,19 +1718,19 @@ private fun StreamingServicesPopupDialog(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 36.dp)
                             .tvFocusBorderOverlay(focused = searchTriggerFocused, shape = searchShape, focusScale = 1.0f)
                             .testTag("streaming_services_search_input")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Search,
+                                imageVector = TrakrIcons.Search,
                                 contentDescription = "Search streaming services",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
@@ -1677,7 +1760,7 @@ private fun StreamingServicesPopupDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Search,
+                                imageVector = TrakrIcons.Search,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(15.dp)
@@ -1726,7 +1809,7 @@ private fun StreamingServicesPopupDialog(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Default.Clear,
+                                        imageVector = TrakrIcons.Clear,
                                         contentDescription = "Clear search",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(13.dp)
@@ -1737,15 +1820,16 @@ private fun StreamingServicesPopupDialog(
                     }
                 }
 
+                // 2-Column Grid LazyColumn (matches GenreSelection2x10Dialog paired rows)
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 350.dp)
+                        .heightIn(max = 380.dp)
                         .focusGroup()
                         .testTag("streaming_services_popup_list")
                 ) {
-                    if (filteredFavorites.isNotEmpty()) {
+                    if (favoriteRows.isNotEmpty()) {
                         item(key = "hdr_favorites") {
                             Text(
                                 text = "FAVORITES",
@@ -1759,22 +1843,47 @@ private fun StreamingServicesPopupDialog(
                             )
                         }
 
-                        items(filteredFavorites, key = { "favorite_$it" }) { service ->
-                            val canonical = StreamingServiceCatalog.canonicalize(service)
-                            val isSelected = canonical.lowercase(Locale.US) in selectedLower
-                            val slug = StreamingServiceCatalog.slugFor(canonical)
-                            ServiceToggleRow(
-                                label = canonical,
-                                selected = isSelected,
-                                isFavorite = true,
-                                testTag = "trakt_filter_service_$slug",
-                                onClick = { onToggleService(canonical) },
-                                onLongPress = { pendingRemoveFavorite = canonical }
-                            )
+                        items(
+                            count = favoriteRows.size,
+                            key = { idx -> "fav_row_${favoriteRows[idx].joinToString("_")}" }
+                        ) { rowIndex ->
+                            val rowPair = favoriteRows[rowIndex]
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("streaming_services_fav_row_$rowIndex"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val leftCanonical = StreamingServiceCatalog.canonicalize(rowPair[0])
+                                ServiceToggleTile(
+                                    label = leftCanonical,
+                                    selected = leftCanonical.lowercase(Locale.US) in selectedLower,
+                                    isFavorite = true,
+                                    testTag = "trakt_filter_service_${StreamingServiceCatalog.slugFor(leftCanonical)}",
+                                    onClick = { onToggleService(leftCanonical) },
+                                    onLongPress = { pendingRemoveFavorite = leftCanonical },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (rowPair.size > 1) {
+                                    val rightCanonical = StreamingServiceCatalog.canonicalize(rowPair[1])
+                                    ServiceToggleTile(
+                                        label = rightCanonical,
+                                        selected = rightCanonical.lowercase(Locale.US) in selectedLower,
+                                        isFavorite = true,
+                                        testTag = "trakt_filter_service_${StreamingServiceCatalog.slugFor(rightCanonical)}",
+                                        onClick = { onToggleService(rightCanonical) },
+                                        onLongPress = { pendingRemoveFavorite = rightCanonical },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
                         }
                     }
 
-                    if (filteredOthers.isNotEmpty()) {
+                    if (otherRows.isNotEmpty()) {
                         item(key = "hdr_more_services_sublist") {
                             val subInteraction = remember { MutableInteractionSource() }
                             val subFocused by subInteraction.collectIsFocusedAsState()
@@ -1784,18 +1893,21 @@ private fun StreamingServicesPopupDialog(
                                 interactionSource = subInteraction,
                                 shape = subShape,
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (subFocused) Color.Transparent else MaterialTheme.colorScheme.outline
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 6.dp)
-                                    .heightIn(min = 40.dp)
+                                    .padding(top = 4.dp)
+                                    .heightIn(min = 38.dp)
                                     .tvFocusBorderOverlay(focused = subFocused, shape = subShape, focusScale = 1.0f)
                                     .testTag("streaming_services_more_sublist_toggle")
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -1816,19 +1928,43 @@ private fun StreamingServicesPopupDialog(
                         }
 
                         if (effectiveMoreExpanded) {
-                            items(filteredOthers, key = { "other_$it" }) { service ->
-                                val canonical = StreamingServiceCatalog.canonicalize(service)
-                                val isSelected = canonical.lowercase(Locale.US) in selectedLower
-                                val slug = StreamingServiceCatalog.slugFor(canonical)
-                                ServiceToggleRow(
-                                    label = canonical,
-                                    selected = isSelected,
-                                    isFavorite = false,
-                                    testTag = "trakt_filter_service_$slug",
-                                    indented = true,
-                                    onClick = { onToggleService(canonical) },
-                                    onLongPress = { onAddFavoriteService(canonical) }
-                                )
+                            items(
+                                count = otherRows.size,
+                                key = { idx -> "other_row_${otherRows[idx].joinToString("_")}" }
+                            ) { rowIndex ->
+                                val rowPair = otherRows[rowIndex]
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("streaming_services_other_row_$rowIndex"),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val leftCanonical = StreamingServiceCatalog.canonicalize(rowPair[0])
+                                    ServiceToggleTile(
+                                        label = leftCanonical,
+                                        selected = leftCanonical.lowercase(Locale.US) in selectedLower,
+                                        isFavorite = false,
+                                        testTag = "trakt_filter_service_${StreamingServiceCatalog.slugFor(leftCanonical)}",
+                                        onClick = { onToggleService(leftCanonical) },
+                                        onLongPress = { onAddFavoriteService(leftCanonical) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (rowPair.size > 1) {
+                                        val rightCanonical = StreamingServiceCatalog.canonicalize(rowPair[1])
+                                        ServiceToggleTile(
+                                            label = rightCanonical,
+                                            selected = rightCanonical.lowercase(Locale.US) in selectedLower,
+                                            isFavorite = false,
+                                            testTag = "trakt_filter_service_${StreamingServiceCatalog.slugFor(rightCanonical)}",
+                                            onClick = { onToggleService(rightCanonical) },
+                                            onLongPress = { onAddFavoriteService(rightCanonical) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
                             }
                         }
                     }
@@ -1845,32 +1981,8 @@ private fun StreamingServicesPopupDialog(
                     }
                 }
             }
-        },
-        dismissButton = {
-            if (selectedServices.isNotEmpty()) {
-                TextButton(
-                    onClick = onClearAll,
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .tvSelectionOutline(shape = TrakrStyle.ChipShape, focusScale = 1.0f)
-                        .testTag("trakt_filter_services_clear_button")
-                ) {
-                    Text("Clear All")
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .tvSelectionOutline(shape = TrakrStyle.ChipShape, focusScale = 1.0f)
-                    .testTag("streaming_services_popup_done")
-            ) {
-                Text("Done")
-            }
         }
-    )
+    }
 
     // Confirmation dialog when Long-Pressing OK on a Favorited streaming service
     pendingRemoveFavorite?.let { serviceName ->
@@ -1924,14 +2036,14 @@ private fun StreamingServicesPopupDialog(
 }
 
 @Composable
-private fun ServiceToggleRow(
+private fun ServiceToggleTile(
     label: String,
     selected: Boolean,
     isFavorite: Boolean,
     testTag: String,
-    indented: Boolean = false,
     onClick: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -1940,19 +2052,21 @@ private fun ServiceToggleRow(
         onClick = onClick,
         interactionSource = interaction,
         shape = shape,
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
+        color = when {
+            selected -> MaterialTheme.colorScheme.primary
+            focused -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.surfaceVariant
         },
         border = BorderStroke(
-            1.dp,
-            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+            width = if (selected || focused) 1.5.dp else 1.dp,
+            color = when {
+                focused -> Color.Transparent
+                selected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+            }
         ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = if (indented) 10.dp else 0.dp)
-            .heightIn(min = 38.dp)
+        modifier = modifier
+            .height(36.dp)
             .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
             .tvLongPressOk(onLongPress = onLongPress)
             .testTag(testTag)
@@ -1960,38 +2074,38 @@ private fun ServiceToggleRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (isFavorite) {
                     Icon(
-                        imageVector = Icons.Default.Star,
+                        imageVector = TrakrIcons.Favorite,
                         contentDescription = "Favorite service",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(13.dp)
                     )
                 }
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+                    fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             if (selected) {
                 Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = "Selected",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
+                    imageVector = TrakrIcons.Check,
+                    contentDescription = "$label selected",
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
@@ -2268,7 +2382,7 @@ private fun StepNudgeButton(
         interactionSource = interaction,
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, if (focused) Color.White else MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, if (focused) Color.Transparent else MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .size(26.dp)
             .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)

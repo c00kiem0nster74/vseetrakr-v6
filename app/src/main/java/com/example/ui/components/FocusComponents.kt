@@ -40,51 +40,43 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.example.ui.theme.FocusWhite
-import com.example.ui.theme.FocusYellowLight
+import com.example.ui.theme.FocusBrightGreen
+import com.example.ui.theme.FocusGreenLight
 
 /**
- * Returns the crisp high-contrast TV focus ring color (Color.White in dark charcoal theme).
+ * Returns the high-contrast bright green TV focus ring color (`#00E676` on dark surfaces)
+ * aligned with the `@vseetrakr` style kit.
  */
 @Composable
 fun tvFocusYellow(): Color {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return if (isDark) FocusWhite else FocusYellowLight
+    return if (isDark) FocusBrightGreen else FocusGreenLight
 }
 
 /**
- * Zero-jitter TV focus ring: draws a crisp 2.dp Color.White outer ring via drawWithContent
- * and applies a smooth GPU-only graphicsLayer scale (1.0f -> 1.05f) without ever mutating
- * padding or layout border width so rows never shift or jitter during D-pad navigation.
+ * Exact-shape, zero-shift TV focus outline: draws a crisp high-contrast bright green (`#00E676`)
+ * outline strictly matching the focused item's exact shape, corner radius, and bounds without
+ * scaling overflow, clipping, or layout shift during D-pad navigation.
  */
 fun Modifier.tvSelectionOutline(
     selected: Boolean = false,
     shape: Shape = RoundedCornerShape(12.dp),
-    focusedStrokeWidth: Dp = 2.dp,
+    focusedStrokeWidth: Dp = 2.5.dp,
     selectedStrokeWidth: Dp = 2.dp,
     observeChildFocus: Boolean = true,
-    focusScale: Float = 1.05f
+    focusScale: Float = 1.0f
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
     val focusRingColor = tvFocusYellow()
     val targetColor = if (isFocused) focusRingColor else Color.Transparent
     val animatedColor by animateColorAsState(
         targetValue = targetColor,
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(durationMillis = 110),
         label = "tvSelectionOutlineColor"
-    )
-    val animatedScale by animateFloatAsState(
-        targetValue = if (isFocused) focusScale else 1.0f,
-        animationSpec = tween(durationMillis = 140),
-        label = "tvSelectionOutlineScale"
     )
 
     this
-        .zIndex(if (isFocused) 1f else 0f)
-        .graphicsLayer {
-            scaleX = animatedScale
-            scaleY = animatedScale
-        }
+        .zIndex(if (isFocused) 2f else 0f)
         .onFocusChanged { state ->
             isFocused = if (observeChildFocus) state.hasFocus else state.isFocused
         }
@@ -106,36 +98,28 @@ fun Modifier.tvSelectionOutline(
 }
 
 /**
- * Zero-jitter explicit TV focus ring for cards using a shared MutableInteractionSource.
- * Uses a crisp 2.dp Color.White ring and smooth 1.0f -> 1.05f graphicsLayer scale.
+ * Exact-shape explicit TV focus outline for cards and chips using a shared MutableInteractionSource.
+ * Draws a crisp bright green (`#00E676`) outline matching the item's exact shape, corner radius,
+ * and size with zero layout shift or clipping.
  */
 fun Modifier.tvFocusBorderOverlay(
     focused: Boolean,
     selected: Boolean = false,
     shape: Shape = RoundedCornerShape(14.dp),
-    focusedStrokeWidth: Dp = 2.dp,
+    focusedStrokeWidth: Dp = 2.5.dp,
     selectedStrokeWidth: Dp = 2.dp,
-    focusScale: Float = 1.05f
+    focusScale: Float = 1.0f
 ): Modifier = composed {
     val focusRingColor = tvFocusYellow()
     val targetColor = if (focused) focusRingColor else Color.Transparent
     val animatedColor by animateColorAsState(
         targetValue = targetColor,
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(durationMillis = 110),
         label = "tvFocusBorderOverlayColor"
-    )
-    val animatedScale by animateFloatAsState(
-        targetValue = if (focused) focusScale else 1.0f,
-        animationSpec = tween(durationMillis = 140),
-        label = "tvFocusBorderOverlayScale"
     )
 
     this
-        .zIndex(if (focused) 1f else 0f)
-        .graphicsLayer {
-            scaleX = animatedScale
-            scaleY = animatedScale
-        }
+        .zIndex(if (focused) 2f else 0f)
         .drawWithContent {
             drawContent()
             if (animatedColor.alpha > 0.01f) {

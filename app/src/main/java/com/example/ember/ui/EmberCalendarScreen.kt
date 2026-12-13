@@ -226,7 +226,10 @@ object CalendarWeekEngine {
     fun isEntryCam(entry: CalendarEntry): Boolean =
         entry.isCam ||
             CamVideoDetector.isCam(title = entry.title) ||
-            CamVideoDetector.isCam(title = entry.episodeTitle)
+            CamVideoDetector.isCam(title = entry.episodeTitle) ||
+            CamVideoDetector.isCam(title = entry.overview) ||
+            CamVideoDetector.isCamQuality(entry.network) ||
+            CamVideoDetector.isCamQuality(entry.airTimeLabel)
 
     fun entryAliasKeys(entry: CalendarEntry): Set<String> = buildSet {
         if (entry.mediaKey.isNotBlank()) add(entry.mediaKey)
@@ -246,6 +249,24 @@ object CalendarWeekEngine {
         }
     }
 
+    /**
+     * Returns true when [entry] belongs to ANY watchlist (local, synced, vSeeBox, or Trakt).
+     */
+    fun isEntryOnAnyWatchlist(
+        entry: CalendarEntry,
+        watchlistMediaKeys: Set<String>,
+        watchlistMembershipByKey: Map<String, Set<String>> = emptyMap(),
+        vseeLists: List<EmberWatchList> = emptyList(),
+        traktWatchlistKeys: Set<String> = emptySet()
+    ): Boolean {
+        val aliases = entryAliasKeys(entry)
+        if (aliases.any { it in watchlistMediaKeys }) return true
+        if (aliases.any { !watchlistMembershipByKey[it].isNullOrEmpty() }) return true
+        if (aliases.any { it in traktWatchlistKeys }) return true
+        if (vseeLists.any { wl -> aliases.any { it in wl.items } }) return true
+        return false
+    }
+
     fun isEntryInSelectedWatchlists(
         entry: CalendarEntry,
         selectedWatchlistIds: Set<String>,
@@ -256,7 +277,13 @@ object CalendarWeekEngine {
     ): Boolean {
         val aliases = entryAliasKeys(entry)
         if (selectedWatchlistIds.isEmpty()) {
-            return aliases.any { it in watchlistMediaKeys } || entry.isTracked
+            return isEntryOnAnyWatchlist(
+                entry = entry,
+                watchlistMediaKeys = watchlistMediaKeys,
+                watchlistMembershipByKey = watchlistMembershipByKey,
+                vseeLists = vseeLists,
+                traktWatchlistKeys = traktWatchlistKeys
+            )
         }
         val memberLists = buildSet {
             aliases.forEach { key ->
@@ -320,7 +347,7 @@ object CalendarWeekEngine {
         mediaTypeFilter: String,
         showWatched: Boolean = true,
         premieresFinalesOnly: Boolean = false,
-        hideCam: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") hideCam: Boolean = true,
         watchedEpisodeKeys: Set<String> = emptySet(),
         movieWatchedMap: Map<String, Boolean> = emptyMap(),
         watchedFilter: WatchedFilterMode? = null,
@@ -344,9 +371,8 @@ object CalendarWeekEngine {
                 val date = parseAirDate(entry.airDate) ?: return@filter false
                 !date.isBefore(weekMonday) && !date.isAfter(weekSunday)
             }
-            .filter { entry ->
-                if (!hideCam) true else !isEntryCam(entry)
-            }
+            // Calendar ALWAYS excludes CAM items unconditionally
+            .filter { entry -> !isEntryCam(entry) }
             .filter { entry ->
                 when (mediaTypeFilter.lowercase(Locale.US)) {
                     "shows", "show" -> entry.mediaType == MediaType.SHOW
@@ -491,7 +517,6 @@ internal fun EmberCalendarSection(
     }
     val premieresOnly = if (onPremieresFinalesOnlyChange != null) state.calendarPremieresFinalesOnly else localPremieresOnly
     val watchlistFilterEnabled = if (onToggleWatchlistFilter != null) state.calendarWatchlistFilterEnabled else localWatchlistEnabled
-    val hideCam = state.filters.hideCam
     val activeStreamingServices = remember(state.globalStreamingServices, state.filters.services) {
         if (state.globalStreamingServices.isNotEmpty()) state.globalStreamingServices
         else state.filters.services
@@ -526,18 +551,18 @@ internal fun EmberCalendarSection(
         }
     }
 
-    // Union of ALL watchlists for active profile (local, synced, Trakt) for 2-state Watchlist toggle
+    // Union of ALL watchlists for active profile (local, synced, Trakt custom lists & watchlist)
     val allProfileWatchlistKeys = remember(
         state.watchlistMediaKeys,
         state.watchlistMembershipByKey,
         state.vseeLists,
+        state.traktWatchlist,
+        state.traktCustomLists,
         traktWatchlistKeys
     ) {
         buildSet {
-            addAll(state.watchlistMediaKeys)
-            addAll(state.watchlistMembershipByKey.keys)
+            addAll(state.allWatchlistMediaKeys())
             addAll(traktWatchlistKeys)
-            state.vseeLists.forEach { wl -> addAll(wl.items) }
         }
     }
 
@@ -547,7 +572,6 @@ internal fun EmberCalendarSection(
         mediaType,
         watchedFilter,
         premieresOnly,
-        hideCam,
         watchlistFilterEnabled,
         state.watchlistMembershipByKey,
         allProfileWatchlistKeys,
@@ -563,7 +587,7 @@ internal fun EmberCalendarSection(
             mediaTypeFilter = mediaType,
             showWatched = watchedFilter != WatchedFilterMode.HIDE_WATCHED,
             premieresFinalesOnly = premieresOnly,
-            hideCam = hideCam,
+            hideCam = true,
             watchedEpisodeKeys = state.watchedEpisodeKeys,
             movieWatchedMap = state.movieWatchedMap,
             watchedFilter = watchedFilter,
@@ -702,7 +726,6 @@ internal fun EmberCalendarSection(
             watchedFilter = watchedFilter,
             watchlistFilterEnabled = watchlistFilterEnabled,
             premieresFinalesOnly = premieresOnly,
-            hideCamActive = hideCam,
             isSyncing = state.isTraktSyncing || state.isCalendarLoading,
             onSelectMediaType = { type ->
                 if (onMediaTypeChange != null) onMediaTypeChange(type)
@@ -777,6 +800,10 @@ internal fun EmberCalendarSection(
                     watchedFilter = watchedFilter,
                     watchedEpisodeKeys = state.watchedEpisodeKeys,
                     movieWatchedMap = state.movieWatchedMap,
+                    watchlistMediaKeys = allProfileWatchlistKeys,
+                    watchlistMembershipByKey = state.watchlistMembershipByKey,
+                    vseeLists = state.vseeLists,
+                    traktWatchlistKeys = traktWatchlistKeys,
                     onFocusEntry = { entry -> focusedEntryId = entry.id },
                     onOpenEntry = onOpenCalendarEntry,
                     onLongPressEntry = { onLongPressCard(it.toQuickActionEmberCard()) }
@@ -789,6 +816,10 @@ internal fun EmberCalendarSection(
                     watchedFilter = watchedFilter,
                     watchedEpisodeKeys = state.watchedEpisodeKeys,
                     movieWatchedMap = state.movieWatchedMap,
+                    watchlistMediaKeys = allProfileWatchlistKeys,
+                    watchlistMembershipByKey = state.watchlistMembershipByKey,
+                    vseeLists = state.vseeLists,
+                    traktWatchlistKeys = traktWatchlistKeys,
                     onFocusEntry = { entry -> focusedEntryId = entry.id },
                     onOpenEntry = onOpenCalendarEntry,
                     onLongPressEntry = { onLongPressCard(it.toQuickActionEmberCard()) }
@@ -1118,7 +1149,6 @@ private fun CalendarControlStrip(
     watchedFilter: WatchedFilterMode,
     watchlistFilterEnabled: Boolean,
     premieresFinalesOnly: Boolean,
-    hideCamActive: Boolean,
     isSyncing: Boolean,
     onSelectMediaType: (String) -> Unit,
     onSelectViewMode: (String) -> Unit,
@@ -1352,9 +1382,9 @@ private fun CalendarControlStrip(
                     modifier = Modifier.testTag("calendar_toggle_premieres_finales")
                 )
 
-                // 7. Icon-only Sync chip (@sync, no text label; Filters chip removed from Calendar)
+                // 7. Icon-only Sync chip (@sync, no text label; CAM filter & Filters chip intentionally omitted from Calendar)
                 TrakrIconOnlyChip(
-                    icon = Icons.Default.Sync,
+                    icon = com.example.ui.theme.TrakrIcons.Sync,
                     contentDescription = "Sync calendar",
                     onClick = onSync,
                     testTag = "calendar_sync_button",
@@ -1363,25 +1393,6 @@ private fun CalendarControlStrip(
                     iconSize = 15.dp,
                     shape = CircleShape
                 )
-
-                if (hideCamActive) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                        modifier = Modifier.testTag("calendar_cam_filtered_badge")
-                    ) {
-                        Text(
-                            text = "No CAM",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.error,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                        )
-                    }
-                }
             }
         }
     }
@@ -1566,6 +1577,10 @@ private fun WeeklyCalendarGridView(
     watchedFilter: WatchedFilterMode,
     watchedEpisodeKeys: Set<String>,
     movieWatchedMap: Map<String, Boolean>,
+    watchlistMediaKeys: Set<String> = emptySet(),
+    watchlistMembershipByKey: Map<String, Set<String>> = emptyMap(),
+    vseeLists: List<EmberWatchList> = emptyList(),
+    traktWatchlistKeys: Set<String> = emptySet(),
     onFocusEntry: (CalendarEntry) -> Unit,
     onOpenEntry: (CalendarEntry) -> Unit,
     onLongPressEntry: (CalendarEntry) -> Unit = {}
@@ -1670,10 +1685,20 @@ private fun WeeklyCalendarGridView(
                             val allWatched = group.entries.all {
                                 CalendarWeekEngine.isEntryWatched(it, watchedEpisodeKeys, movieWatchedMap)
                             }
+                            val isInWatchlist = group.entries.any {
+                                CalendarWeekEngine.isEntryOnAnyWatchlist(
+                                    entry = it,
+                                    watchlistMediaKeys = watchlistMediaKeys,
+                                    watchlistMembershipByKey = watchlistMembershipByKey,
+                                    vseeLists = vseeLists,
+                                    traktWatchlistKeys = traktWatchlistKeys
+                                )
+                            }
                             WeeklyGridCellCard(
                                 entry = entry,
                                 groupCount = group.count,
                                 isWatched = allWatched,
+                                isInWatchlist = isInWatchlist,
                                 dimWatchedCard = watchedFilter == WatchedFilterMode.SHOW_WATCHED,
                                 onFocused = { onFocusEntry(entry) },
                                 onClick = { onOpenEntry(entry) },
@@ -1692,6 +1717,7 @@ private fun WeeklyGridCellCard(
     entry: CalendarEntry,
     groupCount: Int,
     isWatched: Boolean,
+    isInWatchlist: Boolean,
     dimWatchedCard: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
@@ -1719,7 +1745,7 @@ private fun WeeklyGridCellCard(
             .tvFocusBorderOverlay(
                 focused = focused,
                 shape = shape,
-                focusedStrokeWidth = 2.dp,
+                focusedStrokeWidth = 2.5.dp,
                 focusScale = 1.0f
             )
             .clip(shape)
@@ -1761,20 +1787,41 @@ private fun WeeklyGridCellCard(
                             maxLines = 1
                         )
                     }
-                    if (entry.network.isNotBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
-                            Text(
-                                text = entry.network,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        if (isInWatchlist) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                                shape = RoundedCornerShape(4.dp),
+                                modifier = Modifier.testTag("calendar_watchlist_badge_${entry.id}")
+                            ) {
+                                Icon(
+                                    imageVector = com.example.ui.theme.TrakrIcons.Watchlist,
+                                    contentDescription = "In Watchlist",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier
+                                        .padding(2.dp)
+                                        .size(9.dp)
+                                )
+                            }
+                        }
+                        if (entry.network.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = entry.network,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1896,6 +1943,10 @@ private fun DayGroupedAgendaView(
     watchedFilter: WatchedFilterMode,
     watchedEpisodeKeys: Set<String>,
     movieWatchedMap: Map<String, Boolean>,
+    watchlistMediaKeys: Set<String> = emptySet(),
+    watchlistMembershipByKey: Map<String, Set<String>> = emptyMap(),
+    vseeLists: List<EmberWatchList> = emptyList(),
+    traktWatchlistKeys: Set<String> = emptySet(),
     onFocusEntry: (CalendarEntry) -> Unit,
     onOpenEntry: (CalendarEntry) -> Unit,
     onLongPressEntry: (CalendarEntry) -> Unit = {}
@@ -1957,10 +2008,20 @@ private fun DayGroupedAgendaView(
                 val allWatched = group.entries.all {
                     CalendarWeekEngine.isEntryWatched(it, watchedEpisodeKeys, movieWatchedMap)
                 }
+                val isInWatchlist = group.entries.any {
+                    CalendarWeekEngine.isEntryOnAnyWatchlist(
+                        entry = it,
+                        watchlistMediaKeys = watchlistMediaKeys,
+                        watchlistMembershipByKey = watchlistMembershipByKey,
+                        vseeLists = vseeLists,
+                        traktWatchlistKeys = traktWatchlistKeys
+                    )
+                }
                 AgendaTextOnlyCard(
                     entry = entry,
                     groupCount = group.count,
                     isWatched = allWatched,
+                    isInWatchlist = isInWatchlist,
                     dimWatchedCard = watchedFilter == WatchedFilterMode.SHOW_WATCHED,
                     onFocused = { onFocusEntry(entry) },
                     onClick = { onOpenEntry(entry) },
@@ -1976,6 +2037,7 @@ private fun AgendaTextOnlyCard(
     entry: CalendarEntry,
     groupCount: Int,
     isWatched: Boolean,
+    isInWatchlist: Boolean,
     dimWatchedCard: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
@@ -1999,7 +2061,7 @@ private fun AgendaTextOnlyCard(
             .tvFocusBorderOverlay(
                 focused = focused,
                 shape = shape,
-                focusedStrokeWidth = 2.dp,
+                focusedStrokeWidth = 2.5.dp,
                 focusScale = 1.0f
             )
             .clip(shape)
@@ -2045,6 +2107,22 @@ private fun AgendaTextOnlyCard(
                             text = flag,
                             color = if (entry.isFinale) FinaleMagenta else PremiereGold
                         )
+                    }
+                    if (isInWatchlist) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                            shape = TrakrStyle.BadgeShape,
+                            modifier = Modifier.testTag("calendar_watchlist_badge_${entry.id}")
+                        ) {
+                            Icon(
+                                imageVector = com.example.ui.theme.TrakrIcons.Watchlist,
+                                contentDescription = "In Watchlist",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier
+                                    .padding(3.dp)
+                                    .size(11.dp)
+                            )
+                        }
                     }
                     if (groupCount > 1) {
                         Surface(

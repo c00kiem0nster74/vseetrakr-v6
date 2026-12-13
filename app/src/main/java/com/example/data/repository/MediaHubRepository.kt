@@ -133,6 +133,7 @@ class MediaHubRepository(
     ): EpisodeLaunchPayload? {
         val fromSummary = seasonEpisodes
             .filter { it.seasonNumber == seasonNumber && it.heatVodId.isNotBlank() }
+            .distinctBy { it.episodeNumber }
             .sortedBy { it.episodeNumber }
         if (fromSummary.isNotEmpty()) {
             val idx = fromSummary.indexOfFirst { it.episodeNumber == episodeNumber }
@@ -142,20 +143,41 @@ class MediaHubRepository(
                     episode = episodeNumber,
                     index = idx,
                     ids = ArrayList(fromSummary.map { it.heatVodId }),
-                    titles = ArrayList(fromSummary.map { "${it.episodeNumber}. ${it.title}" })
+                    titles = ArrayList(fromSummary.map { "${it.episodeNumber}. ${it.title.ifBlank { "Episode ${it.episodeNumber}" }}" })
                 )
             }
         }
-        val emberSeason = emberSeasonsCache[contentId]?.firstOrNull { it.seasonNumber == seasonNumber } ?: return null
-        val playable = emberSeason.episodes.filter { it.heatVodId.isNotBlank() }.sortedBy { it.episode }
-        val idx = playable.indexOfFirst { it.episode == episodeNumber }
+        val cachedSeasons = emberSeasonsCache[contentId]
+            ?.distinctBy { it.seasonNumber }
+            ?.sortedWith(compareBy<EmberSeasonData> { it.seasonNumber == 0 }.thenBy { it.seasonNumber })
+            ?: return null
+        val startSeasonIdx = cachedSeasons.indexOfFirst { it.seasonNumber == seasonNumber }
+        if (startSeasonIdx < 0) return null
+        val playlist = mutableListOf<Triple<Int, Int, Pair<String, String>>>()
+        for (sIdx in startSeasonIdx until cachedSeasons.size) {
+            val s = cachedSeasons[sIdx]
+            if (seasonNumber > 0 && s.seasonNumber == 0) continue
+            s.episodes
+                .filter { it.heatVodId.isNotBlank() }
+                .distinctBy { it.episode }
+                .sortedBy { it.episode }
+                .forEach { ep ->
+                    val label = if (s.seasonNumber == seasonNumber) {
+                        "${ep.episode}. ${ep.title.ifBlank { "Episode ${ep.episode}" }}"
+                    } else {
+                        "S%02dE%02d · %s".format(s.seasonNumber, ep.episode, ep.title.ifBlank { "Episode ${ep.episode}" })
+                    }
+                    playlist += Triple(s.seasonNumber, ep.episode, ep.heatVodId to label)
+                }
+        }
+        val idx = playlist.indexOfFirst { it.first == seasonNumber && it.second == episodeNumber }
         if (idx < 0) return null
         return EpisodeLaunchPayload(
             season = seasonNumber,
             episode = episodeNumber,
             index = idx,
-            ids = ArrayList(playable.map { it.heatVodId }),
-            titles = ArrayList(playable.map { "${it.episode}. ${it.title}" })
+            ids = ArrayList(playlist.map { it.third.first }),
+            titles = ArrayList(playlist.map { it.third.second })
         )
     }
 

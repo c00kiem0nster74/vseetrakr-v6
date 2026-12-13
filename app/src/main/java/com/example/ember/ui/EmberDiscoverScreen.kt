@@ -152,6 +152,7 @@ fun EmberDiscoverScreen(
     val searchFocusRequester = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
     val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    var lastOpenedCardIndex by remember { mutableStateOf(-1) }
     val activeDiscoverReturnTarget = remember(pendingReturnTarget) {
         pendingReturnTarget?.takeIf { it.screen == EmberScreen.Discover }
     }
@@ -269,16 +270,23 @@ fun EmberDiscoverScreen(
         }
     }
 
-    // Restore focus directly back to the previously opened card when returning from EmberTitleOverlay
+    // Restore focus directly back to the previously opened card (or the immediately preceding card if removed)
     LaunchedEffect(activeDiscoverReturnTarget?.token, filteredItems.size) {
         val target = activeDiscoverReturnTarget ?: return@LaunchedEffect
-        val idx = filteredItems.indexOfFirst { it.card.key == target.cardKey }
-        if (idx >= 0) {
-            onItemFocused(filteredItems[idx])
-            runCatching { gridState.scrollToItem(idx) }
+        val cardKeys = filteredItems.map { it.card.key }
+        val prevIdx = if (target.itemIndex >= 0) target.itemIndex else lastOpenedCardIndex
+        val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
+            cardKeys = cardKeys,
+            targetCardKey = target.cardKey,
+            previousIndex = prevIdx
+        )
+        if (resolvedIdx >= 0) {
+            val resolvedKey = cardKeys[resolvedIdx]
+            onItemFocused(filteredItems[resolvedIdx])
+            runCatching { gridState.scrollToItem(resolvedIdx) }
             yield()
             withFrameNanos { }
-            runCatching { cardFocusRequesters[target.cardKey]?.requestFocus() }
+            runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
         }
         onConsumeReturnTarget()
     }
@@ -791,6 +799,7 @@ fun EmberDiscoverScreen(
                                 subtitleOverride = subtitleOverride,
                                 onFocused = { onItemFocused(item) },
                                 onClick = {
+                                    lastOpenedCardIndex = filteredItems.indexOfFirst { it.card.key == item.card.key }
                                     if (onOpenTitleFromCategory != null) {
                                         onOpenTitleFromCategory(state.discoverCategory.key, item.card)
                                     } else {

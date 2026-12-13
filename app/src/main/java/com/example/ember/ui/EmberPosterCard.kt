@@ -60,6 +60,7 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.ember.EmberCard
 import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.theme.TrakrIcons
 
 private val UnwatchedBadgeGold = Color(0xFFF59E0B)
 private val UnwatchedBadgeInk = Color(0xFF1F1300)
@@ -172,7 +173,7 @@ fun EmberPosterCard(
             .tvFocusBorderOverlay(
                 focused = isFocused,
                 shape = shape,
-                focusedStrokeWidth = 2.dp,
+                focusedStrokeWidth = 2.5.dp,
                 focusScale = 1.0f
             )
             .clip(shape)
@@ -261,7 +262,7 @@ fun EmberPosterCard(
                                 )
                             ) {
                                 Icon(
-                                    imageVector = if (card.isShow) Icons.Default.Tv else Icons.Default.Movie,
+                                    imageVector = if (card.isShow) TrakrIcons.TvShow else TrakrIcons.Movie,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier
@@ -401,7 +402,7 @@ fun EmberPosterCard(
                                 modifier = Modifier.testTag("watchlist_badge_${card.key}")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Bookmark,
+                                    imageVector = TrakrIcons.Watchlist,
                                     contentDescription = "In Watchlist",
                                     tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier
@@ -418,7 +419,7 @@ fun EmberPosterCard(
                                 modifier = Modifier.testTag("watched_badge_${card.key}")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
+                                    imageVector = TrakrIcons.Watched,
                                     contentDescription = "Watched",
                                     tint = Color.White,
                                     modifier = Modifier

@@ -30,12 +30,29 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.BookmarkRemove
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -112,6 +129,36 @@ object TrakrStyle {
     val CardShape: RoundedCornerShape = RoundedCornerShape(12.dp)
     val DialogShape: RoundedCornerShape = RoundedCornerShape(16.dp)
     val BadgeShape: RoundedCornerShape = RoundedCornerShape(6.dp)
+}
+
+/**
+ * Centralized `@vseetrakr` style-kit icon registry ensuring consistent rounded iconography
+ * across badges, top bars, dialogs, watchlists, calendar cards, and filter controls.
+ */
+object TrakrIcons {
+    val Watchlist: ImageVector = Icons.Rounded.Bookmark
+    val WatchlistAdd: ImageVector = Icons.Rounded.BookmarkAdd
+    val WatchlistRemove: ImageVector = Icons.Rounded.BookmarkRemove
+    val Watched: ImageVector = Icons.Rounded.CheckCircle
+    val Unwatched: ImageVector = Icons.Rounded.RadioButtonUnchecked
+    val Search: ImageVector = Icons.Rounded.Search
+    val Clear: ImageVector = Icons.Rounded.Close
+    val Mic: ImageVector = Icons.Rounded.Mic
+    val Filter: ImageVector = Icons.Rounded.Tune
+    val Info: ImageVector = Icons.Rounded.Info
+    val Trailer: ImageVector = Icons.Rounded.PlayCircle
+    val Play: ImageVector = Icons.Rounded.PlayArrow
+    val Service: ImageVector = Icons.Rounded.LiveTv
+    val Calendar: ImageVector = Icons.Rounded.CalendarMonth
+    val Movie: ImageVector = Icons.Rounded.Movie
+    val TvShow: ImageVector = Icons.Rounded.Tv
+    val Check: ImageVector = Icons.Rounded.Check
+    val Dropdown: ImageVector = Icons.Rounded.KeyboardArrowDown
+    val Sync: ImageVector = Icons.Rounded.Sync
+    val Favorite: ImageVector = Icons.Rounded.Star
+    val FavoriteOutline: ImageVector = Icons.Rounded.StarOutline
+    val Delete: ImageVector = Icons.Rounded.Delete
+    val Exit: ImageVector = Icons.AutoMirrored.Rounded.ExitToApp
 }
 
 /**
@@ -306,7 +353,7 @@ fun TrakrCollapsibleSearchControl(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Default.Search,
+                    imageVector = TrakrIcons.Search,
                     contentDescription = placeholder,
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(16.dp)
@@ -322,7 +369,7 @@ fun TrakrCollapsibleSearchControl(
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(
                 width = 1.dp,
-                color = if (inputFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                color = if (inputFocused) Color.Transparent else MaterialTheme.colorScheme.outline
             ),
             modifier = modifier
                 .height(TrakrStyle.TopBarControlHeight)
@@ -338,7 +385,7 @@ fun TrakrCollapsibleSearchControl(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Search,
+                    imageVector = TrakrIcons.Search,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(15.dp)
@@ -419,7 +466,7 @@ fun TrakrCollapsibleSearchControl(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.Clear,
+                            imageVector = TrakrIcons.Clear,
                             contentDescription = "Clear search",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(14.dp)
@@ -455,7 +502,7 @@ fun TrakrCollapsibleSearchControl(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.Mic,
+                            imageVector = TrakrIcons.Mic,
                             contentDescription = "Voice search",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(14.dp)
@@ -551,7 +598,7 @@ fun TrakrDropdownSelector(
                 overflow = TextOverflow.Ellipsis
             )
             Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
+                imageVector = TrakrIcons.Dropdown,
                 contentDescription = "Open $dialogTitle",
                 tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(16.dp)
@@ -676,7 +723,7 @@ fun TrakrDropdownSelector(
                                 }
                                 if (isSelected) {
                                     Icon(
-                                        imageVector = Icons.Default.Check,
+                                        imageVector = TrakrIcons.Check,
                                         contentDescription = "Selected",
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(17.dp)
@@ -725,7 +772,7 @@ fun TrakrOriginatingServiceBadge(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.LiveTv,
+                imageVector = TrakrIcons.Service,
                 contentDescription = "Originating service",
                 tint = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = Modifier.size(12.dp)

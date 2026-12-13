@@ -12,6 +12,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -76,6 +77,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -458,6 +460,7 @@ fun EmberHomeScreen(
     }
     var programmaticTargetKey by remember { mutableStateOf<String?>(null) }
     var previousQueryBlank by remember { mutableStateOf(state.query.isBlank()) }
+    var lastOpenedCardIndex by rememberSaveable { mutableIntStateOf(-1) }
 
     LaunchedEffect(Unit) {
         onAutoRefreshLists()
@@ -550,27 +553,34 @@ fun EmberHomeScreen(
         if (railIdx >= 0) {
             runCatching { railStripListState.scrollToItem(railIdx) }
         }
-        val cardIdx = if (tab.isContinueWatching) {
-            tab.continueWatchingItems.indexOfFirst { it.card.key == returnTarget.cardKey }
+        val cardKeys = if (tab.isContinueWatching) {
+            tab.continueWatchingItems.map { it.card.key }
         } else {
-            tab.cards.indexOfFirst { it.key == returnTarget.cardKey }
+            tab.cards.map { it.key }
         }
-        if (cardIdx >= 0) {
+        val prevIdx = if (returnTarget.itemIndex >= 0) returnTarget.itemIndex else lastOpenedCardIndex
+        val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
+            cardKeys = cardKeys,
+            targetCardKey = returnTarget.cardKey,
+            previousIndex = prevIdx
+        )
+        if (resolvedIdx >= 0) {
+            val resolvedKey = cardKeys[resolvedIdx]
             if (tab.isContinueWatching) {
-                onContinueWatchingFocused(tab.continueWatchingItems[cardIdx])
+                onContinueWatchingFocused(tab.continueWatchingItems[resolvedIdx])
             } else {
-                onCardFocused(tab.cards[cardIdx])
+                onCardFocused(tab.cards[resolvedIdx])
             }
-            runCatching { gridState.scrollToItem(cardIdx) }
+            runCatching { gridState.scrollToItem(resolvedIdx) }
             yield()
             withFrameNanos { }
             val focused = runCatching {
-                cardFocusRequesters[returnTarget.cardKey]?.requestFocus()
+                cardFocusRequesters[resolvedKey]?.requestFocus()
                 true
             }.getOrDefault(false)
             if (!focused) {
                 yield()
-                runCatching { cardFocusRequesters[returnTarget.cardKey]?.requestFocus() }
+                runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
             }
         } else {
             yield()
@@ -1071,6 +1081,9 @@ fun EmberHomeScreen(
                                         landscapeMode = false,
                                         onFocused = { onContinueWatchingFocused(item) },
                                         onClick = {
+                                            lastOpenedCardIndex = currentTab.continueWatchingItems.indexOfFirst {
+                                                it.card.key == item.card.key
+                                            }
                                             if (onOpenTitleFromRail != null) onOpenTitleFromRail(currentTab.key, item.card)
                                             else onOpenTitle(item.card)
                                         },
@@ -1111,6 +1124,7 @@ fun EmberHomeScreen(
                                     landscapeMode = false,
                                     onFocused = { onCardFocused(card) },
                                     onClick = {
+                                        lastOpenedCardIndex = currentTab.cards.indexOfFirst { it.key == card.key }
                                         if (onOpenTitleFromRail != null) onOpenTitleFromRail(currentTab.key, card)
                                         else onOpenTitle(card)
                                     },
@@ -1226,9 +1240,19 @@ internal fun PosterQuickActionsDialog(
     onWatchVodUltra: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val neutralFocusRequester = remember { FocusRequester() }
+    val firstOptionFocusRequester = remember { FocusRequester() }
+    var hasUserDpadInput by remember(card.key) { mutableStateOf(false) }
+
+    LaunchedEffect(card.key) {
+        kotlinx.coroutines.delay(20)
+        runCatching { neutralFocusRequester.requestFocus() }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
+        shape = TrakrStyle.DialogShape,
         modifier = Modifier.testTag("poster_quick_actions_dialog"),
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1250,32 +1274,65 @@ internal fun PosterQuickActionsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown &&
+                            (ev.key == Key.DirectionDown || ev.key == Key.DirectionUp ||
+                                ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)
+                        ) {
+                            hasUserDpadInput = true
+                        }
+                        false
+                    }
                     .focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(1.dp)
+                        .focusRequester(neutralFocusRequester)
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (ev.key) {
+                                Key.DirectionDown, Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight -> {
+                                    hasUserDpadInput = true
+                                    runCatching { firstOptionFocusRequester.requestFocus() }
+                                    true
+                                }
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> true
+                                else -> false
+                            }
+                        }
+                        .focusable()
+                        .testTag("quick_action_neutral_focus_anchor")
+                )
+                // 1st Option: Add to Watchlist / Remove from Watchlist
                 QuickActionMenuRow(
-                    label = if (isWatched) "Watched" else "Mark Watched",
-                    icon = Icons.Default.CheckCircle,
+                    label = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist",
+                    icon = if (isInWatchlist) com.example.ui.theme.TrakrIcons.WatchlistRemove else com.example.ui.theme.TrakrIcons.WatchlistAdd,
+                    showFocusHighlight = hasUserDpadInput,
+                    testTag = "quick_action_toggle_watchlist",
+                    modifier = Modifier.focusRequester(firstOptionFocusRequester),
+                    onClick = onToggleWatchlist
+                )
+                // 2nd Option: Mark as watched / Mark as unwatched
+                QuickActionMenuRow(
+                    label = if (isWatched) "Mark as unwatched" else "Mark as watched",
+                    icon = if (isWatched) com.example.ui.theme.TrakrIcons.Watched else com.example.ui.theme.TrakrIcons.Unwatched,
+                    showFocusHighlight = hasUserDpadInput,
                     testTag = "quick_action_mark_watched",
                     onClick = onMarkWatched
                 )
                 QuickActionMenuRow(
-                    label = if (isInWatchlist) "Remove from Watchlist" else "+ Watchlist",
-                    icon = if (isInWatchlist) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
-                    testTag = "quick_action_toggle_watchlist",
-                    onClick = onToggleWatchlist
-                )
-                QuickActionMenuRow(
                     label = "Watch on Heat",
-                    icon = Icons.Default.PlayArrow,
-                    accent = true,
+                    icon = com.example.ui.theme.TrakrIcons.Play,
+                    showFocusHighlight = hasUserDpadInput,
                     testTag = "quick_action_watch_heat_vod",
                     onClick = onWatchHeatVod
                 )
                 QuickActionMenuRow(
                     label = "Watch on Ultra",
-                    icon = Icons.Default.LiveTv,
-                    accent = true,
+                    icon = com.example.ui.theme.TrakrIcons.Service,
+                    showFocusHighlight = hasUserDpadInput,
                     testTag = "quick_action_watch_vod_ultra",
                     onClick = onWatchVodUltra
                 )
@@ -1301,24 +1358,26 @@ private fun QuickActionMenuRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     testTag: String,
     onClick: () -> Unit,
-    accent: Boolean = false
+    showFocusHighlight: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
+    val effectiveFocused = focused && showFocusHighlight
     val shape = RoundedCornerShape(12.dp)
     Surface(
         onClick = onClick,
         interactionSource = interaction,
         shape = shape,
-        color = if (accent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(
             width = 1.dp,
-            color = if (accent) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
+            color = if (effectiveFocused) Color.Transparent else MaterialTheme.colorScheme.outline
         ),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
+            .tvFocusBorderOverlay(focused = effectiveFocused, shape = shape, focusScale = 1.0f)
             .testTag(testTag)
     ) {
         Row(
@@ -1331,13 +1390,13 @@ private fun QuickActionMenuRow(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (accent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(18.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleMedium,
-                color = if (accent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

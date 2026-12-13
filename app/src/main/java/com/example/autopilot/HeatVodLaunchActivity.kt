@@ -119,9 +119,10 @@ object HeatVodLauncher {
         ids: ArrayList<String>,
         titles: ArrayList<String>
     ): Intent = Intent().apply {
+        val safeIndex = if (ids.isEmpty()) 0 else index.coerceIn(0, ids.lastIndex)
         component = ComponentName(HEAT_VOD, "com.chuangkevideo.PlayActivity")
         putExtra("load_datas", Movie().apply {
-            contentId = ids[index]
+            contentId = ids.getOrNull(safeIndex).orEmpty()
             titleEn = showTitle
             type = 1
             seriesId = showId
@@ -129,7 +130,7 @@ object HeatVodLauncher {
             episodeIndex = episode
         })
         putExtra("movieContentId", showId)
-        putExtra("episodeIndex", index)
+        putExtra("episodeIndex", safeIndex)
         putStringArrayListExtra("episodeList", ids)
         putStringArrayListExtra("episodeTitleList", titles)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
