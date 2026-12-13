@@ -242,7 +242,7 @@ private fun GenreGridTileButton(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = TrakrStyle.ChipShape
-    val tagSlug = label.lowercase(Locale.US).replace("-", "_").replace(" ", "_")
+    val tagSlug = TraktGenreGridSpec.tagSlugFor(label)
 
     Surface(
         onClick = onClick,

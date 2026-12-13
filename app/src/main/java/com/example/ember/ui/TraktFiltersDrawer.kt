@@ -553,37 +553,47 @@ fun TraktFiltersDrawerOverlay(
                             )
                         }
 
-                        // Row 4: Streaming Services (Popup with Mainstream first + Alphabetical Sub-list)
+                        // Row 4: Streaming Services (Inline 2-column grid of 14 major services, no My Subscriptions)
                         item(key = "row_streaming_services") {
-                            val servicesValue = when {
-                                filters.services.isEmpty() -> "All Services"
-                                filters.services.size <= 3 -> filters.services.joinToString(", ")
-                                else -> "${filters.services.take(2).joinToString(", ")} +${filters.services.size - 2}"
-                            }
-                            DrawerDropdownSelectorRow(
-                                title = if (filters.services.isEmpty()) "Streaming Services" else "Streaming Services (${filters.services.size})",
-                                valueText = servicesValue,
-                                isHighlighted = filters.services.isNotEmpty(),
-                                rowTag = "trakt_filter_row_streaming_services",
-                                buttonTag = "trakt_filter_services_dropdown_button",
-                                trailingClear = if (filters.services.isNotEmpty()) {
-                                    { onUpdateFilters { it.copy(services = emptyList()) } }
-                                } else null,
-                                onClick = { activePopup = ActiveFilterPopup.STREAMING_SERVICES }
+                            StreamingServicesFilterSectionCard(
+                                selectedServices = filters.services,
+                                onToggleService = { serviceLabel ->
+                                    onUpdateFilters { current ->
+                                        current.copy(
+                                            services = toggleMajorServiceSelection(
+                                                currentServices = current.services,
+                                                serviceLabel = serviceLabel
+                                            )
+                                        )
+                                    }
+                                },
+                                onClear = {
+                                    onUpdateFilters { it.copy(services = emptyList()) }
+                                }
                             )
                         }
 
-                        // Row 5: Genre (Opens balanced full-width All + 9x2 Non-Scrolling Genre Dialog)
+                        // Row 5: Genres (Inline 9x2 unified genre grid + Match Any/All segmented toggle)
                         item(key = "row_genre") {
-                            DrawerDropdownSelectorRow(
-                                title = "Genre",
-                                valueText = if (filters.genres.isEmpty()) "All Genres" else filters.genres.joinToString(", "),
-                                isHighlighted = filters.genres.isNotEmpty(),
-                                rowTag = "trakt_filter_row_genre",
-                                buttonTag = "trakt_filter_genre_open_button",
-                                trailingHint = "All + 18",
-                                useChevronRight = true,
-                                onClick = { showGenreDialog = true }
+                            GenresFilterSectionCard(
+                                selectedGenres = filters.genres,
+                                matchAll = filters.allGenres,
+                                onToggleGenre = { genreLabel ->
+                                    onUpdateFilters { current ->
+                                        current.copy(
+                                            genres = toggleUnifiedGenreSelection(
+                                                currentGenres = current.genres,
+                                                genreLabel = genreLabel
+                                            )
+                                        )
+                                    }
+                                },
+                                onMatchAllChange = { matchAll ->
+                                    onUpdateFilters { it.copy(allGenres = matchAll) }
+                                },
+                                onClear = {
+                                    onUpdateFilters { it.copy(genres = emptyList()) }
+                                }
                             )
                         }
 
@@ -696,17 +706,20 @@ fun TraktFiltersDrawerOverlay(
                             )
                         }
 
-                        // Row 8: Certification (Dropdown)
+                        // Row 8: Maturity Rating (6-step discrete slider + clickable step ticks + Include Unrated/NR switch)
                         item(key = "row_certification") {
-                            val certLabel = TraktFilterOptions.CERTIFICATIONS
-                                .firstOrNull { it.first == filters.certification }?.second ?: "Any"
-                            DrawerDropdownSelectorRow(
-                                title = "Certification",
-                                valueText = certLabel,
-                                isHighlighted = filters.certification != null,
-                                rowTag = "trakt_filter_row_certification",
-                                buttonTag = "trakt_filter_certification_dropdown_button",
-                                onClick = { activePopup = ActiveFilterPopup.CERTIFICATION }
+                            MaturityRatingFilterSectionCard(
+                                maxStep = filters.maturityMaxStep,
+                                includeUnrated = filters.includeUnrated,
+                                onStepChange = { step ->
+                                    onUpdateFilters { it.withMaturityStep(step) }
+                                },
+                                onIncludeUnratedChange = { enabled ->
+                                    onUpdateFilters { it.withIncludeUnrated(enabled) }
+                                },
+                                onReset = {
+                                    onUpdateFilters { it.resetMaturityRating() }
+                                }
                             )
                         }
 

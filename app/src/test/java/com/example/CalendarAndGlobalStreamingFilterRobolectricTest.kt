@@ -342,19 +342,16 @@ class CalendarAndGlobalStreamingFilterRobolectricTest {
 
         // Standardized "All" label (not "All Media")
         composeRule.onNodeWithTag("trakt_filter_type_all").assertTextContains("All")
+        composeRule.onNodeWithTag("trakt_filters_rows_list")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("trakt_filter_row_streaming_services"))
         composeRule.onNodeWithTag("trakt_filter_row_streaming_services").assertIsDisplayed()
 
-        // Open Streaming Services dropdown popup and multi-select Netflix + CBS
-        composeRule.onNodeWithTag("trakt_filter_services_dropdown_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("streaming_services_popup_list").assertIsDisplayed()
+        // Inline 2-column Streaming Services multi-select: Netflix + Broadcast TV
         composeRule.onNodeWithTag("trakt_filter_service_netflix").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("streaming_services_popup_list")
-            .performScrollToNode(androidx.compose.ui.test.hasTestTag("trakt_filter_service_cbs"))
-        composeRule.onNodeWithTag("trakt_filter_service_cbs").performClick()
+        composeRule.onNodeWithTag("trakt_filter_service_broadcast_tv").performClick()
         composeRule.waitForIdle()
-        assertEquals(listOf("Netflix", "CBS"), currentFilters.services)
+        assertEquals(listOf("Netflix", "Broadcast TV"), currentFilters.services)
 
         // Clear button resets Streaming Services
         composeRule.onNodeWithTag("trakt_filter_services_clear_button").performClick()

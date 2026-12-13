@@ -392,6 +392,21 @@ interface TmdbV3Service {
         @Query("page") page: Int = 1
     ): TmdbSearchResponseDto = TmdbSearchResponseDto()
 
+    @GET("discover/movie")
+    suspend fun discoverMoviesFiltered(
+        @Query("with_genres") withGenres: String? = null,
+        @Query("with_watch_providers") withWatchProviders: String? = null,
+        @Query("watch_region") watchRegion: String? = "US",
+        @Query("certification_country") certificationCountry: String? = null,
+        @Query("certification") certification: String? = null,
+        @Query("primary_release_date.gte") primaryReleaseDateGte: String? = null,
+        @Query("primary_release_date.lte") primaryReleaseDateLte: String? = null,
+        @Query("vote_average.gte") voteAverageGte: Double? = null,
+        @Query("sort_by") sortBy: String = "popularity.desc",
+        @Query("include_adult") includeAdult: Boolean = false,
+        @Query("page") page: Int = 1
+    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+
     @GET("discover/tv")
     suspend fun discoverTv(
         @Query("with_genres") withGenres: String? = null,
@@ -403,6 +418,22 @@ interface TmdbV3Service {
         @Query("air_date.lte") airDateLte: String? = null,
         @Query("vote_average.gte") voteAverageGte: Double? = null,
         @Query("vote_count.gte") voteCountGte: Int? = null,
+        @Query("sort_by") sortBy: String = "popularity.desc",
+        @Query("include_adult") includeAdult: Boolean = false,
+        @Query("page") page: Int = 1
+    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+
+    @GET("discover/tv")
+    suspend fun discoverTvFiltered(
+        @Query("with_genres") withGenres: String? = null,
+        @Query("with_networks") withNetworks: String? = null,
+        @Query("with_watch_providers") withWatchProviders: String? = null,
+        @Query("watch_region") watchRegion: String? = "US",
+        @Query("certification_country") certificationCountry: String? = null,
+        @Query("certification") certification: String? = null,
+        @Query("first_air_date.gte") firstAirDateGte: String? = null,
+        @Query("first_air_date.lte") firstAirDateLte: String? = null,
+        @Query("vote_average.gte") voteAverageGte: Double? = null,
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1

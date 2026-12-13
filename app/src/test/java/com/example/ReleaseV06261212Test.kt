@@ -360,23 +360,18 @@ class ReleaseV06261212Test {
     fun streamingServicesPopup_showsFavoritesHeading_andFiltersViaInlineSearch() {
         composeRule.setContent {
             VSeeTrakrTheme {
-                TraktFiltersDrawerOverlay(
-                    visible = true,
-                    filters = EmberFilters(),
-                    mode = "simple",
-                    availableStreamingServices = StreamingServiceCatalog.DEFAULT_FAVORITE_SERVICES + listOf("BritBox", "Tubi", "Telemundo"),
-                    favoriteStreamingServices = StreamingServiceCatalog.DEFAULT_FAVORITE_SERVICES,
-                    onModeChange = {},
-                    onUpdateFilters = {},
+                com.example.ember.ui.StreamingServicesPopupDialog(
+                    favoriteServicesAlphabetical = StreamingServiceCatalog.DEFAULT_FAVORITE_SERVICES,
+                    otherServicesAlphabetical = listOf("BritBox", "Tubi"),
+                    selectedServices = emptyList(),
+                    onToggleService = {},
+                    onAddFavoriteService = {},
+                    onRemoveFavoriteService = {},
                     onClearAll = {},
-                    onSaveAsSmartList = {},
-                    onSaveAsDefaultFilter = {},
-                    onClose = {}
+                    onDismiss = {}
                 )
             }
         }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("trakt_filter_services_dropdown_button").performClick()
         composeRule.waitForIdle()
 
         // Renamed from MAINSTREAM SERVICES -> FAVORITES
@@ -411,15 +406,15 @@ class ReleaseV06261212Test {
 
         // Full-width "All" row at top, no empty spacer anywhere
         val allBounds = composeRule.onNodeWithTag("genre_grid_btn_all").getBoundsInRoot()
-        val actionBounds = composeRule.onNodeWithTag("genre_grid_btn_action").getBoundsInRoot()
-        val adventureBounds = composeRule.onNodeWithTag("genre_grid_btn_adventure").getBoundsInRoot()
+        val actionBounds = composeRule.onNodeWithTag("genre_grid_btn_action_adventure").getBoundsInRoot()
+        val animationBounds = composeRule.onNodeWithTag("genre_grid_btn_animation").getBoundsInRoot()
 
         assertTrue(
             "All chip width (${allBounds.right - allBounds.left}) must span across both columns (${actionBounds.right - actionBounds.left})",
             (allBounds.right - allBounds.left) > (actionBounds.right - actionBounds.left) * 1.8f
         )
         assertEquals(allBounds.left.value, actionBounds.left.value, 2f)
-        assertEquals(allBounds.right.value, adventureBounds.right.value, 2f)
+        assertEquals(allBounds.right.value, animationBounds.right.value, 2f)
         assertEquals(GENRE_CHIP_UNIFORM_HEIGHT.value, (allBounds.bottom - allBounds.top).value, 1.5f)
         assertEquals(GENRE_CHIP_UNIFORM_HEIGHT.value, (actionBounds.bottom - actionBounds.top).value, 1.5f)
         composeRule.onNodeWithTag("genre_grid_empty_spacer").assertDoesNotExist()

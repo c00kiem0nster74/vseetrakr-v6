@@ -559,20 +559,77 @@ class TmdbApi(
         }
     }
 
+    fun buildDiscoverFilterUrl(
+        filters: com.example.ember.EmberFilters,
+        isShow: Boolean,
+        page: Int = 1
+    ): okhttp3.HttpUrl {
+        val path = if (isShow) "discover/tv" else "discover/movie"
+        val builder = "$BASE_URL/$path".toHttpUrl().newBuilder()
+            .addQueryParameter("sort_by", "popularity.desc")
+            .addQueryParameter("include_adult", "false")
+            .addQueryParameter("page", page.toString())
+
+        filters.toTmdbDiscoverQueryParams(isShow = isShow).forEach { (key, value) ->
+            builder.addQueryParameter(key, value)
+        }
+        val (effYearMin, effYearMax) = filters.effectiveYearBounds()
+        if (effYearMin != null && effYearMin > 1900) {
+            builder.addQueryParameter(
+                if (isShow) "first_air_date.gte" else "primary_release_date.gte",
+                "$effYearMin-01-01"
+            )
+        }
+        if (effYearMax != null && effYearMax > 1900) {
+            builder.addQueryParameter(
+                if (isShow) "first_air_date.lte" else "primary_release_date.lte",
+                "$effYearMax-12-31"
+            )
+        }
+        filters.effectiveTmdbRatingMin?.takeIf { it > 0.0 }?.let { minRating ->
+            builder.addQueryParameter("vote_average.gte", minRating.toString())
+        }
+        return builder.build()
+    }
+
+    suspend fun discoverWithFilters(
+        filters: com.example.ember.EmberFilters,
+        isShow: Boolean,
+        page: Int = 1
+    ): List<VodTitle> = withContext(Dispatchers.IO) {
+        if (!isConfigured()) return@withContext emptyList()
+        try {
+            val url = buildDiscoverFilterUrl(filters = filters, isShow = isShow, page = page)
+            executeList(url.newBuilder(), forcedType = if (isShow) MediaType.SHOW else MediaType.MOVIE)
+        } catch (e: Exception) {
+            Log.w(TAG, "TMDB filtered discover failed: ${e.message}")
+            emptyList()
+        }
+    }
+
     suspend fun discoverByGenres(genreNames: List<String>, mediaType: MediaType): List<VodTitle> =
         withContext(Dispatchers.IO) {
             if (!isConfigured()) return@withContext emptyList()
             try {
-                val map = if (mediaType == MediaType.SHOW) TV_GENRES else MOVIE_GENRES
-                val genreIds = genreNames.mapNotNull { gName ->
-                    map.entries.firstOrNull { it.value.equals(gName, ignoreCase = true) || it.value.contains(gName, true) }?.key
-                }
-                val path = if (mediaType == MediaType.SHOW) "discover/tv" else "discover/movie"
+                val isShow = mediaType == MediaType.SHOW
+                val unifiedIds = com.example.ember.TraktGenreGridSpec.toTmdbGenreIdsParam(
+                    selectedGenres = genreNames,
+                    isShow = isShow
+                )
+                val path = if (isShow) "discover/tv" else "discover/movie"
                 val builder = "$BASE_URL/$path".toHttpUrl().newBuilder()
                     .addQueryParameter("sort_by", "popularity.desc")
                     .addQueryParameter("vote_count.gte", "150")
-                if (genreIds.isNotEmpty()) {
-                    builder.addQueryParameter("with_genres", genreIds.take(3).joinToString("|"))
+                if (!unifiedIds.isNullOrBlank()) {
+                    builder.addQueryParameter("with_genres", unifiedIds)
+                } else {
+                    val map = if (isShow) TV_GENRES else MOVIE_GENRES
+                    val genreIds = genreNames.mapNotNull { gName ->
+                        map.entries.firstOrNull { it.value.equals(gName, ignoreCase = true) || it.value.contains(gName, true) }?.key
+                    }
+                    if (genreIds.isNotEmpty()) {
+                        builder.addQueryParameter("with_genres", genreIds.take(3).joinToString("|"))
+                    }
                 }
                 executeList(builder, forcedType = mediaType)
             } catch (_: Exception) {

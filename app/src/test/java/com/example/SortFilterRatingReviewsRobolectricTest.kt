@@ -119,18 +119,12 @@ class SortFilterRatingReviewsRobolectricTest {
         composeRule.onNodeWithTag("trakt_filter_row_status").assertDoesNotExist()
         composeRule.onAllNodesWithText("TMDB Reviews", useUnmergedTree = true).assertCountEquals(0)
 
-        // Streaming Services popup shows Mainstream first and collapsible More Services (A-Z) sub-list
-        composeRule.onNodeWithTag("trakt_filter_services_dropdown_button").performClick()
-        composeRule.waitForIdle()
+        // Streaming Services renders inline 2-column grid directly in the drawer (no My Subscriptions toggle)
+        composeRule.onNodeWithTag("trakt_filters_rows_list")
+            .performScrollToNode(hasTestTag("trakt_filter_row_streaming_services"))
         composeRule.onNodeWithTag("trakt_filter_service_netflix").assertIsDisplayed()
-        composeRule.onNodeWithTag("streaming_services_popup_list")
-            .performScrollToNode(hasTestTag("streaming_services_more_sublist_toggle"))
-        composeRule.onNodeWithTag("streaming_services_more_sublist_toggle").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("streaming_services_popup_list")
-            .performScrollToNode(hasTestTag("trakt_filter_service_shudder"))
-        composeRule.onNodeWithTag("trakt_filter_service_shudder").assertIsDisplayed()
-        composeRule.onNodeWithTag("streaming_services_popup_done").performClick()
+        composeRule.onNodeWithTag("trakt_filter_service_max_hbo").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_filter_service_broadcast_tv").assertIsDisplayed()
         composeRule.waitForIdle()
 
         // Release Date +/- buttons step by 1: Any -> Recent -> 2020s -> Recent

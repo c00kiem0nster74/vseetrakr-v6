@@ -64,20 +64,19 @@ class TraktFiltersAndSmartListsRobolectricTest {
         assertEquals(10, TraktGenreGridSpec.GRID_ROWS.size)
 
         val expectedRows = listOf(
-            "All" to "Action",
-            "Adventure" to "Animation",
+            "Action / Adventure" to "Animation",
             "Comedy" to "Crime",
             "Documentary" to "Drama",
-            "Family" to "Fantasy",
+            "Family / Kids" to "Fantasy",
             "History" to "Horror",
-            "Music" to "Mystery",
-            "Romance" to "Sci-Fi",
-            "Thriller" to "War",
-            "Western" to null
+            "Music / Musical" to "Mystery",
+            "Reality" to "Romance",
+            "Sci-Fi" to "Thriller",
+            "War" to "Western"
         )
-        assertEquals(expectedRows, TraktGenreGridSpec.GRID_ROWS)
+        assertEquals(expectedRows, TraktGenreGridSpec.BALANCED_GENRE_ROWS)
         assertEquals(18, TraktGenreGridSpec.ALL_SELECTABLE_GENRES.size)
-        assertNull(TraktGenreGridSpec.GRID_ROWS.last().second)
+        assertNull(TraktGenreGridSpec.GRID_ROWS.first().second)
     }
 
     @Test
@@ -252,21 +251,21 @@ class TraktFiltersAndSmartListsRobolectricTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("genre_selection_2x10_dialog").assertIsDisplayed()
-        // Verify all 10 rows and all 19 genre buttons + Row 10 empty spacer are visible without scrolling
-        for (row in 1..10) {
+        // Verify full-width All row + all 9 balanced rows (18 unified genres) without scrolling
+        composeRule.onNodeWithTag("genre_grid_row_all").assertIsDisplayed()
+        for (row in 1..9) {
             composeRule.onNodeWithTag("genre_grid_row_$row").assertIsDisplayed()
         }
         composeRule.onNodeWithTag("genre_grid_btn_all").assertIsDisplayed()
-        composeRule.onNodeWithTag("genre_grid_btn_action").assertIsDisplayed()
+        composeRule.onNodeWithTag("genre_grid_btn_action_adventure").assertIsDisplayed()
         composeRule.onNodeWithTag("genre_grid_btn_sci_fi").assertIsDisplayed()
         composeRule.onNodeWithTag("genre_grid_btn_western").assertIsDisplayed()
-        composeRule.onNodeWithTag("genre_grid_empty_spacer").assertIsDisplayed()
 
-        // Toggle Action & Sci-Fi, then reset with All
-        composeRule.onNodeWithTag("genre_grid_btn_action").performClick()
+        // Toggle Action / Adventure & Sci-Fi, then reset with All
+        composeRule.onNodeWithTag("genre_grid_btn_action_adventure").performClick()
         composeRule.onNodeWithTag("genre_grid_btn_sci_fi").performClick()
         composeRule.waitForIdle()
-        assertEquals(listOf("Action", "Sci-Fi"), selected)
+        assertEquals(listOf("Action / Adventure", "Sci-Fi"), selected)
 
         composeRule.onNodeWithTag("genre_grid_btn_all").performClick()
         composeRule.waitForIdle()
@@ -356,18 +355,19 @@ class TraktFiltersAndSmartListsRobolectricTest {
         composeRule.waitForIdle()
         assertEquals("Friday Sci-Fi", savedSmartListName)
 
-        // 4. Open 2x10 Genre Dialog from Genre row
-        composeRule.onNodeWithTag("trakt_filter_genre_open_button").performClick()
+        // 4. Select Sci-Fi from inline 9x2 Genres grid inside the drawer
+        composeRule.onNodeWithTag("trakt_filters_rows_list")
+            .performScrollToNode(hasTestTag("trakt_filter_row_genre"))
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("genre_selection_2x10_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("genre_grid_btn_sci_fi").performClick()
-        composeRule.onNodeWithTag("genre_dialog_done").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf("Sci-Fi"), filters.genres)
 
         // 5. Status is NOT shown in Simple Filters; Availability is removed; CAM Releases dropdown works
         composeRule.onNodeWithTag("trakt_filter_row_status").assertDoesNotExist()
         composeRule.onNodeWithTag("trakt_filter_row_availability").assertDoesNotExist()
+        composeRule.onNodeWithTag("trakt_filters_rows_list")
+            .performScrollToNode(hasTestTag("trakt_filter_row_cam"))
         composeRule.onNodeWithTag("trakt_filter_cam_dropdown_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("trakt_filter_cam_option_show_all").performClick()

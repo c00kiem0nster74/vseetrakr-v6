@@ -39,7 +39,8 @@ data class EmberCard(
     val services: List<String> = emptyList(),
     val networks: List<String> = emptyList(),
     @SerialName("tmdb_rating") val tmdbRating: Double? = null,
-    @SerialName("trakt_rating") val traktRating: Double? = null
+    @SerialName("trakt_rating") val traktRating: Double? = null,
+    val rated: String? = null
 ) {
     /** "movie" or "show". */
     val kind: String get() = key.substringBefore('/')
@@ -673,9 +674,10 @@ data class ParentalGuidanceRange(
 }
 
 /**
- * Balanced TV Genre Selection grid specification:
- * - Top full-width "All" chip spanning both columns
- * - 18 genre chips arranged in 9 balanced rows × 2 equal columns (zero empty spacer)
+ * Unified 2-column TV & Movie Genre Selection specification (9 rows × 2 columns = 18 unified labels):
+ * - Normalizes split/combined Movie & TV genre labels (e.g., "Sci-Fi" <-> "Science Fiction" / "Sci-Fi & Fantasy",
+ *   "Action / Adventure" <-> "Action" / "Adventure" / "Action & Adventure").
+ * - Translates selections into comma-separated lowercase slugs for Trakt or pipe-separated genre IDs for TMDB Discover.
  */
 object TraktGenreGridSpec {
     const val COLUMNS = 2
@@ -684,25 +686,25 @@ object TraktGenreGridSpec {
     const val ALL_GENRE_LABEL = "All"
 
     /**
-     * 9 balanced rows of `(leftLabel, rightLabel)` rendered directly beneath the full-width "All" chip:
-     * Row 1: [ Action ]      | [ Adventure ]
-     * Row 2: [ Animation ]   | [ Comedy ]
-     * Row 3: [ Crime ]       | [ Documentary ]
-     * Row 4: [ Drama ]       | [ Family ]
-     * Row 5: [ Fantasy ]     | [ History ]
-     * Row 6: [ Horror ]      | [ Music ]
-     * Row 7: [ Mystery ]     | [ Romance ]
-     * Row 8: [ Sci-Fi ]      | [ Thriller ]
-     * Row 9: [ War ]         | [ Western ]
+     * Exact 9 balanced rows × 2 columns (18 unified genre labels):
+     * Row 1: [ Action / Adventure ] | [ Animation ]
+     * Row 2: [ Comedy ]             | [ Crime ]
+     * Row 3: [ Documentary ]        | [ Drama ]
+     * Row 4: [ Family / Kids ]      | [ Fantasy ]
+     * Row 5: [ History ]            | [ Horror ]
+     * Row 6: [ Music / Musical ]    | [ Mystery ]
+     * Row 7: [ Reality ]            | [ Romance ]
+     * Row 8: [ Sci-Fi ]             | [ Thriller ]
+     * Row 9: [ War ]                | [ Western ]
      */
     val BALANCED_GENRE_ROWS: List<Pair<String, String>> = listOf(
-        "Action" to "Adventure",
-        "Animation" to "Comedy",
-        "Crime" to "Documentary",
-        "Drama" to "Family",
-        "Fantasy" to "History",
-        "Horror" to "Music",
-        "Mystery" to "Romance",
+        "Action / Adventure" to "Animation",
+        "Comedy" to "Crime",
+        "Documentary" to "Drama",
+        "Family / Kids" to "Fantasy",
+        "History" to "Horror",
+        "Music / Musical" to "Mystery",
+        "Reality" to "Romance",
         "Sci-Fi" to "Thriller",
         "War" to "Western"
     )
@@ -713,6 +715,416 @@ object TraktGenreGridSpec {
 
     val ALL_SELECTABLE_GENRES: List<String> = BALANCED_GENRE_ROWS
         .flatMap { listOf(it.first, it.second) }
+
+    data class UnifiedGenreDefinition(
+        val label: String,
+        val matchSlugs: Set<String>,
+        val traktSlugs: List<String>,
+        val tmdbMovieIds: List<Int>,
+        val tmdbTvIds: List<Int>
+    )
+
+    val DEFINITIONS: List<UnifiedGenreDefinition> = listOf(
+        UnifiedGenreDefinition(
+            label = "Action / Adventure",
+            matchSlugs = setOf("action", "adventure", "actionadventure", "actionandadventure"),
+            traktSlugs = listOf("action", "adventure"),
+            tmdbMovieIds = listOf(28, 12),
+            tmdbTvIds = listOf(10759)
+        ),
+        UnifiedGenreDefinition(
+            label = "Animation",
+            matchSlugs = setOf("animation", "anime"),
+            traktSlugs = listOf("animation"),
+            tmdbMovieIds = listOf(16),
+            tmdbTvIds = listOf(16)
+        ),
+        UnifiedGenreDefinition(
+            label = "Comedy",
+            matchSlugs = setOf("comedy"),
+            traktSlugs = listOf("comedy"),
+            tmdbMovieIds = listOf(35),
+            tmdbTvIds = listOf(35)
+        ),
+        UnifiedGenreDefinition(
+            label = "Crime",
+            matchSlugs = setOf("crime"),
+            traktSlugs = listOf("crime"),
+            tmdbMovieIds = listOf(80),
+            tmdbTvIds = listOf(80)
+        ),
+        UnifiedGenreDefinition(
+            label = "Documentary",
+            matchSlugs = setOf("documentary", "docuseries"),
+            traktSlugs = listOf("documentary"),
+            tmdbMovieIds = listOf(99),
+            tmdbTvIds = listOf(99)
+        ),
+        UnifiedGenreDefinition(
+            label = "Drama",
+            matchSlugs = setOf("drama"),
+            traktSlugs = listOf("drama"),
+            tmdbMovieIds = listOf(18),
+            tmdbTvIds = listOf(18)
+        ),
+        UnifiedGenreDefinition(
+            label = "Family / Kids",
+            matchSlugs = setOf("family", "kids", "children", "familykids", "familyandkids"),
+            traktSlugs = listOf("family", "children"),
+            tmdbMovieIds = listOf(10751),
+            tmdbTvIds = listOf(10751, 10762)
+        ),
+        UnifiedGenreDefinition(
+            label = "Fantasy",
+            matchSlugs = setOf("fantasy", "scififantasy", "scifiandfantasy"),
+            traktSlugs = listOf("fantasy"),
+            tmdbMovieIds = listOf(14),
+            tmdbTvIds = listOf(10765)
+        ),
+        UnifiedGenreDefinition(
+            label = "History",
+            matchSlugs = setOf("history", "historical"),
+            traktSlugs = listOf("history"),
+            tmdbMovieIds = listOf(36),
+            tmdbTvIds = listOf(36)
+        ),
+        UnifiedGenreDefinition(
+            label = "Horror",
+            matchSlugs = setOf("horror"),
+            traktSlugs = listOf("horror"),
+            tmdbMovieIds = listOf(27),
+            tmdbTvIds = listOf(27)
+        ),
+        UnifiedGenreDefinition(
+            label = "Music / Musical",
+            matchSlugs = setOf("music", "musical", "musicmusical"),
+            traktSlugs = listOf("music", "musical"),
+            tmdbMovieIds = listOf(10402),
+            tmdbTvIds = listOf(10402)
+        ),
+        UnifiedGenreDefinition(
+            label = "Mystery",
+            matchSlugs = setOf("mystery"),
+            traktSlugs = listOf("mystery"),
+            tmdbMovieIds = listOf(9648),
+            tmdbTvIds = listOf(9648)
+        ),
+        UnifiedGenreDefinition(
+            label = "Reality",
+            matchSlugs = setOf("reality", "realitytv"),
+            traktSlugs = listOf("reality"),
+            tmdbMovieIds = emptyList(),
+            tmdbTvIds = listOf(10764)
+        ),
+        UnifiedGenreDefinition(
+            label = "Romance",
+            matchSlugs = setOf("romance", "romantic"),
+            traktSlugs = listOf("romance"),
+            tmdbMovieIds = listOf(10749),
+            tmdbTvIds = listOf(10749)
+        ),
+        UnifiedGenreDefinition(
+            label = "Sci-Fi",
+            matchSlugs = setOf("scifi", "sciencefiction", "scififantasy", "scifiandfantasy"),
+            traktSlugs = listOf("science-fiction"),
+            tmdbMovieIds = listOf(878),
+            tmdbTvIds = listOf(10765)
+        ),
+        UnifiedGenreDefinition(
+            label = "Thriller",
+            matchSlugs = setOf("thriller", "suspense"),
+            traktSlugs = listOf("thriller"),
+            tmdbMovieIds = listOf(53),
+            tmdbTvIds = listOf(53)
+        ),
+        UnifiedGenreDefinition(
+            label = "War",
+            matchSlugs = setOf("war", "warpolitics", "warandpolitics"),
+            traktSlugs = listOf("war"),
+            tmdbMovieIds = listOf(10752),
+            tmdbTvIds = listOf(10768)
+        ),
+        UnifiedGenreDefinition(
+            label = "Western",
+            matchSlugs = setOf("western"),
+            traktSlugs = listOf("western"),
+            tmdbMovieIds = listOf(37),
+            tmdbTvIds = listOf(37)
+        )
+    )
+
+    fun normalizeGenreToken(raw: String): String =
+        raw.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+
+    fun tagSlugFor(label: String): String =
+        label.trim()
+            .lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9]+"), "_")
+            .trim('_')
+
+    fun definitionFor(rawLabel: String): UnifiedGenreDefinition? {
+        val norm = normalizeGenreToken(rawLabel)
+        if (norm.isEmpty()) return null
+        return DEFINITIONS.firstOrNull { def ->
+            normalizeGenreToken(def.label) == norm || norm in def.matchSlugs
+        }
+    }
+
+    /**
+     * Returns true when [cardGenres] matches the unified or legacy [selectedGenre] label
+     * using slug-safe, case-insensitive normalization across movie & TV genre conventions.
+     */
+    fun matchesSingleGenre(cardGenres: Collection<String>, selectedGenre: String): Boolean {
+        if (cardGenres.isEmpty()) return false
+        val cardNormTokens = buildSet {
+            cardGenres.forEach { raw ->
+                val full = normalizeGenreToken(raw)
+                if (full.isNotEmpty()) add(full)
+                raw.split("&", "/", ",", " and ").forEach { part ->
+                    val partNorm = normalizeGenreToken(part)
+                    if (partNorm.isNotEmpty()) add(partNorm)
+                }
+            }
+        }
+        if (cardNormTokens.isEmpty()) return false
+
+        val def = definitionFor(selectedGenre)
+        if (def != null) {
+            return def.matchSlugs.any { slug -> slug in cardNormTokens }
+        }
+        val selNorm = normalizeGenreToken(selectedGenre)
+        return selNorm.isNotEmpty() && cardNormTokens.any { it == selNorm || (selNorm.length >= 4 && it.contains(selNorm)) }
+    }
+
+    /**
+     * Filters a title's genres against [selectedGenres]:
+     * - Empty [selectedGenres] -> "All Genres" (always true).
+     * - [matchAll] == false -> Match Any (OR, default).
+     * - [matchAll] == true -> Match All (AND).
+     */
+    fun matchesCardGenres(
+        cardGenres: Collection<String>,
+        selectedGenres: Collection<String>,
+        matchAll: Boolean = false
+    ): Boolean {
+        val cleaned = selectedGenres.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return true
+        return if (matchAll) {
+            cleaned.all { sel -> matchesSingleGenre(cardGenres, sel) }
+        } else {
+            cleaned.any { sel -> matchesSingleGenre(cardGenres, sel) }
+        }
+    }
+
+    /** Translates selected genres into comma-separated lowercase Trakt slugs (e.g. "action,adventure,science-fiction"). */
+    fun toTraktGenreSlugsParam(selectedGenres: Collection<String>): String? {
+        val slugs = linkedSetOf<String>()
+        selectedGenres.forEach { raw ->
+            val def = definitionFor(raw)
+            if (def != null) {
+                slugs.addAll(def.traktSlugs)
+            } else {
+                val fallback = raw.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                if (fallback.isNotEmpty()) slugs.add(fallback)
+            }
+        }
+        return slugs.takeIf { it.isNotEmpty() }?.joinToString(",")
+    }
+
+    /** Translates selected genres into pipe-separated TMDB Discover genre IDs (e.g. "28|12|878" for Movies, "10759|10765" for TV). */
+    fun toTmdbGenreIdsParam(selectedGenres: Collection<String>, isShow: Boolean): String? {
+        val ids = linkedSetOf<Int>()
+        selectedGenres.forEach { raw ->
+            val def = definitionFor(raw) ?: return@forEach
+            val mapped = if (isShow) def.tmdbTvIds else def.tmdbMovieIds
+            ids.addAll(mapped)
+        }
+        return ids.takeIf { it.isNotEmpty() }?.joinToString("|")
+    }
+}
+
+/**
+ * 6-step discrete Maturity Rating (Certification) ceiling across both Movies and TV Shows:
+ * - Step 1: Kids (TV-Y / TV-Y7) — automatically falls back to "G" for Movies
+ * - Step 2: All Ages (G / TV-G)
+ * - Step 3: PG / TV-PG
+ * - Step 4: PG-13 / TV-14
+ * - Step 5: Mature (R / TV-MA)
+ * - Step 6: Adults Only (NC-17 — Default / No Cap)
+ */
+enum class MaturityRatingTier(
+    val step: Int,
+    val label: String,
+    val tickLabel: String,
+    val ceilingLabel: String
+) {
+    KIDS(
+        step = 1,
+        label = "Kids (TV-Y / TV-Y7)",
+        tickLabel = "Kids",
+        ceilingLabel = "Up to Kids (TV-Y7)"
+    ),
+    ALL_AGES(
+        step = 2,
+        label = "All Ages (G / TV-G)",
+        tickLabel = "G / TV-G",
+        ceilingLabel = "Up to G / TV-G"
+    ),
+    PG(
+        step = 3,
+        label = "PG / TV-PG",
+        tickLabel = "PG",
+        ceilingLabel = "Up to PG / TV-PG"
+    ),
+    PG_13(
+        step = 4,
+        label = "PG-13 / TV-14",
+        tickLabel = "PG-13",
+        ceilingLabel = "Up to PG-13 / TV-14"
+    ),
+    MATURE(
+        step = 5,
+        label = "Mature (R / TV-MA)",
+        tickLabel = "R / MA",
+        ceilingLabel = "Up to R / TV-MA"
+    ),
+    ADULTS_ONLY(
+        step = 6,
+        label = "Adults Only (NC-17)",
+        tickLabel = "NC-17",
+        ceilingLabel = "All Ratings"
+    );
+
+    fun statusBadge(includeUnrated: Boolean): String = when {
+        this == ADULTS_ONLY && includeUnrated -> "All Ratings"
+        this == ADULTS_ONLY && !includeUnrated -> "Up to NC-17 (Rated Only)"
+        includeUnrated -> "$ceilingLabel + NR"
+        else -> ceilingLabel
+    }
+
+    /** Allowed US Movie certifications up to this ceiling (Step 1 automatically falls back to "G"). */
+    fun allowedMovieCertifications(): List<String> = when (this) {
+        KIDS -> listOf("G")
+        ALL_AGES -> listOf("G")
+        PG -> listOf("G", "PG")
+        PG_13 -> listOf("G", "PG", "PG-13")
+        MATURE -> listOf("G", "PG", "PG-13", "R")
+        ADULTS_ONLY -> listOf("G", "PG", "PG-13", "R", "NC-17")
+    }
+
+    /** Allowed US TV certifications up to this ceiling. */
+    fun allowedTvCertifications(): List<String> = when (this) {
+        KIDS -> listOf("TV-Y", "TV-Y7")
+        ALL_AGES -> listOf("TV-Y", "TV-Y7", "TV-G")
+        PG -> listOf("TV-Y", "TV-Y7", "TV-G", "TV-PG")
+        PG_13 -> listOf("TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14")
+        MATURE -> listOf("TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA")
+        ADULTS_ONLY -> listOf("TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA")
+    }
+
+    /**
+     * Translates this tier to lowercase comma-separated Trakt certification slugs.
+     * Returns null when uncapped (Step 6 with Unrated included).
+     */
+    fun toTraktCertificationsParam(mediaType: String? = null, includeUnrated: Boolean = true): String? {
+        if (this == ADULTS_ONLY && includeUnrated) return null
+        val certs = buildList {
+            when (mediaType?.lowercase(Locale.US)) {
+                "movie" -> addAll(allowedMovieCertifications())
+                "show", "tv" -> addAll(allowedTvCertifications())
+                else -> addAll((allowedMovieCertifications() + allowedTvCertifications()).distinct())
+            }
+            if (includeUnrated) add("nr")
+        }
+        return certs.joinToString(",") { it.lowercase(Locale.US) }
+    }
+
+    /**
+     * Translates this tier to uppercase pipe-separated US certifications for TMDB Discover.
+     * Returns null when uncapped (Step 6 with Unrated included).
+     */
+    fun toTmdbUsCertificationsParam(isShow: Boolean, includeUnrated: Boolean = true): String? {
+        if (this == ADULTS_ONLY && includeUnrated) return null
+        val certs = buildList {
+            addAll(if (isShow) allowedTvCertifications() else allowedMovieCertifications())
+            if (includeUnrated) add("NR")
+        }
+        return certs.joinToString("|")
+    }
+
+    companion object {
+        const val MIN_STEP = 1
+        const val DEFAULT_STEP = 6
+
+        val ORDERED: List<MaturityRatingTier> = listOf(
+            KIDS,
+            ALL_AGES,
+            PG,
+            PG_13,
+            MATURE,
+            ADULTS_ONLY
+        )
+
+        private val UNRATED_TOKENS = setOf(
+            "", "NR", "N/A", "NA", "NOT RATED", "UNRATED", "NONE", "UNKNOWN", "TBD", "TBA"
+        )
+
+        fun fromStep(step: Int): MaturityRatingTier =
+            ORDERED.firstOrNull { it.step == step.coerceIn(MIN_STEP, DEFAULT_STEP) } ?: ADULTS_ONLY
+
+        fun isUnrated(rawRating: String?): Boolean {
+            val cleaned = rawRating?.trim()?.uppercase(Locale.US).orEmpty()
+            return cleaned in UNRATED_TOKENS
+        }
+
+        /** Normalizes US & common international certification strings into a canonical US label, or null if Unrated/NR. */
+        fun normalizeCertification(rawRating: String?): String? {
+            val cleaned = rawRating?.trim()?.uppercase(Locale.US)
+                ?.replace(Regex("\\s+"), " ")
+                .orEmpty()
+            if (cleaned in UNRATED_TOKENS) return null
+            val compact = cleaned.replace(" ", "").replace("_", "-")
+            return when (compact) {
+                "TV-Y", "TVY" -> "TV-Y"
+                "TV-Y7", "TVY7", "TV-Y7-FV", "TVY7FV", "TV-Y7FV" -> "TV-Y7"
+                "TV-G", "TVG" -> "TV-G"
+                "TV-PG", "TVPG" -> "TV-PG"
+                "TV-14", "TV14" -> "TV-14"
+                "TV-MA", "TVMA" -> "TV-MA"
+                "G", "U", "AL", "ALL" -> "G"
+                "PG" -> "PG"
+                "PG-13", "PG13", "12", "12A", "M" -> "PG-13"
+                "R", "15", "16", "MA15+" -> "R"
+                "NC-17", "NC17", "X", "18", "18+", "R18+", "AO", "ADULT" -> "NC-17"
+                else -> null
+            }
+        }
+
+        /**
+         * Evaluates whether a movie or TV title passes the 6-step maturity ceiling and
+         * independent Unrated/NR isolation rule in memory.
+         */
+        fun matchesRating(
+            rawRating: String?,
+            isShow: Boolean,
+            maxStep: Int = DEFAULT_STEP,
+            includeUnrated: Boolean = true
+        ): Boolean {
+            val tier = fromStep(maxStep)
+            val normalized = normalizeCertification(rawRating)
+            // Keep Unrated / NR titles strictly isolated from numeric ceiling inclusion unless explicitly enabled
+            if (normalized == null) {
+                return includeUnrated
+            }
+            val isTvCert = normalized.startsWith("TV-")
+            val allowed = when {
+                isTvCert -> tier.allowedTvCertifications()
+                !isShow -> tier.allowedMovieCertifications()
+                else -> tier.allowedMovieCertifications() + tier.allowedTvCertifications()
+            }
+            return normalized in allowed
+        }
+    }
 }
 
 /**
@@ -867,6 +1279,38 @@ enum class EmberSortOption(
  */
 object StreamingServiceCatalog {
     /**
+     * Curated 14 major Streaming Services arranged in 7 clean 2-column rows inside the
+     * right-hand Filters Drawer (no "My Subscriptions" toggle on vSeeBox):
+     * Row 1: Netflix      | Max / HBO
+     * Row 2: Hulu         | Disney+
+     * Row 3: Prime Video  | Paramount+
+     * Row 4: Peacock      | Apple TV+
+     * Row 5: AMC / AMC+   | FX
+     * Row 6: Showtime     | Starz
+     * Row 7: Hallmark     | Broadcast TV
+     */
+    val MAJOR_DRAWER_SERVICES: List<String> = listOf(
+        "Netflix",
+        "Max / HBO",
+        "Hulu",
+        "Disney+",
+        "Prime Video",
+        "Paramount+",
+        "Peacock",
+        "Apple TV+",
+        "AMC / AMC+",
+        "FX",
+        "Showtime",
+        "Starz",
+        "Hallmark",
+        "Broadcast TV"
+    )
+
+    val MAJOR_DRAWER_SERVICE_ROWS: List<Pair<String, String>> = MAJOR_DRAWER_SERVICES
+        .chunked(2)
+        .map { it[0] to it[1] }
+
+    /**
      * Default Favorite streaming services (English-primary, sorted alphabetically, including Hallmark).
      */
     val DEFAULT_FAVORITE_SERVICES: List<String> = listOf(
@@ -895,7 +1339,7 @@ object StreamingServiceCatalog {
     val MAINSTREAM_SERVICES: List<String> = DEFAULT_FAVORITE_SERVICES
     val MAJOR_US_STREAMERS: List<String> = DEFAULT_FAVORITE_SERVICES
 
-    /** All Hallmark family networks/services aggregated under the single "Hallmark" Favorite entry. */
+    /** All Hallmark family networks/services aggregated under the single "Hallmark" entry. */
     val HALLMARK_FAMILY_ALIASES: Set<String> = setOf(
         "hallmark",
         "hallmark channel",
@@ -909,6 +1353,10 @@ object StreamingServiceCatalog {
         "hallmark+",
         "hallmark plus",
         "hallmark tv"
+    )
+
+    private val BROADCAST_TV_TOKENS = setOf(
+        "broadcasttv", "abc", "cbs", "nbc", "fox", "foxbroadcasting", "foxbroadcastingcompany"
     )
 
     private val IGNORED_DYNAMIC_NAMES = setOf(
@@ -953,6 +1401,10 @@ object StreamingServiceCatalog {
         "globoplay", "atresplayer", "movistar", "raiplay", "shahid", "zee5", "sonyliv"
     )
 
+    /** Strips `+`, spaces, hyphens, slashes, and casing for punctuation-safe comparison. */
+    fun normalizeServiceToken(raw: String): String =
+        raw.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "")
+
     fun isEnglishPrimaryService(rawName: String): Boolean {
         val cleaned = rawName.trim()
         if (cleaned.isEmpty()) return false
@@ -972,9 +1424,13 @@ object StreamingServiceCatalog {
         if (trimmed.isEmpty()) return ""
         val lower = trimmed.lowercase(Locale.US)
             .replace(Regex("\\s+"), " ")
-        if (lower in HALLMARK_FAMILY_ALIASES || lower.startsWith("hallmark")) {
+        val compact = normalizeServiceToken(trimmed)
+        if (lower in HALLMARK_FAMILY_ALIASES || lower.startsWith("hallmark") || compact.startsWith("hallmark")) {
             return "Hallmark"
         }
+        if (lower == "max / hbo" || compact == "maxhbo") return "Max / HBO"
+        if (lower == "amc / amc+" || compact == "amcamc") return "AMC / AMC+"
+        if (lower == "broadcast tv" || compact == "broadcasttv") return "Broadcast TV"
         return when (lower) {
             "netflix", "netflix basic with ads", "netflix standard with ads", "netflix kids" -> "Netflix"
             "disney+", "disney plus", "disneyplus", "disney+ hotstar", "disney channel", "disney xd" -> "Disney+"
@@ -1034,8 +1490,97 @@ object StreamingServiceCatalog {
         }
     }
 
+    /**
+     * Expands a service filter pill (such as "Max / HBO", "Prime Video", "Apple TV+",
+     * "AMC / AMC+", "Hallmark", or "Broadcast TV") into its punctuation-stripped brand aliases.
+     */
+    fun brandTokensFor(serviceLabel: String): Set<String> {
+        val compact = normalizeServiceToken(serviceLabel)
+        if (compact.isEmpty()) return emptySet()
+        return when (compact) {
+            "netflix" -> setOf("netflix", "netflixbasicwithads", "netflixstandardwithads", "netflixkids")
+            "max", "hbo", "hbomax", "maxhbo" -> setOf("max", "hbo", "hbomax", "maxhbo", "maxamazonchannel")
+            "hulu" -> setOf("hulu")
+            "disney", "disneyplus" -> setOf("disney", "disneyplus", "disneyhotstar", "disneychannel", "disneyxd")
+            "prime", "primevideo", "amazon", "amazonprime", "amazonprimevideo" ->
+                setOf("prime", "primevideo", "amazon", "amazonprime", "amazonprimevideo", "amazonvideo", "amazonstudios")
+            "paramount", "paramountplus" ->
+                setOf("paramount", "paramountplus", "paramountwithshowtime", "cbsallaccess", "paramountamazonchannel", "paramountplusappletvchannel")
+            "peacock" -> setOf("peacock", "peacocktv", "peacockpremium", "peacockpremiumplus")
+            "apple", "appletv", "appletvplus" -> setOf("apple", "appletv", "appletvplus")
+            "amc", "amcplus", "amcamc" -> setOf("amc", "amcplus", "amcamc", "amcamazonchannel")
+            "fx", "fxx" -> setOf("fx", "fxx", "fxonhulu", "fxnetworks")
+            "showtime", "sho" -> setOf("showtime", "sho", "paramountwithshowtime", "showtimeamazonchannel", "showtimeappletvchannel")
+            "starz" -> setOf("starz", "starzplay", "starzamazonchannel", "starzappletvchannel")
+            "hallmark" -> HALLMARK_FAMILY_ALIASES.map { normalizeServiceToken(it) }.toSet() + "hallmark"
+            "broadcasttv" -> BROADCAST_TV_TOKENS
+            else -> {
+                val canonCompact = normalizeServiceToken(canonicalize(serviceLabel))
+                setOf(compact, canonCompact).filter { it.isNotEmpty() }.toSet()
+            }
+        }
+    }
+
+    /** Maps a service label to TMDB TV `with_networks` IDs. */
+    fun tmdbNetworkIdsFor(serviceLabel: String): List<Int> = when (normalizeServiceToken(serviceLabel)) {
+        "netflix" -> listOf(213)
+        "max", "hbo", "hbomax", "maxhbo" -> listOf(49, 3186)
+        "hulu" -> listOf(453)
+        "disney", "disneyplus" -> listOf(2739)
+        "prime", "primevideo", "amazon", "amazonprime", "amazonprimevideo" -> listOf(1024)
+        "paramount", "paramountplus" -> listOf(4330)
+        "peacock" -> listOf(3353)
+        "apple", "appletv", "appletvplus" -> listOf(2552)
+        "amc", "amcplus", "amcamc" -> listOf(174)
+        "fx", "fxx" -> listOf(88)
+        "showtime", "sho" -> listOf(67)
+        "starz" -> listOf(318)
+        "hallmark" -> listOf(384, 1525, 2158)
+        "broadcasttv" -> listOf(2, 16, 6, 19)
+        "abc" -> listOf(2)
+        "cbs" -> listOf(16)
+        "nbc" -> listOf(6)
+        "fox" -> listOf(19)
+        else -> emptyList()
+    }
+
+    /** Maps a service label to TMDB US `with_watch_providers` IDs (`watch_region=US`). */
+    fun tmdbWatchProviderIdsFor(serviceLabel: String): List<Int> = when (normalizeServiceToken(serviceLabel)) {
+        "netflix" -> listOf(8)
+        "max", "hbo", "hbomax", "maxhbo" -> listOf(1899, 384)
+        "hulu" -> listOf(15)
+        "disney", "disneyplus" -> listOf(337)
+        "prime", "primevideo", "amazon", "amazonprime", "amazonprimevideo" -> listOf(9)
+        "paramount", "paramountplus" -> listOf(531)
+        "peacock" -> listOf(386, 387)
+        "apple", "appletv", "appletvplus" -> listOf(350)
+        "amc", "amcplus", "amcamc" -> listOf(526, 528)
+        "fx", "fxx" -> listOf(15, 258)
+        "showtime", "sho" -> listOf(37, 1770)
+        "starz" -> listOf(43)
+        "hallmark" -> listOf(290, 2100)
+        "broadcasttv" -> listOf(15, 386, 531)
+        else -> emptyList()
+    }
+
+    /** Pipe-separated TMDB `with_networks` query parameter for TV Discover (OR logic). */
+    fun toTmdbWithNetworksParam(selectedServices: Collection<String>): String? =
+        selectedServices
+            .flatMap { tmdbNetworkIdsFor(it) }
+            .distinct()
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString("|")
+
+    /** Pipe-separated TMDB `with_watch_providers` query parameter for Movies Discover (`watch_region=US`, OR logic). */
+    fun toTmdbWithWatchProvidersParam(selectedServices: Collection<String>): String? =
+        selectedServices
+            .flatMap { tmdbWatchProviderIdsFor(it) }
+            .distinct()
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString("|")
+
     fun slugFor(serviceName: String): String =
-        canonicalize(serviceName)
+        serviceName.trim()
             .lowercase(Locale.US)
             .replace("+", "_plus")
             .replace(Regex("[^a-z0-9]+"), "_")
@@ -1112,32 +1657,54 @@ object StreamingServiceCatalog {
     }
 
     /**
-     * Multi-select OR predicate: returns true if [selectedServices] is empty, or if any entry
-     * in [itemServices] or [itemNetworks] (originating service + US availability) matches ANY
-     * selected canonical service (including full Hallmark family aggregation).
+     * Multi-select OR predicate:
+     * - Returns true when [selectedServices] is empty ("All Services").
+     * - Uses the hero bar's resolved originating service/network as primary source of truth AND
+     *   matches against US streaming providers ([itemServices] / [itemNetworks]) when available
+     *   or when a movie has no originating network.
+     * - Normalizes brand aliases (HBO/Max, Paramount+/Paramount Plus, Hallmark family, Prime Video,
+     *   Apple TV+, AMC/AMC+, Broadcast TV) and strips `+`, spaces, hyphens, and casing.
      */
     fun matchesAny(
         itemServices: Collection<String>,
         itemNetworks: Collection<String>,
-        selectedServices: Collection<String>
+        selectedServices: Collection<String>,
+        originatingService: String? = null
     ): Boolean {
         if (selectedServices.isEmpty()) return true
-        val wanted = selectedServices
-            .map { canonicalize(it).lowercase(Locale.US) }
-            .filter { it.isNotBlank() }
-            .toSet()
-        if (wanted.isEmpty()) return true
+        val selectedGroups = selectedServices
+            .map { brandTokensFor(it) }
+            .filter { it.isNotEmpty() }
+        if (selectedGroups.isEmpty()) return true
 
-        val itemTokens = (itemServices.asSequence() + itemNetworks.asSequence())
-            .map { canonicalize(it).lowercase(Locale.US) }
-            .filter { it.isNotBlank() }
-            .toSet()
+        val resolvedOriginating = originatingService?.takeIf { it.isNotBlank() }
+            ?: resolveOriginatingService(services = itemServices, networks = itemNetworks)
+
+        val itemRawCandidates = buildList {
+            if (resolvedOriginating.isNotBlank()) add(resolvedOriginating)
+            addAll(itemNetworks)
+            addAll(itemServices)
+        }
+        val itemTokens = buildSet {
+            itemRawCandidates.forEach { raw ->
+                val rawNorm = normalizeServiceToken(raw)
+                if (rawNorm.isNotEmpty()) add(rawNorm)
+                val canon = canonicalize(raw)
+                val canonNorm = normalizeServiceToken(canon)
+                if (canonNorm.isNotEmpty()) add(canonNorm)
+                if (rawNorm.startsWith("hallmark") || canonNorm.startsWith("hallmark")) {
+                    add("hallmark")
+                }
+            }
+        }
         if (itemTokens.isEmpty()) return false
 
-        return wanted.any { target ->
-            target in itemTokens || itemTokens.any { token ->
-                (target.length >= 4 && token.contains(target)) ||
-                    (token.length >= 4 && target.contains(token))
+        return selectedGroups.any { targetTokens ->
+            targetTokens.any { target ->
+                target in itemTokens || itemTokens.any { token ->
+                    (target.length >= 4 && token.contains(target)) ||
+                        (token.length >= 4 && target.contains(token))
+                }
             }
         }
     }
@@ -1289,6 +1856,9 @@ data class EmberFilters(
     val runtimeMin: Int? = null,
     val runtimeMax: Int? = null,
     val certification: String? = null,
+    // 6-step Maturity Rating ceiling (1=Kids .. 6=Adults Only / No Cap) + independent Unrated/NR isolation toggle
+    val maturityMaxStep: Int = MaturityRatingTier.DEFAULT_STEP,
+    val includeUnrated: Boolean = true,
     val region: String? = null,
     val status: String? = null,
     // 0–10 TMDB rating scale filter (legacy traktRatingMin/Max preserved for JSON fallback)
@@ -1308,6 +1878,12 @@ data class EmberFilters(
     val pgAlcoholDrugsSmoking: ParentalGuidanceRange = ParentalGuidanceRange.ANY,
     val pgFrighteningIntense: ParentalGuidanceRange = ParentalGuidanceRange.ANY
 ) {
+    val effectiveMaturityTier: MaturityRatingTier
+        get() = MaturityRatingTier.fromStep(maturityMaxStep)
+
+    val isMaturityFilterActive: Boolean
+        get() = effectiveMaturityTier != MaturityRatingTier.ADULTS_ONLY || !includeUnrated || certification != null
+
     val effectiveWatchedFilter: WatchedFilterMode
         get() = watchedFilter ?: if (showWatched) WatchedFilterMode.SHOW_WATCHED else WatchedFilterMode.HIDE_WATCHED
 
@@ -1325,6 +1901,29 @@ data class EmberFilters(
 
     val effectiveSortDirection: EmberSortDirection
         get() = sortDirection ?: activeSortOption?.defaultDirection ?: EmberSortDirection.DESC
+
+    /**
+     * Updates the 6-step Maturity Rating ceiling:
+     * - Automatically turns OFF `includeUnrated` when lowered to Step 5 or below.
+     * - Defaults `includeUnrated` ON when returned to Step 6 (Adults Only / No Cap).
+     */
+    fun withMaturityStep(step: Int): EmberFilters {
+        val clamped = step.coerceIn(MaturityRatingTier.MIN_STEP, MaturityRatingTier.DEFAULT_STEP)
+        val tier = MaturityRatingTier.fromStep(clamped)
+        return copy(
+            maturityMaxStep = clamped,
+            includeUnrated = clamped >= MaturityRatingTier.DEFAULT_STEP,
+            certification = if (clamped >= MaturityRatingTier.DEFAULT_STEP) null else tier.ceilingLabel
+        )
+    }
+
+    fun withIncludeUnrated(enabled: Boolean): EmberFilters = copy(includeUnrated = enabled)
+
+    fun resetMaturityRating(): EmberFilters = copy(
+        maturityMaxStep = MaturityRatingTier.DEFAULT_STEP,
+        includeUnrated = true,
+        certification = null
+    )
 
     fun withWatchedFilter(mode: WatchedFilterMode): EmberFilters = copy(
         watchedFilter = mode,
@@ -1376,7 +1975,7 @@ data class EmberFilters(
             effectiveCamFilter != CamFilterMode.HIDE_CAM,
             activeSortOption != null,
             runtimeMin != null || runtimeMax != null,
-            certification != null,
+            isMaturityFilterActive,
             region != null,
             status != null,
             effectiveTmdbRatingMin != null || effectiveTmdbRatingMax != null,
@@ -1427,7 +2026,9 @@ data class EmberFilters(
         if (runtimeMin != null || runtimeMax != null) {
             add("${runtimeMin ?: 0}–${runtimeMax ?: 240}m")
         }
-        certification?.let { add(it) }
+        if (isMaturityFilterActive) {
+            add(effectiveMaturityTier.statusBadge(includeUnrated))
+        }
         region?.let { add(it) }
         status?.let { add(TraktFilterOptions.statusLabel(it)) }
         effectiveTmdbRatingMin?.let { min ->
@@ -1479,6 +2080,8 @@ data class EmberFilters(
         runtimeMin?.let { obj.put("runtimeMin", it) }
         runtimeMax?.let { obj.put("runtimeMax", it) }
         certification?.let { obj.put("certification", it) }
+        obj.put("maturityMaxStep", maturityMaxStep)
+        obj.put("includeUnrated", includeUnrated)
         region?.let { obj.put("region", it) }
         status?.let { obj.put("status", it) }
         effectiveTmdbRatingMin?.let { obj.put("tmdbRatingMin", it) }
@@ -1499,6 +2102,54 @@ data class EmberFilters(
         return obj.toString()
     }
 
+    /**
+     * Translates active Genre & Maturity Rating selections into Trakt API query parameters:
+     * - `genres`: comma-separated lowercase Trakt slugs (e.g. "action,adventure,science-fiction")
+     * - `certifications`: comma-separated lowercase Trakt certification slugs (e.g. "g,pg,pg-13")
+     */
+    fun toTraktQueryParams(): Map<String, String> = buildMap {
+        TraktGenreGridSpec.toTraktGenreSlugsParam(genres)?.let { put("genres", it) }
+        if (isMaturityFilterActive) {
+            effectiveMaturityTier.toTraktCertificationsParam(
+                mediaType = type,
+                includeUnrated = includeUnrated
+            )?.let { put("certifications", it) }
+        }
+    }
+
+    /**
+     * Translates active Streaming Services, Genres, and Maturity Rating selections into TMDB
+     * Discover query parameters:
+     * - TV (`isShow == true`): `with_networks` (pipe-separated TMDB network IDs)
+     * - Movies (`isShow == false`): `with_watch_providers` (pipe-separated TMDB provider IDs) + `watch_region=US`
+     * - Genres: `with_genres` (pipe-separated TMDB genre IDs)
+     * - Maturity Rating: `certification_country=US` + `certification` (pipe-separated uppercase US certs)
+     */
+    fun toTmdbDiscoverQueryParams(isShow: Boolean): Map<String, String> = buildMap {
+        if (isShow) {
+            StreamingServiceCatalog.toTmdbWithNetworksParam(services)?.let {
+                put("with_networks", it)
+            }
+        } else {
+            StreamingServiceCatalog.toTmdbWithWatchProvidersParam(services)?.let {
+                put("with_watch_providers", it)
+                put("watch_region", "US")
+            }
+        }
+        TraktGenreGridSpec.toTmdbGenreIdsParam(genres, isShow = isShow)?.let {
+            put("with_genres", it)
+        }
+        if (isMaturityFilterActive) {
+            effectiveMaturityTier.toTmdbUsCertificationsParam(
+                isShow = isShow,
+                includeUnrated = includeUnrated
+            )?.let { certParam ->
+                put("certification_country", "US")
+                put("certification", certParam)
+            }
+        }
+    }
+
     fun params(query: String, page: Int): List<Pair<String, String>> = buildList {
         if (query.isNotBlank()) add("q" to query.trim())
         type?.let { add("type" to it) }
@@ -1515,6 +2166,12 @@ data class EmberFilters(
         effImdbMin?.let { add("imdb_min" to (if (it % 1.0 == 0.0) it.toInt().toString() else it.toString())) }
         rtMin?.let { add("rt_min" to it.toString()) }
         votesMin?.let { add("votes_min" to it.toString()) }
+        if (isMaturityFilterActive) {
+            effectiveMaturityTier.toTraktCertificationsParam(
+                mediaType = type,
+                includeUnrated = includeUnrated
+            )?.let { add("certifications" to it) }
+        }
         if (fourK) add("quality" to "4k")
         if (effectiveCamFilter == CamFilterMode.HIDE_CAM) add("hide_cam" to "1")
         val apiSort = when (activeSortOption) {
@@ -1596,6 +2253,12 @@ data class EmberFilters(
                     runtimeMin = optIntOrNull("runtimeMin"),
                     runtimeMax = optIntOrNull("runtimeMax"),
                     certification = optStrOrNull("certification"),
+                    maturityMaxStep = (optIntOrNull("maturityMaxStep") ?: MaturityRatingTier.DEFAULT_STEP)
+                        .coerceIn(MaturityRatingTier.MIN_STEP, MaturityRatingTier.DEFAULT_STEP),
+                    includeUnrated = obj.optBoolean(
+                        "includeUnrated",
+                        (optIntOrNull("maturityMaxStep") ?: MaturityRatingTier.DEFAULT_STEP) >= MaturityRatingTier.DEFAULT_STEP
+                    ),
                     region = optStrOrNull("region"),
                     status = optStrOrNull("status"),
                     tmdbRatingMin = parsedTmdbMin,
@@ -1761,7 +2424,8 @@ object EmberCardFilterEngine {
             if (!StreamingServiceCatalog.matchesAny(
                     itemServices = card.services,
                     itemNetworks = card.networks,
-                    selectedServices = filters.services
+                    selectedServices = filters.services,
+                    originatingService = card.originatingService()
                 )
             ) {
                 return false
@@ -1769,15 +2433,25 @@ object EmberCardFilterEngine {
         }
 
         if (filters.genres.isNotEmpty()) {
-            val cardGenres = card.genres.map { it.trim().lowercase(Locale.US) }.toSet()
-            val wanted = filters.genres.map { it.trim().lowercase(Locale.US) }.filter { it.isNotEmpty() }
-            if (wanted.isNotEmpty()) {
-                val ok = if (filters.allGenres) {
-                    wanted.all { g -> cardGenres.any { it == g || it.contains(g) || g.contains(it) } }
-                } else {
-                    wanted.any { g -> cardGenres.any { it == g || it.contains(g) || g.contains(it) } }
-                }
-                if (!ok) return false
+            if (!TraktGenreGridSpec.matchesCardGenres(
+                    cardGenres = card.genres,
+                    selectedGenres = filters.genres,
+                    matchAll = filters.allGenres
+                )
+            ) {
+                return false
+            }
+        }
+
+        if (filters.isMaturityFilterActive) {
+            if (!MaturityRatingTier.matchesRating(
+                    rawRating = card.rated,
+                    isShow = card.isShow,
+                    maxStep = filters.maturityMaxStep,
+                    includeUnrated = filters.includeUnrated
+                )
+            ) {
+                return false
             }
         }
 
@@ -1999,7 +2673,8 @@ object EmberCardFilterEngine {
                 releaseDate = card.releaseDate?.takeIf { it.isNotBlank() } ?: item.releaseDate.takeIf { it.isNotBlank() },
                 imdb = card.imdb ?: item.imdbRating.toDoubleOrNull(),
                 rt = card.rt ?: item.rottenTomatoes.filter { it.isDigit() }.toDoubleOrNull(),
-                mc = card.mc ?: item.metascore.filter { it.isDigit() }.toDoubleOrNull()
+                mc = card.mc ?: item.metascore.filter { it.isDigit() }.toDoubleOrNull(),
+                rated = card.rated?.takeIf { it.isNotBlank() } ?: item.mpaaRating.takeIf { it.isNotBlank() }
             )
             if (!matches(
                     card = effectiveCard,
@@ -2011,13 +2686,6 @@ object EmberCardFilterEngine {
                 )
             ) {
                 return@filter false
-            }
-            val targetCert = filters.certification?.trim()?.lowercase(Locale.US).orEmpty()
-            if (targetCert.isNotEmpty() && item.mpaaRating.isNotBlank()) {
-                val cert = item.mpaaRating.trim().lowercase(Locale.US)
-                if (cert != targetCert) {
-                    return@filter false
-                }
             }
             if (cleanQuery.isNotEmpty()) {
                 val matchesText =
