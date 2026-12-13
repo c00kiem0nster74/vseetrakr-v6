@@ -41,7 +41,9 @@ import com.example.ember.EmberSortOption
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.theme.TrakrCollapsibleSearchControl
 import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrStyle
+import com.example.ui.theme.TrakrStyleIcon
 
 /**
  * Shared primary TV top bar used across both Home and Discover screens so height
@@ -143,8 +145,8 @@ fun EmberSharedTopBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.DashboardCustomize,
+                        TrakrStyleIcon(
+                            token = TrakrIconToken.MANAGE_LISTS,
                             contentDescription = "Manage Lists",
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(15.dp)
@@ -164,7 +166,7 @@ fun EmberSharedTopBar(
             // Optional icon-only @sync chip (used on Home)
             if (onSyncNow != null) {
                 TrakrIconOnlyChip(
-                    icon = Icons.Default.Sync,
+                    iconToken = TrakrIconToken.SYNC,
                     contentDescription = "Sync",
                     onClick = onSyncNow,
                     isLoading = isSyncing,
@@ -183,7 +185,7 @@ fun EmberSharedTopBar(
             }
             if (onOpenTraktFilters != null) {
                 TrakrIconOnlyChip(
-                    icon = Icons.Default.Tune,
+                    iconToken = TrakrIconToken.FILTER,
                     contentDescription = "Open Filters",
                     onClick = onOpenTraktFilters,
                     badgeCount = activeFilterCount,
@@ -194,7 +196,7 @@ fun EmberSharedTopBar(
                 )
             } else {
                 TrakrIconOnlyChip(
-                    icon = Icons.Default.Tune,
+                    iconToken = TrakrIconToken.FILTER,
                     contentDescription = if (isInlineAdvancedFiltersExpanded) "Hide filters" else "Show filters",
                     onClick = onToggleInlineAdvancedFilters,
                     badgeCount = activeFilterCount,
@@ -236,7 +238,7 @@ fun EmberSharedTopBar(
 
             // Refresh circular icon button
             TrakrIconOnlyChip(
-                icon = Icons.Default.Refresh,
+                iconToken = TrakrIconToken.REFRESH,
                 contentDescription = refreshContentDescription,
                 onClick = onRefresh,
                 isLoading = isRefreshing,

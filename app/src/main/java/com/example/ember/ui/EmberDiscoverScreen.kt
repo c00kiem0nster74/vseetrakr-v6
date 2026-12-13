@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -102,8 +103,12 @@ import com.example.ember.StreamingServiceCatalog
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrCollapsibleSearchControl
+import com.example.ui.theme.TrakrDropdownOption
+import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrStyle
+import com.example.ui.theme.TrakrStyleIcon
 import kotlinx.coroutines.yield
 import java.util.Locale
 
@@ -215,14 +220,16 @@ fun EmberDiscoverScreen(
         state.discoverQuery,
         state.discoverFilters,
         watchedKeys,
-        watchlistKeys
+        watchlistKeys,
+        state.serviceEnrichmentByKey
     ) {
         com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
             items = state.discoverItems,
             query = state.discoverQuery,
             filters = state.discoverFilters,
             watchedKeys = watchedKeys,
-            watchlistedKeys = watchlistKeys
+            watchlistedKeys = watchlistKeys,
+            serviceCacheByKey = state.serviceEnrichmentByKey
         )
     }
 
@@ -344,7 +351,18 @@ fun EmberDiscoverScreen(
             .testTag("ember_discover_screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Shared Home-aligned Single-Row Top Bar (omits "Manage Lists" on Discover)
+        // 1. Shared Home-aligned Single-Row Top Bar with Discover feed dropdown selector (omits "Manage Lists")
+        val discoverDropdownOptions = remember(availableCategories, activeMediaType) {
+            availableCategories.map { cat ->
+                TrakrDropdownOption(
+                    id = cat.name,
+                    label = cat.displayLabelForMediaType(activeMediaType)
+                )
+            }
+        }
+        val activeCategoryLabel = remember(state.discoverCategory, activeMediaType) {
+            state.discoverCategory.displayLabelForMediaType(activeMediaType).ifBlank { "Discover" }
+        }
         EmberSharedTopBar(
             selectedMediaType = selectedMediaPillType,
             onSelectMediaType = { chosen ->
@@ -372,7 +390,27 @@ fun EmberDiscoverScreen(
             },
             onRefresh = onRefresh,
             topBarTestTag = "discover_top_bar",
-            leadingSlot = null,
+            leadingSlot = {
+                TrakrDropdownSelector(
+                    dialogTitle = "Discover Feed",
+                    selectedLabel = activeCategoryLabel,
+                    options = discoverDropdownOptions,
+                    selectedId = state.discoverCategory.name,
+                    onSelect = { chosen ->
+                        val cat = availableCategories.firstOrNull { it.name == chosen.id } ?: return@TrakrDropdownSelector
+                        onSelectCategory(activeMediaType, cat)
+                    },
+                    isHighlighted = true,
+                    height = TrakrStyle.TopBarControlHeight,
+                    shape = TrakrStyle.ChipShape,
+                    triggerTestTag = "discover_category_dropdown_trigger",
+                    dialogTestTag = "discover_category_dropdown_dialog",
+                    optionTestTagPrefix = "discover_category_dropdown_option",
+                    modifier = Modifier
+                        .widthIn(min = 128.dp, max = 200.dp)
+                        .focusProperties { down = categoryRowFocusRequester }
+                )
+            },
             showManageLists = false,
             onSyncNow = null,
             filterBadgeTestTag = "discover_filter_count_badge",
@@ -511,65 +549,70 @@ fun EmberDiscoverScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val wlInteraction = remember { MutableInteractionSource() }
-                val wlFocused by wlInteraction.collectIsFocusedAsState()
-                val pillShape = TrakrStyle.PillShape
-                Surface(
-                    onClick = { onQuickToggleWatchlist(item.card) },
-                    interactionSource = wlInteraction,
-                    shape = pillShape,
-                    color = if (isInWatchlist) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .tvFocusBorderOverlay(focused = wlFocused, shape = pillShape, focusScale = 1.0f)
-                        .testTag("discover_quick_watchlist_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    val wlInteraction = remember { MutableInteractionSource() }
+                    val wlFocused by wlInteraction.collectIsFocusedAsState()
+                    val pillShape = TrakrStyle.PillShape
+                    Surface(
+                        onClick = { onQuickToggleWatchlist(item.card) },
+                        interactionSource = wlInteraction,
+                        shape = pillShape,
+                        color = if (isInWatchlist) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (wlFocused) Color.Transparent else MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier
+                            .height(32.dp)
+                            .tvFocusBorderOverlay(focused = wlFocused, shape = pillShape, focusScale = 1.0f)
+                            .testTag("discover_quick_watchlist_button")
                     ) {
-                        Icon(
-                            imageVector = if (isInWatchlist) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
-                            contentDescription = null,
-                            tint = if (isInWatchlist) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isInWatchlist) "In Watchlist" else "+ Watchlist",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isInWatchlist) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary,
-                            maxLines = 1,
-                            softWrap = false
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            TrakrStyleIcon(
+                                token = if (isInWatchlist) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
+                                contentDescription = null,
+                                tint = if (isInWatchlist) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (isInWatchlist) "In Watchlist" else "+ Watchlist",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isInWatchlist) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    // Icon-only @info chip (no text label)
+                    TrakrIconOnlyChip(
+                        iconToken = TrakrIconToken.INFO,
+                        contentDescription = "Info",
+                        onClick = { onOpenTitle(item.card) },
+                        size = TrakrStyle.CompactChipHeight,
+                        iconSize = 15.dp,
+                        testTag = "discover_open_details_button"
+                    )
+
+                    // Icon-only @trailer chip (no text label)
+                    if (showTrailerBtn) {
+                        TrakrIconOnlyChip(
+                            iconToken = TrakrIconToken.TRAILER,
+                            contentDescription = "Trailer",
+                            onClick = { onPlayTrailer(item) },
+                            size = TrakrStyle.CompactChipHeight,
+                            iconSize = 16.dp,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f),
+                            testTag = "discover_play_trailer_button"
                         )
                     }
-                }
-
-                // Icon-only @info chip (no text label)
-                TrakrIconOnlyChip(
-                    icon = Icons.Default.Info,
-                    contentDescription = "Info",
-                    onClick = { onOpenTitle(item.card) },
-                    size = TrakrStyle.CompactChipHeight,
-                    iconSize = 15.dp,
-                    testTag = "discover_open_details_button"
-                )
-
-                // Icon-only @trailer chip (no text label)
-                if (showTrailerBtn) {
-                    TrakrIconOnlyChip(
-                        icon = Icons.Default.PlayArrow,
-                        contentDescription = "Trailer",
-                        onClick = { onPlayTrailer(item) },
-                        size = TrakrStyle.CompactChipHeight,
-                        iconSize = 16.dp,
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f),
-                        testTag = "discover_play_trailer_button"
-                    )
                 }
 
                 if (rtScoreText.isNotBlank()) {

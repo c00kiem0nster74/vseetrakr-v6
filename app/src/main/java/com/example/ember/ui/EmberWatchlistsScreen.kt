@@ -31,7 +31,9 @@ import androidx.compose.foundation.layout.widthIn
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrStyle
+import com.example.ui.theme.TrakrStyleIcon
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -385,13 +387,14 @@ fun EmberWatchlistsScreen(
         )
     }
 
-    val filteredCards = remember(rawSelectedCards, effectiveFilters, watchedKeys, watchlistKeys) {
+    val filteredCards = remember(rawSelectedCards, effectiveFilters, watchedKeys, watchlistKeys, state.serviceEnrichmentByKey) {
         com.example.ember.EmberCardFilterEngine.filterAndSort(
             cards = rawSelectedCards,
             query = "",
             filters = effectiveFilters,
             watchedKeys = watchedKeys,
-            watchlistedKeys = watchlistKeys
+            watchlistedKeys = watchlistKeys,
+            serviceCacheByKey = state.serviceEnrichmentByKey
         )
     }
 
@@ -556,8 +559,8 @@ fun EmberWatchlistsScreen(
                     .tvSelectionOutline(shape = headerBtnShape, focusScale = 1.0f)
                     .testTag("watchlists_manage_lists_button")
             ) {
-                Icon(
-                    imageVector = Icons.Default.Tune,
+                TrakrStyleIcon(
+                    token = TrakrIconToken.MANAGE_LISTS,
                     contentDescription = null,
                     modifier = Modifier.size(14.dp)
                 )
@@ -572,7 +575,7 @@ fun EmberWatchlistsScreen(
             }
             // Icon-only @sync chip
             TrakrIconOnlyChip(
-                icon = Icons.Default.Sync,
+                iconToken = TrakrIconToken.SYNC,
                 contentDescription = "Sync",
                 onClick = {
                     onSyncCloudNow()

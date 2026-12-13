@@ -530,10 +530,43 @@ class MetadataRepository(
             .sortedBy { it.displayPriority }
             .map { it.providerName.trim() }
             .filter { com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
-            .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+            .flatMap { raw ->
+                val lower = raw.lowercase(Locale.US)
+                val primary = com.example.ember.StreamingServiceCatalog.canonicalize(raw)
+                buildList {
+                    if (primary.isNotBlank()) add(primary)
+                    if (lower.contains("paramount") && lower.contains("showtime")) {
+                        add("Paramount+")
+                        add("Showtime")
+                    }
+                    if (lower.contains("fx on hulu")) {
+                        add("FX")
+                        add("Hulu")
+                    }
+                }
+            }
             .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
             .distinctBy { it.lowercase(Locale.US) }
         return ordered
+    }
+
+    private fun resolveServiceAndProviderInfo(
+        networkNames: List<String>,
+        watchProviders: com.example.data.remote.TmdbWatchProvidersWrapperDto?
+    ): Pair<String, List<String>> {
+        val usProviders = extractUsStreamingProviders(watchProviders)
+        val cleanNetworks = networkNames
+            .map { it.trim() }
+            .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
+        val originating = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
+            services = usProviders,
+            networks = cleanNetworks
+        )
+        val combinedUs = (cleanNetworks + usProviders)
+            .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+            .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
+            .distinctBy { it.lowercase(Locale.US) }
+        return originating to combinedUs
     }
 
     /**
@@ -550,11 +583,10 @@ class MetadataRepository(
                 tmdbService.getTvDetails(tvId = tmdbId, appendToResponse = "credits,watch/providers")
             }.getOrNull() ?: return@withContext null
             val cast = extractOrderedMainCast(dto.credits?.cast.orEmpty(), limit = 12)
-            val usServices = extractUsStreamingProviders(dto.watchProviders)
             val networkNames = dto.networks.map { it.name }.filter { it.isNotBlank() }
-            val originating = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
-                services = usServices,
-                networks = networkNames
+            val (originating, combinedUs) = resolveServiceAndProviderInfo(
+                networkNames = networkNames,
+                watchProviders = dto.watchProviders
             )
             PreviewMetadataSnapshot(
                 mainCast = cast,
@@ -563,20 +595,16 @@ class MetadataRepository(
                 runtimeMinutes = dto.episodeRunTime.firstOrNull { it > 0 } ?: 0,
                 voteAverage = dto.voteAverage ?: 0.0,
                 originatingService = originating,
-                usStreamingServices = (networkNames + usServices)
-                    .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
-                    .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
-                    .distinctBy { it.lowercase(Locale.US) }
+                usStreamingServices = combinedUs
             )
         } else {
             val dto = runCatching {
                 tmdbService.getMovieDetails(movieId = tmdbId, appendToResponse = "credits,watch/providers")
             }.getOrNull() ?: return@withContext null
             val cast = extractOrderedMainCast(dto.credits?.cast.orEmpty(), limit = 12)
-            val usServices = extractUsStreamingProviders(dto.watchProviders)
-            val originating = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
-                services = usServices,
-                networks = emptyList()
+            val (originating, usServices) = resolveServiceAndProviderInfo(
+                networkNames = emptyList(),
+                watchProviders = dto.watchProviders
             )
             PreviewMetadataSnapshot(
                 mainCast = cast,
@@ -684,16 +712,13 @@ class MetadataRepository(
                         .filter { it.content.isNotBlank() }
                         .take(12)
                         .map { mapReview(it) }
-                    val usProviders = extractUsStreamingProviders(tv.watchProviders)
                     val networkNames = tv.networks.map { it.name }.filter { it.isNotBlank() }
-                    resolvedOriginatingService = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
-                        services = usProviders,
-                        networks = networkNames
+                    val (originating, combinedUs) = resolveServiceAndProviderInfo(
+                        networkNames = networkNames,
+                        watchProviders = tv.watchProviders
                     )
-                    resolvedUsServices = (networkNames + usProviders)
-                        .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
-                        .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
-                        .distinctBy { it.lowercase(Locale.US) }
+                    resolvedOriginatingService = originating
+                    resolvedUsServices = combinedUs
                 }
             } else {
                 runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull()?.let { movie ->
@@ -727,11 +752,11 @@ class MetadataRepository(
                         .filter { it.content.isNotBlank() }
                         .take(12)
                         .map { mapReview(it) }
-                    val usProviders = extractUsStreamingProviders(movie.watchProviders)
-                    resolvedOriginatingService = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
-                        services = usProviders,
-                        networks = emptyList()
+                    val (originating, usProviders) = resolveServiceAndProviderInfo(
+                        networkNames = emptyList(),
+                        watchProviders = movie.watchProviders
                     )
+                    resolvedOriginatingService = originating
                     resolvedUsServices = usProviders
                 }
             }
@@ -1434,16 +1459,11 @@ class MetadataRepository(
                 cachePoster(tmdbId, "show", resolvedImdbId, fullPoster, fullBackdrop)
             }
 
-            val usProviders = extractUsStreamingProviders(tv.watchProviders)
             val networkNames = tv.networks.map { it.name }.filter { it.isNotBlank() }
-            val originating = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
-                services = usProviders,
-                networks = networkNames
+            val (originating, combinedUs) = resolveServiceAndProviderInfo(
+                networkNames = networkNames,
+                watchProviders = tv.watchProviders
             )
-            val combinedUs = (networkNames + usProviders)
-                .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
-                .filter { it.isNotBlank() && com.example.ember.StreamingServiceCatalog.isEnglishPrimaryService(it) }
-                .distinctBy { it.lowercase(Locale.US) }
 
             HeroMetadataEnrichment(
                 yearDisplay = yearRange,
@@ -1489,10 +1509,9 @@ class MetadataRepository(
             if (!fullPoster.isNullOrBlank()) {
                 cachePoster(tmdbId, "movie", resolvedImdbId, fullPoster, fullBackdrop)
             }
-            val usProviders = extractUsStreamingProviders(movie.watchProviders)
-            val originating = com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
-                services = usProviders,
-                networks = emptyList()
+            val (originating, usProviders) = resolveServiceAndProviderInfo(
+                networkNames = emptyList(),
+                watchProviders = movie.watchProviders
             )
             HeroMetadataEnrichment(
                 yearDisplay = movie.releaseDate?.take(4).orEmpty().ifBlank { cachedOmdb?.year.orEmpty() },

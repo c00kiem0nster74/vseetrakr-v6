@@ -97,14 +97,15 @@ fun EmberSmartListsSection(
         state.traktCustomLists
     ) { state.allWatchlistMediaKeys() }
     val gridState = rememberLazyGridState()
-    val matchingCards = remember(activeSmartList, allCandidateCards, watchedKeys, watchlistKeys) {
+    val matchingCards = remember(activeSmartList, allCandidateCards, watchedKeys, watchlistKeys, state.serviceEnrichmentByKey) {
         if (activeSmartList == null) emptyList()
         else EmberCardFilterEngine.filterAndSort(
             cards = allCandidateCards,
             query = "",
             filters = activeSmartList.filters,
             watchedKeys = watchedKeys,
-            watchlistedKeys = watchlistKeys
+            watchlistedKeys = watchlistKeys,
+            serviceCacheByKey = state.serviceEnrichmentByKey
         )
     }
     LaunchedEffect(activeSmartList?.id, activeSmartList?.filters) {

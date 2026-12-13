@@ -484,7 +484,7 @@ fun EmberBasicAndAdvancedFilterBar(
             if (showSliderButton) {
                 val activeAdvCount = filters.activeFilterCount
                 TrakrIconOnlyChip(
-                    icon = Icons.Default.Tune,
+                    iconToken = com.example.ui.theme.TrakrIconToken.FILTER,
                     contentDescription = if (isAdvancedExpanded) "Hide filters" else "Show filters",
                     onClick = onToggleAdvanced,
                     badgeCount = activeAdvCount,
@@ -495,19 +495,25 @@ fun EmberBasicAndAdvancedFilterBar(
             }
 
             if (showResetAction) {
-                TextButton(
-                    onClick = onResetFilters,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                    modifier = Modifier
-                        .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
-                        .testTag("reset_filters_button")
+                val resetShape = com.example.ui.theme.TrakrStyle.PillShape
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified
                 ) {
-                    Text(
-                        text = "Reset",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White
-                    )
+                    TextButton(
+                        onClick = onResetFilters,
+                        shape = resetShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .heightIn(min = 32.dp)
+                            .tvSelectionOutline(shape = resetShape, focusScale = 1.0f)
+                            .testTag("reset_filters_button")
+                    ) {
+                        Text(
+                            text = "Reset",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
+                        )
+                    }
                 }
             }
 

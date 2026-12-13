@@ -53,11 +53,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -96,8 +98,10 @@ import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrOriginatingServiceBadge
 import com.example.ui.theme.TrakrStyle
+import com.example.ui.theme.TrakrStyleIcon
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -648,11 +652,17 @@ fun EmberTitleOverlay(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = { showSeasonBatchDialog = false },
-                    modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                ) {
-                    Text("Close")
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    TextButton(
+                        onClick = { showSeasonBatchDialog = false },
+                        shape = TrakrStyle.PillShape,
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                            .testTag("season_batch_close_button")
+                    ) {
+                        Text("Close", maxLines = 1, softWrap = false)
+                    }
                 }
             }
         )
@@ -1116,7 +1126,7 @@ private fun TvShowReferenceDetailLayout(
                 }
 
                 // 3. Action Controls & Watch Progress Split Row (Cast moved to Show Overview Page)
-                val showActionShape = RoundedCornerShape(22.dp)
+                val showActionShape = TrakrStyle.PillShape
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1127,102 +1137,107 @@ private fun TvShowReferenceDetailLayout(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Left Action Pills: Mark Season ... | Watch Next on Heat | Watch Next on Ultra
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.focusGroup()
-                    ) {
-                        OutlinedButton(
-                            onClick = onOpenSeasonBatch,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                            shape = showActionShape,
-                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
-                            modifier = Modifier
-                                .heightIn(min = 42.dp)
-                                .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
-                                .testTag("mark_season_batch_button")
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.focusGroup()
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "Mark Season ...",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                            OutlinedButton(
+                                onClick = onOpenSeasonBatch,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                                shape = showActionShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 42.dp)
+                                    .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
+                                    .testTag("mark_season_batch_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Mark Season ...",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Visible
+                                )
+                            }
 
-                        Button(
-                            onClick = onWatchNextHeat,
-                            enabled = canShowHeatButton && heatWatchNextEnabled,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
-                            ),
-                            shape = showActionShape,
-                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
-                            modifier = Modifier
-                                .heightIn(min = 42.dp)
-                                .focusRequester(primaryActionFocusRequester)
-                                .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
-                                .testTag("watch_heat_vod_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Watch Next on Heat",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                            Button(
+                                onClick = onWatchNextHeat,
+                                enabled = canShowHeatButton && heatWatchNextEnabled,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
+                                ),
+                                shape = showActionShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 42.dp)
+                                    .focusRequester(primaryActionFocusRequester)
+                                    .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
+                                    .testTag("watch_heat_vod_button")
+                            ) {
+                                TrakrStyleIcon(
+                                    token = TrakrIconToken.PLAY,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Watch Next on Heat",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Visible
+                                )
+                            }
 
-                        Button(
-                            onClick = onWatchNextUltra,
-                            enabled = canShowUltraButton && ultraWatchNextEnabled,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary,
-                                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
-                            ),
-                            shape = showActionShape,
-                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 9.dp),
-                            modifier = Modifier
-                                .heightIn(min = 42.dp)
-                                .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
-                                .testTag("watch_vod_ultra_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Watch Next on Ultra",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Button(
+                                onClick = onWatchNextUltra,
+                                enabled = canShowUltraButton && ultraWatchNextEnabled,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
+                                ),
+                                shape = showActionShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 42.dp)
+                                    .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
+                                    .testTag("watch_vod_ultra_button")
+                            ) {
+                                TrakrStyleIcon(
+                                    token = TrakrIconToken.PLAY,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Watch Next on Ultra",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Visible
+                                )
+                            }
                         }
                     }
 
@@ -1258,7 +1273,7 @@ private fun TvShowReferenceDetailLayout(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 TrakrIconOnlyChip(
-                    icon = Icons.Default.Info,
+                    iconToken = TrakrIconToken.INFO,
                     contentDescription = "Show Info",
                     onClick = onOpenShowOverview,
                     testTag = "show_overview_info_button",
@@ -1271,7 +1286,7 @@ private fun TvShowReferenceDetailLayout(
                 )
 
                 TrakrIconOnlyChip(
-                    icon = Icons.Default.PlayArrow,
+                    iconToken = TrakrIconToken.TRAILER,
                     contentDescription = "Play Trailer",
                     onClick = onOpenTrailer,
                     enabled = !resolvedTrailerKey.isNullOrBlank(),
@@ -1293,31 +1308,33 @@ private fun TvShowReferenceDetailLayout(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    onClick = onOpenWatchlistModal,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.78f)
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                    ),
-                    modifier = Modifier
-                        .size(40.dp)
-                        .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
-                        .testTag("consolidated_watchlist_chip")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (containingWatchlistCount > 0) Icons.Filled.Bookmark else Icons.Default.BookmarkBorder,
-                            contentDescription = if (containingWatchlistCount > 0) {
-                                "In Watchlist ($containingWatchlistCount)"
-                            } else {
-                                "Add to Watchlist"
-                            },
-                            tint = if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(19.dp)
-                        )
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    Surface(
+                        onClick = onOpenWatchlistModal,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.78f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
+                            .testTag("consolidated_watchlist_chip")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            TrakrStyleIcon(
+                                token = if (containingWatchlistCount > 0) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
+                                contentDescription = if (containingWatchlistCount > 0) {
+                                    "In Watchlist ($containingWatchlistCount)"
+                                } else {
+                                    "Add to Watchlist"
+                                },
+                                tint = if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
 
@@ -1349,23 +1366,24 @@ private fun TvShowReferenceDetailLayout(
                     if (s.number == 0) "Specials" else "Season ${s.number}"
                 } ?: "Season 1"
 
-                TrakrDropdownSelector(
-                    dialogTitle = "Select Season",
-                    selectedLabel = activeSeasonLabel,
-                    options = seasonOptions,
-                    selectedId = activeSeason?.number?.toString(),
-                    onSelect = { chosen ->
-                        chosen.id.toIntOrNull()?.let { onSelectSeason(it) }
-                    },
-                    isHighlighted = true,
-                    height = 38.dp,
-                    shape = TrakrStyle.ChipShape,
-                    triggerTestTag = "season_dropdown_trigger",
-                    dialogTestTag = "season_dropdown_dialog",
-                    optionTestTagPrefix = "season_chip",
-                    focusRequester = seasonDropdownFocusRequester,
-                    modifier = Modifier.testTag("season_tabs_row")
-                )
+                Box(modifier = Modifier.testTag("season_tabs_row")) {
+                    TrakrDropdownSelector(
+                        dialogTitle = "Select Season",
+                        selectedLabel = activeSeasonLabel,
+                        options = seasonOptions,
+                        selectedId = activeSeason?.number?.toString(),
+                        onSelect = { chosen ->
+                            chosen.id.toIntOrNull()?.let { onSelectSeason(it) }
+                        },
+                        isHighlighted = true,
+                        height = 38.dp,
+                        shape = TrakrStyle.ChipShape,
+                        triggerTestTag = "season_dropdown_trigger",
+                        dialogTestTag = "season_dropdown_dialog",
+                        optionTestTagPrefix = "season_chip",
+                        focusRequester = seasonDropdownFocusRequester
+                    )
+                }
             }
         }
 
@@ -1824,6 +1842,8 @@ private fun TitleFrozenHeaderSection(
 
                 // Consolidated Action Row:
                 // [ Info ] chip MUST appear BEFORE all [ Watch on... ] launcher chips and serves as default D-pad focus anchor.
+                val actionPillShape = TrakrStyle.PillShape
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1834,16 +1854,17 @@ private fun TitleFrozenHeaderSection(
                     // 1. [ Info ] chip FIRST (default D-pad focus anchor)
                     OutlinedButton(
                         onClick = onInfoClick,
+                        shape = actionPillShape,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)),
                         modifier = Modifier
                             .heightIn(min = 44.dp)
                             .focusRequester(infoActionFocusRequester)
-                            .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                            .tvSelectionOutline(shape = actionPillShape)
                             .testTag("detail_info_action_chip")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
+                        TrakrStyleIcon(
+                            token = TrakrIconToken.INFO,
                             contentDescription = "Info",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(17.dp)
@@ -1861,13 +1882,14 @@ private fun TitleFrozenHeaderSection(
                         Button(
                             onClick = onWatchNextHeat,
                             enabled = heatWatchNextEnabled,
+                            shape = actionPillShape,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                                .tvSelectionOutline(shape = actionPillShape)
                                 .testTag("watch_heat_vod_button")
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                            TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = heatVodActionLabel,
@@ -1881,6 +1903,7 @@ private fun TitleFrozenHeaderSection(
                         Button(
                             onClick = onWatchNextUltra,
                             enabled = ultraWatchNextEnabled,
+                            shape = actionPillShape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.secondary,
                                 contentColor = MaterialTheme.colorScheme.onSecondary
@@ -1888,10 +1911,10 @@ private fun TitleFrozenHeaderSection(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                                .tvSelectionOutline(shape = actionPillShape)
                                 .testTag("watch_vod_ultra_button")
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                            TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = vodUltraActionLabel,
@@ -1920,9 +1943,10 @@ private fun TitleFrozenHeaderSection(
                         if (detail == null) {
                             OutlinedButton(
                                 onClick = onRetry,
+                                shape = actionPillShape,
                                 modifier = Modifier
                                     .heightIn(min = 44.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                                    .tvSelectionOutline(shape = actionPillShape)
                                     .testTag("title_retry_button")
                             ) {
                                 Text("Retry")
@@ -1933,6 +1957,7 @@ private fun TitleFrozenHeaderSection(
                     // Single Consolidated Watchlist Status Chip
                     OutlinedButton(
                         onClick = onOpenWatchlistModal,
+                        shape = actionPillShape,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                         border = BorderStroke(
                             1.dp,
@@ -1941,11 +1966,11 @@ private fun TitleFrozenHeaderSection(
                         ),
                         modifier = Modifier
                             .heightIn(min = 44.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                            .tvSelectionOutline(shape = actionPillShape)
                             .testTag("consolidated_watchlist_chip")
                     ) {
-                        Icon(
-                            imageVector = if (containingWatchlistCount > 0) Icons.Filled.Bookmark else Icons.Default.BookmarkBorder,
+                        TrakrStyleIcon(
+                            token = if (containingWatchlistCount > 0) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
                             contentDescription = null,
                             tint = if (containingWatchlistCount > 0) TitleWatchlistGreen else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(17.dp)
@@ -1964,14 +1989,15 @@ private fun TitleFrozenHeaderSection(
                     if (!card.isShow) {
                         OutlinedButton(
                             onClick = onToggleMovieWatched,
+                            shape = actionPillShape,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                                .tvSelectionOutline(shape = actionPillShape)
                                 .testTag("trakt_movie_watched_button")
                         ) {
-                            Icon(
-                                imageVector = if (state.isMovieWatchedOnTrakt) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                            TrakrStyleIcon(
+                                token = if (state.isMovieWatchedOnTrakt) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
                                 contentDescription = null,
                                 tint = if (state.isMovieWatchedOnTrakt) TitleWatchlistGreen else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(17.dp)
@@ -1991,11 +2017,12 @@ private fun TitleFrozenHeaderSection(
                     if (isInContinueWatching) {
                         OutlinedButton(
                             onClick = onRemoveFromContinueWatching,
+                            shape = actionPillShape,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             border = BorderStroke(1.dp, TitleRtCoral.copy(alpha = 0.6f)),
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                                .tvSelectionOutline(shape = actionPillShape)
                                 .testTag("title_remove_continue_watching_button")
                         ) {
                             Icon(
@@ -2015,6 +2042,7 @@ private fun TitleFrozenHeaderSection(
                     if (!resolvedTrailerKey.isNullOrBlank()) {
                         OutlinedButton(
                             onClick = onToggleInlineTrailer,
+                            shape = actionPillShape,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             border = BorderStroke(
                                 1.dp,
@@ -2022,10 +2050,10 @@ private fun TitleFrozenHeaderSection(
                             ),
                             modifier = Modifier
                                 .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                                .tvSelectionOutline(shape = actionPillShape)
                                 .testTag("watch_trailer_button")
                         ) {
-                            Icon(Icons.Default.PlayCircleOutline, contentDescription = null, modifier = Modifier.size(17.dp))
+                            TrakrStyleIcon(TrakrIconToken.TRAILER, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = if (showInlineTrailer) "Hide Trailer" else "Trailer",
@@ -2033,6 +2061,7 @@ private fun TitleFrozenHeaderSection(
                             )
                         }
                     }
+                }
                 }
 
                 // Embedded Inline YouTube Trailer Player directly within the detail screen
@@ -2573,33 +2602,39 @@ private fun SeasonBatchActionButton(
     testTag: String,
     onClick: () -> Unit
 ) {
-    OutlinedButton(
-        onClick = onClick,
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-            contentColor = MaterialTheme.colorScheme.onSurface
-        ),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.55f)),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-        modifier = Modifier
-            .requiredHeightIn(min = 40.dp)
-            .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
-            .testTag(testTag)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            softWrap = false,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    val batchBtnShape = TrakrStyle.PillShape
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        OutlinedButton(
+            onClick = onClick,
+            shape = batchBtnShape,
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ),
+            border = BorderStroke(1.dp, tint.copy(alpha = 0.55f)),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .requiredHeightIn(min = 42.dp)
+                .tvSelectionOutline(shape = batchBtnShape, focusScale = 1.0f)
+                .testTag(testTag)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                softWrap = false,
+                maxLines = 1,
+                overflow = TextOverflow.Visible
+            )
+        }
     }
 }
 
@@ -2633,7 +2668,7 @@ private fun EmberEpisodeRow(
             if (runtimeMin != null) add("${runtimeMin}m")
         }.joinToString(" • ")
     }
-    val epBtnShape = RoundedCornerShape(20.dp)
+    val epBtnShape = TrakrStyle.PillShape
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -2691,80 +2726,82 @@ private fun EmberEpisodeRow(
                 }
             }
 
-            // Right Side: 3 individually D-pad-focusable controls (episode info button removed):
-            // 1. ▶ Heat (violet pill button)
-            Button(
-                onClick = onLaunchHeatVod,
-                enabled = canLaunchHeatVod,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                ),
-                shape = epBtnShape,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .heightIn(min = 38.dp)
-                    .onFocusChanged { if (it.isFocused) onFocused() }
-                    .tvSelectionOutline(shape = epBtnShape, focusScale = 1.0f)
-                    .testTag("ep_heat_vod_${seasonNumber}_${episode.episode}")
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "Heat",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+            // Right Side: 3 individually D-pad-focusable controls with exact-shape focus outlines:
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                // 1. ▶ Heat (violet pill button)
+                Button(
+                    onClick = onLaunchHeatVod,
+                    enabled = canLaunchHeatVod,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    ),
+                    shape = epBtnShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .onFocusChanged { if (it.isFocused) onFocused() }
+                        .tvSelectionOutline(shape = epBtnShape, focusScale = 1.0f)
+                        .testTag("ep_heat_vod_${seasonNumber}_${episode.episode}")
+                ) {
+                    TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Heat",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
 
-            // 2. ▶ Ultra (secondary pill button)
-            Button(
-                onClick = onLaunchVodUltra,
-                enabled = canLaunchVodUltra,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                ),
-                shape = epBtnShape,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .heightIn(min = 38.dp)
-                    .onFocusChanged { if (it.isFocused) onFocused() }
-                    .tvSelectionOutline(shape = epBtnShape, focusScale = 1.0f)
-                    .testTag("ep_vod_ultra_${seasonNumber}_${episode.episode}")
-            ) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = "Ultra",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
+                // 2. ▶ Ultra (secondary pill button)
+                Button(
+                    onClick = onLaunchVodUltra,
+                    enabled = canLaunchVodUltra,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    ),
+                    shape = epBtnShape,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .onFocusChanged { if (it.isFocused) onFocused() }
+                        .tvSelectionOutline(shape = epBtnShape, focusScale = 1.0f)
+                        .testTag("ep_vod_ultra_${seasonNumber}_${episode.episode}")
+                ) {
+                    TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "Ultra",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
 
-            // 3. Circular Watched Toggle button
-            IconButton(
-                onClick = onToggleWatched,
-                modifier = Modifier
-                    .size(44.dp)
-                    .onFocusChanged { if (it.isFocused) onFocused() }
-                    .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
-                    .testTag("ep_watched_toggle_${seasonNumber}_${episode.episode}")
-            ) {
-                Icon(
-                    imageVector = if (isWatched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
-                    contentDescription = if (isWatched) "Mark $epCode unwatched" else "Mark $epCode watched",
-                    tint = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
-                )
+                // 3. Circular Watched Toggle button
+                IconButton(
+                    onClick = onToggleWatched,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .onFocusChanged { if (it.isFocused) onFocused() }
+                        .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
+                        .testTag("ep_watched_toggle_${seasonNumber}_${episode.episode}")
+                ) {
+                    TrakrStyleIcon(
+                        token = if (isWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
+                        contentDescription = if (isWatched) "Mark $epCode unwatched" else "Mark $epCode watched",
+                        tint = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }

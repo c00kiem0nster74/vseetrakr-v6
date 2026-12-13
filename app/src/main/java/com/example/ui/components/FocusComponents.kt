@@ -74,12 +74,27 @@ fun Modifier.tvSelectionOutline(
         animationSpec = tween(durationMillis = 110),
         label = "tvSelectionOutlineColor"
     )
+    val animatedScale by animateFloatAsState(
+        targetValue = if (isFocused) focusScale else 1.0f,
+        animationSpec = tween(durationMillis = 110),
+        label = "tvSelectionOutlineScale"
+    )
 
     this
         .zIndex(if (isFocused) 2f else 0f)
         .onFocusChanged { state ->
             isFocused = if (observeChildFocus) state.hasFocus else state.isFocused
         }
+        .then(
+            if (focusScale != 1.0f || animatedScale != 1.0f) {
+                Modifier.graphicsLayer {
+                    scaleX = animatedScale
+                    scaleY = animatedScale
+                }
+            } else {
+                Modifier
+            }
+        )
         .drawWithContent {
             drawContent()
             if (animatedColor.alpha > 0.01f) {
@@ -100,7 +115,8 @@ fun Modifier.tvSelectionOutline(
 /**
  * Exact-shape explicit TV focus outline for cards and chips using a shared MutableInteractionSource.
  * Draws a crisp bright green (`#00E676`) outline matching the item's exact shape, corner radius,
- * and size with zero layout shift or clipping.
+ * and size with zero layout shift or clipping. Any `focusScale` animation is applied uniformly
+ * to both the control and its focus outline.
  */
 fun Modifier.tvFocusBorderOverlay(
     focused: Boolean,
@@ -117,9 +133,24 @@ fun Modifier.tvFocusBorderOverlay(
         animationSpec = tween(durationMillis = 110),
         label = "tvFocusBorderOverlayColor"
     )
+    val animatedScale by animateFloatAsState(
+        targetValue = if (focused) focusScale else 1.0f,
+        animationSpec = tween(durationMillis = 110),
+        label = "tvFocusBorderOverlayScale"
+    )
 
     this
         .zIndex(if (focused) 2f else 0f)
+        .then(
+            if (focusScale != 1.0f || animatedScale != 1.0f) {
+                Modifier.graphicsLayer {
+                    scaleX = animatedScale
+                    scaleY = animatedScale
+                }
+            } else {
+                Modifier
+            }
+        )
         .drawWithContent {
             drawContent()
             if (animatedColor.alpha > 0.01f) {

@@ -268,7 +268,8 @@ fun EmberHomeScreen(
         state.continueWatchingItems,
         state.query,
         state.filters,
-        watchlistKeys
+        watchlistKeys,
+        state.serviceEnrichmentByKey
     ) {
         val cwFilters = state.filters.copy(watchedFilter = com.example.ember.WatchedFilterMode.SHOW_WATCHED)
         state.continueWatchingItems.filter { item ->
@@ -277,7 +278,8 @@ fun EmberHomeScreen(
                 query = state.query,
                 filters = cwFilters,
                 watchedKeys = emptySet(),
-                watchlistedKeys = watchlistKeys
+                watchlistedKeys = watchlistKeys,
+                serviceCacheByKey = state.serviceEnrichmentByKey
             ).isNotEmpty()
         }
     }
@@ -318,7 +320,8 @@ fun EmberHomeScreen(
         state.filters,
         watchedKeys,
         watchlistKeys,
-        isDefaultBrowseMode
+        isDefaultBrowseMode,
+        state.serviceEnrichmentByKey
     ) {
         if (isDefaultBrowseMode) emptyList()
         else EmberCardFilterEngine.filterAndSort(
@@ -326,7 +329,8 @@ fun EmberHomeScreen(
             query = "", // API already filtered catalog cards by state.query
             filters = state.filters,
             watchedKeys = watchedKeys,
-            watchlistedKeys = watchlistKeys
+            watchlistedKeys = watchlistKeys,
+            serviceCacheByKey = state.serviceEnrichmentByKey
         )
     }
 
@@ -352,6 +356,7 @@ fun EmberHomeScreen(
         state.filters,
         watchedKeys,
         watchlistKeys,
+        state.serviceEnrichmentByKey,
         state.isCatalogLoading,
         state.catalogError
     ) {
@@ -382,7 +387,8 @@ fun EmberHomeScreen(
                     query = state.query,
                     filters = state.filters,
                     watchedKeys = watchedKeys,
-                    watchlistedKeys = watchlistKeys
+                    watchlistedKeys = watchlistKeys,
+                    serviceCacheByKey = state.serviceEnrichmentByKey
                 )
                 if (rail.isBuiltinCurated || filteredItems.isNotEmpty() || state.query.isBlank()) {
                     add(
@@ -410,7 +416,8 @@ fun EmberHomeScreen(
                         query = state.query,
                         filters = effectiveFilters,
                         watchedKeys = watchedKeys,
-                        watchlistedKeys = watchlistKeys
+                        watchlistedKeys = watchlistKeys,
+                        serviceCacheByKey = state.serviceEnrichmentByKey
                     )
                     add(
                         HomeRailTab(

@@ -104,8 +104,10 @@ import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrOriginatingServiceBadge
 import com.example.ui.theme.TrakrStyle
+import com.example.ui.theme.TrakrStyleIcon
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -357,7 +359,8 @@ object CalendarWeekEngine {
         watchlistMediaKeys: Set<String> = emptySet(),
         vseeLists: List<EmberWatchList> = emptyList(),
         traktWatchlistKeys: Set<String> = emptySet(),
-        selectedStreamingServices: List<String> = emptyList()
+        selectedStreamingServices: List<String> = emptyList(),
+        serviceCacheByKey: Map<String, com.example.ember.CachedCardServiceInfo> = emptyMap()
     ): List<CalendarEntry> {
         val weekSunday = weekMonday.plusDays(6)
         val effectiveWatchedMode = watchedFilter ?: if (showWatched) {
@@ -404,11 +407,20 @@ object CalendarWeekEngine {
             }
             .filter { entry ->
                 if (selectedStreamingServices.isEmpty()) true
-                else StreamingServiceCatalog.matchesAny(
-                    itemServices = emptyList(),
-                    itemNetworks = listOfNotNull(entry.network.takeIf { it.isNotBlank() }),
-                    selectedServices = selectedStreamingServices
-                )
+                else {
+                    val mediaKey = if (entry.mediaType == MediaType.SHOW) "show/${entry.tmdbId}" else "movie/${entry.tmdbId}"
+                    val previewKey = if (entry.mediaType == MediaType.SHOW) "tv_${entry.tmdbId}" else "movie_${entry.tmdbId}"
+                    val cachedService = if (entry.tmdbId > 0) {
+                        serviceCacheByKey[mediaKey] ?: serviceCacheByKey[previewKey]
+                    } else null
+                    StreamingServiceCatalog.matchesAny(
+                        itemServices = cachedService?.usStreamingServices.orEmpty(),
+                        itemNetworks = listOfNotNull(entry.network.takeIf { it.isNotBlank() }),
+                        selectedServices = selectedStreamingServices,
+                        originatingService = entry.network.takeIf { it.isNotBlank() }
+                            ?: cachedService?.originatingService
+                    )
+                }
             }
             .sortedWith(
                 compareBy<CalendarEntry> { it.airDate }
@@ -578,6 +590,7 @@ internal fun EmberCalendarSection(
         state.vseeLists,
         traktWatchlistKeys,
         activeStreamingServices,
+        state.serviceEnrichmentByKey,
         state.watchedEpisodeKeys,
         state.movieWatchedMap
     ) {
@@ -597,7 +610,8 @@ internal fun EmberCalendarSection(
             watchlistMediaKeys = allProfileWatchlistKeys,
             vseeLists = state.vseeLists,
             traktWatchlistKeys = traktWatchlistKeys,
-            selectedStreamingServices = activeStreamingServices
+            selectedStreamingServices = activeStreamingServices,
+            serviceCacheByKey = state.serviceEnrichmentByKey
         )
     }
 
@@ -1059,8 +1073,8 @@ private fun CalendarFocusedPreviewPanel(
                                 .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
                                 .testTag("calendar_preview_watch_heat_vod")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
+                            TrakrStyleIcon(
+                                token = TrakrIconToken.PLAY,
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -1087,8 +1101,8 @@ private fun CalendarFocusedPreviewPanel(
                                 .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
                                 .testTag("calendar_preview_watch_vod_ultra")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
+                            TrakrStyleIcon(
+                                token = TrakrIconToken.PLAY,
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -1119,8 +1133,8 @@ private fun CalendarFocusedPreviewPanel(
                                 .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
                                 .testTag("calendar_preview_mark_watched")
                         ) {
-                            Icon(
-                                imageVector = if (isWatched) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline,
+                            TrakrStyleIcon(
+                                token = if (isWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -1326,8 +1340,8 @@ private fun CalendarControlStrip(
                     selectedContentColor = MaterialTheme.colorScheme.onSurface,
                     selectedBorderColor = MaterialTheme.colorScheme.primary,
                     leadingIcon = {
-                        Icon(
-                            imageVector = if (watchlistFilterEnabled) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        TrakrStyleIcon(
+                            token = if (watchlistFilterEnabled) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
                             contentDescription = null,
                             tint = if (watchlistFilterEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp)
@@ -1384,7 +1398,7 @@ private fun CalendarControlStrip(
 
                 // 7. Icon-only Sync chip (@sync, no text label; CAM filter & Filters chip intentionally omitted from Calendar)
                 TrakrIconOnlyChip(
-                    icon = com.example.ui.theme.TrakrIcons.Sync,
+                    iconToken = TrakrIconToken.SYNC,
                     contentDescription = "Sync calendar",
                     onClick = onSync,
                     testTag = "calendar_sync_button",

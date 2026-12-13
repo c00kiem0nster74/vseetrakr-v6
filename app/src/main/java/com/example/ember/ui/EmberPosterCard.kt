@@ -60,7 +60,9 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.ember.EmberCard
 import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrIcons
+import com.example.ui.theme.TrakrStyleIcon
 
 private val UnwatchedBadgeGold = Color(0xFFF59E0B)
 private val UnwatchedBadgeInk = Color(0xFF1F1300)
@@ -401,8 +403,8 @@ fun EmberPosterCard(
                                 shadowElevation = 2.dp,
                                 modifier = Modifier.testTag("watchlist_badge_${card.key}")
                             ) {
-                                Icon(
-                                    imageVector = TrakrIcons.Watchlist,
+                                TrakrStyleIcon(
+                                    token = TrakrIconToken.WATCHLIST_FILLED,
                                     contentDescription = "In Watchlist",
                                     tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier
@@ -418,8 +420,8 @@ fun EmberPosterCard(
                                 shadowElevation = 2.dp,
                                 modifier = Modifier.testTag("watched_badge_${card.key}")
                             ) {
-                                Icon(
-                                    imageVector = TrakrIcons.Watched,
+                                TrakrStyleIcon(
+                                    token = TrakrIconToken.WATCHED,
                                     contentDescription = "Watched",
                                     tint = Color.White,
                                     modifier = Modifier

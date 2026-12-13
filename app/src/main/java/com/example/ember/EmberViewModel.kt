@@ -210,6 +210,7 @@ data class EmberUiState(
     val globalStreamingServices: List<String> = emptyList(),
     val previewCastCache: Map<String, com.example.data.repository.PreviewMetadataSnapshot> = emptyMap(),
     val episodePreviewCache: Map<String, com.example.data.repository.PreviewMetadataSnapshot> = emptyMap(),
+    val serviceEnrichmentByKey: Map<String, CachedCardServiceInfo> = emptyMap(),
 
     // Optional Watch on vSeeBox account & lists
     val vseeEmail: String? = null,
@@ -596,6 +597,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private var watchedMovieTmdbIds: Set<Int> = emptySet()
     private var watchlistTmdbKeys: Set<String> = emptySet()
     private val heroMetadataCache = mutableMapOf<String, HeroMetadataEnrichment>()
+    private val serviceEnrichmentCache = java.util.concurrent.ConcurrentHashMap<String, CachedCardServiceInfo>()
+    private val attemptedServiceHydrationKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val serviceHydrationSemaphore = Semaphore(5)
+    private var serviceHydrationJob: Job? = null
     private val resolvedPosterCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val roomPosterMapFlow = MutableStateFlow<Map<String, String>>(emptyMap())
     private val inFlightPosterKeys = mutableSetOf<String>()
@@ -722,6 +727,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         filters = nextFilters,
                         discoverFilters = nextDiscover
                     )
+                }
+                if (savedServices.isNotEmpty()) {
+                    hydrateMissingStreamingServicesForActiveLists()
                 }
             }
         }
@@ -1079,6 +1087,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 autoRefreshListsOnAppear(surface = "home")
             }
         }
+        if (hasActiveStreamingServiceFilter()) {
+            hydrateMissingStreamingServicesForActiveLists()
+        }
     }
 
     fun openConfigureHomeWatchlists() {
@@ -1265,6 +1276,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (servicesChanged) {
             viewModelScope.launch { prefs.setGlobalStreamingServices(updated.services) }
+            if (updated.services.isNotEmpty()) {
+                hydrateMissingStreamingServicesForActiveLists()
+            }
         }
         val needsCatalogReload = currentState.cards.isEmpty() ||
             currentState.query.isNotBlank() ||
@@ -1576,6 +1590,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 backfillMissingPosters(normalizedResults)
+                if (hasActiveStreamingServiceFilter()) {
+                    hydrateMissingStreamingServicesForActiveLists(extraCards = merged)
+                }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -1834,6 +1851,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }.getOrNull()
                 if (header != null) {
                     val mergedHeader = mergeHeaderWithCardFallback(header, resolvedCard, detail)
+                    recordServiceEnrichment(
+                        cardKey = resolvedCard.key,
+                        mediaKey = mediaKey,
+                        tmdbId = resolvedCard.tmdbId,
+                        isShow = resolvedCard.isShow,
+                        originatingService = mergedHeader.originatingService,
+                        usStreamingServices = mergedHeader.usStreamingServices
+                    )
                     _uiState.update { state ->
                         if (state.activeCard?.key != card.key) state
                         else state.copy(activeImdbHeaderBar = mergedHeader)
@@ -3007,8 +3032,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     metadataRepo.fetchPreviewCastAndSynopsis(tmdbId = tmdbId, isShow = isShow)
                 }.getOrNull()
                 if (snap != null) {
+                    recordServiceEnrichment(
+                        mediaKey = if (isShow) "show/$tmdbId" else "movie/$tmdbId",
+                        tmdbId = tmdbId,
+                        isShow = isShow,
+                        originatingService = snap.originatingService,
+                        usStreamingServices = snap.usStreamingServices,
+                        publishToState = false
+                    )
                     _uiState.update { s ->
-                        s.copy(previewCastCache = s.previewCastCache + (mediaKey to snap))
+                        s.copy(
+                            previewCastCache = s.previewCastCache + (mediaKey to snap),
+                            serviceEnrichmentByKey = serviceEnrichmentCache.toMap()
+                        )
                     }
                 }
             }
@@ -3351,6 +3387,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             state.copy(isCalendarLoading = false)
                         }
+                    }
+                    if (hasActiveStreamingServiceFilter()) {
+                        hydrateMissingStreamingServicesForActiveLists(extraCalendarEntries = hydrated)
                     }
                 } else {
                     _uiState.update { it.copy(isCalendarLoading = false) }
@@ -5120,6 +5159,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val combinedWatchlistCards = (railCards + selectedCardsForBackfill).distinctBy { it.key }
                 if (combinedWatchlistCards.isNotEmpty()) {
                     backfillMissingPosters(combinedWatchlistCards)
+                    if (hasActiveStreamingServiceFilter()) {
+                        hydrateMissingStreamingServicesForActiveLists(extraCards = combinedWatchlistCards)
+                    }
                 }
             }
         }
@@ -5690,6 +5732,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     heroMetadataCache[episodeCacheKey] = mergedEnrichment
                 }
                 mergedEnrichment.posterUrl?.let { resolvedPosterCache[card.key] = it }
+                recordServiceEnrichment(
+                    cardKey = card.key,
+                    mediaKey = mediaKey,
+                    tmdbId = card.tmdbId,
+                    isShow = card.isShow,
+                    originatingService = mergedEnrichment.originatingService,
+                    usStreamingServices = mergedEnrichment.usStreamingServices
+                )
             }
 
             val finalHero = buildFocusedHeroModel(
@@ -6618,6 +6668,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         ensureVseeListCardsLoaded(listId)
                     } else {
                         backfillMissingPosters(cached)
+                        if (hasActiveStreamingServiceFilter()) {
+                            hydrateMissingStreamingServicesForActiveLists(extraCards = cached)
+                        }
                     }
                 }
                 return@launch
@@ -6651,6 +6704,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (resolvedCards.isNotEmpty()) {
                 backfillMissingPosters(resolvedCards)
+                if (hasActiveStreamingServiceFilter()) {
+                    hydrateMissingStreamingServicesForActiveLists(extraCards = resolvedCards)
+                }
             }
         }
     }
@@ -7586,6 +7642,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (servicesChanged) {
             viewModelScope.launch { prefs.setGlobalStreamingServices(updated.services) }
+            if (updated.services.isNotEmpty()) {
+                hydrateMissingStreamingServicesForActiveLists()
+            }
         }
         if (newType != prevType || updated.hideCam != prevHideCam) {
             loadDiscoverItems()
@@ -7652,68 +7711,70 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val localVodIndex = buildLocalVodCatalogIndex(catalogPool)
                 val isTheatreGuide = category == DiscoverCategory.IN_THEATRES_NOW && mediaType != "show"
                 val rawItems = if (category == DiscoverCategory.FULL_CATALOG) {
-                    val includeTv = queryMediaType == null || queryMediaType.equals("show", true)
-                    val includeMovies = queryMediaType == null || queryMediaType.equals("movie", true)
-                    val merged = LinkedHashMap<String, CuratedDiscoverItem>()
-
-                    // Actively pull paginated Heat VOD + VOD Ultra catalog pages so Full Catalog
-                    // represents everything available across both apps.
-                    val fetchedVodCards = buildList {
-                        for (pageNum in 1..3) {
-                            val resp = runCatching {
-                                api.search(
-                                    query = "",
-                                    filters = EmberFilters(
-                                        type = queryMediaType,
-                                        hideCam = hideCam
-                                    ),
-                                    page = pageNum
-                                )
-                            }.getOrNull() ?: break
-                            addAll(resp.results)
-                            if (resp.results.size < resp.per || size >= resp.total) break
-                        }
-                    }
-                    if (fetchedVodCards.isNotEmpty()) {
-                        vseeCatalogCardsFlow.update { cur ->
-                            (fetchedVodCards + cur).distinctBy { it.key }
-                        }
-                    }
-
-                    val combinedCards = buildList {
-                        addAll(fetchedVodCards)
+                    val cachedVodPool = buildList {
                         addAll(catalogPool)
-                    }.distinctBy { it.key }
-                    combinedCards.forEach { card ->
-                        val matchesType = (card.isShow && includeTv) || (!card.isShow && includeMovies)
-                        if (matchesType && (!hideCam || !card.isCamRelease)) {
-                            merged.putIfAbsent(
-                                card.key,
-                                CuratedDiscoverItem(
-                                    card = card,
-                                    releaseDate = card.releaseDate.orEmpty(),
-                                    expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(card.releaseDate),
-                                    imdbId = card.imdbId.orEmpty(),
-                                    imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
-                                    youtubeTrailerKey = card.trailerKey,
-                                    networks = card.networks,
-                                    categoryTag = DiscoverCategory.FULL_CATALOG.label,
-                                    isCam = card.isCamRelease,
-                                    sourceReason = "Heat & Ultra Full Catalog",
-                                    runtimeMinutes = card.runtime ?: 0
-                                )
-                            )
+                        _uiState.value.homeWatchlistRails.forEach { rail ->
+                            rail.items.forEach { card ->
+                                if (card.availableOnVseeBox) add(card)
+                            }
                         }
+                        _uiState.value.selectedUnifiedWatchlistCards.forEach { card ->
+                            if (card.availableOnVseeBox) add(card)
+                        }
+                    }.distinctBy { it.key }
+
+                    // Actively paginate across Heat VOD + VOD Ultra catalog pages beyond page 3
+                    // up to FullCatalogPaginationEngine.DEFAULT_MAX_PAGES and merge with cached catalog cards.
+                    val pagination = FullCatalogPaginationEngine.fetchAndMergeFullCatalog(
+                        mediaType = queryMediaType,
+                        hideCam = hideCam,
+                        cachedCatalogCards = cachedVodPool,
+                        maxPages = FullCatalogPaginationEngine.DEFAULT_MAX_PAGES
+                    ) { pageNum ->
+                        api.search(
+                            query = "",
+                            filters = EmberFilters(
+                                type = queryMediaType,
+                                hideCam = hideCam
+                            ),
+                            page = pageNum
+                        )
+                    }
+
+                    if (pagination.fetchedCards.isNotEmpty()) {
+                        vseeCatalogCardsFlow.update { cur ->
+                            (pagination.fetchedCards + cur).distinctBy { it.key }
+                        }
+                    }
+
+                    val merged = LinkedHashMap<String, CuratedDiscoverItem>()
+                    pagination.mergedCards.forEach { card ->
+                        merged.putIfAbsent(
+                            card.key,
+                            CuratedDiscoverItem(
+                                card = card,
+                                releaseDate = card.releaseDate.orEmpty(),
+                                expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(card.releaseDate),
+                                imdbId = card.imdbId.orEmpty(),
+                                imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
+                                youtubeTrailerKey = card.trailerKey,
+                                networks = card.networks,
+                                categoryTag = DiscoverCategory.FULL_CATALOG.label,
+                                isCam = card.isCamRelease,
+                                sourceReason = "Heat & Ultra Full Catalog",
+                                runtimeMinutes = card.runtime ?: 0
+                            )
+                        )
                     }
                     if (merged.isEmpty()) {
                         metadataRepo.fetchDiscoverCategory(
                             category = DiscoverCategory.FULL_CATALOG,
                             mediaType = queryMediaType,
                             hideCam = hideCam,
-                            catalogFallbackCards = catalogPool,
+                            catalogFallbackCards = cachedVodPool,
                             excludedCatalogIndex = localVodIndex,
                             todayIso = todayIso,
-                            limit = 120
+                            limit = 200
                         )
                     } else {
                         merged.values.toList()
@@ -7878,6 +7939,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 withRoomMilestones.firstOrNull()?.let { onDiscoverItemFocused(it) }
+                if (hasActiveStreamingServiceFilter() && withRoomMilestones.isNotEmpty()) {
+                    hydrateMissingStreamingServicesForActiveLists(
+                        extraCards = withRoomMilestones.map { it.card }
+                    )
+                }
 
                 // Enrich TV Discover items in the background with TMDB premiere/finale milestone flags
                 if (mediaType != "movie" && withRoomMilestones.isNotEmpty()) {
@@ -7993,7 +8059,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         fallbackImdbId = item.imdbId.ifBlank { card.imdbId.orEmpty() }
                     )
                 }.getOrNull()
-                if (fetched != null) heroMetadataCache[card.key] = fetched
+                if (fetched != null) {
+                    heroMetadataCache[card.key] = fetched
+                    recordServiceEnrichment(
+                        cardKey = card.key,
+                        mediaKey = mediaKey,
+                        tmdbId = card.tmdbId,
+                        isShow = card.isShow,
+                        originatingService = fetched.originatingService,
+                        usStreamingServices = fetched.usStreamingServices
+                    )
+                }
                 fetched
             }
 
@@ -8018,6 +8094,215 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { cur ->
                 if (cur.focusedDiscoverHero?.focusKey != focusKey) cur
                 else cur.copy(focusedDiscoverHero = updatedHero)
+            }
+        }
+    }
+
+    private fun hasActiveStreamingServiceFilter(state: EmberUiState = _uiState.value): Boolean =
+        state.filters.services.isNotEmpty() ||
+            state.discoverFilters.services.isNotEmpty() ||
+            state.globalStreamingServices.isNotEmpty() ||
+            state.smartLists.any { it.filters.services.isNotEmpty() }
+
+    internal fun recordServiceEnrichment(
+        cardKey: String? = null,
+        mediaKey: String? = null,
+        tmdbId: Int = 0,
+        isShow: Boolean = false,
+        originatingService: String = "",
+        usStreamingServices: List<String> = emptyList(),
+        publishToState: Boolean = true
+    ): Boolean {
+        val cleanOriginating = originatingService.trim()
+        val cleanServices = usStreamingServices
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(Locale.US) }
+        val incoming = CachedCardServiceInfo(
+            originatingService = cleanOriginating,
+            usStreamingServices = cleanServices
+        )
+        if (incoming.isEmpty) return false
+
+        val keys = buildList {
+            if (!cardKey.isNullOrBlank()) add(cardKey)
+            if (!mediaKey.isNullOrBlank()) add(mediaKey)
+            if (tmdbId > 0) {
+                add(if (isShow) "tv_$tmdbId" else "movie_$tmdbId")
+                add(if (isShow) "show/$tmdbId" else "movie/$tmdbId")
+            }
+        }.distinct()
+        if (keys.isEmpty()) return false
+
+        var changed = false
+        for (k in keys) {
+            val prev = serviceEnrichmentCache[k]
+            val merged = if (prev == null) incoming else prev.mergedWith(incoming)
+            if (merged != prev) {
+                serviceEnrichmentCache[k] = merged
+                changed = true
+            }
+        }
+        if (publishToState && changed) {
+            val snapshot = serviceEnrichmentCache.toMap()
+            _uiState.update { cur ->
+                if (cur.serviceEnrichmentByKey == snapshot) cur
+                else cur.copy(serviceEnrichmentByKey = snapshot)
+            }
+        }
+        return changed
+    }
+
+    private data class ServiceHydrationTarget(
+        val tmdbId: Int,
+        val isShow: Boolean,
+        val cardKey: String?,
+        val mediaKey: String?
+    ) {
+        val dedupeKey: String get() = if (isShow) "tv_$tmdbId" else "movie_$tmdbId"
+    }
+
+    /**
+     * Bounded reactive TMDB metadata hydrator for cards and calendar entries that lack
+     * `services`/`networks` metadata when a Streaming Services filter is active.
+     * Fetches lightweight TMDB details (`credits,watch/providers` + TV `networks`) in small
+     * concurrent batches and publishes resolved [CachedCardServiceInfo] entries to
+     * [EmberUiState.serviceEnrichmentByKey] so matching titles appear immediately instead of 0 items.
+     */
+    internal fun hydrateMissingStreamingServicesForActiveLists(
+        extraCards: List<EmberCard> = emptyList(),
+        extraCalendarEntries: List<CalendarEntry> = emptyList(),
+        maxItemsPerWave: Int = 48
+    ) {
+        val state = _uiState.value
+        if (!hasActiveStreamingServiceFilter(state)) return
+
+        val orderedCards = buildList {
+            when (state.currentScreen) {
+                EmberScreen.Discover -> {
+                    addAll(state.discoverItems.map { it.card })
+                    addAll(extraCards)
+                    addAll(state.selectedUnifiedWatchlistCards)
+                    addAll(state.homeWatchlistRails.flatMap { it.items })
+                    addAll(state.cards)
+                }
+                EmberScreen.Lists, EmberScreen.Watchlists -> {
+                    addAll(state.selectedUnifiedWatchlistCards)
+                    addAll(state.selectedSyncedWatchlistCards)
+                    addAll(extraCards)
+                    addAll(state.homeWatchlistRails.flatMap { it.items })
+                    addAll(state.discoverItems.map { it.card })
+                    addAll(state.cards)
+                }
+                else -> {
+                    addAll(extraCards)
+                    addAll(state.homeWatchlistRails.flatMap { it.items })
+                    addAll(state.continueWatchingItems.map { it.card })
+                    addAll(state.cards)
+                    addAll(state.selectedUnifiedWatchlistCards)
+                    addAll(state.selectedSyncedWatchlistCards)
+                    addAll(state.discoverItems.map { it.card })
+                }
+            }
+        }
+
+        val orderedCalendar = buildList {
+            addAll(extraCalendarEntries)
+            addAll(state.traktCalendar)
+        }
+
+        val targetsByKey = LinkedHashMap<String, ServiceHydrationTarget>()
+
+        fun considerCalendarEntry(entry: CalendarEntry) {
+            if (entry.tmdbId <= 0 || entry.network.isNotBlank()) return
+            val isShow = entry.mediaType == MediaType.SHOW
+            val dedupeKey = if (isShow) "tv_${entry.tmdbId}" else "movie_${entry.tmdbId}"
+            val mediaKey = if (isShow) "show/${entry.tmdbId}" else "movie/${entry.tmdbId}"
+            if (dedupeKey in attemptedServiceHydrationKeys) return
+            if (serviceEnrichmentCache[dedupeKey] != null || serviceEnrichmentCache[mediaKey] != null) return
+            targetsByKey.putIfAbsent(
+                dedupeKey,
+                ServiceHydrationTarget(
+                    tmdbId = entry.tmdbId,
+                    isShow = isShow,
+                    cardKey = null,
+                    mediaKey = mediaKey
+                )
+            )
+        }
+
+        fun considerCard(card: EmberCard) {
+            if (card.tmdbId <= 0) return
+            if (card.services.isNotEmpty() || card.networks.isNotEmpty()) return
+            val dedupeKey = if (card.isShow) "tv_${card.tmdbId}" else "movie_${card.tmdbId}"
+            val mediaKey = card.toProgressMediaKey()
+            if (dedupeKey in attemptedServiceHydrationKeys) return
+            if (serviceEnrichmentCache[card.key] != null ||
+                serviceEnrichmentCache[mediaKey] != null ||
+                serviceEnrichmentCache[dedupeKey] != null
+            ) {
+                return
+            }
+            targetsByKey.putIfAbsent(
+                dedupeKey,
+                ServiceHydrationTarget(
+                    tmdbId = card.tmdbId,
+                    isShow = card.isShow,
+                    cardKey = card.key,
+                    mediaKey = mediaKey
+                )
+            )
+        }
+
+        if (state.currentScreen == EmberScreen.Calendar) {
+            orderedCalendar.forEach(::considerCalendarEntry)
+            orderedCards.forEach(::considerCard)
+        } else {
+            orderedCards.forEach(::considerCard)
+            orderedCalendar.forEach(::considerCalendarEntry)
+        }
+
+        val targets = targetsByKey.values.take(maxItemsPerWave)
+        if (targets.isEmpty()) return
+
+        serviceHydrationJob?.cancel()
+        serviceHydrationJob = viewModelScope.launch {
+            targets.chunked(6).forEach { batch ->
+                if (!hasActiveStreamingServiceFilter()) return@launch
+                var batchUpdated = false
+                coroutineScope {
+                    batch.map { target ->
+                        async {
+                            if (!attemptedServiceHydrationKeys.add(target.dedupeKey)) return@async false
+                            serviceHydrationSemaphore.withPermit {
+                                val snap = runCatching {
+                                    metadataRepo.fetchPreviewCastAndSynopsis(
+                                        tmdbId = target.tmdbId,
+                                        isShow = target.isShow
+                                    )
+                                }.getOrNull() ?: return@withPermit false
+                                recordServiceEnrichment(
+                                    cardKey = target.cardKey,
+                                    mediaKey = target.mediaKey,
+                                    tmdbId = target.tmdbId,
+                                    isShow = target.isShow,
+                                    originatingService = snap.originatingService,
+                                    usStreamingServices = snap.usStreamingServices,
+                                    publishToState = false
+                                )
+                            }
+                        }
+                    }.awaitAll().forEach { changed ->
+                        if (changed) batchUpdated = true
+                    }
+                }
+                if (batchUpdated) {
+                    val snapshot = serviceEnrichmentCache.toMap()
+                    _uiState.update { cur ->
+                        if (cur.serviceEnrichmentByKey == snapshot) cur
+                        else cur.copy(serviceEnrichmentByKey = snapshot)
+                    }
+                }
             }
         }
     }

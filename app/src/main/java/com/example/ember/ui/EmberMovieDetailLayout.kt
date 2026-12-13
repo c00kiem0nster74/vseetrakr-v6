@@ -44,12 +44,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.repository.EpisodeCastMember
@@ -77,8 +80,10 @@ import com.example.ember.StreamingServiceCatalog
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrOriginatingServiceBadge
 import com.example.ui.theme.TrakrStyle
+import com.example.ui.theme.TrakrStyleIcon
 import java.util.Locale
 
 private val VodUltraLightBg = Color(0xFFD5DAE5)
@@ -503,6 +508,7 @@ internal fun MovieReferenceDetailLayout(
                 )
 
                 // Action Pills Row directly beneath Watch Progress Card
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -513,7 +519,7 @@ internal fun MovieReferenceDetailLayout(
                 ) {
                     // 1. Icon-only Trailer chip (@trailer, no text label)
                     TrakrIconOnlyChip(
-                        icon = Icons.Default.PlayArrow,
+                        iconToken = TrakrIconToken.TRAILER,
                         contentDescription = "Play Trailer",
                         onClick = onOpenTrailer,
                         enabled = !resolvedTrailerKey.isNullOrBlank(),
@@ -537,13 +543,13 @@ internal fun MovieReferenceDetailLayout(
                             else Color.White.copy(alpha = 0.18f)
                         ),
                         modifier = Modifier
-                            .size(48.dp)
-                            .tvSelectionOutline(shape = CircleShape)
+                            .size(46.dp)
+                            .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
                             .testTag("consolidated_watchlist_chip")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (containingWatchlistCount > 0) Icons.Filled.Bookmark else Icons.Default.BookmarkBorder,
+                            TrakrStyleIcon(
+                                token = if (containingWatchlistCount > 0) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
                                 contentDescription = if (containingWatchlistCount > 0) {
                                     "In Watchlist ($containingWatchlistCount)"
                                 } else {
@@ -556,7 +562,7 @@ internal fun MovieReferenceDetailLayout(
                     }
 
                     // 3. Watch on Heat primary violet pill
-                    val actionPillShape = RoundedCornerShape(24.dp)
+                    val actionPillShape = TrakrStyle.PillShape
                     Button(
                         onClick = onLaunchHeatVod,
                         enabled = canShowHeatButton,
@@ -574,8 +580,8 @@ internal fun MovieReferenceDetailLayout(
                             .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                             .testTag("watch_heat_vod_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
+                        TrakrStyleIcon(
+                            token = TrakrIconToken.PLAY,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -606,8 +612,8 @@ internal fun MovieReferenceDetailLayout(
                             .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                             .testTag("watch_vod_ultra_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
+                        TrakrStyleIcon(
+                            token = TrakrIconToken.PLAY,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
@@ -640,8 +646,8 @@ internal fun MovieReferenceDetailLayout(
                             .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                             .testTag("movie_watched_toggle_button")
                     ) {
-                        Icon(
-                            imageVector = if (isMovieWatched) Icons.Default.CheckCircle else Icons.Default.CheckCircleOutline,
+                        TrakrStyleIcon(
+                            token = if (isMovieWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
                             contentDescription = null,
                             tint = if (isMovieWatched) TitleWatchlistGreen else Color(0xFFC4B5FD),
                             modifier = Modifier.size(17.dp)
@@ -665,11 +671,11 @@ internal fun MovieReferenceDetailLayout(
                                 contentColor = TitleRtCoral
                             ),
                             border = BorderStroke(1.dp, TitleRtCoral.copy(alpha = 0.55f)),
-                            shape = RoundedCornerShape(24.dp),
+                            shape = actionPillShape,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                .heightIn(min = 46.dp)
+                                .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                                 .testTag("title_remove_continue_watching_button")
                         ) {
                             Icon(
@@ -696,6 +702,7 @@ internal fun MovieReferenceDetailLayout(
                         onSelectRating = onSetPersonalRating,
                         testTag = "movie_personal_rating_chip"
                     )
+                }
                 }
             }
         }

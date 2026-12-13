@@ -1347,16 +1347,23 @@ object StreamingServiceCatalog {
         "hallmark movies & mysteries",
         "hallmark movies and mysteries",
         "hallmark movies",
+        "hallmark movies and mysteries",
         "hallmark movies now",
         "hallmark family",
         "hallmark drama",
         "hallmark+",
         "hallmark plus",
-        "hallmark tv"
+        "hallmark tv",
+        "hallmark+ amazon channel",
+        "hallmark movies now amazon channel"
     )
 
     private val BROADCAST_TV_TOKENS = setOf(
-        "broadcasttv", "abc", "cbs", "nbc", "fox", "foxbroadcasting", "foxbroadcastingcompany"
+        "broadcasttv",
+        "abc", "abcnetwork", "abctelevision",
+        "cbs", "cbstelevision", "cbstelevisionnetwork",
+        "nbc", "nbctelevision",
+        "fox", "foxnetwork", "foxbroadcasting", "foxbroadcastingcompany"
     )
 
     private val IGNORED_DYNAMIC_NAMES = setOf(
@@ -1433,30 +1440,30 @@ object StreamingServiceCatalog {
         if (lower == "broadcast tv" || compact == "broadcasttv") return "Broadcast TV"
         return when (lower) {
             "netflix", "netflix basic with ads", "netflix standard with ads", "netflix kids" -> "Netflix"
-            "disney+", "disney plus", "disneyplus", "disney+ hotstar", "disney channel", "disney xd" -> "Disney+"
-            "amazon", "amazon prime", "amazon prime video", "prime", "prime video", "amazon studios", "amazon video", "amazon prime video with ads" -> "Prime"
+            "disney+", "disney plus", "disneyplus", "disney+ hotstar", "disney channel", "disney xd", "disney" -> "Disney+"
+            "amazon", "amazon prime", "amazon prime video", "prime", "prime video", "prime video with ads", "amazon studios", "amazon video", "amazon prime video with ads" -> "Prime"
             "crunchyroll", "crunchyroll amazon channel" -> "Crunchyroll"
-            "paramount+", "paramount plus", "paramountplus", "paramount+ with showtime", "paramount+ amazon channel", "paramount plus apple tv channel", "cbs all access" -> "Paramount+"
-            "apple", "apple tv", "apple tv+", "appletv+", "apple tv plus" -> "Apple"
+            "paramount+", "paramount plus", "paramountplus", "paramount+ with showtime", "paramount plus with showtime", "paramount+ amazon channel", "paramount plus apple tv channel", "cbs all access" -> "Paramount+"
+            "apple", "apple tv", "apple tv+", "appletv", "appletv+", "apple tv plus", "apple tv+ amazon channel", "apple tv plus amazon channel" -> "Apple"
             "peacock", "peacock premium", "peacock premium plus", "peacock tv" -> "Peacock"
             "hulu" -> "Hulu"
-            "showtime", "sho", "showtime amazon channel", "showtime apple tv channel" -> "Showtime"
-            "starz", "starz play", "starz amazon channel", "starz apple tv channel" -> "Starz"
+            "showtime", "sho", "showtime anytime", "showtime amazon channel", "showtime apple tv channel" -> "Showtime"
+            "starz", "starz play", "starzplay", "starz encore", "starz amazon channel", "starz apple tv channel" -> "Starz"
             "angel", "angel studios" -> "Angel"
-            "cbs" -> "CBS"
-            "nbc" -> "NBC"
-            "abc" -> "ABC"
+            "cbs", "cbs television", "cbs television network" -> "CBS"
+            "nbc", "nbc television" -> "NBC"
+            "abc", "abc network", "abc television" -> "ABC"
             "espn", "espn+", "espn plus" -> "ESPN"
             "pbs", "pbs kids", "pbs masterpiece", "pbs amazon channel" -> "PBS"
             "cw", "the cw" -> "CW"
-            "fox", "fox broadcasting", "fox broadcasting company" -> "Fox"
-            "max", "hbo max", "hbomax", "max amazon channel" -> "Max"
-            "hbo" -> "HBO"
+            "fox", "fox network", "fox broadcasting", "fox broadcasting company" -> "Fox"
+            "max", "hbo max", "hbomax", "max amazon channel", "hbo max amazon channel", "max apple tv channel" -> "Max"
+            "hbo", "hbo now", "hbo go" -> "HBO"
             "usa", "usa netw", "usa network" -> "USA Network"
-            "fx" -> "FX"
+            "fx", "fx networks" -> "FX"
             "fxx" -> "FXX"
-            "amc" -> "AMC"
-            "amc+", "amc plus", "amc+ amazon channel" -> "AMC+"
+            "amc", "amc networks" -> "AMC"
+            "amc+", "amc plus", "amc+ amazon channel", "amc+ roku premium channel", "amc plus apple tv channel" -> "AMC+"
             "syfy" -> "Syfy"
             "tnt" -> "TNT"
             "tbs" -> "TBS"
@@ -1499,20 +1506,29 @@ object StreamingServiceCatalog {
         if (compact.isEmpty()) return emptySet()
         return when (compact) {
             "netflix" -> setOf("netflix", "netflixbasicwithads", "netflixstandardwithads", "netflixkids")
-            "max", "hbo", "hbomax", "maxhbo" -> setOf("max", "hbo", "hbomax", "maxhbo", "maxamazonchannel")
+            "max", "hbo", "hbomax", "maxhbo", "hbonow", "hbogo" ->
+                setOf("max", "hbo", "hbomax", "maxhbo", "hbonow", "hbogo")
             "hulu" -> setOf("hulu")
             "disney", "disneyplus" -> setOf("disney", "disneyplus", "disneyhotstar", "disneychannel", "disneyxd")
-            "prime", "primevideo", "amazon", "amazonprime", "amazonprimevideo" ->
-                setOf("prime", "primevideo", "amazon", "amazonprime", "amazonprimevideo", "amazonvideo", "amazonstudios")
+            "prime", "primevideo", "primevideowithads", "amazon", "amazonprime", "amazonprimevideo", "amazonprimevideowithads" ->
+                setOf("prime", "primevideo", "primevideowithads", "amazon", "amazonprime", "amazonprimevideo", "amazonprimevideowithads", "amazonvideo", "amazonstudios")
             "paramount", "paramountplus" ->
-                setOf("paramount", "paramountplus", "paramountwithshowtime", "cbsallaccess", "paramountamazonchannel", "paramountplusappletvchannel")
-            "peacock" -> setOf("peacock", "peacocktv", "peacockpremium", "peacockpremiumplus")
-            "apple", "appletv", "appletvplus" -> setOf("apple", "appletv", "appletvplus")
-            "amc", "amcplus", "amcamc" -> setOf("amc", "amcplus", "amcamc", "amcamazonchannel")
-            "fx", "fxx" -> setOf("fx", "fxx", "fxonhulu", "fxnetworks")
-            "showtime", "sho" -> setOf("showtime", "sho", "paramountwithshowtime", "showtimeamazonchannel", "showtimeappletvchannel")
-            "starz" -> setOf("starz", "starzplay", "starzamazonchannel", "starzappletvchannel")
-            "hallmark" -> HALLMARK_FAMILY_ALIASES.map { normalizeServiceToken(it) }.toSet() + "hallmark"
+                setOf("paramount", "paramountplus", "cbsallaccess")
+            "peacock", "peacocktv", "peacockpremium", "peacockpremiumplus" ->
+                setOf("peacock", "peacocktv", "peacockpremium", "peacockpremiumplus")
+            "apple", "appletv", "appletvplus" ->
+                setOf("apple", "appletv", "appletvplus")
+            "amc", "amcplus", "amcamc", "amcnetworks" ->
+                setOf("amc", "amcplus", "amcamc", "amcnetworks")
+            "fx", "fxx", "fxnetworks" -> setOf("fx", "fxx", "fxnetworks")
+            "showtime", "sho", "showtimeanytime" ->
+                setOf("showtime", "sho", "showtimeanytime")
+            "starz", "starzplay", "starzencore" ->
+                setOf("starz", "starzplay", "starzencore")
+            "hallmark" -> HALLMARK_FAMILY_ALIASES
+                .map { normalizeServiceToken(it).removeSuffix("amazonchannel") }
+                .filter { it.isNotEmpty() }
+                .toSet() + "hallmark"
             "broadcasttv" -> BROADCAST_TV_TOKENS
             else -> {
                 val canonCompact = normalizeServiceToken(canonicalize(serviceLabel))
@@ -1688,10 +1704,27 @@ object StreamingServiceCatalog {
         val itemTokens = buildSet {
             itemRawCandidates.forEach { raw ->
                 val rawNorm = normalizeServiceToken(raw)
-                if (rawNorm.isNotEmpty()) add(rawNorm)
+                val strippedAddon = rawNorm
+                    .removeSuffix("amazonchannel")
+                    .removeSuffix("appletvchannel")
+                    .removeSuffix("rokupremiumchannel")
+                if (strippedAddon.isNotEmpty()) {
+                    add(strippedAddon)
+                } else if (rawNorm.isNotEmpty()) {
+                    add(rawNorm)
+                }
                 val canon = canonicalize(raw)
                 val canonNorm = normalizeServiceToken(canon)
                 if (canonNorm.isNotEmpty()) add(canonNorm)
+                if (rawNorm.contains("paramount") && rawNorm.contains("showtime")) {
+                    add("paramount")
+                    add("paramountplus")
+                    add("showtime")
+                }
+                if (rawNorm.contains("fxonhulu")) {
+                    add("fx")
+                    add("hulu")
+                }
                 if (rawNorm.startsWith("hallmark") || canonNorm.startsWith("hallmark")) {
                     add("hallmark")
                 }
@@ -1707,6 +1740,32 @@ object StreamingServiceCatalog {
                 }
             }
         }
+    }
+}
+
+/**
+ * Lightweight cached service/provider enrichment resolved by hero/preview/header TMDB lookups
+ * so list, rail, watchlist, discover, and calendar cards can match Streaming Services filters
+ * even when their initial list payload has empty `services` and `networks`.
+ */
+data class CachedCardServiceInfo(
+    val originatingService: String = "",
+    val usStreamingServices: List<String> = emptyList()
+) {
+    val isEmpty: Boolean
+        get() = originatingService.isBlank() && usStreamingServices.isEmpty()
+
+    fun mergedWith(other: CachedCardServiceInfo?): CachedCardServiceInfo {
+        if (other == null || other.isEmpty) return this
+        val resolvedOriginating = originatingService.ifBlank { other.originatingService }
+        val combined = (usStreamingServices + other.usStreamingServices)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(Locale.US) }
+        return CachedCardServiceInfo(
+            originatingService = resolvedOriginating,
+            usStreamingServices = combined
+        )
     }
 }
 
@@ -2382,13 +2441,36 @@ data class SmartFilterList(
  * consistently across the 11 curated home rails, Smart Lists, watchlists, and catalog results.
  */
 object EmberCardFilterEngine {
+    fun resolveCachedServiceInfo(
+        card: EmberCard,
+        serviceCacheByKey: Map<String, CachedCardServiceInfo>
+    ): CachedCardServiceInfo? {
+        if (serviceCacheByKey.isEmpty()) return null
+        val mediaKey = card.toProgressMediaKey()
+        var merged: CachedCardServiceInfo? = null
+        val keys = buildList {
+            if (card.key.isNotBlank()) add(card.key)
+            if (mediaKey.isNotBlank()) add(mediaKey)
+            if (card.tmdbId > 0) {
+                add(if (card.isShow) "tv_${card.tmdbId}" else "movie_${card.tmdbId}")
+                add(if (card.isShow) "show/${card.tmdbId}" else "movie/${card.tmdbId}")
+            }
+        }
+        for (k in keys) {
+            val hit = serviceCacheByKey[k] ?: continue
+            merged = if (merged == null) hit else merged.mergedWith(hit)
+        }
+        return merged
+    }
+
     fun matches(
         card: EmberCard,
         query: String = "",
         filters: EmberFilters = EmberFilters(),
         watchedKeys: Set<String> = emptySet(),
         watchlistedKeys: Set<String> = emptySet(),
-        todayIso: String = TraktFilterOptions.todayIsoDate()
+        todayIso: String = TraktFilterOptions.todayIsoDate(),
+        serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap()
     ): Boolean {
         if (!filters.matchesCamPolicy(card)) return false
 
@@ -2421,11 +2503,19 @@ object EmberCardFilterEngine {
         }
 
         if (filters.services.isNotEmpty()) {
+            val cachedServiceInfo = resolveCachedServiceInfo(card, serviceCacheByKey)
+            val combinedServices = buildList {
+                addAll(card.services)
+                if (cachedServiceInfo != null) addAll(cachedServiceInfo.usStreamingServices)
+            }
+            val resolvedOriginating = card.originatingService().ifBlank {
+                cachedServiceInfo?.originatingService.orEmpty()
+            }
             if (!StreamingServiceCatalog.matchesAny(
-                    itemServices = card.services,
+                    itemServices = combinedServices,
                     itemNetworks = card.networks,
                     selectedServices = filters.services,
-                    originatingService = card.originatingService()
+                    originatingService = resolvedOriginating
                 )
             ) {
                 return false
@@ -2624,7 +2714,8 @@ object EmberCardFilterEngine {
         filters: EmberFilters = EmberFilters(),
         watchedKeys: Set<String> = emptySet(),
         watchlistedKeys: Set<String> = emptySet(),
-        todayIso: String = TraktFilterOptions.todayIsoDate()
+        todayIso: String = TraktFilterOptions.todayIsoDate(),
+        serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap()
     ): List<EmberCard> {
         val filtered = cards.filter {
             matches(
@@ -2633,7 +2724,8 @@ object EmberCardFilterEngine {
                 filters = filters,
                 watchedKeys = watchedKeys,
                 watchlistedKeys = watchlistedKeys,
-                todayIso = todayIso
+                todayIso = todayIso,
+                serviceCacheByKey = serviceCacheByKey
             )
         }
         val sortOpt = filters.activeSortOption
@@ -2651,7 +2743,8 @@ object EmberCardFilterEngine {
         filters: EmberFilters = EmberFilters(),
         watchedKeys: Set<String> = emptySet(),
         watchlistedKeys: Set<String> = emptySet(),
-        todayIso: String = TraktFilterOptions.todayIsoDate()
+        todayIso: String = TraktFilterOptions.todayIsoDate(),
+        serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap()
     ): List<com.example.data.repository.CuratedDiscoverItem> {
         val cleanQuery = query.trim().lowercase(Locale.US)
         val filtered = items.filter { item ->
@@ -2682,7 +2775,8 @@ object EmberCardFilterEngine {
                     filters = filters,
                     watchedKeys = watchedKeys,
                     watchlistedKeys = watchlistedKeys,
-                    todayIso = todayIso
+                    todayIso = todayIso,
+                    serviceCacheByKey = serviceCacheByKey
                 )
             ) {
                 return@filter false
@@ -3075,4 +3169,74 @@ class AutoRefreshThrottle(
         const val DEBOUNCE_MS = 350L
     }
 }
+
+/**
+ * Full Catalog pagination and merge engine for Discover -> Full Catalog.
+ * Paginates across Heat VOD & VOD Ultra catalog pages beyond page 3 up to [DEFAULT_MAX_PAGES],
+ * stops safely on empty results, duplicate pages, or total exhaustion, merges cached/Room catalog
+ * cards deduplicated by [EmberCard.key], and respects active media type (`all` / `show` / `movie`)
+ * and `hideCam`.
+ */
+object FullCatalogPaginationEngine {
+    const val DEFAULT_MAX_PAGES = 25
+
+    data class PaginationResult(
+        val fetchedCards: List<EmberCard>,
+        val mergedCards: List<EmberCard>,
+        val pagesFetched: Int
+    )
+
+    suspend fun fetchAndMergeFullCatalog(
+        mediaType: String?,
+        hideCam: Boolean,
+        cachedCatalogCards: List<EmberCard>,
+        maxPages: Int = DEFAULT_MAX_PAGES,
+        fetchPage: suspend (page: Int) -> EmberSearchResponse?
+    ): PaginationResult {
+        val safeMaxPages = maxPages.coerceAtLeast(1)
+        val normalizedType = mediaType?.trim()?.lowercase(Locale.US)?.takeIf { it == "show" || it == "movie" }
+        val includeTv = normalizedType == null || normalizedType == "show"
+        val includeMovies = normalizedType == null || normalizedType == "movie"
+
+        val fetchedByKey = LinkedHashMap<String, EmberCard>()
+        var pagesFetched = 0
+
+        for (pageNum in 1..safeMaxPages) {
+            val resp = runCatching { fetchPage(pageNum) }.getOrNull() ?: break
+            if (resp.results.isEmpty()) break
+            pagesFetched++
+
+            var addedThisPage = 0
+            resp.results.forEach { card ->
+                if (card.key.isNotBlank() && !fetchedByKey.containsKey(card.key)) {
+                    fetchedByKey[card.key] = card
+                    addedThisPage++
+                }
+            }
+
+            if (addedThisPage == 0) break
+            if (resp.total > 0 && fetchedByKey.size >= resp.total) break
+            if (resp.per > 0 && resp.results.size < resp.per) break
+        }
+
+        val mergedByKey = LinkedHashMap<String, EmberCard>()
+        fun acceptIfMatching(card: EmberCard) {
+            if (card.key.isBlank()) return
+            val matchesType = (card.isShow && includeTv) || (!card.isShow && includeMovies)
+            if (matchesType && (!hideCam || !card.isCamRelease)) {
+                mergedByKey.putIfAbsent(card.key, card)
+            }
+        }
+
+        fetchedByKey.values.forEach(::acceptIfMatching)
+        cachedCatalogCards.forEach(::acceptIfMatching)
+
+        return PaginationResult(
+            fetchedCards = fetchedByKey.values.toList(),
+            mergedCards = mergedByKey.values.toList(),
+            pagesFetched = pagesFetched
+        )
+    }
+}
+
 

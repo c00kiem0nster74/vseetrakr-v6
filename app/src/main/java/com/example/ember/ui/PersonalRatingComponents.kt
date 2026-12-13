@@ -22,11 +22,13 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,10 +40,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ember.PersonalRatingLevel
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.TrakrIconToken
+import com.example.ui.theme.TrakrStyle
+import com.example.ui.theme.TrakrStyleIcon
 
 /**
  * Interactive 0–4 personal rating chip for Movie and TV Show overview/detail screens
@@ -68,7 +74,7 @@ fun PersonalRatingChip(
     val chipHovered by chipInteraction.collectIsHoveredAsState()
     val showHelpNote = chipFocused || chipHovered || pinHelpVisible
 
-    val pillShape = RoundedCornerShape(24.dp)
+    val pillShape = TrakrStyle.PillShape
     val accentColor = when (activeLevel) {
         PersonalRatingLevel.LOVED_IT -> Color(0xFF34D399)
         PersonalRatingLevel.LIKED_IT -> MaterialTheme.colorScheme.primary
@@ -82,64 +88,69 @@ fun PersonalRatingChip(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = modifier
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Surface(
-                onClick = { showPicker = true },
-                interactionSource = chipInteraction,
-                shape = pillShape,
-                color = if (activeLevel != null) {
-                    accentColor.copy(alpha = 0.20f)
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (activeLevel != null) accentColor.copy(alpha = 0.80f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                ),
-                modifier = Modifier
-                    .heightIn(min = if (compact) 40.dp else 46.dp)
-                    .tvFocusBorderOverlay(focused = chipFocused, shape = pillShape, focusScale = 1.0f)
-                    .testTag(testTag)
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(
-                        horizontal = if (compact) 11.dp else 14.dp,
-                        vertical = if (compact) 7.dp else 10.dp
+                Surface(
+                    onClick = { showPicker = true },
+                    interactionSource = chipInteraction,
+                    shape = pillShape,
+                    color = if (activeLevel != null) {
+                        accentColor.copy(alpha = 0.20f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = when {
+                            chipFocused -> Color.Transparent
+                            activeLevel != null -> accentColor.copy(alpha = 0.80f)
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                        }
                     ),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier
+                        .heightIn(min = if (compact) 38.dp else 46.dp)
+                        .tvFocusBorderOverlay(focused = chipFocused, shape = pillShape, focusScale = 1.0f)
+                        .testTag(testTag)
                 ) {
-                    Icon(
-                        imageVector = if (activeLevel != null) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                        contentDescription = "Personal rating",
-                        tint = if (activeLevel != null) accentColor else TitleImdbGold,
-                        modifier = Modifier.size(if (compact) 15.dp else 17.dp)
-                    )
-                    Text(
-                        text = if (activeLevel != null) {
-                            "${activeLevel.score}/4 • ${activeLevel.label}"
-                        } else {
-                            "Rate (0–4)"
-                        },
-                        style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = "Rating scale help note",
-                        tint = if (showHelpNote) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(
+                            horizontal = if (compact) 11.dp else 14.dp,
+                            vertical = if (compact) 7.dp else 10.dp
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (activeLevel != null) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                            contentDescription = "Personal rating",
+                            tint = if (activeLevel != null) accentColor else TitleImdbGold,
+                            modifier = Modifier.size(if (compact) 15.dp else 17.dp)
+                        )
+                        Text(
+                            text = if (activeLevel != null) {
+                                "${activeLevel.score}/4 • ${activeLevel.label}"
+                            } else {
+                                "Rate (0–4)"
+                            },
+                            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        TrakrStyleIcon(
+                            token = TrakrIconToken.INFO,
+                            contentDescription = "Rating scale help note",
+                            tint = if (showHelpNote) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
-            }
 
-            if (showHelpNote) {
+                if (showHelpNote) {
                 val helpText = if (activeLevel != null) {
                     "(${activeLevel.helpNote})"
                 } else {
@@ -161,6 +172,7 @@ fun PersonalRatingChip(
                     )
                 }
             }
+        }
         }
     }
 
@@ -236,8 +248,8 @@ fun PersonalRatingPickerDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Info,
+                        TrakrStyleIcon(
+                            token = TrakrIconToken.INFO,
                             contentDescription = "Rating description",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -322,26 +334,32 @@ fun PersonalRatingPickerDialog(
         },
         dismissButton = {
             if (currentScore != null) {
-                TextButton(
-                    onClick = { onSelectRating(null) },
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
-                        .testTag("personal_rating_clear_button")
-                ) {
-                    Text("Clear Rating")
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    TextButton(
+                        onClick = { onSelectRating(null) },
+                        shape = TrakrStyle.ChipShape,
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .tvSelectionOutline(shape = TrakrStyle.ChipShape, focusScale = 1.0f)
+                            .testTag("personal_rating_clear_button")
+                    ) {
+                        Text("Clear Rating")
+                    }
                 }
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
-                    .testTag("personal_rating_cancel_button")
-            ) {
-                Text("Cancel")
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                TextButton(
+                    onClick = onDismiss,
+                    shape = TrakrStyle.ChipShape,
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .tvSelectionOutline(shape = TrakrStyle.ChipShape, focusScale = 1.0f)
+                        .testTag("personal_rating_cancel_button")
+                ) {
+                    Text("Cancel")
+                }
             }
         }
     )

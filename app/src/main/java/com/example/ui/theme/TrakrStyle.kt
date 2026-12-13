@@ -53,15 +53,23 @@ import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
+import androidx.annotation.DrawableRes
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -159,6 +167,72 @@ object TrakrIcons {
     val FavoriteOutline: ImageVector = Icons.Rounded.StarOutline
     val Delete: ImageVector = Icons.Rounded.Delete
     val Exit: ImageVector = Icons.AutoMirrored.Rounded.ExitToApp
+    val Refresh: ImageVector = Icons.Rounded.Refresh
+    val ManageLists: ImageVector = Icons.AutoMirrored.Rounded.ViewList
+}
+
+/**
+ * Custom `@vseetrakr` / `@trakrstyle` vector icon tokens resolving to bundled style-kit drawable
+ * resources (`res/drawable/ic_trakr_*.xml`) with guaranteed Material [ImageVector] fallbacks if
+ * any asset is unavailable at runtime.
+ */
+enum class TrakrIconToken(
+    val token: String,
+    @DrawableRes val drawableRes: Int?,
+    val fallbackVector: ImageVector
+) {
+    TRAILER("@trailer", R.drawable.ic_trakr_trailer, TrakrIcons.Trailer),
+    INFO("@info", R.drawable.ic_trakr_info, TrakrIcons.Info),
+    WATCHLIST("@watchlist", R.drawable.ic_trakr_watchlist, TrakrIcons.WatchlistAdd),
+    WATCHLIST_FILLED("@watchlist_filled", R.drawable.ic_trakr_watchlist_filled, TrakrIcons.Watchlist),
+    FILTER("@filter", R.drawable.ic_trakr_filter, TrakrIcons.Filter),
+    SYNC("@sync", R.drawable.ic_trakr_sync, TrakrIcons.Sync),
+    WATCHED("@watched", R.drawable.ic_trakr_watched, TrakrIcons.Watched),
+    UNWATCHED("@unwatched", R.drawable.ic_trakr_unwatched, TrakrIcons.Unwatched),
+    PLAY("@play", R.drawable.ic_trakr_play, TrakrIcons.Play),
+    REFRESH("@refresh", R.drawable.ic_trakr_refresh, TrakrIcons.Refresh),
+    MANAGE_LISTS("@manage_lists", R.drawable.ic_trakr_manage_lists, TrakrIcons.ManageLists);
+
+    companion object {
+        fun fromToken(raw: String): TrakrIconToken? {
+            val normalized = raw.trim().lowercase()
+            return entries.firstOrNull { it.token == normalized }
+        }
+    }
+}
+
+/**
+ * Renders a `@vseetrakr` style-kit icon from its custom vector drawable resource, safely falling
+ * back to [TrakrIconToken.fallbackVector] if the drawable resource is null or missing.
+ */
+@Composable
+fun TrakrStyleIcon(
+    token: TrakrIconToken,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    tint: Color = LocalContentColor.current
+) {
+    val context = LocalContext.current
+    val resolvedRes = remember(token, context) {
+        token.drawableRes?.takeIf { resId ->
+            resId != 0 && runCatching { context.resources.getResourceTypeName(resId) == "drawable" }.getOrDefault(false)
+        }
+    }
+    if (resolvedRes != null) {
+        Icon(
+            painter = painterResource(id = resolvedRes),
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier
+        )
+    } else {
+        Icon(
+            imageVector = token.fallbackVector,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = modifier
+        )
+    }
 }
 
 /**
@@ -172,6 +246,7 @@ fun TrakrIconOnlyChip(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    iconToken: TrakrIconToken? = null,
     testTag: String = "",
     badgeCount: Int = 0,
     badgeTestTag: String? = null,
@@ -202,72 +277,136 @@ fun TrakrIconOnlyChip(
     val effectiveShape = if (badgeCount > 0 && shape == CircleShape) TrakrStyle.PillShape else shape
     val disabledAlpha = if (enabled) 1f else 0.45f
 
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        interactionSource = interaction,
-        shape = effectiveShape,
-        color = containerColor.copy(alpha = containerColor.alpha * disabledAlpha),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (focused) Color.Transparent else borderColor.copy(alpha = borderColor.alpha * disabledAlpha)
-        ),
-        modifier = modifier
-            .then(
-                if (badgeCount > 0) {
-                    Modifier
-                        .height(size)
-                        .widthIn(min = size)
-                } else {
-                    Modifier.size(size)
-                }
-            )
-            .tvFocusBorderOverlay(focused = focused, shape = effectiveShape, focusScale = 1.0f)
-            .semantics { this.contentDescription = contentDescription }
-            .then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxHeight()
-                .padding(horizontal = if (badgeCount > 0) 9.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            interactionSource = interaction,
+            shape = effectiveShape,
+            color = containerColor.copy(alpha = containerColor.alpha * disabledAlpha),
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (focused) Color.Transparent else borderColor.copy(alpha = borderColor.alpha * disabledAlpha)
+            ),
+            modifier = modifier
+                .then(
+                    if (badgeCount > 0) {
+                        Modifier
+                            .height(size)
+                            .widthIn(min = size)
+                    } else {
+                        Modifier.size(size)
+                    }
+                )
+                .tvFocusBorderOverlay(focused = focused, shape = effectiveShape, focusScale = 1.0f)
+                .semantics { this.contentDescription = contentDescription }
+                .then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier)
         ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    strokeWidth = 1.8.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(iconSize - 2.dp)
-                )
-            } else {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = contentColor.copy(alpha = disabledAlpha),
-                    modifier = Modifier.size(iconSize)
-                )
-            }
-            if (badgeCount > 0) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primary,
-                    shape = CircleShape,
-                    modifier = Modifier.then(
-                        if (!badgeTestTag.isNullOrBlank()) Modifier.testTag(badgeTestTag) else Modifier
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(horizontal = if (badgeCount > 0) 9.dp else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        strokeWidth = 1.8.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(iconSize - 2.dp)
                     )
-                ) {
-                    Text(
-                        text = badgeCount.toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                } else if (iconToken != null) {
+                    TrakrStyleIcon(
+                        token = iconToken,
+                        contentDescription = null,
+                        tint = contentColor.copy(alpha = disabledAlpha),
+                        modifier = Modifier.size(iconSize)
                     )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = contentColor.copy(alpha = disabledAlpha),
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+                if (badgeCount > 0) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = CircleShape,
+                        modifier = Modifier.then(
+                            if (!badgeTestTag.isNullOrBlank()) Modifier.testTag(badgeTestTag) else Modifier
+                        )
+                    ) {
+                        Text(
+                            text = badgeCount.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+/**
+ * Convenience overload of [TrakrIconOnlyChip] backed directly by a custom [TrakrIconToken].
+ */
+@Composable
+fun TrakrIconOnlyChip(
+    iconToken: TrakrIconToken,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "",
+    badgeCount: Int = 0,
+    badgeTestTag: String? = null,
+    enabled: Boolean = true,
+    isActive: Boolean = false,
+    isLoading: Boolean = false,
+    size: Dp = TrakrStyle.TopBarControlHeight,
+    iconSize: Dp = 16.dp,
+    shape: Shape = CircleShape,
+    containerColor: Color = if (isActive) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    },
+    contentColor: Color = if (isActive) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    },
+    borderColor: Color = if (isActive) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
+) {
+    TrakrIconOnlyChip(
+        icon = iconToken.fallbackVector,
+        iconToken = iconToken,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        testTag = testTag,
+        badgeCount = badgeCount,
+        badgeTestTag = badgeTestTag,
+        enabled = enabled,
+        isActive = isActive,
+        isLoading = isLoading,
+        size = size,
+        iconSize = iconSize,
+        shape = shape,
+        containerColor = containerColor,
+        contentColor = contentColor,
+        borderColor = borderColor
+    )
 }
 
 /**
@@ -330,6 +469,7 @@ fun TrakrCollapsibleSearchControl(
 
     val expandedNow = isExpanded || query.isNotEmpty()
 
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
     if (!expandedNow) {
         val triggerInteraction = remember { MutableInteractionSource() }
         val triggerFocused by triggerInteraction.collectIsFocusedAsState()
@@ -512,6 +652,7 @@ fun TrakrCollapsibleSearchControl(
             }
         }
     }
+    }
 }
 
 /**
@@ -552,57 +693,59 @@ fun TrakrDropdownSelector(
     val triggerInteraction = remember { MutableInteractionSource() }
     val triggerFocused by triggerInteraction.collectIsFocusedAsState()
 
-    Surface(
-        onClick = { if (options.isNotEmpty()) expanded = true },
-        interactionSource = triggerInteraction,
-        shape = shape,
-        color = if (isHighlighted) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = when {
-                triggerFocused -> Color.Transparent
-                isHighlighted -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.outline
-            }
-        ),
-        modifier = modifier
-            .height(height)
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .tvFocusBorderOverlay(focused = triggerFocused, shape = shape, focusScale = 1.0f)
-            .testTag(triggerTestTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = { if (options.isNotEmpty()) expanded = true },
+            interactionSource = triggerInteraction,
+            shape = shape,
+            color = if (isHighlighted) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+            border = BorderStroke(
+                width = 1.dp,
+                color = when {
+                    triggerFocused -> Color.Transparent
+                    isHighlighted -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.outline
+                }
+            ),
+            modifier = modifier
+                .height(height)
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .tvFocusBorderOverlay(focused = triggerFocused, shape = shape, focusScale = 1.0f)
+                .testTag(triggerTestTag)
         ) {
-            if (leadingIcon != null) {
+            Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (leadingIcon != null) {
+                    Icon(
+                        imageVector = leadingIcon,
+                        contentDescription = null,
+                        tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+                Text(
+                    text = selectedLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Icon(
-                    imageVector = leadingIcon,
-                    contentDescription = null,
-                    tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(15.dp)
+                    imageVector = TrakrIcons.Dropdown,
+                    contentDescription = "Open $dialogTitle",
+                    tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
                 )
             }
-            Text(
-                text = selectedLabel,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-            Icon(
-                imageVector = TrakrIcons.Dropdown,
-                contentDescription = "Open $dialogTitle",
-                tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
-            )
         }
     }
 
@@ -735,13 +878,16 @@ fun TrakrDropdownSelector(
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = { expanded = false },
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .tvSelectionOutline(shape = TrakrStyle.ChipShape, focusScale = 1.0f)
-                ) {
-                    Text("Close")
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    TextButton(
+                        onClick = { expanded = false },
+                        shape = TrakrStyle.ChipShape,
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .tvSelectionOutline(shape = TrakrStyle.ChipShape, focusScale = 1.0f)
+                    ) {
+                        Text("Close")
+                    }
                 }
             }
         )
