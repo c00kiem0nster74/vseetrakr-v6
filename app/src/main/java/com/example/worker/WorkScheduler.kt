@@ -684,6 +684,18 @@ class CloudTraktSyncWorker(
         if (!prefs.getTraktAccessToken().isNullOrBlank()) {
             runCatching { syncRepo.pullTraktListsIntoLocalAndCloud() }
         }
+        runCatching {
+            val metadataRepo = com.example.data.repository.MetadataRepository(
+                omdbCacheDao = db.omdbCacheDao(),
+                posterCacheDao = db.tmdbPosterCacheDao()
+            )
+            val seasonalRepo = com.example.data.repository.SeasonalWatchlistSyncRepository(
+                watchlistDao = db.syncedWatchlistDao(),
+                metadataRepo = metadataRepo
+            )
+            val hideCam = prefs.hideCamFlow.first()
+            seasonalRepo.refreshSeasonalWatchlist(hideCam = hideCam)
+        }
         return Result.success()
     }
 
@@ -698,6 +710,80 @@ class CloudTraktSyncWorker(
                 .setConstraints(constraints)
                 .build()
             safeWorkManager(context)?.enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, req)
+        }
+    }
+}
+
+/**
+ * Periodic & on-demand worker that auto-refreshes the Seasonal Picks watchlist from TMDB
+ * for the active season while preserving all manually added items.
+ */
+class SeasonalWatchlistSyncWorker(
+    appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val prefs = UserPreferencesDataStore(applicationContext)
+        val db = VSeeTrakrDatabase.getInstance(applicationContext)
+        val metadataRepo = com.example.data.repository.MetadataRepository(
+            omdbCacheDao = db.omdbCacheDao(),
+            posterCacheDao = db.tmdbPosterCacheDao()
+        )
+        val seasonalRepo = com.example.data.repository.SeasonalWatchlistSyncRepository(
+            watchlistDao = db.syncedWatchlistDao(),
+            metadataRepo = metadataRepo
+        )
+        val hideCam = runCatching { prefs.hideCamFlow.first() }.getOrDefault(true)
+        val activeProfileId = runCatching { prefs.activeProfileIdFlow.first() }
+            .getOrDefault(com.example.data.local.UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID)
+        val result = runCatching {
+            seasonalRepo.refreshSeasonalWatchlist(
+                hideCam = hideCam,
+                profileId = activeProfileId
+            )
+        }.getOrNull() ?: return Result.retry()
+
+        return Result.success(
+            workDataOf(
+                "season_key" to result.seasonKey,
+                "total_items" to result.totalItems,
+                "manual_preserved" to result.manualPreservedCount
+            )
+        )
+    }
+
+    companion object {
+        private const val PERIODIC_WORK_NAME = "vseetrakr_seasonal_watchlist_periodic"
+        private const val ONETIME_WORK_NAME = "vseetrakr_seasonal_watchlist_now"
+
+        fun schedulePeriodic(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = PeriodicWorkRequestBuilder<SeasonalWatchlistSyncWorker>(12, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
+                .build()
+            safeWorkManager(context)?.enqueueUniquePeriodicWork(
+                PERIODIC_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                req
+            )
+        }
+
+        fun enqueueNow(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = OneTimeWorkRequestBuilder<SeasonalWatchlistSyncWorker>()
+                .setConstraints(constraints)
+                .build()
+            safeWorkManager(context)?.enqueueUniqueWork(
+                ONETIME_WORK_NAME,
+                ExistingWorkPolicy.REPLACE,
+                req
+            )
         }
     }
 }

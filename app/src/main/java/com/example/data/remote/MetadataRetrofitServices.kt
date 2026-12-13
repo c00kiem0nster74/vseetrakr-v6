@@ -395,6 +395,7 @@ interface TmdbV3Service {
     @GET("discover/movie")
     suspend fun discoverMoviesFiltered(
         @Query("with_genres") withGenres: String? = null,
+        @Query("with_keywords") withKeywords: String? = null,
         @Query("with_watch_providers") withWatchProviders: String? = null,
         @Query("watch_region") watchRegion: String? = "US",
         @Query("certification_country") certificationCountry: String? = null,
@@ -426,6 +427,7 @@ interface TmdbV3Service {
     @GET("discover/tv")
     suspend fun discoverTvFiltered(
         @Query("with_genres") withGenres: String? = null,
+        @Query("with_keywords") withKeywords: String? = null,
         @Query("with_networks") withNetworks: String? = null,
         @Query("with_watch_providers") withWatchProviders: String? = null,
         @Query("watch_region") watchRegion: String? = "US",

@@ -742,162 +742,74 @@ fun EmberHomeScreen(
             .testTag("ember_home_screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Single-Row Top Bar aligned inline with GlobalClockOverlay (top=12.dp, height=38.dp):
-        // [All | Shows | Movies]  [Watchlist Dropdown]  [Manage Lists]  [@sync]  [@filter(N)]  [Sort]  [Search Icon/Bar]  (Refresh)
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(TrakrStyle.TopBarHeight)
-                .padding(end = GlobalClockHeaderClearanceEnd)
-                .focusGroup()
-                .testTag("ember_home_top_bar"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            MediaTypeSegmentedPills(
-                selectedType = state.filters.type,
-                onSelectType = { chosen -> onUpdateFilters { it.copy(type = chosen) } }
-            )
-
-            // Watchlist / List Dropdown (replaces horizontal watchlist chips; grid ONLY changes on selection, never on focus)
-            if (watchlistDropdownOptions.isNotEmpty()) {
-                val activeLabel = activeTab?.let { tab ->
-                    if (tab.count > 0) "${tab.title} (${tab.count})" else tab.title
-                } ?: "Lists"
-                TrakrDropdownSelector(
-                    dialogTitle = "Select List",
-                    selectedLabel = activeLabel,
-                    options = watchlistDropdownOptions,
-                    selectedId = activeTab?.key,
-                    onSelect = { chosen ->
-                        hasManualRailChoiceForType = true
-                        selectedRailKey = chosen.id
-                        val matchedTab = railTabs.firstOrNull { it.key == chosen.id }
-                        if (matchedTab != null && !matchedTab.isSearchResults) {
-                            onSelectHomeRail(chosen.id)
-                        }
-                    },
-                    leadingIcon = if (activeTab?.isContinueWatching == true) Icons.Default.PlayCircle else null,
-                    isHighlighted = true,
-                    height = TrakrStyle.TopBarControlHeight,
-                    shape = TrakrStyle.PillShape,
-                    triggerTestTag = "home_watchlist_dropdown_trigger",
-                    dialogTestTag = "home_watchlist_dropdown_dialog",
-                    optionTestTagPrefix = "home_rail_pill",
-                    focusRequester = watchlistDropdownFocusRequester,
-                    modifier = Modifier
-                        .widthIn(min = 128.dp, max = 230.dp)
-                        .testTag("home_rail_selector_strip")
-                )
-            }
-
-            // Manage Lists primary pill button
-            val manageInteraction = remember { MutableInteractionSource() }
-            val manageFocused by manageInteraction.collectIsFocusedAsState()
-            val pillShape = TrakrStyle.PillShape
-            Surface(
-                onClick = onOpenManageLists,
-                interactionSource = manageInteraction,
-                shape = pillShape,
-                color = MaterialTheme.colorScheme.primary,
-                border = BorderStroke(1.dp, if (manageFocused) Color.Transparent else MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .height(TrakrStyle.TopBarControlHeight)
-                    .tvFocusBorderOverlay(focused = manageFocused, shape = pillShape, focusScale = 1.0f)
-                    .testTag("home_manage_lists_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DashboardCustomize,
-                        contentDescription = "Manage Lists",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "Manage Lists",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        maxLines = 1,
-                        softWrap = false
+        EmberSharedTopBar(
+            selectedMediaType = state.filters.type,
+            onSelectMediaType = { chosen -> onUpdateFilters { it.copy(type = chosen) } },
+            filters = state.filters,
+            onOpenTraktFilters = onOpenTraktFilters,
+            isInlineAdvancedFiltersExpanded = isAdvancedFiltersExpanded,
+            onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+            onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
+            onClearSort = { onUpdateFilters { it.clearSort() } },
+            searchQuery = state.query,
+            onSearchQueryChange = onQueryChange,
+            onVoiceMessage = onShowMessage,
+            searchPlaceholder = "Search",
+            searchVoicePrompt = "Say a movie or TV show title",
+            onClearSearchWhenEmpty = {
+                if (state.filters.advancedFilterCount > 0) onResetFilters()
+            },
+            onRefresh = onRefresh,
+            topBarTestTag = "ember_home_top_bar",
+            leadingSlot = {
+                if (watchlistDropdownOptions.isNotEmpty()) {
+                    val activeLabel = activeTab?.let { tab ->
+                        if (tab.count > 0) "${tab.title} (${tab.count})" else tab.title
+                    } ?: "Lists"
+                    TrakrDropdownSelector(
+                        dialogTitle = "Select List",
+                        selectedLabel = activeLabel,
+                        options = watchlistDropdownOptions,
+                        selectedId = activeTab?.key,
+                        onSelect = { chosen ->
+                            hasManualRailChoiceForType = true
+                            selectedRailKey = chosen.id
+                            val matchedTab = railTabs.firstOrNull { it.key == chosen.id }
+                            if (matchedTab != null && !matchedTab.isSearchResults) {
+                                onSelectHomeRail(chosen.id)
+                            }
+                        },
+                        leadingIcon = if (activeTab?.isContinueWatching == true) Icons.Default.PlayCircle else null,
+                        isHighlighted = true,
+                        height = TrakrStyle.TopBarControlHeight,
+                        shape = TrakrStyle.PillShape,
+                        triggerTestTag = "home_watchlist_dropdown_trigger",
+                        dialogTestTag = "home_watchlist_dropdown_dialog",
+                        optionTestTagPrefix = "home_rail_pill",
+                        focusRequester = watchlistDropdownFocusRequester,
+                        modifier = Modifier
+                            .widthIn(min = 128.dp, max = 230.dp)
+                            .testTag("home_rail_selector_strip")
                     )
                 }
-            }
-
-            // Icon-only @sync chip
-            TrakrIconOnlyChip(
-                icon = Icons.Default.Sync,
-                contentDescription = "Sync",
-                onClick = onSyncNow,
-                isLoading = state.isCloudSyncing,
-                contentColor = MaterialTheme.colorScheme.primary,
-                containerColor = MaterialTheme.colorScheme.surface,
-                testTag = "home_sync_now_button"
-            )
-
-            // Icon-only @filter chip with active count badge (no "Filters" text label)
-            val activeFilterCount = state.filters.activeFilterCount
-            if (onOpenTraktFilters != null) {
-                TrakrIconOnlyChip(
-                    icon = Icons.Default.Tune,
-                    contentDescription = "Open Filters",
-                    onClick = onOpenTraktFilters,
-                    badgeCount = activeFilterCount,
-                    badgeTestTag = "home_filter_count_badge",
-                    isActive = activeFilterCount > 0,
-                    testTag = "open_trakt_filters_button"
-                )
-            } else {
-                TrakrIconOnlyChip(
-                    icon = Icons.Default.Tune,
-                    contentDescription = if (isAdvancedFiltersExpanded) "Hide filters" else "Show filters",
-                    onClick = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
-                    badgeCount = activeFilterCount,
-                    badgeTestTag = "home_filter_count_badge",
-                    isActive = isAdvancedFiltersExpanded || activeFilterCount > 0,
-                    testTag = "filter_slider_toggle_button"
-                )
-            }
-
-            // Sort picker pill button with ASC/DESC arrow indicator
-            EmberSortPickerButton(
-                filters = state.filters,
-                onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
-                onClearSort = { onUpdateFilters { it.clearSort() } },
-                testTag = "home_sort_picker_button"
-            )
-
-            Spacer(Modifier.weight(1f))
-
-            // Collapsible circular search icon: opens expanded bar + Clear + Mic + keyboard ONLY on click
-            TrakrCollapsibleSearchControl(
-                query = state.query,
-                onQueryChange = onQueryChange,
-                onVoiceMessage = onShowMessage,
-                placeholder = "Search",
-                voicePrompt = "Say a movie or TV show title",
-                onClearWhenEmpty = {
-                    if (state.filters.advancedFilterCount > 0) onResetFilters()
-                },
-                triggerTestTag = "home_search_icon_button",
-                inputTestTag = "ember_search_input",
-                clearTestTag = "ember_search_clear_button",
-                micTestTag = "ember_voice_search_button"
-            )
-
-            // Refresh circular icon button
-            TrakrIconOnlyChip(
-                icon = Icons.Default.Refresh,
-                contentDescription = "Refresh catalog",
-                onClick = onRefresh,
-                testTag = "ember_refresh_button"
-            )
-        }
+            },
+            showManageLists = true,
+            onOpenManageLists = onOpenManageLists,
+            manageListsTestTag = "home_manage_lists_button",
+            onSyncNow = onSyncNow,
+            isSyncing = state.isCloudSyncing,
+            syncTestTag = "home_sync_now_button",
+            filterBadgeTestTag = "home_filter_count_badge",
+            showSortPicker = true,
+            sortTestTag = "home_sort_picker_button",
+            searchTriggerTestTag = "home_search_icon_button",
+            searchInputTestTag = "ember_search_input",
+            searchClearTestTag = "ember_search_clear_button",
+            searchMicTestTag = "ember_voice_search_button",
+            isRefreshing = state.isCatalogLoading,
+            refreshTestTag = "ember_refresh_button",
+            refreshContentDescription = "Refresh catalog"
+        )
 
         if (isAdvancedFiltersExpanded) {
             EmberBasicAndAdvancedFilterBar(
@@ -912,7 +824,6 @@ fun EmberHomeScreen(
                 showResetAction = false
             )
         }
-        } // end LocalMinimumInteractiveComponentSize for top bar
 
         // 2. Fixed Ambient Hero Info Zone (fixed height so description length never shifts grid)
         NaboFocusedHeroBanner(

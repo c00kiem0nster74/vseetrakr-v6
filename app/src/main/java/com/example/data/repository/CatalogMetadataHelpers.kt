@@ -163,39 +163,52 @@ object EpisodeMilestoneTagger {
  * - Halloween / Horror: Sep 15 – Nov 3
  * - Christmas: Nov 5 – Jan 15 (spans year boundary)
  */
+data class SeasonalKeywordResolution(
+    val holiday: SeasonalHoliday,
+    val seasonKey: String,
+    val narrowKeywords: String,
+    val broadKeywords: String,
+    val fallbackGenres: String
+)
+
 enum class SeasonalHoliday(
     val key: String,
     val displayName: String,
     val windowLabel: String,
     val tmdbKeywords: String,
+    val broadTmdbKeywords: String,
     val tmdbGenres: String
 ) {
     EASTER(
         key = "easter",
         displayName = "Easter & Spring Picks",
         windowLabel = "Mar 1 – May 1",
-        tmdbKeywords = "10085|156866|207317|9921", // easter, spring, bunny, faith/family
+        tmdbKeywords = "10085|156866", // easter, spring
+        broadTmdbKeywords = "10085|156866|9921|18035|179431", // easter, spring, bunny, family renewal
         tmdbGenres = "10751,16"
     ),
     USA_PATRIOTIC(
         key = "usa_patriotic",
         displayName = "USA Patriotic Picks",
         windowLabel = "May 30 – Jul 15",
-        tmdbKeywords = "210024|1956|33457|6075|1812", // independence day, world war, military, patriotism, american history
+        tmdbKeywords = "210024|6075|1812", // independence day, patriotism, american history
+        broadTmdbKeywords = "210024|6075|1812|1956|33457|10683", // adds military, summer classics
         tmdbGenres = "10752,36"
     ),
     HALLOWEEN_HORROR(
         key = "halloween_horror",
         displayName = "Halloween & Horror",
         windowLabel = "Sep 15 – Nov 3",
-        tmdbKeywords = "3335|162846|12339|6152", // halloween, ghost, slasher, supernatural
+        tmdbKeywords = "3335|162846", // halloween, autumn/ghost
+        broadTmdbKeywords = "3335|162846|12339|6152|224636|9826", // ghost, slasher, supernatural, witch
         tmdbGenres = "27,53"
     ),
     CHRISTMAS(
         key = "christmas",
         displayName = "Christmas & Holiday",
         windowLabel = "Nov 5 – Jan 15",
-        tmdbKeywords = "207317|65|1991|1442", // christmas, holiday, santa claus, winter
+        tmdbKeywords = "207317|65|189966", // christmas, holiday, christmas movie/special
+        broadTmdbKeywords = "207317|65|189966|1991|1442|293198|10163", // adds santa claus, winter, holiday season
         tmdbGenres = "10751,10749,35"
     );
 
@@ -247,6 +260,27 @@ enum class SeasonalHoliday(
          */
         fun currentForIsoDate(isoDate: String = WatchProgressRepository.todayIsoDate()): SeasonalHoliday =
             activeForIsoDate(isoDate) ?: nearestForIsoDate(isoDate)
+
+        /**
+         * Resolves the active seasonal holiday, deterministic season key (grouping Nov–Jan
+         * Christmas into one season), focused narrow keywords, and broader fallback keywords.
+         */
+        fun resolveKeywordsForIsoDate(
+            isoDate: String = WatchProgressRepository.todayIsoDate()
+        ): SeasonalKeywordResolution {
+            val holiday = currentForIsoDate(isoDate)
+            val parts = isoDate.trim().take(10).split("-")
+            val parsedYear = parts.getOrNull(0)?.toIntOrNull() ?: java.time.LocalDate.now().year
+            val parsedMonth = parts.getOrNull(1)?.toIntOrNull() ?: java.time.LocalDate.now().monthValue
+            val seasonYear = if (holiday == CHRISTMAS && parsedMonth == 1) parsedYear - 1 else parsedYear
+            return SeasonalKeywordResolution(
+                holiday = holiday,
+                seasonKey = "${holiday.key}_$seasonYear",
+                narrowKeywords = holiday.tmdbKeywords,
+                broadKeywords = holiday.broadTmdbKeywords,
+                fallbackGenres = holiday.tmdbGenres
+            )
+        }
     }
 }
 

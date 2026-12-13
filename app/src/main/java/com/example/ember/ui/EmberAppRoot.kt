@@ -132,6 +132,7 @@ fun EmberAppRoot(
     val context = androidx.compose.ui.platform.LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val homeGridState = rememberLazyGridState()
+    val discoverGridState = rememberLazyGridState()
     var isSidebarExpanded by rememberSaveable { mutableStateOf(false) }
     var globalQuickActionCard by remember { mutableStateOf<com.example.ember.EmberCard?>(null) }
     var showHomeExitDialog by remember { mutableStateOf(false) }
@@ -372,6 +373,7 @@ fun EmberAppRoot(
                                 state = state,
                                 viewModel = viewModel,
                                 homeGridState = homeGridState,
+                                discoverGridState = discoverGridState,
                                 onLongPressCard = { globalQuickActionCard = it }
                             )
                         }
@@ -426,6 +428,7 @@ fun EmberAppRoot(
                                 state = state,
                                 viewModel = viewModel,
                                 homeGridState = homeGridState,
+                                discoverGridState = discoverGridState,
                                 onLongPressCard = { globalQuickActionCard = it }
                             )
                         }
@@ -815,6 +818,7 @@ private fun EmberScreenHost(
     state: EmberUiState,
     viewModel: EmberViewModel,
     homeGridState: LazyGridState,
+    discoverGridState: LazyGridState = rememberLazyGridState(),
     onLongPressCard: (com.example.ember.EmberCard) -> Unit
 ) {
     when (state.currentScreen) {
@@ -966,7 +970,8 @@ private fun EmberScreenHost(
                 viewModel.openTitleFromList(card = card, listKey = catKey)
             },
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
-            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("discover") }
+            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("discover") },
+            gridState = discoverGridState
         )
         EmberScreen.Live -> if (state.isLiveTvEnabled) {
             LiveTvScreen(

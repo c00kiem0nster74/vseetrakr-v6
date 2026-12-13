@@ -1528,7 +1528,8 @@ class MetadataRepository(
         hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         limit: Int = DEFAULT_DISCOVER_LIMIT,
-        allowNearestHolidayFallback: Boolean = false
+        allowNearestHolidayFallback: Boolean = false,
+        cachedFallbackItems: List<CuratedDiscoverItem> = emptyList()
     ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
         val targetHoliday = holiday
             ?: SeasonalHoliday.activeForIsoDate(todayIso)
@@ -1536,97 +1537,174 @@ class MetadataRepository(
 
         val includeTv = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
         val includeMovies = mediaType == null || mediaType.equals("movie", true)
-        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+        val minTargetItems = minOf(6, limit.coerceAtLeast(1))
 
-        if (isTmdbConfigured()) {
-            if (includeTv) {
-                val tvResp = runCatching {
-                    tmdbService.discoverTv(
-                        sortBy = "popularity.desc",
-                        withKeywords = targetHoliday.tmdbKeywords,
-                        page = 1
-                    )
-                }.getOrNull()
-                tvResp?.results.orEmpty().forEach { dto ->
-                    val item = mapTmdbSearchItemToCurated(
-                        dto = dto,
-                        isShow = true,
-                        categoryTag = targetHoliday.displayName,
-                        holidayTag = targetHoliday,
-                        sourceReason = targetHoliday.windowLabel
-                    )
-                    if (!hideCam || !item.isCam) {
-                        collected.putIfAbsent(item.card.key, item)
-                    }
-                }
-            }
-            if (includeMovies) {
-                val movieResp = runCatching {
-                    tmdbService.discoverMovies(
-                        sortBy = "popularity.desc",
-                        withKeywords = targetHoliday.tmdbKeywords,
-                        page = 1
-                    )
-                }.getOrNull()
-                movieResp?.results.orEmpty().forEach { dto ->
-                    val item = mapTmdbSearchItemToCurated(
-                        dto = dto,
-                        isShow = false,
-                        categoryTag = targetHoliday.displayName,
-                        holidayTag = targetHoliday,
-                        sourceReason = targetHoliday.windowLabel
-                    )
-                    if (!hideCam || !item.isCam) {
-                        collected.putIfAbsent(item.card.key, item)
-                    }
-                }
-            }
-            if (collected.size < 6 && targetHoliday.tmdbGenres.isNotBlank()) {
-                if (includeMovies) {
-                    val genreMovies = runCatching {
-                        tmdbService.discoverMovies(
-                            sortBy = "popularity.desc",
-                            withGenres = targetHoliday.tmdbGenres,
-                            page = 1
+        data class RankedSeasonalEntry(
+            val item: CuratedDiscoverItem,
+            val popularity: Double,
+            val tier: Int // 0 = narrow keyword, 1 = broad keyword, 2 = genre, 3 = cached/fallback
+        )
+
+        val collected = LinkedHashMap<String, RankedSeasonalEntry>()
+
+        fun dedupKeyFor(isShow: Boolean, id: Int, fallbackKey: String): String {
+            val kind = if (isShow) "show" else "movie"
+            return if (id > 0) "$kind/$id" else "$kind/${fallbackKey.lowercase(Locale.US)}"
+        }
+
+        fun ingestDtos(dtos: List<TmdbSearchItemDto>, isShow: Boolean, tier: Int, reasonSuffix: String = "") {
+            val reason = if (reasonSuffix.isBlank()) targetHoliday.windowLabel else "${targetHoliday.windowLabel} • $reasonSuffix"
+            dtos.forEach { dto ->
+                val item = mapTmdbSearchItemToCurated(
+                    dto = dto,
+                    isShow = isShow,
+                    categoryTag = targetHoliday.displayName,
+                    holidayTag = targetHoliday,
+                    sourceReason = reason
+                )
+                if (!hideCam || !item.isCam) {
+                    val key = dedupKeyFor(isShow = isShow, id = dto.id, fallbackKey = item.card.key)
+                    collected.putIfAbsent(
+                        key,
+                        RankedSeasonalEntry(
+                            item = item,
+                            popularity = dto.popularity ?: (dto.voteAverage ?: 0.0),
+                            tier = tier
                         )
-                    }.getOrNull()?.results.orEmpty()
-                    genreMovies.forEach { dto ->
-                        val item = mapTmdbSearchItemToCurated(
-                            dto = dto,
-                            isShow = false,
-                            categoryTag = targetHoliday.displayName,
-                            holidayTag = targetHoliday,
-                            sourceReason = targetHoliday.windowLabel
-                        )
-                        if (!hideCam || !item.isCam) {
-                            collected.putIfAbsent(item.card.key, item)
-                        }
-                    }
-                }
-                if (includeTv) {
-                    val genreTv = runCatching {
-                        tmdbService.discoverTv(
-                            sortBy = "popularity.desc",
-                            withGenres = targetHoliday.tmdbGenres,
-                            page = 1
-                        )
-                    }.getOrNull()?.results.orEmpty()
-                    genreTv.forEach { dto ->
-                        val item = mapTmdbSearchItemToCurated(
-                            dto = dto,
-                            isShow = true,
-                            categoryTag = targetHoliday.displayName,
-                            holidayTag = targetHoliday,
-                            sourceReason = targetHoliday.windowLabel
-                        )
-                        if (!hideCam || !item.isCam) {
-                            collected.putIfAbsent(item.card.key, item)
-                        }
-                    }
+                    )
                 }
             }
         }
 
+        suspend fun querySeasonalMovies(withKeywords: String? = null, withGenres: String? = null): List<TmdbSearchItemDto> {
+            val filtered = runCatching {
+                tmdbService.discoverMoviesFiltered(
+                    withGenres = withGenres,
+                    withKeywords = withKeywords,
+                    watchRegion = "US",
+                    sortBy = "popularity.desc",
+                    page = 1
+                ).results
+            }.getOrDefault(emptyList())
+            if (filtered.isNotEmpty()) return filtered
+            return runCatching {
+                tmdbService.discoverMovies(
+                    withGenres = withGenres,
+                    withKeywords = withKeywords,
+                    sortBy = "popularity.desc",
+                    region = "US",
+                    page = 1
+                ).results
+            }.getOrDefault(emptyList())
+        }
+
+        suspend fun querySeasonalTv(withKeywords: String? = null, withGenres: String? = null): List<TmdbSearchItemDto> {
+            val filtered = runCatching {
+                tmdbService.discoverTvFiltered(
+                    withGenres = withGenres,
+                    withKeywords = withKeywords,
+                    watchRegion = "US",
+                    sortBy = "popularity.desc",
+                    page = 1
+                ).results
+            }.getOrDefault(emptyList())
+            if (filtered.isNotEmpty()) return filtered
+            return runCatching {
+                tmdbService.discoverTv(
+                    withGenres = withGenres,
+                    withKeywords = withKeywords,
+                    sortBy = "popularity.desc",
+                    page = 1
+                ).results
+            }.getOrDefault(emptyList())
+        }
+
+        if (isTmdbConfigured()) {
+            // Tier 0: Focused / narrow date-resolved seasonal keywords across both movies and TV
+            if (includeMovies) {
+                ingestDtos(
+                    dtos = querySeasonalMovies(withKeywords = targetHoliday.tmdbKeywords),
+                    isShow = false,
+                    tier = 0
+                )
+            }
+            if (includeTv) {
+                ingestDtos(
+                    dtos = querySeasonalTv(withKeywords = targetHoliday.tmdbKeywords),
+                    isShow = true,
+                    tier = 0
+                )
+            }
+
+            // Tier 1: Broaden to broader seasonal keyword set if narrow query returned too few items
+            if (collected.size < minTargetItems &&
+                targetHoliday.broadTmdbKeywords.isNotBlank() &&
+                targetHoliday.broadTmdbKeywords != targetHoliday.tmdbKeywords
+            ) {
+                if (includeMovies) {
+                    ingestDtos(
+                        dtos = querySeasonalMovies(withKeywords = targetHoliday.broadTmdbKeywords),
+                        isShow = false,
+                        tier = 1,
+                        reasonSuffix = "Seasonal"
+                    )
+                }
+                if (includeTv) {
+                    ingestDtos(
+                        dtos = querySeasonalTv(withKeywords = targetHoliday.broadTmdbKeywords),
+                        isShow = true,
+                        tier = 1,
+                        reasonSuffix = "Seasonal"
+                    )
+                }
+            }
+
+            // Tier 2: Broaden further to seasonal genres if still sparse
+            if (collected.size < minTargetItems && targetHoliday.tmdbGenres.isNotBlank()) {
+                if (includeMovies) {
+                    ingestDtos(
+                        dtos = querySeasonalMovies(withGenres = targetHoliday.tmdbGenres),
+                        isShow = false,
+                        tier = 2,
+                        reasonSuffix = "Featured"
+                    )
+                }
+                if (includeTv) {
+                    ingestDtos(
+                        dtos = querySeasonalTv(withGenres = targetHoliday.tmdbGenres),
+                        isShow = true,
+                        tier = 2,
+                        reasonSuffix = "Featured"
+                    )
+                }
+            }
+        }
+
+        // Tier 3a: Cached seasonal results fallback before static catalog so list is never empty offline
+        if (collected.size < minTargetItems && cachedFallbackItems.isNotEmpty()) {
+            cachedFallbackItems
+                .filter { cached ->
+                    val typeOk = (cached.card.isShow && includeTv) || (!cached.card.isShow && includeMovies)
+                    typeOk && (!hideCam || !cached.isCam)
+                }
+                .forEach { cached ->
+                    val key = dedupKeyFor(
+                        isShow = cached.card.isShow,
+                        id = cached.card.tmdbId,
+                        fallbackKey = cached.card.key
+                    )
+                    collected.putIfAbsent(
+                        key,
+                        RankedSeasonalEntry(
+                            item = cached.copy(holidayTag = cached.holidayTag ?: targetHoliday),
+                            popularity = cached.card.imdb ?: 0.0,
+                            tier = 3
+                        )
+                    )
+                }
+        }
+
+        // Tier 3b: Last-resort curated fallback catalog if both network and cache are empty
         if (collected.isEmpty()) {
             ResilientCuratedFallbackCatalog.forRail(
                 railId = com.example.ember.HomeRailConfigItem.BUILTIN_SEASONAL_PICKS,
@@ -1635,11 +1713,30 @@ class MetadataRepository(
                 todayIso = todayIso,
                 holiday = targetHoliday,
                 limit = limit
-            ).forEach { collected.putIfAbsent(it.card.key, it) }
+            ).forEach { fallback ->
+                val key = dedupKeyFor(
+                    isShow = fallback.card.isShow,
+                    id = fallback.card.tmdbId,
+                    fallbackKey = fallback.card.key
+                )
+                collected.putIfAbsent(
+                    key,
+                    RankedSeasonalEntry(
+                        item = fallback,
+                        popularity = fallback.card.imdb ?: 0.0,
+                        tier = 4
+                    )
+                )
+            }
         }
 
         collected.values
-            .sortedByDescending { it.card.imdb ?: 0.0 }
+            .sortedWith(
+                compareBy<RankedSeasonalEntry> { it.tier }
+                    .thenByDescending { it.popularity }
+                    .thenByDescending { it.item.card.imdb ?: 0.0 }
+            )
+            .map { it.item }
             .take(limit.coerceAtLeast(1))
     }
 

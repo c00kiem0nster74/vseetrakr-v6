@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -69,6 +70,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -107,6 +109,13 @@ import java.util.Locale
 
 private val DiscoverImdbGold = Color(0xFFF5C518)
 
+private data class DiscoverQuerySignature(
+    val category: DiscoverCategory,
+    val mediaType: String,
+    val filters: EmberFilters,
+    val query: String
+)
+
 @Composable
 fun EmberDiscoverScreen(
     state: EmberUiState,
@@ -130,6 +139,7 @@ fun EmberDiscoverScreen(
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
+    gridState: LazyGridState = rememberLazyGridState(),
     modifier: Modifier = Modifier
 ) {
     val activeMediaType = state.discoverMediaType.lowercase(Locale.US)
@@ -149,10 +159,11 @@ fun EmberDiscoverScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val hostView = LocalView.current
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
-    val searchFocusRequester = remember { FocusRequester() }
-    val gridState = rememberLazyGridState()
+    val filterButtonFocusRequester = remember { FocusRequester() }
+    val categoryRowFocusRequester = remember { FocusRequester() }
     val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     var lastOpenedCardIndex by remember { mutableStateOf(-1) }
+    var wasFiltersDrawerOpen by remember { mutableStateOf(state.showTraktFiltersDrawer) }
     val activeDiscoverReturnTarget = remember(pendingReturnTarget) {
         pendingReturnTarget?.takeIf { it.screen == EmberScreen.Discover }
     }
@@ -220,13 +231,43 @@ fun EmberDiscoverScreen(
             ?: filteredItems.firstOrNull()
     }
 
-    LaunchedEffect(state.discoverCategory, activeMediaType, state.discoverFilters, state.discoverQuery) {
-        runCatching { gridState.scrollToItem(0) }
-        val focusedStillVisible = state.focusedDiscoverItem != null &&
-            filteredItems.any { it.card.key == state.focusedDiscoverItem.card.key }
-        if (!focusedStillVisible && filteredItems.isNotEmpty()) {
-            onItemFocused(filteredItems.first())
+    // Preserve Discover scroll position across top bar control opens/returns;
+    // only reset to index 0 when category, media type, filters, or query actually change.
+    val currentQuerySignature = remember(
+        state.discoverCategory,
+        activeMediaType,
+        state.discoverFilters,
+        state.discoverQuery
+    ) {
+        DiscoverQuerySignature(
+            category = state.discoverCategory,
+            mediaType = activeMediaType,
+            filters = state.discoverFilters,
+            query = state.discoverQuery
+        )
+    }
+    var lastCommittedSignature by remember { mutableStateOf(currentQuerySignature) }
+
+    LaunchedEffect(currentQuerySignature) {
+        if (currentQuerySignature != lastCommittedSignature) {
+            lastCommittedSignature = currentQuerySignature
+            runCatching { gridState.scrollToItem(0) }
+            val focusedStillVisible = state.focusedDiscoverItem != null &&
+                filteredItems.any { it.card.key == state.focusedDiscoverItem.card.key }
+            if (!focusedStillVisible && filteredItems.isNotEmpty()) {
+                onItemFocused(filteredItems.first())
+            }
         }
+    }
+
+    // Restore focus cleanly when closing the Filters Drawer without losing scroll or selection
+    LaunchedEffect(state.showTraktFiltersDrawer) {
+        if (wasFiltersDrawerOpen && !state.showTraktFiltersDrawer) {
+            yield()
+            withFrameNanos { }
+            runCatching { filterButtonFocusRequester.requestFocus() }
+        }
+        wasFiltersDrawerOpen = state.showTraktFiltersDrawer
     }
 
     LaunchedEffect(filteredItems.firstOrNull()?.card?.key, state.focusedDiscoverItem?.card?.key) {
@@ -303,91 +344,50 @@ fun EmberDiscoverScreen(
             .testTag("ember_discover_screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Single-Row Top Bar aligned inline with GlobalClockOverlay (top=12.dp, height=38.dp):
-        val pillShape = TrakrStyle.PillShape
-        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(TrakrStyle.TopBarHeight)
-                .padding(end = GlobalClockHeaderClearanceEnd)
-                .focusGroup()
-                .testTag("discover_top_bar"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            MediaTypeSegmentedPills(
-                selectedType = selectedMediaPillType,
-                onSelectType = { chosen ->
-                    val nextMedia = chosen ?: "all"
-                    val nextCat = if (nextMedia == "show" && state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
-                        DiscoverCategory.FULL_CATALOG
-                    } else {
-                        state.discoverCategory
-                    }
-                    onSelectCategory(nextMedia, nextCat)
+        // 1. Shared Home-aligned Single-Row Top Bar (omits "Manage Lists" on Discover)
+        EmberSharedTopBar(
+            selectedMediaType = selectedMediaPillType,
+            onSelectMediaType = { chosen ->
+                val nextMedia = chosen ?: "all"
+                val nextCat = if (nextMedia == "show" && state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
+                    DiscoverCategory.FULL_CATALOG
+                } else {
+                    state.discoverCategory
                 }
-            )
-
-            // Icon-only @filter chip with active count badge (no "Filters" text label)
-            val activeFilterCount = state.discoverFilters.activeFilterCount
-            if (onOpenTraktFilters != null) {
-                TrakrIconOnlyChip(
-                    icon = Icons.Default.Tune,
-                    contentDescription = "Open Filters",
-                    onClick = onOpenTraktFilters,
-                    badgeCount = activeFilterCount,
-                    badgeTestTag = "discover_filter_count_badge",
-                    isActive = activeFilterCount > 0,
-                    testTag = "open_trakt_filters_button"
-                )
-            } else {
-                TrakrIconOnlyChip(
-                    icon = Icons.Default.Tune,
-                    contentDescription = if (isAdvancedFiltersExpanded) "Hide filters" else "Show filters",
-                    onClick = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
-                    badgeCount = activeFilterCount,
-                    badgeTestTag = "discover_filter_count_badge",
-                    isActive = isAdvancedFiltersExpanded || activeFilterCount > 0,
-                    testTag = "filter_slider_toggle_button"
-                )
-            }
-
-            if (!isTheatreGuideMode) {
-                EmberSortPickerButton(
-                    filters = state.discoverFilters,
-                    onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
-                    onClearSort = { onUpdateFilters { it.clearSort() } },
-                    testTag = "discover_sort_picker_button"
-                )
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            // Collapsible circular search icon: opens expanded bar + Clear + Mic + keyboard ONLY on click
-            TrakrCollapsibleSearchControl(
-                query = state.discoverQuery,
-                onQueryChange = onQueryChange,
-                onVoiceMessage = onShowMessage,
-                placeholder = "Search Discover",
-                voicePrompt = "Say a title to filter Discover",
-                onClearWhenEmpty = {
-                    if (state.discoverFilters.advancedFilterCount > 0) onResetFilters()
-                },
-                triggerTestTag = "discover_search_trigger",
-                inputTestTag = "discover_search_input",
-                clearTestTag = "discover_search_clear_button",
-                micTestTag = "discover_voice_search_button"
-            )
-
-            // Refresh circular icon button
-            TrakrIconOnlyChip(
-                icon = Icons.Default.Refresh,
-                contentDescription = "Refresh",
-                onClick = onRefresh,
-                testTag = "discover_refresh_button"
-            )
-        }
+                onSelectCategory(nextMedia, nextCat)
+            },
+            filters = state.discoverFilters,
+            onOpenTraktFilters = onOpenTraktFilters,
+            isInlineAdvancedFiltersExpanded = isAdvancedFiltersExpanded,
+            onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+            onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
+            onClearSort = { onUpdateFilters { it.clearSort() } },
+            searchQuery = state.discoverQuery,
+            onSearchQueryChange = onQueryChange,
+            onVoiceMessage = onShowMessage,
+            searchPlaceholder = "Search Discover",
+            searchVoicePrompt = "Say a title to filter Discover",
+            onClearSearchWhenEmpty = {
+                if (state.discoverFilters.advancedFilterCount > 0) onResetFilters()
+            },
+            onRefresh = onRefresh,
+            topBarTestTag = "discover_top_bar",
+            leadingSlot = null,
+            showManageLists = false,
+            onSyncNow = null,
+            filterBadgeTestTag = "discover_filter_count_badge",
+            showSortPicker = !isTheatreGuideMode,
+            sortTestTag = "discover_sort_picker_button",
+            searchTriggerTestTag = "discover_search_trigger",
+            searchInputTestTag = "discover_search_input",
+            searchClearTestTag = "discover_search_clear_button",
+            searchMicTestTag = "discover_voice_search_button",
+            isRefreshing = state.isDiscoverLoading,
+            refreshTestTag = "discover_refresh_button",
+            refreshContentDescription = "Refresh",
+            filterButtonFocusRequester = filterButtonFocusRequester,
+            downFocusRequester = categoryRowFocusRequester
+        )
 
         if (isAdvancedFiltersExpanded && !isTheatreGuideMode) {
             EmberBasicAndAdvancedFilterBar(
@@ -403,54 +403,63 @@ fun EmberDiscoverScreen(
             )
         }
 
-        // 2. Horizontal Category Pills Strip (mirrors Home's Rail Selector Strip)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(36.dp)
-                .focusGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            DiscoverCategoryChipsRow(
-                categories = availableCategories,
-                selectedCategory = state.discoverCategory,
-                mediaType = activeMediaType,
-                onSelectCategory = { cat -> onSelectCategory(activeMediaType, cat) },
-                modifier = Modifier.weight(1f)
-            )
-            if (!isTheatreGuideMode && (state.discoverQuery.isNotBlank() || state.discoverFilters.advancedFilterCount > 0)) {
-                val resetInteraction = remember { MutableInteractionSource() }
-                val resetFocused by resetInteraction.collectIsFocusedAsState()
-                val resetShape = RoundedCornerShape(10.dp)
-                Surface(
-                    onClick = onResetFilters,
-                    interactionSource = resetInteraction,
-                    shape = resetShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .height(34.dp)
-                        .tvFocusBorderOverlay(focused = resetFocused, shape = resetShape, focusScale = 1.0f)
-                        .testTag("discover_reset_filters_button")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        // 2. Horizontal Category Pills Strip (deterministic D-pad links between Top Bar and Poster Grid)
+        val gridEntryFocusRequester = remember(focusedItem?.card?.key, filteredItems.firstOrNull()?.card?.key) {
+            val targetKey = focusedItem?.card?.key ?: filteredItems.firstOrNull()?.card?.key
+            if (targetKey != null) cardFocusRequesters[targetKey] else null
+        }
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(36.dp)
+                    .focusGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DiscoverCategoryChipsRow(
+                    categories = availableCategories,
+                    selectedCategory = state.discoverCategory,
+                    mediaType = activeMediaType,
+                    onSelectCategory = { cat -> onSelectCategory(activeMediaType, cat) },
+                    selectedChipFocusRequester = categoryRowFocusRequester,
+                    upFocusRequester = filterButtonFocusRequester,
+                    downFocusRequester = if (!isTheatreGuideMode) gridEntryFocusRequester else null,
+                    modifier = Modifier.weight(1f)
+                )
+                if (!isTheatreGuideMode && (state.discoverQuery.isNotBlank() || state.discoverFilters.advancedFilterCount > 0)) {
+                    val resetInteraction = remember { MutableInteractionSource() }
+                    val resetFocused by resetInteraction.collectIsFocusedAsState()
+                    val resetShape = RoundedCornerShape(10.dp)
+                    Surface(
+                        onClick = onResetFilters,
+                        interactionSource = resetInteraction,
+                        shape = resetShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .height(34.dp)
+                            .focusProperties { up = filterButtonFocusRequester }
+                            .tvFocusBorderOverlay(focused = resetFocused, shape = resetShape, focusScale = 1.0f)
+                            .testTag("discover_reset_filters_button")
                     ) {
-                        Text(
-                            text = "Reset",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "Reset",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
         }
-        } // end LocalMinimumInteractiveComponentSize for top bar + category strip
 
         // Dedicated Theatre Guide content when "In Theatres" is active
         if (isTheatreGuideMode) {
@@ -504,6 +513,7 @@ fun EmberDiscoverScreen(
             ) {
                 val wlInteraction = remember { MutableInteractionSource() }
                 val wlFocused by wlInteraction.collectIsFocusedAsState()
+                val pillShape = TrakrStyle.PillShape
                 Surface(
                     onClick = { onQuickToggleWatchlist(item.card) },
                     interactionSource = wlInteraction,
@@ -822,9 +832,15 @@ private fun DiscoverCategoryChipsRow(
     selectedCategory: DiscoverCategory,
     mediaType: String,
     onSelectCategory: (DiscoverCategory) -> Unit,
+    selectedChipFocusRequester: FocusRequester? = null,
+    upFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    val firstFallbackSelected = remember(categories, selectedCategory) {
+        if (categories.any { it == selectedCategory }) selectedCategory else categories.firstOrNull()
+    }
     LazyRow(
         state = listState,
         modifier = modifier
@@ -836,6 +852,7 @@ private fun DiscoverCategoryChipsRow(
     ) {
         items(categories, key = { it.key }) { category ->
             val selected = category == selectedCategory
+            val attachRowRequester = selectedChipFocusRequester != null && category == firstFallbackSelected
             val interaction = remember { MutableInteractionSource() }
             val focused by interaction.collectIsFocusedAsState()
             val chipShape = RoundedCornerShape(10.dp)
@@ -859,6 +876,17 @@ private fun DiscoverCategoryChipsRow(
                 ),
                 modifier = Modifier
                     .height(34.dp)
+                    .then(
+                        if (attachRowRequester && selectedChipFocusRequester != null) {
+                            Modifier.focusRequester(selectedChipFocusRequester)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .focusProperties {
+                        if (upFocusRequester != null) up = upFocusRequester
+                        if (downFocusRequester != null) down = downFocusRequester
+                    }
                     .tvFocusBorderOverlay(focused = focused, shape = chipShape, focusScale = 1.0f)
                     .testTag("discover_category_chip_${category.key}")
             ) {

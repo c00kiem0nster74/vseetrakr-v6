@@ -554,6 +554,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         traktHub = traktHub,
         traktSyncRepo = traktListSyncRepo
     )
+    private val seasonalWatchlistRepo = com.example.data.repository.SeasonalWatchlistSyncRepository(
+        watchlistDao = db.syncedWatchlistDao(),
+        metadataRepo = metadataRepo
+    )
     private val appUpdateManager: com.example.updater.AppUpdateManager
         get() = com.example.updater.AppUpdateManager.from(getApplication())
 
@@ -646,6 +650,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         loadCatalog(reset = true)
         syncAllSyncedDataOnAppOpen(force = true)
+        com.example.worker.SeasonalWatchlistSyncWorker.schedulePeriodic(appContext)
     }
 
     override fun onCleared() {
@@ -1178,6 +1183,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (surface == "home" && _uiState.value.cards.isEmpty() && !_uiState.value.isCatalogLoading) {
                     loadCatalog(reset = true)
+                }
+                if (surface == "home" || surface == "watchlists" || surface == "lists") {
+                    ensureBuiltinRailLoaded(HomeRailConfigItem.BUILTIN_SEASONAL_PICKS, forceRefresh = force)
                 }
                 succeeded = true
             } finally {
@@ -4275,6 +4283,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private fun vseeRailId(listId: Int): String = "vsee_list_$listId"
 
     private fun formatRailSourceLabel(source: String, isVipList: Boolean, railId: String): String = when {
+        railId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS ||
+            source.equals(SyncedWatchlistEntity.SOURCE_SEASONAL, ignoreCase = true) -> "CURATED • SEASONAL"
         HomeRailConfigItem.isBuiltinRailId(railId) -> "CURATED"
         railId == "trakt_watchlist" -> "TRAKT WATCHLIST"
         isVipList || source.equals(SyncedWatchlistEntity.SOURCE_TRAKT_VIP, ignoreCase = true) -> "TRAKT VIP"
@@ -4754,6 +4764,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         else -> emptyList()
                     }
                     val cleanName = WatchlistNameSanitizer.clean(wl.name, fallback = "Watchlist")
+                    val isSeasonalList = wl.watchlistId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS ||
+                        wl.source.equals(SyncedWatchlistEntity.SOURCE_SEASONAL, ignoreCase = true)
                     if (wl.traktListId.isNotBlank()) coveredTraktIds.add(wl.traktListId)
                     candidates[wl.watchlistId] = RailCandidate(
                         railId = wl.watchlistId,
@@ -4765,7 +4777,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         roomHomeOrder = wl.homeOrder,
                         updatedAtMs = wl.updatedAtMs,
                         itemCount = maxOf(wl.itemCount, traktFallbackCards.size),
-                        cards = traktFallbackCards
+                        cards = traktFallbackCards,
+                        isBuiltinCurated = isSeasonalList
                     )
                     unifiedSummaries[wl.watchlistId] = UnifiedWatchlistSummary(
                         id = wl.watchlistId,
@@ -4775,7 +4788,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         source = wl.source,
                         isVseeBoxList = false,
                         traktSlug = wl.traktSlug,
-                        isDeletable = wl.watchlistId != "trakt_watchlist"
+                        isDeletable = wl.watchlistId != "trakt_watchlist" && !isSeasonalList
                     )
                     unifiedCardsById[wl.watchlistId] = traktFallbackCards
                 }
@@ -4879,7 +4892,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 // Cross-referenced live against vSeeBox Heat VOD / VOD Ultra catalog state
                 val isKidsActive = _uiState.value.isKidsModeActive
                 HomeRailConfigItem.ALL_BUILTIN_SPECS.forEach { spec ->
-                    val rawCards = snapshot.builtinRailCards[spec.railId].orEmpty()
+                    val existingRoomSeasonal = if (spec.railId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS) {
+                        candidates[spec.railId]
+                    } else {
+                        null
+                    }
+                    val rawCards = if (existingRoomSeasonal != null && existingRoomSeasonal.cards.isNotEmpty()) {
+                        existingRoomSeasonal.cards
+                    } else {
+                        snapshot.builtinRailCards[spec.railId].orEmpty()
+                    }
                     val crossReferenced = com.example.data.repository.VSeeBoxCatalogCrossReferencer
                         .crossReferenceRail(
                             cards = rawCards.map { applyCachedPoster(it, posterMap) },
@@ -4909,19 +4931,33 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         comingSoonFiltered
                     }
+                    val isSeasonalRail = spec.railId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS
                     candidates[spec.railId] = RailCandidate(
                         railId = spec.railId,
                         name = spec.title,
-                        source = "curated",
+                        source = if (isSeasonalRail) SyncedWatchlistEntity.SOURCE_SEASONAL else "curated",
                         sourceLabel = spec.sourceLabel,
                         isVipList = false,
-                        roomShowOnHome = spec.isDefaultEnabled,
-                        roomHomeOrder = spec.defaultOrder,
-                        updatedAtMs = 0L,
+                        roomShowOnHome = existingRoomSeasonal?.roomShowOnHome ?: spec.isDefaultEnabled,
+                        roomHomeOrder = existingRoomSeasonal?.roomHomeOrder ?: spec.defaultOrder,
+                        updatedAtMs = existingRoomSeasonal?.updatedAtMs ?: 0L,
                         itemCount = enrichedCards.size,
                         cards = enrichedCards,
                         isBuiltinCurated = true
                     )
+                    // Surface Seasonal Picks as a first-class auto-refreshing watchlist in Lists/Watchlists as well as Home Rails
+                    if (isSeasonalRail) {
+                        unifiedSummaries[spec.railId] = UnifiedWatchlistSummary(
+                            id = spec.railId,
+                            cleanName = spec.title,
+                            rawName = spec.title,
+                            itemCount = enrichedCards.size,
+                            source = SyncedWatchlistEntity.SOURCE_SEASONAL,
+                            isVseeBoxList = false,
+                            isDeletable = false
+                        )
+                        unifiedCardsById[spec.railId] = enrichedCards
+                    }
                 }
 
                 val enabledCandidates = candidates.values
@@ -5132,7 +5168,32 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val localVodIndex = buildLocalVodCatalogIndex(catalogPool)
                 val todayIso = WatchProgressRepository.todayIsoDate()
                 if (railId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS) {
-                    _uiState.update { it.copy(activeSeasonalHoliday = SeasonalHoliday.currentForIsoDate(todayIso)) }
+                    val activeProfile = _uiState.value.activeProfileId
+                        .ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+                    val refreshResult = withContext(Dispatchers.IO) {
+                        seasonalWatchlistRepo.refreshSeasonalWatchlist(
+                            todayIso = todayIso,
+                            hideCam = hideCam,
+                            profileId = activeProfile,
+                            limit = 24
+                        )
+                    }
+                    _uiState.update { it.copy(activeSeasonalHoliday = refreshResult.holiday) }
+                    val seasonalCards = refreshResult.cards.map { base ->
+                        com.example.data.repository.VSeeBoxCatalogCrossReferencer.crossReferenceCard(
+                            card = base,
+                            index = localVodIndex,
+                            railId = railId,
+                            todayIso = todayIso
+                        )
+                    }
+                    if (seasonalCards.isNotEmpty()) {
+                        builtinRailCardsFlow.update { it + (railId to seasonalCards) }
+                        backfillMissingPosters(seasonalCards)
+                    } else {
+                        builtinRailAttemptedIds.remove(railId)
+                    }
+                    return@launch
                 }
 
                 val curated = metadataRepo.fetchCuratedHomeRail(
@@ -6656,11 +6717,31 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleCardInSyncedWatchlist(watchlistId: String, card: EmberCard) {
         viewModelScope.launch {
-            val list = db.syncedWatchlistDao().getWatchlist(watchlistId) ?: return@launch
+            val now = System.currentTimeMillis()
+            val list = db.syncedWatchlistDao().getWatchlist(watchlistId) ?: run {
+                if (watchlistId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS) {
+                    val activeHoliday = SeasonalHoliday.currentForIsoDate()
+                    val created = SyncedWatchlistEntity(
+                        watchlistId = watchlistId,
+                        name = "Seasonal Picks",
+                        description = "${activeHoliday.displayName} (${activeHoliday.windowLabel})",
+                        source = SyncedWatchlistEntity.SOURCE_SEASONAL,
+                        showOnHome = true,
+                        homeOrder = 1,
+                        itemCount = 0,
+                        createdAtMs = now,
+                        updatedAtMs = now,
+                        profileId = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+                    )
+                    db.syncedWatchlistDao().upsertWatchlist(created)
+                    created
+                } else {
+                    return@launch
+                }
+            }
             val items = db.syncedWatchlistDao().getWatchlistItems(watchlistId)
             val mediaKey = card.toProgressMediaKey()
             val exists = items.any { it.mediaKey == mediaKey }
-            val now = System.currentTimeMillis()
             if (exists) {
                 db.syncedWatchlistDao().deleteWatchlistItem(watchlistId, mediaKey)
                 val remaining = db.syncedWatchlistDao().getWatchlistItems(watchlistId)
@@ -6689,7 +6770,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     posterUrl = card.posterAt(342),
                     rating = card.imdb ?: 0.0,
                     position = items.size,
-                    addedAtMs = now
+                    addedAtMs = now,
+                    isCam = card.isCamRelease,
+                    isAutoGenerated = false,
+                    seasonKey = "",
+                    genresCsv = card.genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(","),
+                    releaseDate = card.releaseDate.orEmpty()
                 )
                 db.syncedWatchlistDao().upsertWatchlistItem(newItem)
                 val updated = db.syncedWatchlistDao().getWatchlistItems(watchlistId)
@@ -8076,21 +8162,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun SyncedWatchlistItemEntity.toEmberCard(): EmberCard {
-        val isShow = mediaType.equals("show", true) || mediaType.equals("tv", true)
-        val kind = if (isShow) "show" else "movie"
-        val idPart = if (tmdbId > 0) tmdbId.toString() else mediaKey.substringAfter('_', mediaKey)
-        return EmberCard(
-            key = "$kind/$idPart",
-            type = kind,
-            title = title,
-            year = year.takeIf { it > 1900 },
-            poster = EmberCard.resolvePosterUrl(posterUrl, width = 342),
-            imdb = rating.takeIf { it > 0.0 },
-            imdbId = imdbId.takeIf { it.isNotBlank() },
-            isCam = CamVideoDetector.isCam(title = title, explicitCamFlag = isCam)
-        )
-    }
+    private fun SyncedWatchlistItemEntity.toEmberCard(): EmberCard =
+        com.example.data.repository.SeasonalWatchlistMerger.toNormalizedEmberCard(this)
 
     // ── Household Profile Management ("Who's Watching?") ────────────────────
 

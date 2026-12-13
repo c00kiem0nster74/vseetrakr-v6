@@ -167,8 +167,8 @@ fun EmberWatchlistsScreen(
         }
     }
 
-    // Row 2: Curated watchlists enabled as rails, with Continue Watching first & default selected
-    val enabledCuratedChips = remember(state.homeRailConfigs, state.homeWatchlistRails, state.continueWatchingItems) {
+    // Row 2: Curated watchlists enabled as rails, with Continue Watching first & Seasonal Picks always surfaced
+    val enabledCuratedChips = remember(state.homeRailConfigs, state.homeWatchlistRails, state.continueWatchingItems, state.unifiedWatchlists) {
         buildList {
             add(
                 CuratedWatchlistChip(
@@ -179,17 +179,23 @@ fun EmberWatchlistsScreen(
                 )
             )
             val railItemsById = state.homeWatchlistRails.associateBy { it.watchlistId }
+            val unifiedById = state.unifiedWatchlists.associateBy { it.id }
             val curatedConfigs = state.homeRailConfigs.filter {
                 (it.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(it.railId)) && it.isEnabled
             }
             if (curatedConfigs.isNotEmpty()) {
                 curatedConfigs.forEach { cfg ->
                     val railItems = railItemsById[cfg.railId]?.items.orEmpty()
+                    val count = when {
+                        railItems.isNotEmpty() -> railItems.size
+                        cfg.itemCount > 0 -> cfg.itemCount
+                        else -> unifiedById[cfg.railId]?.itemCount ?: 0
+                    }
                     add(
                         CuratedWatchlistChip(
                             id = cfg.railId,
                             label = cfg.name,
-                            count = if (railItems.isNotEmpty()) railItems.size else cfg.itemCount
+                            count = count
                         )
                     )
                 }
@@ -215,11 +221,24 @@ fun EmberWatchlistsScreen(
                                 CuratedWatchlistChip(
                                     id = spec.railId,
                                     label = spec.title,
-                                    count = 0
+                                    count = unifiedById[spec.railId]?.itemCount ?: 0
                                 )
                             )
                         }
                 }
+            }
+            // Guarantee Seasonal Picks is surfaced in Lists/Watchlists even when toggled off on Home
+            if (none { it.id == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS }) {
+                val seasonalUnified = unifiedById[HomeRailConfigItem.BUILTIN_SEASONAL_PICKS]
+                val seasonalRail = railItemsById[HomeRailConfigItem.BUILTIN_SEASONAL_PICKS]
+                add(
+                    1,
+                    CuratedWatchlistChip(
+                        id = HomeRailConfigItem.BUILTIN_SEASONAL_PICKS,
+                        label = seasonalUnified?.cleanName ?: "Seasonal Picks",
+                        count = maxOf(seasonalRail?.items?.size ?: 0, seasonalUnified?.itemCount ?: 0)
+                    )
+                )
             }
         }
     }
@@ -297,13 +316,27 @@ fun EmberWatchlistsScreen(
         selectedCuratedChip,
         state.continueWatchingItems,
         state.homeWatchlistRails,
+        state.selectedUnifiedWatchlistId,
+        state.selectedUnifiedWatchlistCards,
+        state.selectedSyncedWatchlistId,
+        state.selectedSyncedWatchlistCards,
         rawSelectedPersonalCards
     ) {
         if (activeSelectionMode == "curated") {
             if (selectedCuratedChip.isContinueWatching) {
                 state.continueWatchingItems.map { it.card }
             } else {
-                state.homeWatchlistRails.firstOrNull { it.watchlistId == selectedCuratedChip.id }?.items.orEmpty()
+                val railCards = state.homeWatchlistRails
+                    .firstOrNull { it.watchlistId == selectedCuratedChip.id }
+                    ?.items.orEmpty()
+                when {
+                    railCards.isNotEmpty() -> railCards
+                    state.selectedUnifiedWatchlistId == selectedCuratedChip.id &&
+                        state.selectedUnifiedWatchlistCards.isNotEmpty() -> state.selectedUnifiedWatchlistCards
+                    state.selectedSyncedWatchlistId == selectedCuratedChip.id &&
+                        state.selectedSyncedWatchlistCards.isNotEmpty() -> state.selectedSyncedWatchlistCards
+                    else -> emptyList()
+                }
             }
         } else {
             rawSelectedPersonalCards
@@ -497,6 +530,9 @@ fun EmberWatchlistsScreen(
                     onSelect = { chosen ->
                         activeSelectionMode = "curated"
                         selectedCuratedId = chosen.id
+                        if (chosen.id == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS) {
+                            onSelectSyncedList(chosen.id)
+                        }
                     },
                     leadingIcon = if (selectedCuratedChip.isContinueWatching) Icons.Default.PlayCircle else null,
                     isHighlighted = activeSelectionMode == "curated",

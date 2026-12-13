@@ -1,0 +1,248 @@
+package com.example.ember.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DashboardCustomize
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.ember.EmberFilters
+import com.example.ember.EmberSortOption
+import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.theme.TrakrCollapsibleSearchControl
+import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.theme.TrakrStyle
+
+/**
+ * Shared primary TV top bar used across both Home and Discover screens so height
+ * (`TrakrStyle.TopBarHeight`), clock safe-area inset (`GlobalClockHeaderClearanceEnd`),
+ * horizontal spacing, focus outlines, and action control sizing stay 100% consistent.
+ *
+ * Optional slots (leading selector, Manage Lists, Sync, Sort, optional status badge)
+ * safely fall back when loading or empty so top bar proportions never shift.
+ */
+@Composable
+fun EmberSharedTopBar(
+    selectedMediaType: String?,
+    onSelectMediaType: (String?) -> Unit,
+    filters: EmberFilters,
+    onOpenTraktFilters: (() -> Unit)?,
+    isInlineAdvancedFiltersExpanded: Boolean,
+    onToggleInlineAdvancedFilters: () -> Unit,
+    onToggleSort: (EmberSortOption) -> Unit,
+    onClearSort: () -> Unit,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onVoiceMessage: (String) -> Unit,
+    searchPlaceholder: String,
+    searchVoicePrompt: String,
+    onClearSearchWhenEmpty: (() -> Unit)?,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    topBarTestTag: String = "ember_shared_top_bar",
+    leadingSlot: (@Composable RowScope.() -> Unit)? = null,
+    showManageLists: Boolean = false,
+    onOpenManageLists: () -> Unit = {},
+    manageListsTestTag: String = "home_manage_lists_button",
+    onSyncNow: (() -> Unit)? = null,
+    isSyncing: Boolean = false,
+    syncTestTag: String = "home_sync_now_button",
+    filterBadgeTestTag: String = "home_filter_count_badge",
+    showSortPicker: Boolean = true,
+    sortTestTag: String = "home_sort_picker_button",
+    searchTriggerTestTag: String = "home_search_icon_button",
+    searchInputTestTag: String = "ember_search_input",
+    searchClearTestTag: String = "ember_search_clear_button",
+    searchMicTestTag: String = "ember_voice_search_button",
+    isRefreshing: Boolean = false,
+    refreshTestTag: String = "ember_refresh_button",
+    refreshContentDescription: String = "Refresh",
+    filterButtonFocusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null
+) {
+    val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
+    val pillShape = TrakrStyle.PillShape
+    val downModifier = if (downFocusRequester != null) {
+        Modifier.focusProperties { down = downFocusRequester }
+    } else {
+        Modifier
+    }
+
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(TrakrStyle.TopBarHeight)
+                .padding(end = GlobalClockHeaderClearanceEnd)
+                .focusGroup()
+                .testTag(topBarTestTag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // [All | Shows | Movies] segmented toggle
+            MediaTypeSegmentedPills(
+                selectedType = selectedMediaType,
+                onSelectType = onSelectMediaType,
+                modifier = downModifier
+            )
+
+            // Optional leading dropdown / selector (Watchlist selector on Home; omitted on Discover)
+            leadingSlot?.invoke(this)
+
+            // Optional "Manage Lists" primary pill (shown on Home; omitted on Discover to avoid crowding)
+            if (showManageLists) {
+                val manageInteraction = remember { MutableInteractionSource() }
+                val manageFocused by manageInteraction.collectIsFocusedAsState()
+                Surface(
+                    onClick = onOpenManageLists,
+                    interactionSource = manageInteraction,
+                    shape = pillShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (manageFocused) Color.Transparent else MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier
+                        .height(TrakrStyle.TopBarControlHeight)
+                        .then(downModifier)
+                        .tvFocusBorderOverlay(focused = manageFocused, shape = pillShape, focusScale = 1.0f)
+                        .testTag(manageListsTestTag)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DashboardCustomize,
+                            contentDescription = "Manage Lists",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "Manage Lists",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+
+            // Optional icon-only @sync chip (used on Home)
+            if (onSyncNow != null) {
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Sync,
+                    contentDescription = "Sync",
+                    onClick = onSyncNow,
+                    isLoading = isSyncing,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    testTag = syncTestTag,
+                    modifier = downModifier
+                )
+            }
+
+            // Icon-only @filter chip with active numeric badge (no "Filters" text label)
+            val filterFocusMod = if (filterButtonFocusRequester != null) {
+                Modifier.focusRequester(filterButtonFocusRequester)
+            } else {
+                Modifier
+            }
+            if (onOpenTraktFilters != null) {
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Tune,
+                    contentDescription = "Open Filters",
+                    onClick = onOpenTraktFilters,
+                    badgeCount = activeFilterCount,
+                    badgeTestTag = filterBadgeTestTag,
+                    isActive = activeFilterCount > 0,
+                    testTag = "open_trakt_filters_button",
+                    modifier = filterFocusMod.then(downModifier)
+                )
+            } else {
+                TrakrIconOnlyChip(
+                    icon = Icons.Default.Tune,
+                    contentDescription = if (isInlineAdvancedFiltersExpanded) "Hide filters" else "Show filters",
+                    onClick = onToggleInlineAdvancedFilters,
+                    badgeCount = activeFilterCount,
+                    badgeTestTag = filterBadgeTestTag,
+                    isActive = isInlineAdvancedFiltersExpanded || activeFilterCount > 0,
+                    testTag = "filter_slider_toggle_button",
+                    modifier = filterFocusMod.then(downModifier)
+                )
+            }
+
+            // Sort picker pill button with ASC/DESC arrow indicator
+            if (showSortPicker) {
+                EmberSortPickerButton(
+                    filters = filters,
+                    onToggleSort = onToggleSort,
+                    onClearSort = onClearSort,
+                    testTag = sortTestTag,
+                    modifier = downModifier
+                )
+            }
+
+            // Stable flex spacer keeps Search & Refresh anchored identically on the right
+            Spacer(Modifier.weight(1f))
+
+            // Collapsible circular search icon: opens expanded bar + Clear + Mic + keyboard ONLY on click
+            TrakrCollapsibleSearchControl(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange,
+                onVoiceMessage = onVoiceMessage,
+                placeholder = searchPlaceholder,
+                voicePrompt = searchVoicePrompt,
+                onClearWhenEmpty = onClearSearchWhenEmpty,
+                triggerTestTag = searchTriggerTestTag,
+                inputTestTag = searchInputTestTag,
+                clearTestTag = searchClearTestTag,
+                micTestTag = searchMicTestTag,
+                modifier = downModifier
+            )
+
+            // Refresh circular icon button
+            TrakrIconOnlyChip(
+                icon = Icons.Default.Refresh,
+                contentDescription = refreshContentDescription,
+                onClick = onRefresh,
+                isLoading = isRefreshing,
+                testTag = refreshTestTag,
+                modifier = downModifier
+            )
+        }
+    }
+}
