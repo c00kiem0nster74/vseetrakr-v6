@@ -5181,7 +5181,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 } else emptyList()
 
                 val traktRecCards = if (railId == HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU && _uiState.value.isTraktConnected) {
-                    runCatching { traktHub.fetchPersonalRecommendations(limit = 20) }
+                    runCatching { traktHub.fetchPersonalRecommendations(limit = 30) }
                         .getOrDefault(emptyList())
                         .map { traktItemToEmberCard(it) }
                         .filterNot { it.toProgressMediaKey() in watchedKeys || it.key in watchedKeys }
@@ -5250,7 +5250,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     excludedCatalogIndex = localVodIndex,
                     excludedWatchedKeys = watchedKeys,
                     todayIso = todayIso,
-                    limit = 20
+                    limit = if (railId == HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU) {
+                        MetadataRepository.RECOMMENDED_DISCOVER_LIMIT
+                    } else {
+                        MetadataRepository.DEFAULT_DISCOVER_LIMIT
+                    }
                 )
 
                 val mappedCards = curated.map { item ->
@@ -7443,9 +7447,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Builds recommendation seeds for "Recommended" strictly from:
+     * Builds recommendation seeds for "Recommended" from:
      * 1. Titles with personal rating >= 3 ("Liked it" / "Loved it"), prioritized by rating score
      * 2. Titles on any active profile watchlist (local, synced, Trakt, or vSeeBox)
+     * 3. Watched titles (unless explicitly rated <= 2), so viewing history also seeds recommendations
+     *    while already-watched titles remain strictly excluded from the displayed Recommended list.
      */
     private suspend fun buildRecommendationSeeds(): List<WatchHistorySeed> = withContext(Dispatchers.IO) {
         val state = _uiState.value
@@ -7463,9 +7469,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         state.traktWatchlist.forEach { registerCard(it.emberCard) }
         state.traktCustomLists.forEach { list -> list.items.forEach { registerCard(it.emberCard) } }
 
+        val dislikedKeys = buildSet {
+            state.personalRatings.forEach { (mediaKey, rating) ->
+                if (rating in 1..2) {
+                    addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(mediaKey))
+                }
+            }
+        }
+
         val seeds = LinkedHashMap<String, WatchHistorySeed>()
         fun addSeedFromKey(rawKey: String, priorityWeight: Long) {
-            val matchedCard = knownCardsByAlias[rawKey]
+            val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(rawKey)
+            if (aliases.any { it in dislikedKeys }) return
+            val matchedCard = aliases.firstNotNullOfOrNull { knownCardsByAlias[it] } ?: knownCardsByAlias[rawKey]
             if (matchedCard != null && matchedCard.tmdbId > 0) {
                 val canonicalKey = "${if (matchedCard.isShow) "show" else "movie"}/${matchedCard.tmdbId}"
                 val existing = seeds[canonicalKey]
@@ -7524,6 +7540,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         state.watchlistMembershipByKey.keys.forEach { key ->
             addSeedFromKey(key, priorityWeight = 2_000L)
+        }
+
+        // 3. Watched items & active watch progress (weight 1500; strictly excluded from final Recommended display)
+        state.watchedMediaKeys().forEach { key ->
+            addSeedFromKey(key, priorityWeight = 1_500L)
+        }
+        state.continueWatchingItems.forEach { cw ->
+            addSeedFromKey(cw.card.key, priorityWeight = 1_500L)
         }
 
         seeds.values.sortedByDescending { it.lastWatchedAtMs }
@@ -7846,7 +7870,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                     if (_uiState.value.isTraktConnected) {
-                        runCatching { traktHub.fetchPersonalRecommendations(limit = 20) }
+                        runCatching { traktHub.fetchPersonalRecommendations(limit = 30) }
                             .getOrDefault(emptyList())
                             .map { traktItemToEmberCard(it) }
                             .forEach { card ->
@@ -7880,7 +7904,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         catalogFallbackCards = catalogPool,
                         excludedCatalogIndex = localVodIndex,
                         excludedWatchedKeys = watchedKeys,
-                        todayIso = todayIso
+                        todayIso = todayIso,
+                        limit = MetadataRepository.RECOMMENDED_DISCOVER_LIMIT
                     ).forEach { item ->
                         if (!isAlreadyWatched(item.card)) {
                             merged.putIfAbsent(item.card.key, item)

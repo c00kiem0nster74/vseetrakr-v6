@@ -33,6 +33,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -51,6 +52,48 @@ import com.example.ui.theme.FocusGreenLight
 fun tvFocusYellow(): Color {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     return if (isDark) FocusBrightGreen else FocusGreenLight
+}
+
+/**
+ * Safely draws a focus outline matching [shape] inside the current [DrawScope] bounds.
+ * Guards against zero, negative, non-finite, or tiny/collapsing dimensions so `CanvasDrawScope`
+ * `inset(...)` never computes a negative width or height and never throws
+ * `IllegalArgumentException: Width and height must be greater than or equal to zero`.
+ */
+internal fun DrawScope.drawSafeFocusOutline(
+    shape: Shape,
+    color: Color,
+    strokeWidth: Dp
+) {
+    if (color.alpha <= 0.01f) return
+    val width = size.width
+    val height = size.height
+    if (!width.isFinite() || !height.isFinite() || width <= 1f || height <= 1f) return
+
+    val minDim = minOf(width, height)
+    val requestedStrokePx = strokeWidth.toPx()
+    if (!requestedStrokePx.isFinite() || requestedStrokePx <= 0f) return
+
+    // Clamp stroke so 2 * halfStroke is strictly smaller than both width and height.
+    val maxAllowedStrokePx = (minDim - 1f).coerceAtLeast(0f)
+    val safeStrokePx = requestedStrokePx.coerceAtMost(maxAllowedStrokePx)
+    if (safeStrokePx <= 0f) return
+
+    val halfStroke = (safeStrokePx / 2f).coerceAtMost((minDim - 1f) / 2f)
+    val insetWidth = width - (2f * halfStroke)
+    val insetHeight = height - (2f * halfStroke)
+    if (!halfStroke.isFinite() || halfStroke <= 0f || insetWidth <= 0f || insetHeight <= 0f) return
+
+    inset(horizontal = halfStroke, vertical = halfStroke) {
+        if (size.width > 0f && size.height > 0f) {
+            val outline = shape.createOutline(size, layoutDirection, this)
+            drawOutline(
+                outline = outline,
+                color = color,
+                style = Stroke(width = safeStrokePx)
+            )
+        }
+    }
 }
 
 /**
@@ -97,18 +140,11 @@ fun Modifier.tvSelectionOutline(
         )
         .drawWithContent {
             drawContent()
-            if (animatedColor.alpha > 0.01f) {
-                val strokePx = focusedStrokeWidth.toPx()
-                val halfStroke = strokePx / 2f
-                inset(halfStroke) {
-                    val outline = shape.createOutline(size, layoutDirection, this)
-                    drawOutline(
-                        outline = outline,
-                        color = animatedColor,
-                        style = Stroke(width = strokePx)
-                    )
-                }
-            }
+            drawSafeFocusOutline(
+                shape = shape,
+                color = animatedColor,
+                strokeWidth = focusedStrokeWidth
+            )
         }
 }
 
@@ -153,18 +189,11 @@ fun Modifier.tvFocusBorderOverlay(
         )
         .drawWithContent {
             drawContent()
-            if (animatedColor.alpha > 0.01f) {
-                val strokePx = focusedStrokeWidth.toPx()
-                val halfStroke = strokePx / 2f
-                inset(halfStroke) {
-                    val outline = shape.createOutline(size, layoutDirection, this)
-                    drawOutline(
-                        outline = outline,
-                        color = animatedColor,
-                        style = Stroke(width = strokePx)
-                    )
-                }
-            }
+            drawSafeFocusOutline(
+                shape = shape,
+                color = animatedColor,
+                strokeWidth = focusedStrokeWidth
+            )
         }
 }
 

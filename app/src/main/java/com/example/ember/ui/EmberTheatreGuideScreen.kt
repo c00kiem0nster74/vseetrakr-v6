@@ -483,7 +483,7 @@ private fun TheatreGuideTopControlBar(
             }
             item {
                 TheatreSegmentPill(
-                    label = "Streaming Now",
+                    label = "On VOD",
                     count = streamingCount,
                     selected = selectedFilter == "streaming_now",
                     accentColor = TheatreStreamingGreen,
@@ -759,24 +759,26 @@ private fun TheatreGuideHeroPanel(
                                 .testTag("theatre_hero_title")
                         )
 
-                        // Streaming Now vs In Theaters Only pill
+                        // Show In Theaters Only pill when not yet on VOD (omit "Streaming Now" badge everywhere)
                         val isStreaming = item.isStreamingNow
-                        val statusBg = if (isStreaming) TheatreStreamingGreen else TheatreOnlyAmber
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = statusBg.copy(alpha = 0.22f),
-                            border = BorderStroke(1.dp, statusBg),
-                            modifier = Modifier
-                                .semantics(mergeDescendants = true) {}
-                                .testTag("theatre_hero_availability_badge")
-                        ) {
-                            Text(
-                                text = item.theatreAvailability.badgeLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isStreaming) Color(0xFF6EE7B7) else Color(0xFFFDE68A),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                        val availabilityLabel = item.theatreAvailability.badgeLabel
+                        if (!isStreaming && availabilityLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = TheatreOnlyAmber.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, TheatreOnlyAmber),
+                                modifier = Modifier
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("theatre_hero_availability_badge")
+                            ) {
+                                Text(
+                                    text = availabilityLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFFDE68A),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
 
                         // Prominent Red CAM badge when VOD source is CAM
@@ -1247,23 +1249,22 @@ private fun TheatreGuidePosterCard(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (isStreaming) Color(0xDD065F46) else Color(0xDD78350F),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isStreaming) TheatreStreamingGreen else TheatreOnlyAmber
-                    ),
-                    modifier = Modifier.testTag("theatre_card_status_${card.key}")
-                ) {
-                    Text(
-                        text = if (isStreaming) "Streaming Now" else "In Theaters Only",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                if (!isStreaming) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xDD78350F),
+                        border = BorderStroke(1.dp, TheatreOnlyAmber),
+                        modifier = Modifier.testTag("theatre_card_status_${card.key}")
+                    ) {
+                        Text(
+                            text = "In Theaters Only",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
                 if (isInWatchlist || isWatched) {
                     Row(

@@ -358,4 +358,192 @@ class FocusIconsAndFullCatalogPolishRobolectricTest {
         assertEquals(2, dupPageCalls)
         assertEquals(2, dupResult.mergedCards.size)
     }
+
+    @Test
+    fun focusOutline_guardsZeroTinyAndCollapsingDimensionsWithoutCrashing() {
+        composeRule.setContent {
+            VSeeTrakrTheme {
+                androidx.compose.foundation.layout.Column {
+                    // Zero-size box (width = 0, height = 0) with thick stroke
+                    Box(
+                        modifier = Modifier
+                            .size(0.dp)
+                            .tvFocusBorderOverlay(
+                                focused = true,
+                                shape = TrakrStyle.PillShape,
+                                focusedStrokeWidth = 6.dp
+                            )
+                            .testTag("zero_size_focus_box")
+                    )
+                    // Sub-stroke tiny box (1dp x 1dp) with 5dp stroke
+                    Box(
+                        modifier = Modifier
+                            .size(1.dp)
+                            .tvFocusBorderOverlay(
+                                focused = true,
+                                shape = androidx.compose.foundation.shape.CircleShape,
+                                focusedStrokeWidth = 5.dp
+                            )
+                            .testTag("tiny_1dp_focus_box")
+                    )
+                    // Narrow strip (2dp x 40dp) with 4dp stroke
+                    Box(
+                        modifier = Modifier
+                            .size(width = 2.dp, height = 40.dp)
+                            .tvFocusBorderOverlay(
+                                focused = true,
+                                shape = TrakrStyle.CardShape,
+                                focusedStrokeWidth = 4.dp
+                            )
+                            .testTag("narrow_focus_box")
+                    )
+                    // Normal stadium pill (120dp x 36dp)
+                    Box(
+                        modifier = Modifier
+                            .size(width = 120.dp, height = 36.dp)
+                            .tvFocusBorderOverlay(
+                                focused = true,
+                                shape = TrakrStyle.PillShape,
+                                focusedStrokeWidth = 2.5.dp
+                            )
+                            .testTag("normal_focus_pill")
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("normal_focus_pill").assertIsDisplayed()
+    }
+
+    @Test
+    fun streamingNowBadges_removedFromPosterCardsAndTheatreHelpersWhilePreservingFlags() {
+        // Underlying enum & streamable flags preserved, user-facing badgeLabel omits "Streaming Now"
+        assertTrue(com.example.data.repository.TheatreAvailabilityStatus.STREAMING_HD.isStreamable)
+        assertTrue(com.example.data.repository.TheatreAvailabilityStatus.STREAMING_CAM.isStreamable)
+        assertFalse(
+            com.example.data.repository.TheatreAvailabilityStatus.STREAMING_HD.badgeLabel
+                .contains("Streaming Now", ignoreCase = true)
+        )
+        assertFalse(
+            com.example.data.repository.TheatreAvailabilityStatus.STREAMING_CAM.badgeLabel
+                .contains("Streaming Now", ignoreCase = true)
+        )
+        assertEquals(
+            "In Theaters Only",
+            com.example.data.repository.TheatreAvailabilityStatus.IN_THEATERS_ONLY.badgeLabel
+        )
+
+        val streamingCard = EmberCard(
+            key = "movie/7001",
+            type = "movie",
+            title = "Available Movie",
+            year = 2025,
+            availableOnVseeBox = true,
+            catalogStatus = "Streaming Now"
+        )
+        val comingSoonCard = EmberCard(
+            key = "movie/7002",
+            type = "movie",
+            title = "Upcoming Movie",
+            year = 2027,
+            availableOnVseeBox = false,
+            catalogStatus = "Coming Soon"
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme {
+                androidx.compose.foundation.layout.Row {
+                    com.example.ember.ui.EmberPosterCard(
+                        card = streamingCard,
+                        onClick = {},
+                        onFocused = {},
+                        modifier = Modifier.size(width = 180.dp, height = 280.dp)
+                    )
+                    com.example.ember.ui.EmberPosterCard(
+                        card = comingSoonCard,
+                        onClick = {},
+                        onFocused = {},
+                        modifier = Modifier.size(width = 180.dp, height = 280.dp)
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // "Streaming Now" badge is NEVER displayed
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("status_badge_${streamingCard.key}", useUnmergedTree = true)
+                .fetchSemanticsNodes().size
+        )
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithTag("status_badge_${streamingCard.key}").fetchSemanticsNodes().size
+        )
+        composeRule.onNodeWithText("Streaming Now", useUnmergedTree = true).assertDoesNotExist()
+        // "Coming Soon" badge still renders cleanly
+        composeRule.onNodeWithTag("status_badge_${comingSoonCard.key}", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Coming Soon", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun recommendedForYou_expandsPoolTo48AndExcludesWatchedItems() = runBlocking {
+        assertTrue(
+            "RECOMMENDED_DISCOVER_LIMIT should be in 40..50",
+            com.example.data.repository.MetadataRepository.RECOMMENDED_DISCOVER_LIMIT in 40..50
+        )
+
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val db = com.example.data.local.VSeeTrakrDatabase.getInstance(context)
+        val repo = com.example.data.repository.MetadataRepository(
+            omdbCacheDao = db.omdbCacheDao(),
+            tmdbApiKeyProvider = { "" }
+        )
+
+        // Build 60 catalog cards (mix of movies & shows) + 1 CAM + 2 watched seeds
+        val catalogCards = (1..60).map { i ->
+            val isShow = i % 2 == 0
+            EmberCard(
+                key = if (isShow) "show/${1000 + i}" else "movie/${1000 + i}",
+                type = if (isShow) "show" else "movie",
+                title = if (i == 5) "Bootleg Movie HDCAM" else "Candidate Title #$i",
+                year = 2024,
+                imdb = 8.0,
+                isCam = (i == 5),
+                availableOnVseeBox = true
+            )
+        }
+        val watchedSeeds = listOf(
+            com.example.data.repository.WatchHistorySeed(
+                tmdbId = 1001,
+                isShow = false,
+                title = "Candidate Title #1",
+                lastWatchedAtMs = 1500L
+            ),
+            com.example.data.repository.WatchHistorySeed(
+                tmdbId = 1002,
+                isShow = true,
+                title = "Candidate Title #2",
+                lastWatchedAtMs = 3000L
+            )
+        )
+        val excludedWatched = setOf("movie/1001", "tv_1002", "movie_1003")
+
+        val results = repo.fetchRecommendedForYou(
+            watchHistory = watchedSeeds,
+            mediaType = null,
+            hideCam = true,
+            catalogFallbackCards = catalogCards,
+            limit = com.example.data.repository.MetadataRepository.RECOMMENDED_DISCOVER_LIMIT,
+            excludedWatchedKeys = excludedWatched
+        )
+
+        // Pool expands cleanly past the legacy 20-item cap up to 48
+        assertEquals(48, results.size)
+        // Watched items (both canonical & alias forms) and CAM item are strictly excluded
+        assertFalse(results.any { it.card.key == "movie/1001" })
+        assertFalse(results.any { it.card.key == "show/1002" })
+        assertFalse(results.any { it.card.key == "movie/1003" })
+        assertFalse(results.any { it.card.key == "movie/1005" })
+    }
 }

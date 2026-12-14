@@ -377,8 +377,8 @@ object WatchlistNameSanitizer {
  */
 enum class TheatreAvailabilityStatus(val badgeLabel: String, val isStreamable: Boolean) {
     IN_THEATERS_ONLY("In Theaters Only", false),
-    STREAMING_CAM("Streaming Now", true),
-    STREAMING_HD("Streaming Now", true)
+    STREAMING_CAM("", true),
+    STREAMING_HD("", true)
 }
 
 /**
@@ -511,14 +511,14 @@ object TheatreCatalogCrossReferencer {
                 quality = resolvedQuality,
                 isCam = isCamSource,
                 availableOnVseeBox = true,
-                catalogStatus = "Streaming Now"
+                catalogStatus = null
             ),
             isCam = isCamSource,
             theatreAvailability = availability,
             hasHeatVod = hasHeat,
             hasVodUltra = hasUltra,
             vodQuality = resolvedQuality,
-            sourceReason = if (isCamSource) "Streaming Now • CAM" else "Streaming Now"
+            sourceReason = if (isCamSource) "CAM" else ""
         )
     }
 

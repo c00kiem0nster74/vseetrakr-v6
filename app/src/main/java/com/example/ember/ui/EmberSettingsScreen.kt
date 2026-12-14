@@ -921,7 +921,7 @@ fun EmberSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Sci-Fi • 2h 46m • ★ 8.5 IMDb • Streaming Now on Heat",
+                                    text = "Sci-Fi • 2h 46m • ★ 8.5 IMDb • Available on Heat",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

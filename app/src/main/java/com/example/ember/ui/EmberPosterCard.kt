@@ -289,8 +289,13 @@ fun EmberPosterCard(
                     }
                 }
 
-                // Conditional Top-Left Special Flags (ONLY when CAM, Calendar Milestone, Continue Watching Episode Tag, or Explicit Catalog Status is present)
-                val statusTag = card.catalogStatus?.takeIf { it.isNotBlank() }
+                // Conditional Top-Left Special Flags (ONLY when CAM, Calendar Milestone, Continue Watching Episode Tag, or non-Streaming-Now status is present)
+                val statusTag = card.catalogStatus?.takeIf {
+                    it.isNotBlank() && !it.equals(
+                        com.example.data.repository.VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW,
+                        ignoreCase = true
+                    )
+                }
                 if (card.isCamRelease || !milestoneBadgeText.isNullOrBlank() || (!badgeText.isNullOrBlank() && landscapeMode) || statusTag != null) {
                     Column(
                         modifier = Modifier
@@ -361,12 +366,8 @@ fun EmberPosterCard(
                                 )
                             }
                         } else if (statusTag != null) {
-                            val isStreamingNow = statusTag.equals(
-                                com.example.data.repository.VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW,
-                                ignoreCase = true
-                            )
                             Surface(
-                                color = if (isStreamingNow) Color(0xFF059669).copy(alpha = 0.92f) else Color(0xFFD97706).copy(alpha = 0.92f),
+                                color = Color(0xFFD97706).copy(alpha = 0.92f),
                                 shape = RoundedCornerShape(4.dp),
                                 modifier = Modifier.testTag("status_badge_${card.key}")
                             ) {

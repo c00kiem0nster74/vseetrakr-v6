@@ -574,7 +574,7 @@ object ResilientCuratedFallbackCatalog {
             quality = "4K",
             isCam = false,
             availableOnVseeBox = true,
-            catalogStatus = if (categoryTag.startsWith("Upcoming")) "Coming Soon" else "Streaming Now",
+            catalogStatus = if (categoryTag.startsWith("Upcoming")) "Coming Soon" else null,
             releaseDate = releaseDate,
             trailerKey = trailerKey,
             addedAt = addedAt
@@ -623,7 +623,7 @@ object ResilientCuratedFallbackCatalog {
             quality = "4K",
             isCam = false,
             availableOnVseeBox = true,
-            catalogStatus = if (categoryTag.startsWith("Upcoming")) "Coming Soon" else "Streaming Now",
+            catalogStatus = if (categoryTag.startsWith("Upcoming")) "Coming Soon" else null,
             releaseDate = releaseDate,
             trailerKey = trailerKey,
             addedAt = addedAt,
