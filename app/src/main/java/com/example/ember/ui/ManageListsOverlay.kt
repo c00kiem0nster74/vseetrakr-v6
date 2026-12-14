@@ -96,8 +96,9 @@ fun ManageListsOverlay(
         existingId: String?,
         name: String,
         memberListIds: List<String>,
-        defaultSourceListId: String
-    ) -> Unit = { _, _, _, _ -> }
+        defaultSourceListId: String,
+        showOnHome: Boolean
+    ) -> Unit = { _, _, _, _, _ -> }
 ) {
     BackHandler { onClose() }
 
@@ -167,7 +168,7 @@ fun ManageListsOverlay(
     var showCombineDialog by remember { mutableStateOf(false) }
     var editingCombinedTarget by remember { mutableStateOf<UnifiedWatchlistSummary?>(null) }
     val combinableSourceLists = remember(resolvedUnifiedLists) {
-        resolvedUnifiedLists.filterNot { it.isCombined }
+        com.example.ember.CombinedWatchlistEngine.filterCombinableSourceWatchlists(resolvedUnifiedLists)
     }
 
     // Add New List tab state
@@ -543,15 +544,26 @@ fun ManageListsOverlay(
     }
 
     if (showCombineDialog) {
+        val initialShowOnHome = remember(editingCombinedTarget?.id, state.combinedWatchlists, state.homeRailConfigs) {
+            val targetId = editingCombinedTarget?.id
+            if (targetId == null) {
+                true
+            } else {
+                state.homeRailConfigs.firstOrNull { it.railId == targetId }?.isEnabled
+                    ?: state.combinedWatchlists.firstOrNull { it.id == targetId }?.showOnHome
+                    ?: true
+            }
+        }
         CombineWatchlistsDialog(
             sourceLists = combinableSourceLists,
             editingTarget = editingCombinedTarget,
+            initialShowOnHome = initialShowOnHome,
             onDismiss = {
                 showCombineDialog = false
                 editingCombinedTarget = null
             },
-            onSave = { existingId, name, memberIds, defaultSourceId ->
-                onSaveCombinedWatchlist(existingId, name, memberIds, defaultSourceId)
+            onSave = { existingId, name, memberIds, defaultSourceId, showOnHome ->
+                onSaveCombinedWatchlist(existingId, name, memberIds, defaultSourceId, showOnHome)
                 showCombineDialog = false
                 editingCombinedTarget = null
                 activeTab = "manage"
@@ -564,8 +576,15 @@ fun ManageListsOverlay(
 private fun CombineWatchlistsDialog(
     sourceLists: List<UnifiedWatchlistSummary>,
     editingTarget: UnifiedWatchlistSummary?,
+    initialShowOnHome: Boolean = true,
     onDismiss: () -> Unit,
-    onSave: (existingId: String?, name: String, memberListIds: List<String>, defaultSourceListId: String) -> Unit
+    onSave: (
+        existingId: String?,
+        name: String,
+        memberListIds: List<String>,
+        defaultSourceListId: String,
+        showOnHome: Boolean
+    ) -> Unit
 ) {
     var selectedIds by remember(editingTarget?.id, sourceLists) {
         mutableStateOf(
@@ -585,6 +604,9 @@ private fun CombineWatchlistsDialog(
                 ?.takeIf { it in selectedIds }
                 ?: selectedIds.firstOrNull().orEmpty()
         )
+    }
+    var addToHomeScreen by remember(editingTarget?.id, initialShowOnHome) {
+        mutableStateOf(initialShowOnHome)
     }
 
     val selectedLists = remember(sourceLists, selectedIds) {
@@ -624,7 +646,7 @@ private fun CombineWatchlistsDialog(
             ) {
                 if (sourceLists.size < 2) {
                     Text(
-                        text = "You need at least 2 watchlists to create a combined watchlist. Add or import another list first.",
+                        text = "You need at least 2 non-combined watchlists to create a combined watchlist. Add or import another list first.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("combine_insufficient_lists_message")
@@ -653,6 +675,11 @@ private fun CombineWatchlistsDialog(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         sourceLists.forEach { list ->
                             val isChecked = list.id in selectedIds
+                            val sourceBadgeLabel = com.example.ember.CombinedWatchlistEngine.formatSourceOriginBadge(
+                                source = list.source,
+                                isVseeBoxList = list.isVseeBoxList,
+                                watchlistId = list.id
+                            )
                             Surface(
                                 onClick = {
                                     val next = if (isChecked) selectedIds - list.id else selectedIds + list.id
@@ -692,13 +719,23 @@ private fun CombineWatchlistsDialog(
                                         onCheckedChange = null
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = list.cleanName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = list.cleanName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            CombineSourceOriginBadgePill(
+                                                label = sourceBadgeLabel,
+                                                testTag = "combine_member_source_badge_${list.id}"
+                                            )
+                                        }
                                         Text(
                                             text = "${list.itemCount} ${if (list.itemCount == 1) "title" else "titles"}",
                                             style = MaterialTheme.typography.labelSmall,
@@ -748,6 +785,11 @@ private fun CombineWatchlistsDialog(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             selectedLists.forEach { member ->
                                 val isDefault = member.id == effectiveDefaultSourceId
+                                val sourceBadgeLabel = com.example.ember.CombinedWatchlistEngine.formatSourceOriginBadge(
+                                    source = member.source,
+                                    isVseeBoxList = member.isVseeBoxList,
+                                    watchlistId = member.id
+                                )
                                 Surface(
                                     onClick = { defaultSourceId = member.id },
                                     color = if (isDefault) {
@@ -785,10 +827,64 @@ private fun CombineWatchlistsDialog(
                                             style = MaterialTheme.typography.bodySmall,
                                             fontWeight = if (isDefault) FontWeight.Bold else FontWeight.Medium,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        CombineSourceOriginBadgePill(
+                                            label = sourceBadgeLabel,
+                                            testTag = "combine_default_source_badge_${member.id}"
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    // 4. Add to Home Screen? option
+                    Surface(
+                        onClick = { addToHomeScreen = !addToHomeScreen },
+                        color = if (addToHomeScreen) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (addToHomeScreen) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
+                            .testTag("combine_add_to_home_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Checkbox(
+                                checked = addToHomeScreen,
+                                onCheckedChange = null
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Add to Home Screen?",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Pin this combined watchlist as a Home screen rail",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
@@ -803,7 +899,8 @@ private fun CombineWatchlistsDialog(
                         editingTarget?.id,
                         saveAsName.trim(),
                         orderedMemberIds,
-                        effectiveDefaultSourceId
+                        effectiveDefaultSourceId,
+                        addToHomeScreen
                     )
                 },
                 enabled = canSave,
@@ -828,6 +925,30 @@ private fun CombineWatchlistsDialog(
         },
         modifier = Modifier.testTag("combine_watchlists_dialog")
     )
+}
+
+@Composable
+private fun CombineSourceOriginBadgePill(
+    label: String,
+    testTag: String
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .testTag(testTag)
+        )
+    }
 }
 
 @Composable

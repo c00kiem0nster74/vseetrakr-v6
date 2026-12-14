@@ -622,14 +622,54 @@ object CombinedWatchlistEngine {
         )
     }
 
+    /**
+     * Human-readable source origin badge shown in the Combined Watchlist builder
+     * and default source selector (Trakt, Trakt VIP, Curated, vSeeBox, IMDb, Letterboxd, Imported, Local).
+     */
+    fun formatSourceOriginBadge(
+        source: String,
+        isVseeBoxList: Boolean = false,
+        watchlistId: String = ""
+    ): String {
+        val norm = source.trim().lowercase(Locale.US)
+        return when {
+            norm == CombinedWatchlistDefinition.SOURCE_COMBINED ||
+                watchlistId.startsWith(CombinedWatchlistDefinition.ID_PREFIX) -> "Combined"
+            norm == "trakt_vip" -> "Trakt VIP"
+            norm == "trakt" || watchlistId == "trakt_watchlist" || watchlistId.startsWith("trakt_") -> "Trakt"
+            isVseeBoxList || norm == "vseebox" || watchlistId.startsWith("vsee_list_") -> "vSeeBox"
+            norm == "seasonal" || norm == "curated" || HomeRailConfigItem.isBuiltinRailId(watchlistId) -> "Curated"
+            norm == "imdb" -> "IMDb"
+            norm == "letterboxd" -> "Letterboxd"
+            norm == "custom" || norm == "imported" -> "Imported"
+            else -> "Local"
+        }
+    }
+
+    /**
+     * Strictly excludes already-combined watchlists so users can only combine
+     * 2 or more non-combined source watchlists.
+     */
+    fun filterCombinableSourceWatchlists(
+        watchlists: List<UnifiedWatchlistSummary>
+    ): List<UnifiedWatchlistSummary> = watchlists.filterNot { wl ->
+        wl.isCombined ||
+            wl.source.equals(CombinedWatchlistDefinition.SOURCE_COMBINED, ignoreCase = true) ||
+            wl.id.startsWith(CombinedWatchlistDefinition.ID_PREFIX)
+    }
+
     fun validate(
         name: String,
         memberListIds: List<String>,
-        defaultSourceListId: String
+        defaultSourceListId: String,
+        combinedListIds: Set<String> = emptySet()
     ): String? {
         val cleanName = name.trim()
         if (cleanName.isBlank()) return "Enter a name in Save As."
         val distinctMembers = memberListIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (distinctMembers.any { it in combinedListIds || it.startsWith(CombinedWatchlistDefinition.ID_PREFIX) }) {
+            return "Combined watchlists cannot be re-combined. Select standard source watchlists only."
+        }
         if (distinctMembers.size < 2) return "Select at least 2 watchlists to combine."
         if (defaultSourceListId.trim() !in distinctMembers) {
             return "Choose a default source watchlist from the selected lists."

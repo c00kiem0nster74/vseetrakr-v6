@@ -312,6 +312,8 @@ fun GlobalWatchlistQuickActionDialog(
                                 label = "${wl.cleanName} (${wl.itemCount})",
                                 icon = TrakrIcons.Watchlist,
                                 showFocusHighlight = hasUserDpadInput,
+                                badgeText = if (wl.isCombined) "Combined" else null,
+                                badgeTestTag = if (wl.isCombined) "quick_action_combined_badge_${wl.id}" else null,
                                 testTag = "quick_action_watchlist_${wl.id}",
                                 onClick = { onToggleSpecificWatchlist(wl.id) }
                             )
@@ -354,6 +356,8 @@ private fun GlobalQuickActionRow(
     testTag: String,
     onClick: () -> Unit,
     showFocusHighlight: Boolean = true,
+    badgeText: String? = null,
+    badgeTestTag: String? = null,
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -394,8 +398,27 @@ private fun GlobalQuickActionRow(
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            if (!badgeText.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                    modifier = if (badgeTestTag != null) Modifier.testTag(badgeTestTag) else Modifier
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
         }
     }
 }

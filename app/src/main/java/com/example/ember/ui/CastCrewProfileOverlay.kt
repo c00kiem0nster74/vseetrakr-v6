@@ -75,9 +75,35 @@ import com.example.ui.components.tvSelectionOutline
 private val WatchlistGreenCheck = Color(0xFF22C55E)
 private val ProfileImdbGold = Color(0xFFF5C518)
 
+sealed interface QuickWatchlistAction {
+    data class ToggleSingle(val watchlist: UnifiedWatchlistSummary) : QuickWatchlistAction
+    data class OpenPicker(val watchlists: List<UnifiedWatchlistSummary>) : QuickWatchlistAction
+}
+
+/**
+ * Resolves single-list direct toggle vs. multi-list picker behavior when the user triggers
+ * a quick Watchlist action:
+ * - If exactly 1 user watchlist exists (excluding built-in curated rails such as Seasonal Picks),
+ *   toggles membership directly on that watchlist without opening a picker dialog.
+ * - If multiple watchlists exist (or none yet), opens [WatchlistsSelectorModal].
+ */
+fun resolveQuickWatchlistAction(
+    watchlists: List<UnifiedWatchlistSummary>
+): QuickWatchlistAction {
+    val userWatchlists = watchlists.filterNot { wl ->
+        com.example.ember.HomeRailConfigItem.isBuiltinRailId(wl.id) ||
+            wl.source.equals(com.example.data.local.SyncedWatchlistEntity.SOURCE_SEASONAL, ignoreCase = true)
+    }
+    return if (userWatchlists.size == 1) {
+        QuickWatchlistAction.ToggleSingle(userWatchlists.first())
+    } else {
+        QuickWatchlistAction.OpenPicker(watchlists)
+    }
+}
+
 /**
  * Resolves the unified watchlist collection for the Watchlists Selector Modal,
- * falling back cleanly to syncedWatchlists + vseeLists + Trakt Watchlist when needed.
+ * falling back cleanly to syncedWatchlists + vseeLists + combinedWatchlists + Trakt Watchlist when needed.
  */
 fun resolveUnifiedWatchlistsForModal(state: EmberUiState): List<UnifiedWatchlistSummary> {
     if (state.unifiedWatchlists.isNotEmpty()) return state.unifiedWatchlists
@@ -124,6 +150,24 @@ fun resolveUnifiedWatchlistsForModal(state: EmberUiState): List<UnifiedWatchlist
                         source = "vseebox",
                         isVseeBoxList = true,
                         vseeListId = wl.id
+                    )
+                )
+            }
+        }
+        state.combinedWatchlists.forEach { def ->
+            if (seenIds.add(def.id)) {
+                add(
+                    UnifiedWatchlistSummary(
+                        id = def.id,
+                        cleanName = WatchlistNameSanitizer.clean(def.name, fallback = "Combined Watchlist"),
+                        rawName = def.name,
+                        itemCount = 0,
+                        source = com.example.ember.CombinedWatchlistDefinition.SOURCE_COMBINED,
+                        isVseeBoxList = false,
+                        isDeletable = true,
+                        isCombined = true,
+                        memberListIds = def.memberListIds,
+                        defaultSourceListId = def.defaultSourceListId
                     )
                 )
             }
@@ -208,15 +252,64 @@ fun WatchlistsSelectorModal(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = wl.cleanName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = if (isInList) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = wl.cleanName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (isInList) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (wl.isCombined) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                                                shape = RoundedCornerShape(6.dp),
+                                                border = BorderStroke(
+                                                    width = 0.75.dp,
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                                )
+                                            ) {
+                                                Text(
+                                                    text = "Combined",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        .testTag("watchlist_modal_combined_badge_${wl.id}")
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (wl.isCombined) {
+                                        val defaultName = watchlists
+                                            .firstOrNull { it.id == wl.defaultSourceListId }
+                                            ?.cleanName
+                                        Text(
+                                            text = buildString {
+                                                append("Combines ${wl.memberListIds.size} lists")
+                                                if (!defaultName.isNullOrBlank()) {
+                                                    append(" • Default: $defaultName")
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                                 if (isInList) {
                                     Spacer(Modifier.width(10.dp))
                                     Icon(
@@ -284,7 +377,13 @@ fun CastCrewProfileOverlay(
     }
     val movieCount = remember(profile.filmography) { profile.filmography.count { !it.isShow } }
     val showCount = remember(profile.filmography) { profile.filmography.count { it.isShow } }
-    val modalWatchlists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists, state.isTraktConnected) {
+    val modalWatchlists = remember(
+        state.unifiedWatchlists,
+        state.syncedWatchlists,
+        state.vseeLists,
+        state.combinedWatchlists,
+        state.isTraktConnected
+    ) {
         resolveUnifiedWatchlistsForModal(state)
     }
 
@@ -511,7 +610,12 @@ fun CastCrewProfileOverlay(
                     credit = credit,
                     inWatchlistCount = inWatchlistCount,
                     onOpenTitle = { onOpenTitle(creditCard) },
-                    onOpenWatchlistSelector = { watchlistModalCard = creditCard },
+                    onOpenWatchlistSelector = {
+                        when (val action = resolveQuickWatchlistAction(modalWatchlists)) {
+                            is QuickWatchlistAction.ToggleSingle -> onToggleWatchlist(action.watchlist.id, creditCard)
+                            is QuickWatchlistAction.OpenPicker -> watchlistModalCard = creditCard
+                        }
+                    },
                     onLongPress = { onLongPressCard(creditCard) }
                 )
             }

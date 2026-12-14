@@ -1,6 +1,7 @@
 package com.example.ember.ui
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
@@ -114,7 +116,7 @@ fun EmberWatchlistsScreen(
 ) {
     val activeMediaTypeKey = state.activeMediaTypeKey
     val isMoviesMode = activeMediaTypeKey == "movie"
-    val allUnifiedLists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
+    val allUnifiedLists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists, state.combinedWatchlists) {
         if (state.unifiedWatchlists.isNotEmpty()) {
             state.unifiedWatchlists
         } else {
@@ -142,6 +144,22 @@ fun EmberWatchlistsScreen(
                             source = "vseebox",
                             isVseeBoxList = true,
                             vseeListId = wl.id
+                        )
+                    )
+                }
+                state.combinedWatchlists.forEach { def ->
+                    add(
+                        UnifiedWatchlistSummary(
+                            id = def.id,
+                            cleanName = WatchlistNameSanitizer.clean(def.name, fallback = "Combined Watchlist"),
+                            rawName = def.name,
+                            itemCount = 0,
+                            source = com.example.ember.CombinedWatchlistDefinition.SOURCE_COMBINED,
+                            isVseeBoxList = false,
+                            isDeletable = true,
+                            isCombined = true,
+                            memberListIds = def.memberListIds,
+                            defaultSourceListId = def.defaultSourceListId
                         )
                     )
                 }
@@ -539,6 +557,35 @@ fun EmberWatchlistsScreen(
                     optionTestTagPrefix = "watchlist_chip",
                     modifier = Modifier.widthIn(min = 120.dp, max = 230.dp)
                 )
+                if (activeSelectionMode == "personal" && selectedPersonalList?.isCombined == true) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                        modifier = Modifier.testTag("watchlists_active_combined_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Layers,
+                                contentDescription = "Combined Watchlist",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "Combined",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
 
             // Curated Watchlists Dropdown (grid only updates on explicit selection, never on focus)
@@ -636,6 +683,50 @@ fun EmberWatchlistsScreen(
             onResetFilters = { localFilters = EmberFilters(type = activeMediaTypeKey) },
             showSliderButton = !hasParentFiltersButton
         )
+
+        if (activeSelectionMode == "personal" && selectedPersonalList?.isCombined == true) {
+            val memberNames = remember(selectedPersonalList, allUnifiedLists) {
+                val byId = allUnifiedLists.associateBy { it.id }
+                selectedPersonalList.memberListIds.mapNotNull { byId[it]?.cleanName }
+            }
+            val defaultSourceName = remember(selectedPersonalList, allUnifiedLists) {
+                val defaultId = selectedPersonalList.defaultSourceListId
+                allUnifiedLists.firstOrNull { it.id == defaultId }?.cleanName
+            }
+            val summaryText = buildString {
+                if (memberNames.isNotEmpty()) {
+                    append("Combined from: ")
+                    append(memberNames.joinToString(" + "))
+                } else {
+                    append("Combined watchlist (${selectedPersonalList.memberListIds.size} lists)")
+                }
+                if (!defaultSourceName.isNullOrBlank()) {
+                    append(" • Default source: $defaultSourceName")
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+                    .testTag("watchlists_combined_membership_banner"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Layers,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
 
         // 5. Watchlist Poster Grid
         when {

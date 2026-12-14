@@ -695,6 +695,27 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun observeSettingsAndConnection() {
         viewModelScope.launch {
+            if (prefs.consumePendingCleanStartupReset()) {
+                val savedDefault = runCatching { prefs.getDefaultFilter() }.getOrNull()
+                val hideCam = runCatching { prefs.getHideCam() }.getOrDefault(UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS)
+                val resetFilters = (savedDefault ?: EmberFilters(type = "show", hideCam = hideCam))
+                    .copy(type = "show", hideCam = savedDefault?.hideCam ?: hideCam)
+                _uiState.update { state ->
+                    state.copy(
+                        currentScreen = EmberScreen.Home,
+                        activeMediaType = com.example.model.MediaType.SHOW,
+                        lastViewedHomeRailId = "continue_watching",
+                        query = "",
+                        defaultFilters = savedDefault?.copy(type = "show"),
+                        filters = resetFilters,
+                        discoverFilters = resetFilters,
+                        globalStreamingServices = resetFilters.services,
+                        pendingDrillDownReturn = null
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             prefs.isTraktConnected.collectLatest { connected ->
                 _uiState.update { it.copy(isTraktConnected = connected) }
                 if (connected) {
@@ -6953,6 +6974,37 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Persists clean startup defaults when exiting via the Home exit confirmation dialog so
+     * the next cold start opens on Home with Shows selected, saved/default filters applied,
+     * and Continue Watching as the active Home rail.
+     */
+    fun prepareCleanStartupResetForExit(onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            runCatching {
+                val savedDefault = prefs.getDefaultFilter()
+                val hideCam = prefs.getHideCam()
+                val resetFilters = (savedDefault ?: EmberFilters(type = "show", hideCam = hideCam))
+                    .copy(type = "show", hideCam = savedDefault?.hideCam ?: hideCam)
+                prefs.persistCleanStartupResetForExit()
+                _uiState.update { state ->
+                    state.copy(
+                        currentScreen = EmberScreen.Home,
+                        activeMediaType = com.example.model.MediaType.SHOW,
+                        lastViewedHomeRailId = "continue_watching",
+                        query = "",
+                        filters = resetFilters,
+                        discoverFilters = resetFilters,
+                        globalStreamingServices = resetFilters.services,
+                        pendingDrillDownReturn = null
+                    )
+                }
+                syncAllSyncedDataBeforeClose()
+            }
+            onComplete()
+        }
+    }
+
     // ---- Pillar 3 & 5: Unified Local/Cloud Watchlists & Reorderable Home Rails ----
 
     fun selectSyncedWatchlist(watchlistId: String) {
@@ -7379,7 +7431,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val cleanName = WatchlistNameSanitizer.clean(name, fallback = "")
         val cleanMembers = memberListIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        val validationError = CombinedWatchlistEngine.validate(cleanName, cleanMembers, defaultSourceListId)
+        val existingCombinedIds = _uiState.value.combinedWatchlists.map { it.id }.toSet()
+        val validationError = CombinedWatchlistEngine.validate(
+            name = cleanName,
+            memberListIds = cleanMembers,
+            defaultSourceListId = defaultSourceListId,
+            combinedListIds = existingCombinedIds
+        )
         if (validationError != null) {
             showMessage(validationError)
             return
@@ -7395,19 +7453,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 name = cleanName,
                 memberListIds = cleanMembers,
                 defaultSourceListId = defaultSourceListId.trim(),
-                showOnHome = existing?.showOnHome ?: showOnHome,
+                showOnHome = showOnHome,
                 createdAtMs = existing?.createdAtMs ?: now,
                 updatedAtMs = now
             )
             prefs.saveCombinedWatchlist(definition)
 
-            if (existing == null && showOnHome) {
-                val hasCustom = prefs.hasCustomHomeRailSelectionFlow.first()
-                if (hasCustom) {
-                    val enabled = prefs.getEnabledHomeRailIds()
-                    if (id !in enabled) {
-                        prefs.setEnabledHomeRailIds(enabled + id)
-                    }
+            val hasCustom = prefs.hasCustomHomeRailSelectionFlow.first()
+            if (hasCustom) {
+                val enabled = prefs.getEnabledHomeRailIds()
+                if (showOnHome && id !in enabled) {
+                    prefs.setEnabledHomeRailIds(enabled + id)
+                } else if (!showOnHome && id in enabled) {
+                    prefs.setEnabledHomeRailIds(enabled - id)
                 }
             }
 

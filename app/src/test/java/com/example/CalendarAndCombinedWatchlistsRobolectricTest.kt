@@ -21,14 +21,21 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.SyncedWatchlistEntity
 import com.example.data.local.UserPreferencesDataStore
 import com.example.ember.CombinedWatchlistDefinition
 import com.example.ember.CombinedWatchlistEngine
 import com.example.ember.EmberCard
+import com.example.ember.EmberFilters
 import com.example.ember.EmberUiState
+import com.example.ember.HomeRailConfigItem
 import com.example.ember.UnifiedWatchlistSummary
 import com.example.ember.ui.EmberCalendarSection
+import com.example.ember.ui.EmberTitleOverlay
 import com.example.ember.ui.ManageListsOverlay
+import com.example.ember.ui.QuickWatchlistAction
+import com.example.ember.ui.resolveInitialHomeRailKey
+import com.example.ember.ui.resolveQuickWatchlistAction
 import com.example.model.CalendarEntry
 import com.example.model.MediaType
 import com.example.ui.components.tvFocusBorderOverlay
@@ -36,6 +43,7 @@ import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.VSeeTrakrTheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -190,10 +198,18 @@ class CalendarAndCombinedWatchlistsRobolectricTest {
         val mergedMovie = merged.first { !it.isShow && it.title.contains("Dune") }
         assertTrue(mergedMovie.services.contains("Max"))
 
-        // Validation enforces >= 2 lists, Save As name, and valid default source
+        // Validation enforces >= 2 lists, Save As name, valid default source, and forbids re-combining combined lists
         assertNotNull(CombinedWatchlistEngine.validate("My Mix", listOf("wl_1"), "wl_1"))
         assertNotNull(CombinedWatchlistEngine.validate("", listOf("wl_1", "wl_2"), "wl_1"))
         assertNotNull(CombinedWatchlistEngine.validate("My Mix", listOf("wl_1", "wl_2"), "wl_3"))
+        assertNotNull(
+            CombinedWatchlistEngine.validate(
+                name = "Nested Mix",
+                memberListIds = listOf("wl_1", "combined_99"),
+                defaultSourceListId = "wl_1",
+                combinedListIds = setOf("combined_99")
+            )
+        )
         assertNull(CombinedWatchlistEngine.validate("My Mix", listOf("wl_1", "wl_2"), "wl_2"))
 
         // Cloud metadata round-trip for Firestore sync
@@ -255,21 +271,22 @@ class CalendarAndCombinedWatchlistsRobolectricTest {
     }
 
     @Test
-    fun manageListsOverlayCombineDialogRequiresTwoListsAndDeletePromptsExportWithoutDeletingMembers() {
+    fun manageListsOverlayCombineDialogRequiresTwoListsShowsSourceBadgesHomeToggleAndExcludesCombined() {
         val list1 = UnifiedWatchlistSummary(
             id = "wl_trakt",
             cleanName = "Sci-Fi Queue",
             rawName = "Sci-Fi Queue",
             itemCount = 5,
-            source = "local",
+            source = "trakt",
             isDeletable = true
         )
         val list2 = UnifiedWatchlistSummary(
-            id = "wl_local",
+            id = "vsee_list_42",
             cleanName = "Friday Movies",
             rawName = "Friday Movies",
             itemCount = 4,
-            source = "local",
+            source = "vseebox",
+            isVseeBoxList = true,
             isDeletable = true
         )
         val existingCombined = UnifiedWatchlistSummary(
@@ -280,7 +297,7 @@ class CalendarAndCombinedWatchlistsRobolectricTest {
             source = CombinedWatchlistDefinition.SOURCE_COMBINED,
             isDeletable = true,
             isCombined = true,
-            memberListIds = listOf("wl_trakt", "wl_local"),
+            memberListIds = listOf("wl_trakt", "vsee_list_42"),
             defaultSourceListId = "wl_trakt"
         )
         val state = EmberUiState(
@@ -292,6 +309,7 @@ class CalendarAndCombinedWatchlistsRobolectricTest {
         var savedName = ""
         var savedMembers = emptyList<String>()
         var savedDefault = ""
+        var savedShowOnHome = true
         var deletedId = ""
         var deletedExportFirst = false
 
@@ -311,11 +329,12 @@ class CalendarAndCombinedWatchlistsRobolectricTest {
                     onPreviewRawText = { _, _, _ -> },
                     onCommitImport = { _, _, _ -> },
                     onClearImportPreview = {},
-                    onSaveCombinedWatchlist = { existingId, name, members, defaultSource ->
+                    onSaveCombinedWatchlist = { existingId, name, members, defaultSource, showOnHome ->
                         savedExistingId = existingId
                         savedName = name
                         savedMembers = members
                         savedDefault = defaultSource
+                        savedShowOnHome = showOnHome
                     }
                 )
             }
@@ -325,21 +344,34 @@ class CalendarAndCombinedWatchlistsRobolectricTest {
         composeRule.onNodeWithTag("manage_lists_combine_button").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("combine_watchlists_dialog").assertIsDisplayed()
 
+        // Already-combined watchlist must NEVER be offered for re-combining
+        composeRule.onNodeWithTag("combine_member_checkbox_combined_existing").assertDoesNotExist()
+
+        // Source origin badges must appear on member rows
+        composeRule.onNodeWithTag("combine_member_source_badge_wl_trakt", useUnmergedTree = true)
+            .assertTextContains("Trakt")
+        composeRule.onNodeWithTag("combine_member_source_badge_vsee_list_42", useUnmergedTree = true)
+            .assertTextContains("vSeeBox")
+
         // Save must be disabled until 2+ lists are checked AND Save As name is entered
         composeRule.onNodeWithTag("combine_save_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("combine_member_checkbox_wl_trakt").performClick()
         composeRule.onNodeWithTag("combine_save_as_input").performTextInput("Weekend Mix")
         composeRule.onNodeWithTag("combine_save_button").assertIsNotEnabled()
 
-        // Checking second list enables Save; select wl_local as designated Default Source
-        composeRule.onNodeWithTag("combine_member_checkbox_wl_local").performScrollTo().performClick()
-        composeRule.onNodeWithTag("combine_default_source_wl_local").performScrollTo().performClick()
+        // Checking second list enables Save; Default Source rows display origin badges; toggle Add to Home Screen? off
+        composeRule.onNodeWithTag("combine_member_checkbox_vsee_list_42").performScrollTo().performClick()
+        composeRule.onNodeWithTag("combine_default_source_vsee_list_42").performScrollTo().performClick()
+        composeRule.onNodeWithTag("combine_default_source_badge_vsee_list_42", useUnmergedTree = true)
+            .assertTextContains("vSeeBox")
+        composeRule.onNodeWithTag("combine_add_to_home_toggle").performScrollTo().performClick()
         composeRule.onNodeWithTag("combine_save_button").assertIsEnabled().performClick()
 
         assertNull(savedExistingId)
         assertEquals("Weekend Mix", savedName)
-        assertEquals(listOf("wl_trakt", "wl_local"), savedMembers)
-        assertEquals("wl_local", savedDefault)
+        assertEquals(listOf("wl_trakt", "vsee_list_42"), savedMembers)
+        assertEquals("vsee_list_42", savedDefault)
+        assertFalse(savedShowOnHome)
 
         // Combined watchlist row shows badge, Edit button, and triggers safe-delete export prompt
         composeRule.onNodeWithTag("manage_list_combined_badge_combined_existing").assertIsDisplayed()
@@ -354,6 +386,191 @@ class CalendarAndCombinedWatchlistsRobolectricTest {
 
         assertEquals("combined_existing", deletedId)
         assertTrue(deletedExportFirst)
+    }
+
+    @Test
+    fun startupDefaultsToContinueWatchingAndExitResetPersistsShowsDefaultFiltersAndContinueWatching() = runBlocking {
+        // Home initial rail defaults to Continue Watching in Shows mode when no override is set
+        val showsRails = listOf(
+            "continue_watching",
+            HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU,
+            "trakt_watchlist"
+        )
+        assertEquals(
+            "continue_watching",
+            resolveInitialHomeRailKey(
+                railTabKeys = showsRails,
+                lastViewedRailId = "",
+                isMoviesMode = false
+            )
+        )
+        // Movies mode still prioritizes Recommended
+        assertEquals(
+            HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU,
+            resolveInitialHomeRailKey(
+                railTabKeys = showsRails,
+                lastViewedRailId = "continue_watching",
+                isMoviesMode = true
+            )
+        )
+
+        // Exit dialog clean startup reset persists Shows + saved default filter services + Continue Watching
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefs = UserPreferencesDataStore(context)
+        prefs.clearAll()
+
+        prefs.saveDefaultFilter(
+            EmberFilters(
+                type = "show",
+                services = listOf("Apple TV+", "Max"),
+                hideCam = true
+            )
+        )
+        // Simulate user switching to Movies, a different Home rail, and transient Netflix filter before exiting
+        prefs.setActiveMediaType(MediaType.MOVIE)
+        prefs.setLastViewedHomeRailId("trakt_watchlist")
+        prefs.setGlobalStreamingServices(listOf("Netflix"))
+
+        prefs.persistCleanStartupResetForExit()
+
+        assertEquals(MediaType.SHOW, prefs.getActiveMediaType())
+        assertEquals("continue_watching", prefs.getLastViewedHomeRailId())
+        assertEquals(listOf("Apple", "Max"), prefs.getGlobalStreamingServices())
+        assertTrue(prefs.hasPendingCleanStartupReset())
+        assertTrue(prefs.consumePendingCleanStartupReset())
+        assertFalse(prefs.consumePendingCleanStartupReset())
+    }
+
+    @Test
+    fun quickWatchlistActionTogglesDirectlyWhenSingleListExistsAndOpensPickerWhenMultipleExist() {
+        val seasonalBuiltIn = UnifiedWatchlistSummary(
+            id = HomeRailConfigItem.BUILTIN_SEASONAL_PICKS,
+            cleanName = "Seasonal Picks",
+            rawName = "Seasonal Picks",
+            itemCount = 12,
+            source = SyncedWatchlistEntity.SOURCE_SEASONAL
+        )
+        val singleUserList = UnifiedWatchlistSummary(
+            id = "trakt_watchlist",
+            cleanName = "Watchlist",
+            rawName = "Watchlist",
+            itemCount = 3,
+            source = "trakt"
+        )
+        val secondUserList = UnifiedWatchlistSummary(
+            id = "combined_weekend",
+            cleanName = "Weekend Mix",
+            rawName = "Weekend Mix",
+            itemCount = 6,
+            source = CombinedWatchlistDefinition.SOURCE_COMBINED,
+            isCombined = true,
+            memberListIds = listOf("trakt_watchlist", "local_1"),
+            defaultSourceListId = "trakt_watchlist"
+        )
+
+        // Built-in Seasonal Picks does not count as a second user watchlist -> direct single-list toggle
+        val singleAction = resolveQuickWatchlistAction(listOf(seasonalBuiltIn, singleUserList))
+        assertTrue(singleAction is QuickWatchlistAction.ToggleSingle)
+        assertEquals("trakt_watchlist", (singleAction as QuickWatchlistAction.ToggleSingle).watchlist.id)
+
+        // 2+ user watchlists -> open multi-list picker
+        val multiAction = resolveQuickWatchlistAction(listOf(singleUserList, secondUserList))
+        assertTrue(multiAction is QuickWatchlistAction.OpenPicker)
+
+        // Verify EmberTitleOverlay skips picker modal when only 1 user watchlist exists
+        val movieCard = EmberCard(
+            key = "movie/693134",
+            type = "movie",
+            title = "Dune: Part Two",
+            year = 2024
+        )
+        val toggledIds = mutableListOf<String>()
+        val singleState = EmberUiState(
+            unifiedWatchlists = listOf(seasonalBuiltIn, singleUserList),
+            activeCard = movieCard
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme {
+                EmberTitleOverlay(
+                    state = singleState,
+                    onClose = {},
+                    onRetry = {},
+                    onSelectSeason = {},
+                    onLaunchHeatVod = { _, _, _ -> },
+                    onLaunchVodUltra = { _, _, _ -> },
+                    onPlayTrailer = {},
+                    onOpenEpisodeDetail = { _, _, _ -> },
+                    onToggleMovieWatched = {},
+                    onToggleEpisodeWatched = { _, _, _ -> },
+                    onToggleUnifiedWatchlist = { wlId, _ -> toggledIds.add(wlId) }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("consolidated_watchlist_chip").assertIsDisplayed().performClick()
+        assertEquals(listOf("trakt_watchlist"), toggledIds)
+        composeRule.onNodeWithTag("watchlists_selector_modal").assertDoesNotExist()
+    }
+
+    @Test
+    fun titleOverlayOpensWatchlistPickerWithCombinedBadgeWhenMultipleWatchlistsExist() {
+        val list1 = UnifiedWatchlistSummary(
+            id = "trakt_watchlist",
+            cleanName = "Watchlist",
+            rawName = "Watchlist",
+            itemCount = 3,
+            source = "trakt"
+        )
+        val combinedList = UnifiedWatchlistSummary(
+            id = "combined_weekend",
+            cleanName = "Weekend Mix",
+            rawName = "Weekend Mix",
+            itemCount = 6,
+            source = CombinedWatchlistDefinition.SOURCE_COMBINED,
+            isCombined = true,
+            memberListIds = listOf("trakt_watchlist", "local_1"),
+            defaultSourceListId = "trakt_watchlist"
+        )
+        val movieCard = EmberCard(
+            key = "movie/693134",
+            type = "movie",
+            title = "Dune: Part Two",
+            year = 2024
+        )
+        val toggledIds = mutableListOf<String>()
+        val multiState = EmberUiState(
+            unifiedWatchlists = listOf(list1, combinedList),
+            activeCard = movieCard
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme {
+                EmberTitleOverlay(
+                    state = multiState,
+                    onClose = {},
+                    onRetry = {},
+                    onSelectSeason = {},
+                    onLaunchHeatVod = { _, _, _ -> },
+                    onLaunchVodUltra = { _, _, _ -> },
+                    onPlayTrailer = {},
+                    onOpenEpisodeDetail = { _, _, _ -> },
+                    onToggleMovieWatched = {},
+                    onToggleEpisodeWatched = { _, _, _ -> },
+                    onToggleUnifiedWatchlist = { wlId, _ -> toggledIds.add(wlId) }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("consolidated_watchlist_chip").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("watchlists_selector_modal").assertIsDisplayed()
+        composeRule.onNodeWithTag("watchlist_modal_combined_badge_combined_weekend", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Combined")
+
+        composeRule.onNodeWithTag("watchlist_modal_item_trakt_watchlist").performClick()
+        composeRule.onNodeWithTag("watchlist_modal_item_combined_weekend").performClick()
+        assertEquals(listOf("trakt_watchlist", "combined_weekend"), toggledIds)
     }
 
     @Test

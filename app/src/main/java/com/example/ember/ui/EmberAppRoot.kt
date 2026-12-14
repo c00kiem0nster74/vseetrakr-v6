@@ -135,6 +135,7 @@ fun EmberAppRoot(
     val discoverGridState = rememberLazyGridState()
     var isSidebarExpanded by rememberSaveable { mutableStateOf(false) }
     var globalQuickActionCard by remember { mutableStateOf<com.example.ember.EmberCard?>(null) }
+    var globalWatchlistPickerCard by remember { mutableStateOf<com.example.ember.EmberCard?>(null) }
     var showHomeExitDialog by remember { mutableStateOf(false) }
     val homeDoubleBackTracker = remember { HomeDoubleBackExitTracker() }
 
@@ -167,6 +168,7 @@ fun EmberAppRoot(
         state.selectedEpisodeDetail == null &&
         state.activeCard == null &&
         globalQuickActionCard == null &&
+        globalWatchlistPickerCard == null &&
         !state.showProfilePickerOverlay &&
         state.pendingPinProfile == null
 
@@ -223,12 +225,13 @@ fun EmberAppRoot(
                 onPreviewRawText = viewModel::previewImportFromRawText,
                 onCommitImport = viewModel::commitWatchlistImport,
                 onClearImportPreview = viewModel::clearImportPreview,
-                onSaveCombinedWatchlist = { existingId, name, memberIds, defaultSourceId ->
+                onSaveCombinedWatchlist = { existingId, name, memberIds, defaultSourceId, showOnHome ->
                     viewModel.saveCombinedWatchlist(
                         existingId = existingId,
                         name = name,
                         memberListIds = memberIds,
-                        defaultSourceListId = defaultSourceId
+                        defaultSourceListId = defaultSourceId,
+                        showOnHome = showOnHome
                     )
                 }
             )
@@ -738,6 +741,15 @@ fun EmberAppRoot(
     }
 
     // Global Long-Press OK Watchlist & Quick Actions Dialog (accessible from any screen)
+    val modalWatchlistsForGlobalPicker = remember(
+        state.unifiedWatchlists,
+        state.syncedWatchlists,
+        state.vseeLists,
+        state.combinedWatchlists,
+        state.isTraktConnected
+    ) {
+        resolveUnifiedWatchlistsForModal(state)
+    }
     globalQuickActionCard?.let { selectedCard ->
         val watchedKeys = state.watchedMediaKeys()
         val mediaKey = selectedCard.toProgressMediaKey()
@@ -751,10 +763,21 @@ fun EmberAppRoot(
             isWatched = isWatched,
             isInWatchlist = isInWatchlist,
             isInContinueWatching = isInContinueWatching,
-            unifiedWatchlists = state.unifiedWatchlists,
+            unifiedWatchlists = modalWatchlistsForGlobalPicker,
             onToggleDefaultWatchlist = {
                 globalQuickActionCard = null
-                viewModel.toggleCardWatchlistFromQuickMenu(selectedCard)
+                when (val action = resolveQuickWatchlistAction(modalWatchlistsForGlobalPicker)) {
+                    is QuickWatchlistAction.ToggleSingle -> {
+                        viewModel.toggleCardInUnifiedWatchlist(action.watchlist.id, selectedCard)
+                    }
+                    is QuickWatchlistAction.OpenPicker -> {
+                        if (modalWatchlistsForGlobalPicker.isEmpty()) {
+                            viewModel.toggleCardWatchlistFromQuickMenu(selectedCard)
+                        } else {
+                            globalWatchlistPickerCard = selectedCard
+                        }
+                    }
+                }
             },
             onToggleSpecificWatchlist = { watchlistId ->
                 globalQuickActionCard = null
@@ -784,12 +807,24 @@ fun EmberAppRoot(
         )
     }
 
+    globalWatchlistPickerCard?.let { pickerCard ->
+        WatchlistsSelectorModal(
+            card = pickerCard,
+            watchlists = modalWatchlistsForGlobalPicker,
+            containingWatchlistIds = state.watchlistIdsContaining(pickerCard),
+            onToggleWatchlist = { wlId -> viewModel.toggleCardInUnifiedWatchlist(wlId, pickerCard) },
+            onDismiss = { globalWatchlistPickerCard = null }
+        )
+    }
+
     // Double-Back Exit Confirmation Dialog on Home Screen ("Exit: Yes / No" with "No" focused by default)
     if (showHomeExitDialog) {
         HomeExitConfirmationDialog(
             onConfirmExit = {
                 showHomeExitDialog = false
-                (context as? android.app.Activity)?.finish()
+                viewModel.prepareCleanStartupResetForExit {
+                    (context as? android.app.Activity)?.finish()
+                }
             },
             onDismiss = {
                 showHomeExitDialog = false

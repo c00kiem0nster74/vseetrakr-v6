@@ -270,11 +270,18 @@ fun EmberTitleOverlay(
         state.unifiedWatchlists,
         state.syncedWatchlists,
         state.vseeLists,
+        state.combinedWatchlists,
         state.isTraktConnected
     ) {
         resolveUnifiedWatchlistsForModal(state)
     }
     val containingWatchlistIds = state.watchlistIdsContaining(card)
+    val handleWatchlistActionClick: () -> Unit = {
+        when (val action = resolveQuickWatchlistAction(modalWatchlists)) {
+            is QuickWatchlistAction.ToggleSingle -> onToggleUnifiedWatchlist(action.watchlist.id, card)
+            is QuickWatchlistAction.OpenPicker -> showWatchlistModal = true
+        }
+    }
 
     val focusedEpisode: Pair<EmberSeason, EmberEpisode>? = remember(focusedEpisodePair, state.activeSeasons) {
         val pair = focusedEpisodePair ?: return@remember null
@@ -443,7 +450,7 @@ fun EmberTitleOverlay(
                         showInlineTrailer = true
                     }
                 },
-                onOpenWatchlistModal = { showWatchlistModal = true },
+                onOpenWatchlistModal = handleWatchlistActionClick,
                 onEpisodeFocused = { sNum, eNum ->
                     focusedEpisodePair = sNum to eNum
                     if (card.tmdbId > 0) {
@@ -481,7 +488,7 @@ fun EmberTitleOverlay(
                         showInlineTrailer = true
                     }
                 },
-                onOpenWatchlistModal = { showWatchlistModal = true },
+                onOpenWatchlistModal = handleWatchlistActionClick,
                 onToggleMovieWatched = { onToggleMovieWatched(card) },
                 onRemoveFromContinueWatching = onRemoveFromContinueWatching,
                 onOpenPersonProfile = onOpenPersonProfile,
@@ -530,7 +537,7 @@ fun EmberTitleOverlay(
                     onToggleInlineTrailer = { showInlineTrailer = !showInlineTrailer },
                     onOpenExternalTrailer = onPlayTrailer,
                     onToggleMovieWatched = { onToggleMovieWatched(card) },
-                    onOpenWatchlistModal = { showWatchlistModal = true },
+                    onOpenWatchlistModal = handleWatchlistActionClick,
                     onOpenPersonProfile = onOpenPersonProfile,
                     isInContinueWatching = isInContinueWatching,
                     onRemoveFromContinueWatching = onRemoveFromContinueWatching

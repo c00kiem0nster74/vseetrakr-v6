@@ -150,6 +150,9 @@ internal fun resolveInitialHomeRailKey(
     }
     val cleanLast = lastViewedRailId.trim()
     if (cleanLast.isNotEmpty() && cleanLast in railTabKeys) return cleanLast
+    if (!isMoviesMode && "continue_watching" in railTabKeys) {
+        return "continue_watching"
+    }
     if (HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU in railTabKeys) {
         return HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
     }
@@ -468,7 +471,11 @@ fun EmberHomeScreen(
 
     var selectedRailKey by rememberSaveable {
         mutableStateOf(
-            initialRailKey ?: HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+            initialRailKey ?: if (!isMoviesMode && "continue_watching" in railTabKeys) {
+                "continue_watching"
+            } else {
+                HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+            }
         )
     }
     var hasManualRailChoiceForType by remember(state.filters.type) {

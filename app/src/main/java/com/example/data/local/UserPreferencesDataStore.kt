@@ -121,6 +121,7 @@ class UserPreferencesDataStore(private val context: Context) {
         const val PERSONAL_RATINGS_JSON_NAME = "personal_ratings_json"
         const val ACTIVE_MEDIA_TYPE_NAME = "active_media_type"
         const val COMBINED_WATCHLISTS_JSON_NAME = "combined_watchlists_json"
+        const val PENDING_CLEAN_STARTUP_RESET_NAME = "pending_clean_startup_reset"
 
         val ALL_SCOPED_STRING_NAMES = listOf(
             TRAKT_ACCESS_TOKEN_NAME,
@@ -146,7 +147,7 @@ class UserPreferencesDataStore(private val context: Context) {
         )
         val ALL_SCOPED_LONG_NAMES = listOf(TRAKT_EXPIRES_AT_NAME)
         val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME, POSTER_SCALE_NAME, FONT_SCALE_NAME)
-        val ALL_SCOPED_BOOL_NAMES = listOf(HIDE_CAM_NAME, SHOW_TRAKT_HUB_NAME)
+        val ALL_SCOPED_BOOL_NAMES = listOf(HIDE_CAM_NAME, SHOW_TRAKT_HUB_NAME, PENDING_CLEAN_STARTUP_RESET_NAME)
     }
 
     private fun activeProfileOf(prefs: Preferences): String =
@@ -551,6 +552,47 @@ class UserPreferencesDataStore(private val context: Context) {
                 prefs[stringKey(pid, Keys.LAST_VIEWED_HOME_RAIL_ID_NAME)] = clean
             }
         }
+    }
+
+    /**
+     * Persists clean startup defaults when exiting via the Home exit confirmation dialog so
+     * the next cold start opens on Home with Shows selected, saved/default filters applied,
+     * and Continue Watching as the active Home rail.
+     */
+    suspend fun persistCleanStartupResetForExit() {
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { prefs ->
+            prefs[booleanKey(pid, Keys.PENDING_CLEAN_STARTUP_RESET_NAME)] = true
+            prefs[stringKey(pid, Keys.ACTIVE_MEDIA_TYPE_NAME)] = "show"
+            prefs[stringKey(pid, Keys.LAST_VIEWED_HOME_RAIL_ID_NAME)] = "continue_watching"
+            val savedDefault = com.example.ember.EmberFilters.fromJson(
+                prefs[stringKey(pid, Keys.DEFAULT_FILTER_JSON_NAME)]
+            )
+            val defaultServices = savedDefault?.services
+                .orEmpty()
+                .map { com.example.ember.StreamingServiceCatalog.canonicalize(it) }
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase(java.util.Locale.US) }
+            prefs[stringKey(pid, Keys.GLOBAL_STREAMING_SERVICES_JSON_NAME)] = encodeIdListJson(defaultServices)
+        }
+    }
+
+    suspend fun hasPendingCleanStartupReset(): Boolean {
+        val pid = getActiveProfileId()
+        return context.vseeDataStore.data.first()[booleanKey(pid, Keys.PENDING_CLEAN_STARTUP_RESET_NAME)] == true
+    }
+
+    suspend fun consumePendingCleanStartupReset(): Boolean {
+        val pid = getActiveProfileId()
+        var wasPending = false
+        context.vseeDataStore.edit { prefs ->
+            val key = booleanKey(pid, Keys.PENDING_CLEAN_STARTUP_RESET_NAME)
+            wasPending = prefs[key] == true
+            if (wasPending) {
+                prefs[key] = false
+            }
+        }
+        return wasPending
     }
 
     suspend fun saveDefaultFilter(filters: com.example.ember.EmberFilters) {
