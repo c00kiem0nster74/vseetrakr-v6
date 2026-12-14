@@ -140,6 +140,7 @@ fun EmberListsScreen(
     onWatchCalendarVodUltra: ((CalendarEntry) -> Unit)? = null,
     onOpenPersonProfile: ((Int, String, String?) -> Unit)? = null,
     onLongPressCard: (EmberCard) -> Unit = {},
+    onLongPressCardWithContext: ((screen: com.example.ember.EmberScreen, listKey: String?, selectionMode: String?, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     onOpenTitleFromWatchlist: ((selectionMode: String, listKey: String, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
@@ -310,6 +311,11 @@ fun EmberListsScreen(
                         onOpenTraktFilters = onOpenTraktFilters,
                         hasParentFiltersButton = onOpenTraktFilters != null,
                         onLongPressCard = onLongPressCard,
+                        onLongPressCardWithContext = onLongPressCardWithContext?.let { cb ->
+                            { mode, listKey, itemIdx, card ->
+                                cb(com.example.ember.EmberScreen.Watchlists, listKey, mode, itemIdx, card)
+                            }
+                        },
                         onOpenTitleFromWatchlist = onOpenTitleFromWatchlist,
                         pendingReturnTarget = pendingReturnTarget,
                         onConsumeReturnTarget = onConsumeReturnTarget,
@@ -326,6 +332,13 @@ fun EmberListsScreen(
                     onOpenTraktFilters = { onOpenTraktFilters?.invoke() },
                     onOpenTitle = onOpenTitle,
                     onLongPressCard = onLongPressCard,
+                    onLongPressCardWithContext = onLongPressCardWithContext?.let { cb ->
+                        { listKey, itemIdx, card ->
+                            cb(com.example.ember.EmberScreen.Lists, listKey, "smart_lists", itemIdx, card)
+                        }
+                    },
+                    pendingReturnTarget = pendingReturnTarget,
+                    onConsumeReturnTarget = onConsumeReturnTarget,
                     onToggleSmartListOnHome = onToggleSmartListOnHome
                 )
                 else -> EmberWatchlistsScreen(
@@ -345,6 +358,11 @@ fun EmberListsScreen(
                     onOpenTraktFilters = onOpenTraktFilters,
                     hasParentFiltersButton = onOpenTraktFilters != null,
                     onLongPressCard = onLongPressCard,
+                    onLongPressCardWithContext = onLongPressCardWithContext?.let { cb ->
+                        { mode, listKey, itemIdx, card ->
+                            cb(com.example.ember.EmberScreen.Watchlists, listKey, mode, itemIdx, card)
+                        }
+                    },
                     onOpenTitleFromWatchlist = onOpenTitleFromWatchlist,
                     pendingReturnTarget = pendingReturnTarget,
                     onConsumeReturnTarget = onConsumeReturnTarget,
@@ -365,10 +383,12 @@ internal fun EmberHomeRailsManagerSection(
     onOpenBuiltinRail: (String) -> Unit,
     onResetHomeRails: () -> Unit = {},
     embeddedInSettings: Boolean = false,
-    onToggleSmartListOnHome: (String, Boolean) -> Unit = { _, _ -> }
+    onToggleSmartListOnHome: (String, Boolean) -> Unit = { _, _ -> },
+    defaultStartupWatchlistId: String = state.defaultStartupWatchlistId,
+    onSetDefaultStartupWatchlist: (String?) -> Unit = {}
 ) {
     val resolvedConfigs = remember(state.homeRailConfigs, state.syncedWatchlists) {
-        if (state.homeRailConfigs.isNotEmpty()) {
+        val raw = if (state.homeRailConfigs.isNotEmpty()) {
             state.homeRailConfigs
         } else {
             buildList {
@@ -402,9 +422,14 @@ internal fun EmberHomeRailsManagerSection(
                 }
             }
         }
+        raw.filter { HomeRailConfigItem.isHomeEligibleRailId(it.railId) }
     }
     val enabledRails = remember(resolvedConfigs) { resolvedConfigs.filter { it.isEnabled } }
     val availableRails = remember(resolvedConfigs) { resolvedConfigs.filter { !it.isEnabled } }
+    val effectiveDefaultStartupId = remember(defaultStartupWatchlistId, enabledRails) {
+        val clean = defaultStartupWatchlistId.trim()
+        if (clean.isNotEmpty() && enabledRails.any { it.railId == clean }) clean else ""
+    }
 
     // Strict D-pad focus lock across rail reordering, disabling & vertical navigation
     val listState = rememberLazyListState()
@@ -433,29 +458,33 @@ internal fun EmberHomeRailsManagerSection(
         if (beforeSig != null && combinedOrderSignature == beforeSig) {
             return@LaunchedEffect
         }
-        val railIdToScroll = pendingScrollRailId
-        val shouldScrollTop = pendingScrollToTop
-        if (shouldScrollTop) {
-            if (!isLazyIndexComfortablyVisible(2)) {
-                runCatching { listState.scrollToItem(0) }
-            }
-        } else if (railIdToScroll != null) {
-            val enabledIdx = enabledRails.indexOfFirst { it.railId == railIdToScroll }
-            val availableIdx = availableRails.indexOfFirst { it.railId == railIdToScroll }
-            val lazyIndex = when {
-                enabledIdx >= 0 -> 2 + enabledIdx
-                availableIdx >= 0 -> 2 + (if (enabledRails.isEmpty()) 1 else enabledRails.size) + 1 + availableIdx
-                else -> -1
-            }
-            if (lazyIndex >= 0 && !isLazyIndexComfortablyVisible(lazyIndex)) {
-                runCatching { listState.scrollToItem((lazyIndex - 1).coerceAtLeast(0)) }
+        if (!embeddedInSettings) {
+            val railIdToScroll = pendingScrollRailId
+            val shouldScrollTop = pendingScrollToTop
+            if (shouldScrollTop) {
+                if (!isLazyIndexComfortablyVisible(2)) {
+                    runCatching { listState.scrollToItem(0) }
+                }
+            } else if (railIdToScroll != null) {
+                val enabledIdx = enabledRails.indexOfFirst { it.railId == railIdToScroll }
+                val availableIdx = availableRails.indexOfFirst { it.railId == railIdToScroll }
+                val lazyIndex = when {
+                    enabledIdx >= 0 -> 2 + enabledIdx
+                    availableIdx >= 0 -> 2 + (if (enabledRails.isEmpty()) 1 else enabledRails.size) + 1 + availableIdx
+                    else -> -1
+                }
+                if (lazyIndex >= 0 && !isLazyIndexComfortablyVisible(lazyIndex)) {
+                    runCatching { listState.scrollToItem((lazyIndex - 1).coerceAtLeast(0)) }
+                }
             }
         }
-        // Let LazyColumn finish laying out the moved/updated rows before requesting focus
+        // Let layout finish positioning the moved/updated rows before requesting focus
         withFrameNanos { }
         val focused = runCatching {
-            controlRequesters[targetKey]?.requestFocus()
-            true
+            controlRequesters[targetKey]?.let {
+                it.requestFocus()
+                true
+            } ?: false
         }.getOrDefault(false)
         if (!focused) {
             withFrameNanos { }
@@ -581,17 +610,55 @@ internal fun EmberHomeRailsManagerSection(
                             modifier = Modifier.size(22.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Continue Watching",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                if (effectiveDefaultStartupId.isEmpty()) {
+                                    Surface(
+                                        color = Color(0xFF34D399).copy(alpha = 0.2f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.65f)),
+                                        modifier = Modifier.testTag("rail_default_badge_continue_watching")
+                                    ) {
+                                        Text(
+                                            text = "DEFAULT",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF34D399),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
-                                text = "Continue Watching",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "Always pinned first below the focused hero banner • Respects active All / Shows / Movies filter",
+                                text = "Always pinned first below the focused hero banner • Fallback startup watchlist",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        if (effectiveDefaultStartupId.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { onSetDefaultStartupWatchlist(null) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                    .testTag("rail_set_default_continue_watching")
+                            ) {
+                                Text(
+                                    text = "Set Default",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -603,20 +670,72 @@ internal fun EmberHomeRailsManagerSection(
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 enabledRails.forEachIndexed { idx, rail ->
-                    HomeRailConfigRow(
-                        rail = rail,
-                        rankNumber = idx + 2,
-                        canMoveUp = idx > 0,
-                        canMoveDown = idx < enabledRails.lastIndex,
-                        upFocusRequester = null,
-                        downFocusRequester = null,
-                        onMoveUp = { if (idx > 0) onMoveHomeWatchlistRail(rail.railId, true) },
-                        onMoveDown = { if (idx < enabledRails.lastIndex) onMoveHomeWatchlistRail(rail.railId, false) },
-                        onToggle = { enabled -> onToggleWatchlistOnHome(rail.railId, enabled) },
-                        onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
-                            { onOpenBuiltinRail(rail.railId) }
-                        } else null
-                    )
+                    androidx.compose.runtime.key("embedded_enabled_${rail.railId}") {
+                        val upKey = "up_${rail.railId}"
+                        val downKey = "down_${rail.railId}"
+                        val switchKey = "switch_${rail.railId}"
+                        val exploreKey = "explore_${rail.railId}"
+                        val defaultKey = "default_${rail.railId}"
+                        val upRequester = remember(upKey) { controlRequesters.getOrPut(upKey) { FocusRequester() } }
+                        val downRequester = remember(downKey) { controlRequesters.getOrPut(downKey) { FocusRequester() } }
+                        val switchRequester = remember(switchKey) { controlRequesters.getOrPut(switchKey) { FocusRequester() } }
+                        val exploreRequester = remember(exploreKey) { controlRequesters.getOrPut(exploreKey) { FocusRequester() } }
+                        val defaultRequester = remember(defaultKey) { controlRequesters.getOrPut(defaultKey) { FocusRequester() } }
+                        val isDefault = rail.railId == effectiveDefaultStartupId
+
+                        HomeRailConfigRow(
+                            rail = rail,
+                            rankNumber = idx + 2,
+                            canMoveUp = idx > 0,
+                            canMoveDown = idx < enabledRails.lastIndex,
+                            upFocusRequester = upRequester,
+                            downFocusRequester = downRequester,
+                            switchFocusRequester = switchRequester,
+                            exploreFocusRequester = exploreRequester,
+                            defaultFocusRequester = defaultRequester,
+                            isDefaultStartup = isDefault,
+                            onSetDefaultStartup = {
+                                onSetDefaultStartupWatchlist(if (isDefault) null else rail.railId)
+                            },
+                            onMoveUp = {
+                                if (idx > 0) {
+                                    pendingFocusKey = upKey
+                                    pendingScrollRailId = rail.railId
+                                    pendingScrollToTop = false
+                                    pendingBeforeSignature = combinedOrderSignature
+                                    pendingFocusTick++
+                                    onMoveHomeWatchlistRail(rail.railId, true)
+                                }
+                            },
+                            onMoveDown = {
+                                if (idx < enabledRails.lastIndex) {
+                                    pendingFocusKey = downKey
+                                    pendingScrollRailId = rail.railId
+                                    pendingScrollToTop = false
+                                    pendingBeforeSignature = combinedOrderSignature
+                                    pendingFocusTick++
+                                    onMoveHomeWatchlistRail(rail.railId, false)
+                                }
+                            },
+                            onToggle = { enabled ->
+                                if (!enabled) {
+                                    val topRemainingEnabled = enabledRails.firstOrNull { it.railId != rail.railId }
+                                    pendingFocusKey = topRemainingEnabled?.let { "switch_${it.railId}" } ?: switchKey
+                                    pendingScrollRailId = topRemainingEnabled?.railId ?: rail.railId
+                                } else {
+                                    pendingFocusKey = switchKey
+                                    pendingScrollRailId = rail.railId
+                                }
+                                pendingScrollToTop = false
+                                pendingBeforeSignature = combinedOrderSignature
+                                pendingFocusTick++
+                                onToggleWatchlistOnHome(rail.railId, enabled)
+                            },
+                            onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
+                                { onOpenBuiltinRail(rail.railId) }
+                            } else null
+                        )
+                    }
                 }
                 if (availableRails.isNotEmpty()) {
                     Text(
@@ -627,20 +746,35 @@ internal fun EmberHomeRailsManagerSection(
                         modifier = Modifier.padding(top = 8.dp)
                     )
                     availableRails.forEach { rail ->
-                        HomeRailConfigRow(
-                            rail = rail,
-                            rankNumber = null,
-                            canMoveUp = false,
-                            canMoveDown = false,
-                            upFocusRequester = null,
-                            downFocusRequester = null,
-                            onMoveUp = {},
-                            onMoveDown = {},
-                            onToggle = { enabled -> onToggleWatchlistOnHome(rail.railId, enabled) },
-                            onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
-                                { onOpenBuiltinRail(rail.railId) }
-                            } else null
-                        )
+                        androidx.compose.runtime.key("embedded_avail_${rail.railId}") {
+                            val switchKey = "switch_${rail.railId}"
+                            val exploreKey = "explore_${rail.railId}"
+                            val switchRequester = remember(switchKey) { controlRequesters.getOrPut(switchKey) { FocusRequester() } }
+                            val exploreRequester = remember(exploreKey) { controlRequesters.getOrPut(exploreKey) { FocusRequester() } }
+                            HomeRailConfigRow(
+                                rail = rail,
+                                rankNumber = null,
+                                canMoveUp = false,
+                                canMoveDown = false,
+                                upFocusRequester = null,
+                                downFocusRequester = null,
+                                switchFocusRequester = switchRequester,
+                                exploreFocusRequester = exploreRequester,
+                                onMoveUp = {},
+                                onMoveDown = {},
+                                onToggle = { enabled ->
+                                    pendingFocusKey = switchKey
+                                    pendingScrollRailId = rail.railId
+                                    pendingScrollToTop = false
+                                    pendingBeforeSignature = combinedOrderSignature
+                                    pendingFocusTick++
+                                    onToggleWatchlistOnHome(rail.railId, enabled)
+                                },
+                                onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
+                                    { onOpenBuiltinRail(rail.railId) }
+                                } else null
+                            )
+                        }
                     }
                 }
                 if (state.smartLists.isNotEmpty()) {
@@ -721,17 +855,55 @@ internal fun EmberHomeRailsManagerSection(
                             modifier = Modifier.size(22.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Continue Watching",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                                if (effectiveDefaultStartupId.isEmpty()) {
+                                    Surface(
+                                        color = Color(0xFF34D399).copy(alpha = 0.2f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.65f)),
+                                        modifier = Modifier.testTag("rail_default_badge_continue_watching")
+                                    ) {
+                                        Text(
+                                            text = "DEFAULT",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF34D399),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
-                                text = "Continue Watching",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Text(
-                                text = "Always pinned first below the focused info banner • Respects active Shows / Movies / Media filter",
+                                text = "Always pinned first below the focused info banner • Fallback startup watchlist",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        if (effectiveDefaultStartupId.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { onSetDefaultStartupWatchlist(null) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                    .testTag("rail_set_default_continue_watching")
+                            ) {
+                                Text(
+                                    text = "Set Default",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -786,10 +958,13 @@ internal fun EmberHomeRailsManagerSection(
                     val downKey = "down_${rail.railId}"
                     val switchKey = "switch_${rail.railId}"
                     val exploreKey = "explore_${rail.railId}"
+                    val defaultKey = "default_${rail.railId}"
                     val upRequester = remember(upKey) { controlRequesters.getOrPut(upKey) { FocusRequester() } }
                     val downRequester = remember(downKey) { controlRequesters.getOrPut(downKey) { FocusRequester() } }
                     val switchRequester = remember(switchKey) { controlRequesters.getOrPut(switchKey) { FocusRequester() } }
                     val exploreRequester = remember(exploreKey) { controlRequesters.getOrPut(exploreKey) { FocusRequester() } }
+                    val defaultRequester = remember(defaultKey) { controlRequesters.getOrPut(defaultKey) { FocusRequester() } }
+                    val isDefault = rail.railId == effectiveDefaultStartupId
                     val prevRailId = enabledRails.getOrNull(idx - 1)?.railId
                     val nextEnabledRailId = enabledRails.getOrNull(idx + 1)?.railId
                     val firstAvailRailId = availableRails.firstOrNull()?.railId
@@ -804,6 +979,11 @@ internal fun EmberHomeRailsManagerSection(
                         downFocusRequester = downRequester,
                         switchFocusRequester = switchRequester,
                         exploreFocusRequester = exploreRequester,
+                        defaultFocusRequester = defaultRequester,
+                        isDefaultStartup = isDefault,
+                        onSetDefaultStartup = {
+                            onSetDefaultStartupWatchlist(if (isDefault) null else rail.railId)
+                        },
                         onDpadNavigateVertical = { column, moveUpDir ->
                             if (moveUpDir) {
                                 if (prevRailId != null) {
@@ -968,6 +1148,9 @@ private fun HomeRailConfigRow(
     downFocusRequester: FocusRequester?,
     switchFocusRequester: FocusRequester? = null,
     exploreFocusRequester: FocusRequester? = null,
+    defaultFocusRequester: FocusRequester? = null,
+    isDefaultStartup: Boolean = false,
+    onSetDefaultStartup: (() -> Unit)? = null,
     onDpadNavigateVertical: ((column: String, moveUp: Boolean) -> Boolean)? = null,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
@@ -1065,6 +1248,22 @@ private fun HomeRailConfigRow(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
+                    if (isDefaultStartup) {
+                        Surface(
+                            color = Color(0xFF34D399).copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, Color(0xFF34D399).copy(alpha = 0.65f)),
+                            modifier = Modifier.testTag("rail_default_badge_${rail.railId}")
+                        ) {
+                            Text(
+                                text = "DEFAULT",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF34D399),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
                 Text(
                     text = if (isBuiltin && rail.itemCount == 0) {
@@ -1076,6 +1275,31 @@ private fun HomeRailConfigRow(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            if (rail.isEnabled && onSetDefaultStartup != null) {
+                OutlinedButton(
+                    onClick = onSetDefaultStartup,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isDefaultStartup) Color(0xFF34D399) else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .then(if (defaultFocusRequester != null) Modifier.focusRequester(defaultFocusRequester) else Modifier)
+                        .then(verticalKeyModifier("default"))
+                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                        .testTag("rail_set_default_${rail.railId}")
+                ) {
+                    Text(
+                        text = if (isDefaultStartup) "Default" else "Set Default",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = if (isDefaultStartup) Color(0xFF34D399) else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
 
             if (onOpenBuiltin != null) {

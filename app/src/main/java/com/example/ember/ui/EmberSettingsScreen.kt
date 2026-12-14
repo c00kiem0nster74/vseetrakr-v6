@@ -58,13 +58,17 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
@@ -73,6 +77,7 @@ import com.example.ui.BrandEmblemRole
 import com.example.ui.StyleKitEmblem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
+import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import kotlin.math.abs
 
@@ -125,7 +130,8 @@ fun EmberSettingsScreen(
     onOpenBuiltinRail: (String) -> Unit = {},
     onOpenManageLists: () -> Unit = onOpenImportOverlay,
     onConsumeExpandHomeWatchlists: () -> Unit = {},
-    onRestoreDismissedContinueWatching: () -> Unit = {}
+    onRestoreDismissedContinueWatching: () -> Unit = {},
+    onSetDefaultStartupWatchlist: (String?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val settingsListState = rememberLazyListState()
@@ -133,6 +139,16 @@ fun EmberSettingsScreen(
     var showCreateProfileDialog by remember { mutableStateOf(false) }
     var editingSettingsProfile by remember { mutableStateOf<com.example.data.local.UserProfileEntity?>(null) }
     var isHomeWatchlistsExpanded by remember { mutableStateOf(state.expandHomeWatchlistsOnSettingsOpen) }
+    var expandedAccountSyncTopic by remember { mutableStateOf<String?>(null) }
+    val accountSyncChipFocusRequesters = remember {
+        mapOf(
+            "trakt" to FocusRequester(),
+            "google" to FocusRequester(),
+            "vsee" to FocusRequester(),
+            "profiles" to FocusRequester(),
+            "importer" to FocusRequester()
+        )
+    }
     val enabledHomeWatchlistsCount = remember(state.homeRailConfigs, state.homeWatchlistRails, state.smartLists) {
         val baseCount = if (state.homeRailConfigs.isNotEmpty()) state.homeRailConfigs.count { it.isEnabled }
         else state.homeWatchlistRails.size
@@ -283,494 +299,655 @@ fun EmberSettingsScreen(
                         onOpenBuiltinRail = onOpenBuiltinRail,
                         onResetHomeRails = onResetHomeRails,
                         embeddedInSettings = true,
-                        onToggleSmartListOnHome = onToggleSmartListOnHome
+                        onToggleSmartListOnHome = onToggleSmartListOnHome,
+                        defaultStartupWatchlistId = state.defaultStartupWatchlistId,
+                        onSetDefaultStartupWatchlist = onSetDefaultStartupWatchlist
                     )
                 }
             }
         }
 
-        // 0. Google Account & Multi-Device Cloud Sync (Optional)
-        item {
-            SettingsCard(title = "Google Account & Cloud Sync (Optional)") {
-                val gUser = state.googleUser
+        // Account Sync: Side-by-side minimized topic chips that expand on click
+        item(key = "settings_account_sync") {
+            SettingsCard(
+                title = "Account Sync",
+                modifier = Modifier.testTag("settings_account_sync_card")
+            ) {
                 Text(
-                    text = if (gUser != null) {
-                        "Signed in as ${gUser.displayName} (${gUser.email})"
-                    } else {
-                        "Browse offline first, or sign in with your Google account (uses built-in Firebase Sign-In — no Google Cloud OAuth setup needed) to sync watchlists, Home watchlists, and watch progress across devices."
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (gUser != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.focusGroup()
-                ) {
-                    if (gUser == null) {
-                        Button(
-                            onClick = { onSignInGoogle(context) },
-                            enabled = !state.isGoogleSigningIn,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                .testTag("settings_google_signin_button")
-                        ) {
-                            StyleKitIcon(StyleKitIconToken.CLOUD_QUEUE, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (state.isGoogleSigningIn) "Signing in…" else "Sign in with Google")
-                        }
-                        OutlinedButton(
-                            onClick = onOpenGoogleSignInFallback,
-                            enabled = !state.isGoogleSigningIn,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                .testTag("settings_google_fallback_signin_button")
-                        ) {
-                            Text("Manual / Browser Sign-In")
-                        }
-                        if (state.isGoogleTvOAuthConfigured) {
-                            OutlinedButton(
-                                onClick = onStartGoogleDeviceQr,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                    .testTag("settings_google_qr_signin_button")
-                            ) {
-                                StyleKitIcon(StyleKitIconToken.QR_CODE, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("TV QR Sign-In")
-                            }
-                        }
-                    } else {
-                        Button(
-                            onClick = onSyncCloudNow,
-                            enabled = !state.isCloudSyncing,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                .testTag("settings_cloud_sync_button")
-                        ) {
-                            StyleKitIcon(StyleKitIconToken.CLOUD_DONE, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (state.isCloudSyncing) "Syncing…" else "Sync Cloud & Trakt Now")
-                        }
-                        OutlinedButton(
-                            onClick = { onSignOutGoogle(context) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                .testTag("settings_google_signout_button")
-                        ) {
-                            Text("Sign Out of Google")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Watchlist Importer Entry Card (Accessible from both Watchlists & Settings)
-        item {
-            SettingsCard(title = "Watchlist Importer & Phone QR Transfer") {
-                Text(
-                    text = "Import watchlists from Trakt.tv, IMDb CSV, Letterboxd CSV, Watch on vSeeBox, or Custom JSON/CSV using a local PIN-protected port 8080 phone upload server.",
+                    text = "Select any account or sync service below to expand its controls.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Button(
-                    onClick = onOpenImportOverlay,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                        .testTag("settings_open_import_button")
-                ) {
-                    StyleKitIcon(StyleKitIconToken.UPLOAD_FILE, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Open Watchlist Importer")
-                }
-            }
-        }
-
-        // 1. Trakt.tv Integration Card
-        item {
-            SettingsCard(title = "Trakt.tv Integration") {
-                Text(
-                    text = if (state.isTraktConnected) {
-                        "Connected${state.traktUsername?.let { " as @$it" }.orEmpty()}${if (state.traktIsVip) " (VIP)" else ""}"
-                    } else {
-                        "Not connected to Trakt.tv"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (state.isTraktConnected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                 )
 
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SecretStatusChip("TRAKT_CLIENT_ID", state.isTraktConfigured)
-                    SecretStatusChip("PKCE (No Secret Needed)", true)
-                    SecretStatusChip("TMDB_API_KEY", state.isTmdbConfigured, optional = true)
-                    SecretStatusChip("OMDB_API_KEY", state.isOmdbConfigured, optional = true)
-                }
-
-                if (!state.isTraktConfigured) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = "Add TRAKT_CLIENT_ID in the AI Studio Secrets panel (Trakt PKCE apps do not need a client secret), then rebuild and reinstall.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusGroup(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Auto-scrobble on Heat / Ultra launch",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Sends Trakt scrobble start on launch and marks watched automatically once ${(state.watchedThreshold * 100).toInt()}% of runtime has elapsed",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = state.autoScrobbleTrakt,
-                        onCheckedChange = onSetAutoScrobbleTrakt,
-                        modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusGroup(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Show Full Trakt.tv Hub in Navigation",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Optional — Calendar is always available in the main sidebar even when this is off",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = state.showTraktHub,
-                        onCheckedChange = onSetShowTraktHub,
-                        modifier = Modifier
-                            .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                            .testTag("settings_show_trakt_hub_switch")
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Mark as Watched Threshold (Default 85%)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.focusGroup()
-                    ) {
-                        com.example.data.local.UserPreferencesDataStore.WATCHED_THRESHOLD_PRESETS.forEach { (value, label) ->
-                            val selected = abs(state.watchedThreshold - value) < 0.01f
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onSetWatchedThreshold(value) },
-                                label = { Text(label) },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                    .testTag("threshold_chip_${(value * 100).toInt()}")
-                            )
-                        }
-                    }
-                }
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.focusGroup()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .testTag("settings_account_sync_chips_row")
                 ) {
-                    if (state.isTraktConnected) {
-                        Button(
-                            onClick = onRefreshTrakt,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                .testTag("settings_trakt_sync_button")
-                        ) {
-                            StyleKitIcon(StyleKitIconToken.SYNC, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Sync Trakt Now")
+                    AccountSyncTopicChip(
+                        title = "Trakt.tv",
+                        statusText = if (state.isTraktConnected) "Connected" else "Off",
+                        isActive = state.isTraktConnected,
+                        expanded = expandedAccountSyncTopic == "trakt",
+                        iconToken = StyleKitIconToken.LINK,
+                        focusRequester = accountSyncChipFocusRequesters.getValue("trakt"),
+                        testTag = "settings_account_sync_chip_trakt",
+                        onClick = {
+                            expandedAccountSyncTopic = if (expandedAccountSyncTopic == "trakt") null else "trakt"
                         }
-                        OutlinedButton(
-                            onClick = onDisconnectTrakt,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                .testTag("settings_trakt_disconnect_button")
-                        ) {
-                            StyleKitIcon(StyleKitIconToken.LINK_OFF, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Disconnect Trakt")
+                    )
+                    AccountSyncTopicChip(
+                        title = "Google / Cloud Sync",
+                        statusText = if (state.googleUser != null) "Synced" else "Off",
+                        isActive = state.googleUser != null,
+                        expanded = expandedAccountSyncTopic == "google",
+                        iconToken = if (state.googleUser != null) StyleKitIconToken.CLOUD_DONE else StyleKitIconToken.CLOUD_QUEUE,
+                        focusRequester = accountSyncChipFocusRequesters.getValue("google"),
+                        testTag = "settings_account_sync_chip_google",
+                        onClick = {
+                            expandedAccountSyncTopic = if (expandedAccountSyncTopic == "google") null else "google"
                         }
-                    } else {
-                        Button(
-                            onClick = onConnectTrakt,
-                            enabled = state.isTraktConfigured,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                .testTag("settings_trakt_connect_button")
-                        ) {
-                            StyleKitIcon(StyleKitIconToken.LINK, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Connect Trakt.tv")
+                    )
+                    AccountSyncTopicChip(
+                        title = "Watch on vSeeBox",
+                        statusText = if (state.vseeEmail != null) "Linked" else "Optional",
+                        isActive = state.vseeEmail != null,
+                        expanded = expandedAccountSyncTopic == "vsee",
+                        iconToken = StyleKitIconToken.TV_SHOW,
+                        focusRequester = accountSyncChipFocusRequesters.getValue("vsee"),
+                        testTag = "settings_account_sync_chip_vsee",
+                        onClick = {
+                            expandedAccountSyncTopic = if (expandedAccountSyncTopic == "vsee") null else "vsee"
                         }
-                    }
+                    )
+                    AccountSyncTopicChip(
+                        title = "Household Profiles",
+                        statusText = "${state.profiles.size}",
+                        isActive = state.profiles.size > 1 || state.showProfilePickerOnLaunch,
+                        expanded = expandedAccountSyncTopic == "profiles",
+                        iconToken = StyleKitIconToken.PROFILE,
+                        focusRequester = accountSyncChipFocusRequesters.getValue("profiles"),
+                        testTag = "settings_account_sync_chip_profiles",
+                        onClick = {
+                            expandedAccountSyncTopic = if (expandedAccountSyncTopic == "profiles") null else "profiles"
+                        }
+                    )
+                    AccountSyncTopicChip(
+                        title = "Watchlist Importer",
+                        statusText = "QR / CSV",
+                        isActive = false,
+                        expanded = expandedAccountSyncTopic == "importer",
+                        iconToken = StyleKitIconToken.UPLOAD_FILE,
+                        focusRequester = accountSyncChipFocusRequesters.getValue("importer"),
+                        testTag = "settings_account_sync_chip_importer",
+                        onClick = {
+                            expandedAccountSyncTopic = if (expandedAccountSyncTopic == "importer") null else "importer"
+                        }
+                    )
                 }
-            }
-        }
 
-        // 1B. Household Profiles (Settings -> Profiles)
-        item {
-            SettingsCard(title = "Profiles (Who's Watching?)") {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.testTag("settings_profiles_section")
-                ) {
-                    val activeProfile = state.activeProfile
-
-                    // Ask on Launch Toggle
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Ask \"Who's Watching?\" on Launch",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Show the household profile picker whenever vSeeTrakr opens",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = state.showProfilePickerOnLaunch,
-                            onCheckedChange = onSetShowProfilePickerOnLaunch,
-                            modifier = Modifier.testTag("settings_ask_on_launch_switch")
-                        )
-                    }
-
-                    // Active Profile & Per-Profile Trakt Authentication Summary
+                val activeTopic = expandedAccountSyncTopic
+                if (activeTopic != null) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_account_sync_panel_$activeTopic")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            ProfileAvatarBadge(
-                                initials = activeProfile.avatarInitials,
-                                colorHex = activeProfile.avatarColorHex,
-                                size = 44.dp,
-                                isKidsProfile = activeProfile.isKidsProfile,
-                                isPinProtected = activeProfile.isPinProtected
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val panelTitle = when (activeTopic) {
+                                    "trakt" -> "Trakt.tv Integration"
+                                    "google" -> "Google Account & Cloud Sync"
+                                    "vsee" -> "Watch on vSeeBox Account"
+                                    "profiles" -> "Household Profiles (Who's Watching?)"
+                                    else -> "Watchlist Importer & Phone QR Transfer"
+                                }
                                 Text(
-                                    text = "Active Profile: ${activeProfile.name}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    text = panelTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
-                                Text(
-                                    text = buildString {
-                                        append(
-                                            if (activeProfile.isKidsProfile) {
-                                                "Kids Mode • PG / TV-PG ceiling (Local-only)"
-                                            } else {
-                                                "Cloud Sync: users/{uid}/profiles/${activeProfile.id}"
-                                            }
-                                        )
-                                        append(" • ")
-                                        append(
-                                            if (state.isTraktConnected) {
-                                                "Trakt Connected (${state.traktUsername ?: "Active"})"
-                                            } else {
-                                                "Trakt Not Connected"
-                                            }
-                                        )
+                                OutlinedButton(
+                                    onClick = {
+                                        val previousTopic = activeTopic
+                                        expandedAccountSyncTopic = null
+                                        runCatching { accountSyncChipFocusRequesters[previousTopic]?.requestFocus() }
                                     },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    if (state.isTraktConnected) onDisconnectTrakt() else onConnectTrakt()
-                                },
-                                modifier = Modifier
-                                    .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
-                                    .testTag("settings_profile_trakt_button")
-                            ) {
-                                Text(
-                                    text = if (state.isTraktConnected) {
-                                        "Disconnect Trakt (${activeProfile.name})"
-                                    } else {
-                                        "Connect Trakt (${activeProfile.name})"
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Household Profiles List with Switch, Kids PG/TV-PG toggle, Edit, Delete
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        state.profiles.forEach { profile ->
-                            val isActive = profile.id == state.activeProfileId
-                            val hasTrakt = state.profileTraktConnectedMap[profile.id] == true
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isActive) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("settings_profile_row_${profile.id}")
-                            ) {
-                                Row(
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        .heightIn(min = 40.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
+                                        .testTag("settings_account_sync_collapse_button")
                                 ) {
-                                    ProfileAvatarBadge(
-                                        initials = profile.avatarInitials,
-                                        colorHex = profile.avatarColorHex,
-                                        size = 38.dp,
-                                        isKidsProfile = profile.isKidsProfile,
-                                        isPinProtected = profile.isPinProtected
+                                    StyleKitIcon(
+                                        token = StyleKitIconToken.EXPAND_LESS,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
                                     )
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Collapse", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+
+                            when (activeTopic) {
+                                "trakt" -> {
+                                    Text(
+                                        text = if (state.isTraktConnected) {
+                                            "Connected${state.traktUsername?.let { " as @$it" }.orEmpty()}${if (state.traktIsVip) " (VIP)" else ""}"
+                                        } else {
+                                            "Not connected to Trakt.tv"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (state.isTraktConnected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                                    )
+
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        SecretStatusChip("TRAKT_CLIENT_ID", state.isTraktConfigured)
+                                        SecretStatusChip("PKCE (No Secret Needed)", true)
+                                        SecretStatusChip("TMDB_API_KEY", state.isTmdbConfigured, optional = true)
+                                        SecretStatusChip("OMDB_API_KEY", state.isOmdbConfigured, optional = true)
+                                    }
+
+                                    if (!state.isTraktConfigured) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.errorContainer,
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "Add TRAKT_CLIENT_ID in the AI Studio Secrets panel (Trakt PKCE apps do not need a client secret), then rebuild and reinstall.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                modifier = Modifier.padding(12.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusGroup(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Auto-scrobble on Heat / Ultra launch",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Sends Trakt scrobble start on launch and marks watched automatically once ${(state.watchedThreshold * 100).toInt()}% of runtime has elapsed",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = state.autoScrobbleTrakt,
+                                            onCheckedChange = onSetAutoScrobbleTrakt,
+                                            modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                        )
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusGroup(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Show Full Trakt.tv Hub in Navigation",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Optional — Calendar is always available in the main sidebar even when this is off",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = state.showTraktHub,
+                                            onCheckedChange = onSetShowTraktHub,
+                                            modifier = Modifier
+                                                .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                                .testTag("settings_show_trakt_hub_switch")
+                                        )
+                                    }
+
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
-                                            text = buildString {
-                                                append(profile.name)
-                                                if (profile.isPrimary) append(" (Primary)")
-                                                if (isActive) append(" • Active")
-                                            },
-                                            style = MaterialTheme.typography.titleSmall,
+                                            text = "Mark as Watched Threshold (Default 85%)",
+                                            style = MaterialTheme.typography.labelLarge,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
-                                        Text(
-                                            text = buildList {
-                                                if (profile.isKidsProfile) add("Kids PG / TV-PG")
-                                                if (profile.isPinProtected) add("4-Digit PIN")
-                                                if (hasTrakt) add("Trakt Linked")
-                                                if (isEmpty()) add("Standard Profile")
-                                            }.joinToString(" • "),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (!isActive) {
-                                        OutlinedButton(
-                                            onClick = { onSelectProfile(profile) },
-                                            modifier = Modifier
-                                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                                .testTag("settings_profile_switch_${profile.id}")
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.focusGroup()
                                         ) {
-                                            Text("Switch")
+                                            com.example.data.local.UserPreferencesDataStore.WATCHED_THRESHOLD_PRESETS.forEach { (value, label) ->
+                                                val selected = abs(state.watchedThreshold - value) < 0.01f
+                                                FilterChip(
+                                                    selected = selected,
+                                                    onClick = { onSetWatchedThreshold(value) },
+                                                    label = { Text(label) },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                                        .testTag("threshold_chip_${(value * 100).toInt()}")
+                                                )
+                                            }
                                         }
                                     }
-                                    if (!profile.isPrimary) {
-                                        OutlinedButton(
-                                            onClick = { onSetProfileKidsMode(profile.id, !profile.isKidsProfile) },
-                                            modifier = Modifier
-                                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                                .testTag("settings_profile_kids_toggle_${profile.id}")
-                                        ) {
-                                            Text(if (profile.isKidsProfile) "Kids PG: ON" else "Kids PG: OFF")
-                                        }
-                                    }
-                                    OutlinedButton(
-                                        onClick = { editingSettingsProfile = profile },
-                                        modifier = Modifier
-                                            .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                            .testTag("settings_profile_edit_${profile.id}")
+
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.focusGroup()
                                     ) {
-                                        Text("Edit")
-                                    }
-                                    if (!profile.isPrimary) {
-                                        OutlinedButton(
-                                            onClick = { onDeleteProfile(profile.id) },
-                                            modifier = Modifier
-                                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                                .testTag("settings_profile_delete_${profile.id}")
-                                        ) {
-                                            Text("Delete")
+                                        if (state.isTraktConnected) {
+                                            Button(
+                                                onClick = onRefreshTrakt,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("settings_trakt_sync_button")
+                                            ) {
+                                                StyleKitIcon(StyleKitIconToken.SYNC, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Sync Trakt Now")
+                                            }
+                                            OutlinedButton(
+                                                onClick = onDisconnectTrakt,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("settings_trakt_disconnect_button")
+                                            ) {
+                                                StyleKitIcon(StyleKitIconToken.LINK_OFF, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Disconnect Trakt")
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = onConnectTrakt,
+                                                enabled = state.isTraktConfigured,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("settings_trakt_connect_button")
+                                            ) {
+                                                StyleKitIcon(StyleKitIconToken.LINK, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Connect Trakt.tv")
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
-                    }
 
-                    // Action Row: + Create Profile & Open Who's Watching?
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = { showCreateProfileDialog = true },
-                            modifier = Modifier
-                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
-                                .testTag("settings_create_profile_button")
-                        ) {
-                            Text("+ Create Profile")
-                        }
-                        OutlinedButton(
-                            onClick = onOpenProfilePicker,
-                            modifier = Modifier
-                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
-                                .testTag("settings_open_whos_watching_button")
-                        ) {
-                            Text("Open \"Who's Watching?\"")
+                                "google" -> {
+                                    val gUser = state.googleUser
+                                    Text(
+                                        text = if (gUser != null) {
+                                            "Signed in as ${gUser.displayName} (${gUser.email})"
+                                        } else {
+                                            "Browse offline first, or sign in with your Google account (uses built-in Firebase Sign-In — no Google Cloud OAuth setup needed) to sync watchlists, Home watchlists, and watch progress across devices."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (gUser != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.focusGroup()
+                                    ) {
+                                        if (gUser == null) {
+                                            Button(
+                                                onClick = { onSignInGoogle(context) },
+                                                enabled = !state.isGoogleSigningIn,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("settings_google_signin_button")
+                                            ) {
+                                                StyleKitIcon(StyleKitIconToken.CLOUD_QUEUE, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(if (state.isGoogleSigningIn) "Signing in…" else "Sign in with Google")
+                                            }
+                                            OutlinedButton(
+                                                onClick = onOpenGoogleSignInFallback,
+                                                enabled = !state.isGoogleSigningIn,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("settings_google_fallback_signin_button")
+                                            ) {
+                                                Text("Manual / Browser Sign-In")
+                                            }
+                                            if (state.isGoogleTvOAuthConfigured) {
+                                                OutlinedButton(
+                                                    onClick = onStartGoogleDeviceQr,
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                        .testTag("settings_google_qr_signin_button")
+                                                ) {
+                                                    StyleKitIcon(StyleKitIconToken.QR_CODE, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("TV QR Sign-In")
+                                                }
+                                            }
+                                        } else {
+                                            Button(
+                                                onClick = onSyncCloudNow,
+                                                enabled = !state.isCloudSyncing,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("settings_cloud_sync_button")
+                                            ) {
+                                                StyleKitIcon(StyleKitIconToken.CLOUD_DONE, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(if (state.isCloudSyncing) "Syncing…" else "Sync Cloud & Trakt Now")
+                                            }
+                                            OutlinedButton(
+                                                onClick = { onSignOutGoogle(context) },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("settings_google_signout_button")
+                                            ) {
+                                                Text("Sign Out of Google")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                "vsee" -> {
+                                    Text(
+                                        text = state.vseeEmail?.let { "Signed in as $it" }
+                                            ?: "Not signed in — only needed to sync watchonvseebox.com website watchlists.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (state.vseeEmail != null) {
+                                        OutlinedButton(
+                                            onClick = onSignOutVsee,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                .testTag("settings_vsee_signout_button")
+                                        ) {
+                                            Text("Sign Out of Watch on vSeeBox")
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = onOpenVseeSignIn,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                .testTag("settings_vsee_signin_button")
+                                        ) {
+                                            Text("Pair / Sign In to Watch on vSeeBox")
+                                        }
+                                    }
+                                }
+
+                                "profiles" -> {
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        modifier = Modifier.testTag("settings_profiles_section")
+                                    ) {
+                                        val activeProfile = state.activeProfile
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Ask \"Who's Watching?\" on Launch",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "Show the household profile picker whenever vSeeTrakr opens",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Switch(
+                                                checked = state.showProfilePickerOnLaunch,
+                                                onCheckedChange = onSetShowProfilePickerOnLaunch,
+                                                modifier = Modifier.testTag("settings_ask_on_launch_switch")
+                                            )
+                                        }
+
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                ProfileAvatarBadge(
+                                                    initials = activeProfile.avatarInitials,
+                                                    colorHex = activeProfile.avatarColorHex,
+                                                    size = 44.dp,
+                                                    isKidsProfile = activeProfile.isKidsProfile,
+                                                    isPinProtected = activeProfile.isPinProtected
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = "Active Profile: ${activeProfile.name}",
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = buildString {
+                                                            append(
+                                                                if (activeProfile.isKidsProfile) {
+                                                                    "Kids Mode • PG / TV-PG ceiling (Local-only)"
+                                                                } else {
+                                                                    "Cloud Sync: users/{uid}/profiles/${activeProfile.id}"
+                                                                }
+                                                            )
+                                                            append(" • ")
+                                                            append(
+                                                                if (state.isTraktConnected) {
+                                                                    "Trakt Connected (${state.traktUsername ?: "Active"})"
+                                                                } else {
+                                                                    "Trakt Not Connected"
+                                                                }
+                                                            )
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        if (state.isTraktConnected) onDisconnectTrakt() else onConnectTrakt()
+                                                    },
+                                                    modifier = Modifier
+                                                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                                        .testTag("settings_profile_trakt_button")
+                                                ) {
+                                                    Text(
+                                                        text = if (state.isTraktConnected) {
+                                                            "Disconnect Trakt (${activeProfile.name})"
+                                                        } else {
+                                                            "Connect Trakt (${activeProfile.name})"
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            state.profiles.forEach { profile ->
+                                                val isActive = profile.id == state.activeProfileId
+                                                val hasTrakt = state.profileTraktConnectedMap[profile.id] == true
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = if (isActive) {
+                                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
+                                                    },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("settings_profile_row_${profile.id}")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        ProfileAvatarBadge(
+                                                            initials = profile.avatarInitials,
+                                                            colorHex = profile.avatarColorHex,
+                                                            size = 38.dp,
+                                                            isKidsProfile = profile.isKidsProfile,
+                                                            isPinProtected = profile.isPinProtected
+                                                        )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = buildString {
+                                                                    append(profile.name)
+                                                                    if (profile.isPrimary) append(" (Primary)")
+                                                                    if (isActive) append(" • Active")
+                                                                },
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                text = buildList {
+                                                                    if (profile.isKidsProfile) add("Kids PG / TV-PG")
+                                                                    if (profile.isPinProtected) add("4-Digit PIN")
+                                                                    if (hasTrakt) add("Trakt Linked")
+                                                                    if (isEmpty()) add("Standard Profile")
+                                                                }.joinToString(" • "),
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                        if (!isActive) {
+                                                            OutlinedButton(
+                                                                onClick = { onSelectProfile(profile) },
+                                                                modifier = Modifier
+                                                                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                                                    .testTag("settings_profile_switch_${profile.id}")
+                                                            ) {
+                                                                Text("Switch")
+                                                            }
+                                                        }
+                                                        if (!profile.isPrimary) {
+                                                            OutlinedButton(
+                                                                onClick = { onSetProfileKidsMode(profile.id, !profile.isKidsProfile) },
+                                                                modifier = Modifier
+                                                                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                                                    .testTag("settings_profile_kids_toggle_${profile.id}")
+                                                            ) {
+                                                                Text(if (profile.isKidsProfile) "Kids PG: ON" else "Kids PG: OFF")
+                                                            }
+                                                        }
+                                                        OutlinedButton(
+                                                            onClick = { editingSettingsProfile = profile },
+                                                            modifier = Modifier
+                                                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                                                .testTag("settings_profile_edit_${profile.id}")
+                                                        ) {
+                                                            Text("Edit")
+                                                        }
+                                                        if (!profile.isPrimary) {
+                                                            OutlinedButton(
+                                                                onClick = { onDeleteProfile(profile.id) },
+                                                                modifier = Modifier
+                                                                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                                                                    .testTag("settings_profile_delete_${profile.id}")
+                                                            ) {
+                                                                Text("Delete")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                onClick = { showCreateProfileDialog = true },
+                                                modifier = Modifier
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                                    .testTag("settings_create_profile_button")
+                                            ) {
+                                                Text("+ Create Profile")
+                                            }
+                                            OutlinedButton(
+                                                onClick = onOpenProfilePicker,
+                                                modifier = Modifier
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                                    .testTag("settings_open_whos_watching_button")
+                                            ) {
+                                                Text("Open \"Who's Watching?\"")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                "importer" -> {
+                                    Text(
+                                        text = "Import watchlists from Trakt.tv, IMDb CSV, Letterboxd CSV, Watch on vSeeBox, or Custom JSON/CSV using a local PIN-protected port 8080 phone upload server.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Button(
+                                        onClick = onOpenImportOverlay,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                            .testTag("settings_open_import_button")
+                                    ) {
+                                        StyleKitIcon(StyleKitIconToken.UPLOAD_FILE, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Open Watchlist Importer")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1162,37 +1339,6 @@ fun EmberSettingsScreen(
             }
         }
 
-        // 3. Optional Watch on vSeeBox Account Card
-        item {
-            SettingsCard(title = "Watch on vSeeBox Account (Optional)") {
-                Text(
-                    text = state.vseeEmail?.let { "Signed in as $it" }
-                        ?: "Not signed in — only needed to sync watchonvseebox.com website watchlists.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (state.vseeEmail != null) {
-                    OutlinedButton(
-                        onClick = onSignOutVsee,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                    ) {
-                        Text("Sign Out of Watch on vSeeBox")
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = onOpenVseeSignIn,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                    ) {
-                        Text("Pair / Sign In to Watch on vSeeBox")
-                    }
-                }
-            }
-        }
-
         // 4. About & Credits (Official TMDB Logo & Attribution Notice)
         item {
             SettingsCard(
@@ -1356,3 +1502,99 @@ private fun SecretStatusChip(
         }
     }
 }
+
+@Composable
+private fun AccountSyncTopicChip(
+    title: String,
+    statusText: String,
+    isActive: Boolean,
+    expanded: Boolean,
+    iconToken: StyleKitIconToken,
+    focusRequester: FocusRequester,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val chipShape = RoundedCornerShape(14.dp)
+    val containerColor = when {
+        expanded -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+        focused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
+    }
+    val borderColor = when {
+        focused -> Color.Transparent
+        expanded -> MaterialTheme.colorScheme.primary
+        isActive -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)
+    }
+    val statusBg = if (isActive) {
+        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+    }
+    val statusFg = if (isActive) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = chipShape,
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .focusRequester(focusRequester)
+            .tvFocusBorderOverlay(
+                focused = focused,
+                shape = chipShape,
+                focusScale = 1.0f
+            )
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StyleKitIcon(
+                token = iconToken,
+                contentDescription = null,
+                tint = if (expanded || isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
+            )
+            Surface(
+                color = statusBg,
+                shape = RoundedCornerShape(6.dp)
+            ) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusFg,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+            StyleKitIcon(
+                token = if (expanded) StyleKitIconToken.EXPAND_LESS else StyleKitIconToken.EXPAND_MORE,
+                contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+

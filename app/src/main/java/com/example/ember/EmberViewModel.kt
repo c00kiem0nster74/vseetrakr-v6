@@ -288,6 +288,8 @@ data class EmberUiState(
     val homeRailConfigs: List<HomeRailConfigItem> = emptyList(),
     val homeWatchlistRails: List<EmberHomeWatchlistRail> = emptyList(),
     val lastViewedHomeRailId: String = "",
+    val defaultStartupWatchlistId: String = "",
+    val startupForceContinueWatching: Boolean = false,
     val pendingDrillDownReturn: DrillDownReturnTarget? = null,
     val selectedSyncedWatchlistId: String? = null,
     val selectedSyncedWatchlistCards: List<EmberCard> = emptyList(),
@@ -648,6 +650,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private var lastAppOpenSyncMs: Long = 0L
     private var lastAppCloseSyncMs: Long = 0L
     private var activeDrillDownOrigin: DrillDownReturnTarget? = null
+    private var activeLongPressOrigin: DrillDownReturnTarget? = null
     private val autoRefreshThrottle = AutoRefreshThrottle()
     private var listsAutoRefreshJob: Job? = null
     private var calendarAutoRefreshJob: Job? = null
@@ -695,24 +698,34 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun observeSettingsAndConnection() {
         viewModelScope.launch {
-            if (prefs.consumePendingCleanStartupReset()) {
-                val savedDefault = runCatching { prefs.getDefaultFilter() }.getOrNull()
-                val hideCam = runCatching { prefs.getHideCam() }.getOrDefault(UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS)
-                val resetFilters = (savedDefault ?: EmberFilters(type = "show", hideCam = hideCam))
-                    .copy(type = "show", hideCam = savedDefault?.hideCam ?: hideCam)
-                _uiState.update { state ->
-                    state.copy(
-                        currentScreen = EmberScreen.Home,
-                        activeMediaType = com.example.model.MediaType.SHOW,
-                        lastViewedHomeRailId = "continue_watching",
-                        query = "",
-                        defaultFilters = savedDefault?.copy(type = "show"),
-                        filters = resetFilters,
-                        discoverFilters = resetFilters,
-                        globalStreamingServices = resetFilters.services,
-                        pendingDrillDownReturn = null
-                    )
-                }
+            val isExitReset = prefs.consumePendingCleanStartupReset()
+            val savedDefault = runCatching { prefs.getDefaultFilter() }.getOrNull()
+            val hideCam = runCatching { prefs.getHideCam() }.getOrDefault(UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS)
+            val savedDefaultWatchlist = runCatching { prefs.getDefaultStartupWatchlistId() }
+                .getOrDefault("")
+                .takeIf { HomeRailConfigItem.isHomeEligibleRailId(it) }
+                .orEmpty()
+            val startupFilters = (savedDefault ?: EmberFilters(type = "show", hideCam = hideCam))
+                .copy(type = "show", hideCam = savedDefault?.hideCam ?: hideCam)
+            val startupRailId = if (isExitReset) {
+                "continue_watching"
+            } else {
+                savedDefaultWatchlist.ifBlank { "continue_watching" }
+            }
+            _uiState.update { state ->
+                state.copy(
+                    currentScreen = EmberScreen.Home,
+                    activeMediaType = com.example.model.MediaType.SHOW,
+                    defaultStartupWatchlistId = savedDefaultWatchlist,
+                    startupForceContinueWatching = isExitReset,
+                    lastViewedHomeRailId = startupRailId,
+                    query = "",
+                    defaultFilters = savedDefault?.copy(type = "show"),
+                    filters = startupFilters,
+                    discoverFilters = startupFilters,
+                    globalStreamingServices = startupFilters.services,
+                    pendingDrillDownReturn = null
+                )
             }
         }
         viewModelScope.launch {
@@ -789,10 +802,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            prefs.lastViewedHomeRailIdFlow.collectLatest { savedRailId ->
+            prefs.defaultStartupWatchlistIdFlow.collectLatest { savedDefaultId ->
+                val clean = savedDefaultId.takeIf { HomeRailConfigItem.isHomeEligibleRailId(it) }.orEmpty()
                 _uiState.update { state ->
-                    if (state.lastViewedHomeRailId == savedRailId) state
-                    else state.copy(lastViewedHomeRailId = savedRailId)
+                    if (state.defaultStartupWatchlistId == clean) state
+                    else state.copy(defaultStartupWatchlistId = clean)
                 }
             }
         }
@@ -1786,6 +1800,41 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         openTitle(card = card, initialSeason = initialSeason, knownTraktId = knownTraktId)
     }
 
+    fun recordLongPressOrigin(
+        card: EmberCard,
+        screen: EmberScreen = _uiState.value.currentScreen,
+        listKey: String? = null,
+        selectionMode: String? = null,
+        itemIndex: Int = -1
+    ) {
+        val current = _uiState.value
+        val resolvedListKey = listKey ?: when (screen) {
+            EmberScreen.Home -> current.lastViewedHomeRailId.takeIf { it.isNotBlank() }
+            EmberScreen.Discover -> current.discoverCategory.key
+            EmberScreen.Lists, EmberScreen.Watchlists -> current.selectedUnifiedWatchlistId
+            else -> null
+        }
+        activeLongPressOrigin = DrillDownReturnTarget(
+            screen = screen,
+            listKey = resolvedListKey,
+            cardKey = card.key,
+            mediaType = current.filters.type,
+            selectionMode = selectionMode,
+            itemIndex = itemIndex,
+            preferNextOnRemoval = true
+        )
+    }
+
+    fun restoreFocusAfterLongPress(clearOnly: Boolean = false) {
+        val origin = activeLongPressOrigin
+        activeLongPressOrigin = null
+        if (!clearOnly && origin != null) {
+            _uiState.update {
+                it.copy(pendingDrillDownReturn = origin.copy(token = System.nanoTime()))
+            }
+        }
+    }
+
     fun consumeDrillDownReturn() {
         if (_uiState.value.pendingDrillDownReturn != null) {
             _uiState.update { it.copy(pendingDrillDownReturn = null) }
@@ -2482,11 +2531,35 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun recordLastViewedHomeRail(railId: String) {
         val clean = railId.trim()
         if (clean.isEmpty() || clean == "catalog_search") return
-        if (_uiState.value.lastViewedHomeRailId == clean) return
-        _uiState.update { it.copy(lastViewedHomeRailId = clean) }
+        if (_uiState.value.lastViewedHomeRailId == clean && !_uiState.value.startupForceContinueWatching) return
+        _uiState.update {
+            it.copy(
+                lastViewedHomeRailId = clean,
+                startupForceContinueWatching = false
+            )
+        }
         viewModelScope.launch {
             prefs.setLastViewedHomeRailId(clean)
         }
+    }
+
+    fun setDefaultStartupWatchlist(railId: String?) {
+        val clean = railId?.trim().orEmpty()
+        val normalized = if (clean.isEmpty() || clean == "continue_watching" || !HomeRailConfigItem.isHomeEligibleRailId(clean)) {
+            ""
+        } else {
+            clean
+        }
+        _uiState.update { it.copy(defaultStartupWatchlistId = normalized) }
+        viewModelScope.launch {
+            prefs.setDefaultStartupWatchlistId(normalized)
+        }
+        val label = if (normalized.isEmpty()) {
+            "Continue Watching"
+        } else {
+            _uiState.value.homeRailConfigs.firstOrNull { it.railId == normalized }?.name ?: "Selected Watchlist"
+        }
+        showMessage("Default startup watchlist set to $label")
     }
 
     fun onAppResumedFromExternalPlayer() {
@@ -5252,7 +5325,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     unifiedCardsById[def.id] = mergedCards
                 }
 
-                val enabledCandidates = candidates.values
+                val homeEligibleCandidates = candidates.values
+                    .filter { HomeRailConfigItem.isHomeEligibleRailId(it.railId) }
+
+                val enabledCandidates = homeEligibleCandidates
                     .filter { c ->
                         if (hasCustomSelection) c.railId in enabledRailIds
                         else c.roomShowOnHome || c.railId in enabledRailIds
@@ -5264,7 +5340,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             .thenBy { it.name.lowercase(Locale.US) }
                     )
 
-                val disabledCandidates = candidates.values
+                val disabledCandidates = homeEligibleCandidates
                     .filter { c -> enabledCandidates.none { it.railId == c.railId } }
                     .sortedWith(
                         compareBy<RailCandidate> { orderMap[it.railId] ?: Int.MAX_VALUE }
@@ -6992,6 +7068,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         currentScreen = EmberScreen.Home,
                         activeMediaType = com.example.model.MediaType.SHOW,
                         lastViewedHomeRailId = "continue_watching",
+                        startupForceContinueWatching = true,
                         query = "",
                         filters = resetFilters,
                         discoverFilters = resetFilters,
@@ -7273,6 +7350,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
             prefs.setEnabledHomeRailIds(updatedEnabledOrder)
             prefs.setHomeWatchlistOrder(fullOrderIds)
+            if (!showOnHome && _uiState.value.defaultStartupWatchlistId == watchlistId) {
+                prefs.setDefaultStartupWatchlistId(null)
+                _uiState.update { it.copy(defaultStartupWatchlistId = "") }
+            }
 
             // Mirror toggle & order onto Room SyncedWatchlistEntity if present
             val wl = db.syncedWatchlistDao().getWatchlist(watchlistId)

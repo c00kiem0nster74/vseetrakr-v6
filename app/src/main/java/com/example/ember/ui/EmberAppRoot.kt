@@ -143,6 +143,22 @@ fun EmberAppRoot(
     var globalWatchlistPickerCard by remember { mutableStateOf<com.example.ember.EmberCard?>(null) }
     var showHomeExitDialog by remember { mutableStateOf(false) }
     val homeDoubleBackTracker = remember { HomeDoubleBackExitTracker() }
+    val openGlobalQuickAction: (
+        card: com.example.ember.EmberCard,
+        screen: EmberScreen,
+        listKey: String?,
+        selectionMode: String?,
+        itemIndex: Int
+    ) -> Unit = { card, screen, listKey, selectionMode, itemIndex ->
+        viewModel.recordLongPressOrigin(
+            card = card,
+            screen = screen,
+            listKey = listKey,
+            selectionMode = selectionMode,
+            itemIndex = itemIndex
+        )
+        globalQuickActionCard = card
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
@@ -257,7 +273,7 @@ fun EmberAppRoot(
                 onClose = viewModel::closePersonProfile,
                 onOpenTitle = viewModel::openTitleFromFilmography,
                 onToggleWatchlist = viewModel::toggleCardInUnifiedWatchlist,
-                onLongPressCard = { globalQuickActionCard = it }
+                onLongPressCard = { openGlobalQuickAction(it, state.currentScreen, null, null, -1) }
             )
         } else if (state.selectedEpisodeDetail != null && state.activeCard != null) {
             val epDetail = state.selectedEpisodeDetail!!
@@ -390,7 +406,8 @@ fun EmberAppRoot(
                                 viewModel = viewModel,
                                 homeGridState = homeGridState,
                                 discoverGridState = discoverGridState,
-                                onLongPressCard = { globalQuickActionCard = it }
+                                onLongPressCard = { openGlobalQuickAction(it, state.currentScreen, null, null, -1) },
+                                onLongPressCardWithContext = openGlobalQuickAction
                             )
                         }
                     }
@@ -445,7 +462,8 @@ fun EmberAppRoot(
                                 viewModel = viewModel,
                                 homeGridState = homeGridState,
                                 discoverGridState = discoverGridState,
-                                onLongPressCard = { globalQuickActionCard = it }
+                                onLongPressCard = { openGlobalQuickAction(it, state.currentScreen, null, null, -1) },
+                                onLongPressCardWithContext = openGlobalQuickAction
                             )
                         }
                     }
@@ -759,7 +777,11 @@ fun EmberAppRoot(
         val watchedKeys = state.watchedMediaKeys()
         val mediaKey = selectedCard.toProgressMediaKey()
         val isWatched = mediaKey in watchedKeys || selectedCard.key in watchedKeys
-        val isInWatchlist = mediaKey in state.watchlistMediaKeys || selectedCard.key in state.watchlistMediaKeys
+        val containingWatchlistIds = state.watchlistIdsContaining(selectedCard)
+        val watchlistCount = containingWatchlistIds.size
+        val isInWatchlist = watchlistCount > 0 ||
+            mediaKey in state.watchlistMediaKeys ||
+            selectedCard.key in state.watchlistMediaKeys
         val isInContinueWatching = state.continueWatchingItems.any {
             it.card.toProgressMediaKey() == mediaKey || it.card.key == selectedCard.key
         }
@@ -767,48 +789,32 @@ fun EmberAppRoot(
             card = selectedCard,
             isWatched = isWatched,
             isInWatchlist = isInWatchlist,
+            watchlistCount = if (watchlistCount > 0) watchlistCount else if (isInWatchlist) 1 else 0,
             isInContinueWatching = isInContinueWatching,
             unifiedWatchlists = modalWatchlistsForGlobalPicker,
             onToggleDefaultWatchlist = {
                 globalQuickActionCard = null
-                when (val action = resolveQuickWatchlistAction(modalWatchlistsForGlobalPicker)) {
-                    is QuickWatchlistAction.ToggleSingle -> {
-                        viewModel.toggleCardInUnifiedWatchlist(action.watchlist.id, selectedCard)
-                    }
-                    is QuickWatchlistAction.OpenPicker -> {
-                        if (modalWatchlistsForGlobalPicker.isEmpty()) {
-                            viewModel.toggleCardWatchlistFromQuickMenu(selectedCard)
-                        } else {
-                            globalWatchlistPickerCard = selectedCard
-                        }
-                    }
-                }
-            },
-            onToggleSpecificWatchlist = { watchlistId ->
-                globalQuickActionCard = null
-                viewModel.toggleCardInUnifiedWatchlist(watchlistId, selectedCard)
+                globalWatchlistPickerCard = selectedCard
             },
             onMarkWatched = {
                 globalQuickActionCard = null
                 viewModel.toggleCardWatchedFromQuickMenu(selectedCard)
+                viewModel.restoreFocusAfterLongPress()
             },
             onRemoveFromContinueWatching = {
                 globalQuickActionCard = null
                 viewModel.removeFromContinueWatching(selectedCard)
-            },
-            onWatchHeatVod = {
-                globalQuickActionCard = null
-                viewModel.quickLaunchOnHeatVod(selectedCard)
-            },
-            onWatchVodUltra = {
-                globalQuickActionCard = null
-                viewModel.quickLaunchOnVodUltra(selectedCard)
+                viewModel.restoreFocusAfterLongPress()
             },
             onOpenDetails = {
                 globalQuickActionCard = null
+                viewModel.restoreFocusAfterLongPress(clearOnly = true)
                 viewModel.openTitle(selectedCard)
             },
-            onDismiss = { globalQuickActionCard = null }
+            onDismiss = {
+                globalQuickActionCard = null
+                viewModel.restoreFocusAfterLongPress()
+            }
         )
     }
 
@@ -818,7 +824,10 @@ fun EmberAppRoot(
             watchlists = modalWatchlistsForGlobalPicker,
             containingWatchlistIds = state.watchlistIdsContaining(pickerCard),
             onToggleWatchlist = { wlId -> viewModel.toggleCardInUnifiedWatchlist(wlId, pickerCard) },
-            onDismiss = { globalWatchlistPickerCard = null }
+            onDismiss = {
+                globalWatchlistPickerCard = null
+                viewModel.restoreFocusAfterLongPress()
+            }
         )
     }
 
@@ -867,7 +876,14 @@ private fun EmberScreenHost(
     viewModel: EmberViewModel,
     homeGridState: LazyGridState,
     discoverGridState: LazyGridState = rememberLazyGridState(),
-    onLongPressCard: (com.example.ember.EmberCard) -> Unit
+    onLongPressCard: (com.example.ember.EmberCard) -> Unit,
+    onLongPressCardWithContext: (
+        card: com.example.ember.EmberCard,
+        screen: EmberScreen,
+        listKey: String?,
+        selectionMode: String?,
+        itemIndex: Int
+    ) -> Unit = { card, _, _, _, _ -> onLongPressCard(card) }
 ) {
     when (state.currentScreen) {
         EmberScreen.Home -> EmberHomeScreen(
@@ -898,6 +914,9 @@ private fun EmberScreenHost(
             onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
             onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra,
             onLongPressCard = onLongPressCard,
+            onLongPressCardWithContext = { railKey, itemIdx, card ->
+                onLongPressCardWithContext(card, EmberScreen.Home, railKey, null, itemIdx)
+            },
             onSelectHomeRail = viewModel::recordLastViewedHomeRail,
             onOpenTitleFromRail = { railKey, card ->
                 viewModel.openTitleFromList(card = card, listKey = railKey)
@@ -963,6 +982,9 @@ private fun EmberScreenHost(
                 viewModel.openDiscover(state.discoverMediaType, state.discoverCategory)
             },
             onLongPressCard = onLongPressCard,
+            onLongPressCardWithContext = { screen, listKey, mode, itemIdx, card ->
+                onLongPressCardWithContext(card, screen, listKey, mode, itemIdx)
+            },
             onOpenTitleFromWatchlist = { mode, listKey, card ->
                 viewModel.openTitleFromList(card = card, listKey = listKey, selectionMode = mode)
             },
@@ -995,6 +1017,11 @@ private fun EmberScreenHost(
             onWatchVodUltra = viewModel::launchCalendarEntryOnVodUltra,
             onOpenPersonProfile = viewModel::openPersonProfile,
             onLongPressCard = onLongPressCard,
+            onLongPressEntryWithContext = { entryKey, itemIdx, card ->
+                onLongPressCardWithContext(card, EmberScreen.Calendar, entryKey, null, itemIdx)
+            },
+            pendingReturnTarget = state.pendingDrillDownReturn,
+            onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
             onAutoRefreshCalendar = { weekIso -> viewModel.autoRefreshCalendarOnAppear(weekIso) }
         )
         EmberScreen.Discover -> EmberDiscoverScreen(
@@ -1015,6 +1042,9 @@ private fun EmberScreenHost(
             onOpenInlineTrailer = viewModel::openInlineTrailer,
             onCloseInlineTrailer = viewModel::closeInlineTrailer,
             onLongPressCard = onLongPressCard,
+            onLongPressCardWithContext = { catKey, itemIdx, card ->
+                onLongPressCardWithContext(card, EmberScreen.Discover, catKey, null, itemIdx)
+            },
             onOpenTitleFromCategory = { catKey, card ->
                 viewModel.openTitleFromList(card = card, listKey = catKey)
             },
@@ -1067,6 +1097,9 @@ private fun EmberScreenHost(
                 onQuickWatchHeatVod = viewModel::quickLaunchOnHeatVod,
                 onQuickWatchVodUltra = viewModel::quickLaunchOnVodUltra,
                 onLongPressCard = onLongPressCard,
+                onLongPressCardWithContext = { railKey, itemIdx, card ->
+                    onLongPressCardWithContext(card, EmberScreen.Home, railKey, null, itemIdx)
+                },
                 onSelectHomeRail = viewModel::recordLastViewedHomeRail,
                 onOpenTitleFromRail = { railKey, card ->
                     viewModel.openTitleFromList(card = card, listKey = railKey)
@@ -1113,7 +1146,8 @@ private fun EmberScreenHost(
             onOpenBuiltinRail = viewModel::openBuiltinRail,
             onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
             onConsumeExpandHomeWatchlists = viewModel::consumeExpandHomeWatchlistsOnSettingsOpen,
-            onRestoreDismissedContinueWatching = viewModel::restoreDismissedContinueWatching
+            onRestoreDismissedContinueWatching = viewModel::restoreDismissedContinueWatching,
+            onSetDefaultStartupWatchlist = viewModel::setDefaultStartupWatchlist
         )
     }
 }

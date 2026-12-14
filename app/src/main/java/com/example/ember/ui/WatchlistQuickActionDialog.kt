@@ -57,11 +57,15 @@ import com.example.ember.EmberCard
 import com.example.ember.UnifiedWatchlistSummary
 import com.example.ui.BrandEmblemRole
 import com.example.ui.StyleKitEmblem
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIcons
 import com.example.ui.theme.TrakrStyle
 import kotlinx.coroutines.delay
+
+private val QuickActionWatchlistGreen = Color(0xFF34D399)
 
 private const val GLOBAL_OK_LONG_PRESS_THRESHOLD_MS = 450L
 
@@ -134,20 +138,24 @@ fun GlobalWatchlistQuickActionDialog(
     card: EmberCard,
     isWatched: Boolean,
     isInWatchlist: Boolean,
-    unifiedWatchlists: List<UnifiedWatchlistSummary>,
+    unifiedWatchlists: List<UnifiedWatchlistSummary> = emptyList(),
     onToggleDefaultWatchlist: () -> Unit,
-    onToggleSpecificWatchlist: (String) -> Unit,
+    onToggleSpecificWatchlist: (String) -> Unit = {},
     onMarkWatched: () -> Unit,
-    onWatchHeatVod: () -> Unit,
-    onWatchVodUltra: () -> Unit,
+    onWatchHeatVod: () -> Unit = {},
+    onWatchVodUltra: () -> Unit = {},
     onOpenDetails: () -> Unit,
     onDismiss: () -> Unit,
     isInContinueWatching: Boolean = false,
-    onRemoveFromContinueWatching: () -> Unit = {}
+    onRemoveFromContinueWatching: () -> Unit = {},
+    watchlistCount: Int = if (isInWatchlist) 1 else 0
 ) {
     val neutralFocusRequester = remember { FocusRequester() }
     val firstOptionFocusRequester = remember { FocusRequester() }
     var hasUserDpadInput by remember(card.key) { mutableStateOf(false) }
+    val effectiveWatchlistCount = if (watchlistCount > 0) watchlistCount else if (isInWatchlist) 1 else 0
+    val onAnyWatchlist = effectiveWatchlistCount > 0
+    val watchlistLabel = if (onAnyWatchlist) "Watchlist ($effectiveWatchlistCount)" else "Watchlist"
 
     LaunchedEffect(card.key) {
         delay(20)
@@ -224,7 +232,7 @@ fun GlobalWatchlistQuickActionDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 380.dp)
+                        .heightIn(max = 320.dp)
                         .onPreviewKeyEvent { ev ->
                             if (ev.type == KeyEventType.KeyDown &&
                                 (ev.key == Key.DirectionDown || ev.key == Key.DirectionUp ||
@@ -238,11 +246,13 @@ fun GlobalWatchlistQuickActionDialog(
                         .testTag("global_watchlist_quick_actions_list"),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // 1st Option: Add to Watchlist / Remove from Watchlist
+                    // 1st Option: Watchlist / Watchlist (N) — green text & icon when on 1+ watchlists, always opens picker
                     item(key = "quick_toggle_primary_watchlist") {
+                        val contentTint = if (onAnyWatchlist) QuickActionWatchlistGreen else MaterialTheme.colorScheme.onSurface
                         GlobalQuickActionRow(
-                            label = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist",
-                            icon = if (isInWatchlist) TrakrIcons.WatchlistRemove else TrakrIcons.WatchlistAdd,
+                            label = watchlistLabel,
+                            iconToken = if (onAnyWatchlist) StyleKitIconToken.WATCHLIST_FILLED else StyleKitIconToken.WATCHLIST,
+                            contentTint = contentTint,
                             showFocusHighlight = hasUserDpadInput,
                             testTag = "quick_action_toggle_watchlist",
                             modifier = Modifier.focusRequester(firstOptionFocusRequester),
@@ -269,54 +279,6 @@ fun GlobalWatchlistQuickActionDialog(
                                 showFocusHighlight = hasUserDpadInput,
                                 testTag = "quick_action_remove_continue_watching",
                                 onClick = onRemoveFromContinueWatching
-                            )
-                        }
-                    }
-
-                    item(key = "quick_heat_vod") {
-                        GlobalQuickActionRow(
-                            label = "Watch on Heat",
-                            icon = TrakrIcons.Play,
-                            showFocusHighlight = hasUserDpadInput,
-                            testTag = "quick_action_watch_heat_vod",
-                            onClick = onWatchHeatVod
-                        )
-                    }
-                    item(key = "quick_vod_ultra") {
-                        GlobalQuickActionRow(
-                            label = "Watch on Ultra",
-                            icon = TrakrIcons.Service,
-                            showFocusHighlight = hasUserDpadInput,
-                            testTag = "quick_action_watch_vod_ultra",
-                            onClick = onWatchVodUltra
-                        )
-                    }
-
-                    if (unifiedWatchlists.isNotEmpty()) {
-                        item(key = "quick_actions_divider") {
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outline,
-                                modifier = Modifier.padding(vertical = 2.dp)
-                            )
-                        }
-                        item(key = "watchlist_picker_header") {
-                            Text(
-                                text = "ADD / TOGGLE IN SPECIFIC WATCHLIST",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
-                        }
-                        items(unifiedWatchlists, key = { "wl_pick_${it.id}" }) { wl ->
-                            GlobalQuickActionRow(
-                                label = "${wl.cleanName} (${wl.itemCount})",
-                                icon = TrakrIcons.Watchlist,
-                                showFocusHighlight = hasUserDpadInput,
-                                badgeText = if (wl.isCombined) "Combined" else null,
-                                badgeTestTag = if (wl.isCombined) "quick_action_combined_badge_${wl.id}" else null,
-                                testTag = "quick_action_watchlist_${wl.id}",
-                                onClick = { onToggleSpecificWatchlist(wl.id) }
                             )
                         }
                     }
@@ -353,7 +315,9 @@ fun GlobalWatchlistQuickActionDialog(
 @Composable
 private fun GlobalQuickActionRow(
     label: String,
-    icon: ImageVector,
+    icon: ImageVector? = null,
+    iconToken: StyleKitIconToken? = null,
+    contentTint: Color = MaterialTheme.colorScheme.onSurface,
     testTag: String,
     onClick: () -> Unit,
     showFocusHighlight: Boolean = true,
@@ -387,17 +351,25 @@ private fun GlobalQuickActionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(18.dp)
-            )
+            when {
+                iconToken != null -> StyleKitIcon(
+                    token = iconToken,
+                    contentDescription = label,
+                    tint = contentTint,
+                    modifier = Modifier.size(18.dp)
+                )
+                icon != null -> Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = contentTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = contentTint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)

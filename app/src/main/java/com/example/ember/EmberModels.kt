@@ -312,22 +312,13 @@ data class HomeRailConfigItem(
         // Optional legacy curated rail preserved for compatibility
         const val BUILTIN_HALLMARK = "builtin_hallmark"
 
-        /** All 11 Nabo-style curated home rails in default display order. */
+        /** Curated home rails in default display order (Recommended is Discover-only). */
         val CURATED_11_SPECS: List<CuratedHomeRailSpec> = listOf(
             CuratedHomeRailSpec(
                 railId = BUILTIN_SEASONAL_PICKS,
                 title = "Seasonal Picks",
                 sourceLabel = "CURATED • SEASONAL",
                 defaultOrder = 1,
-                mediaTypeHint = null,
-                isDefaultEnabled = true,
-                isUpcomingByDefault = false
-            ),
-            CuratedHomeRailSpec(
-                railId = BUILTIN_RECOMMENDED_FOR_YOU,
-                title = "Recommended",
-                sourceLabel = "CURATED • TRAKT",
-                defaultOrder = 2,
                 mediaTypeHint = null,
                 isDefaultEnabled = true,
                 isUpcomingByDefault = false
@@ -430,7 +421,11 @@ data class HomeRailConfigItem(
         private val BUILTIN_SPEC_MAP: Map<String, CuratedHomeRailSpec> =
             ALL_BUILTIN_SPECS.associateBy { it.railId }
 
-        fun isBuiltinRailId(railId: String): Boolean = railId in BUILTIN_SPEC_MAP
+        fun isBuiltinRailId(railId: String): Boolean =
+            railId in BUILTIN_SPEC_MAP || railId == BUILTIN_RECOMMENDED_FOR_YOU
+
+        fun isHomeEligibleRailId(railId: String): Boolean =
+            railId.trim() != BUILTIN_RECOMMENDED_FOR_YOU
 
         fun curatedRailSpec(railId: String): CuratedHomeRailSpec? = BUILTIN_SPEC_MAP[railId]
 
@@ -3467,30 +3462,47 @@ data class DrillDownReturnTarget(
     val mediaType: String? = null,
     val selectionMode: String? = null,
     val itemIndex: Int = -1,
+    val preferNextOnRemoval: Boolean = false,
     val token: Long = System.nanoTime()
 )
 
 /**
- * Resolves which index in [cardKeys] should receive D-pad focus after closing a detail screen:
+ * Resolves which index in [cardKeys] should receive D-pad focus after closing a detail screen or
+ * long-press action menu:
  * 1. Exact index of [targetCardKey] if it is still present in the list.
- * 2. The item immediately before its previous position (`(previousIndex - 1).coerceIn(0, cardKeys.lastIndex)`)
- *    if [targetCardKey] is no longer present in the list.
- * 3. `-1` if [cardKeys] is empty.
+ * 2. When [preferNextOnRemoval] is true (post-long-press): the next visible item now occupying
+ *    [previousIndex], or the nearest preceding visible item (`cardKeys.lastIndex`) if it was last.
+ * 3. When [preferNextOnRemoval] is false (title drill-down): the immediately preceding item
+ *    (`(previousIndex - 1).coerceIn(0, cardKeys.lastIndex)`).
+ * 4. `-1` if [cardKeys] is empty.
  */
 fun resolveReturnFocusIndex(
     cardKeys: List<String>,
     targetCardKey: String,
-    previousIndex: Int
+    previousIndex: Int,
+    preferNextOnRemoval: Boolean = false
 ): Int {
     if (cardKeys.isEmpty()) return -1
     val exactIdx = cardKeys.indexOf(targetCardKey)
     if (exactIdx >= 0) return exactIdx
-    return if (previousIndex >= 0) {
-        (previousIndex - 1).coerceIn(0, cardKeys.lastIndex)
+    if (previousIndex < 0) return 0
+    return if (preferNextOnRemoval) {
+        previousIndex.coerceIn(0, cardKeys.lastIndex)
     } else {
-        0
+        (previousIndex - 1).coerceIn(0, cardKeys.lastIndex)
     }
 }
+
+fun resolvePostLongPressFocusIndex(
+    cardKeys: List<String>,
+    targetCardKey: String,
+    previousIndex: Int
+): Int = resolveReturnFocusIndex(
+    cardKeys = cardKeys,
+    targetCardKey = targetCardKey,
+    previousIndex = previousIndex,
+    preferNextOnRemoval = true
+)
 
 /**
  * Lightweight per-key TTL cache & in-flight throttle for automatic list and calendar syncs

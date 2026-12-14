@@ -118,6 +118,7 @@ class UserPreferencesDataStore(private val context: Context) {
         const val GLOBAL_STREAMING_SERVICES_JSON_NAME = "global_streaming_services_json"
         const val FAVORITE_STREAMING_SERVICES_JSON_NAME = "favorite_streaming_services_json"
         const val LAST_VIEWED_HOME_RAIL_ID_NAME = "last_viewed_home_rail_id"
+        const val DEFAULT_STARTUP_WATCHLIST_ID_NAME = "default_startup_watchlist_id"
         const val PERSONAL_RATINGS_JSON_NAME = "personal_ratings_json"
         const val ACTIVE_MEDIA_TYPE_NAME = "active_media_type"
         const val COMBINED_WATCHLISTS_JSON_NAME = "combined_watchlists_json"
@@ -141,6 +142,7 @@ class UserPreferencesDataStore(private val context: Context) {
             GLOBAL_STREAMING_SERVICES_JSON_NAME,
             FAVORITE_STREAMING_SERVICES_JSON_NAME,
             LAST_VIEWED_HOME_RAIL_ID_NAME,
+            DEFAULT_STARTUP_WATCHLIST_ID_NAME,
             PERSONAL_RATINGS_JSON_NAME,
             ACTIVE_MEDIA_TYPE_NAME,
             COMBINED_WATCHLISTS_JSON_NAME
@@ -446,6 +448,11 @@ class UserPreferencesDataStore(private val context: Context) {
         prefs[stringKey(pid, Keys.LAST_VIEWED_HOME_RAIL_ID_NAME)]?.trim().orEmpty()
     }
 
+    val defaultStartupWatchlistIdFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        prefs[stringKey(pid, Keys.DEFAULT_STARTUP_WATCHLIST_ID_NAME)]?.trim().orEmpty()
+    }
+
     val activeMediaTypeFlow: Flow<com.example.model.MediaType> = context.vseeDataStore.data.map { prefs ->
         val pid = activeProfileOf(prefs)
         when (prefs[stringKey(pid, Keys.ACTIVE_MEDIA_TYPE_NAME)]?.trim()?.lowercase(java.util.Locale.US)) {
@@ -550,6 +557,20 @@ class UserPreferencesDataStore(private val context: Context) {
                 prefs.remove(stringKey(pid, Keys.LAST_VIEWED_HOME_RAIL_ID_NAME))
             } else {
                 prefs[stringKey(pid, Keys.LAST_VIEWED_HOME_RAIL_ID_NAME)] = clean
+            }
+        }
+    }
+
+    suspend fun getDefaultStartupWatchlistId(): String = defaultStartupWatchlistIdFlow.first()
+
+    suspend fun setDefaultStartupWatchlistId(railId: String?) {
+        val pid = getActiveProfileId()
+        val clean = railId?.trim().orEmpty()
+        context.vseeDataStore.edit { prefs ->
+            if (clean.isEmpty() || clean == "continue_watching") {
+                prefs.remove(stringKey(pid, Keys.DEFAULT_STARTUP_WATCHLIST_ID_NAME))
+            } else {
+                prefs[stringKey(pid, Keys.DEFAULT_STARTUP_WATCHLIST_ID_NAME)] = clean
             }
         }
     }

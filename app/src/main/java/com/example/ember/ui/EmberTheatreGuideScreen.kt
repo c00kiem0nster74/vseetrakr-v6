@@ -131,10 +131,18 @@ fun EmberTheatreGuideScreen(
     onPlayExternalTrailer: (CuratedDiscoverItem) -> Unit,
     onOpenTraktFilters: (() -> Unit)? = null,
     onLongPressCard: (EmberCard) -> Unit = {},
+    onLongPressCardWithContext: ((categoryKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
+    pendingReturnTarget: com.example.ember.DrillDownReturnTarget? = state.pendingDrillDownReturn,
+    onConsumeReturnTarget: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showSearchBar by remember { mutableStateOf(state.discoverQuery.isNotBlank()) }
     val searchFocusRequester = remember { FocusRequester() }
+    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val theatreGridState = rememberLazyGridState()
+    val activeTheatreReturnTarget = remember(pendingReturnTarget) {
+        pendingReturnTarget?.takeIf { it.screen == com.example.ember.EmberScreen.Discover }
+    }
 
     val allItems = state.discoverItems
     val inTheatersCount = remember(allItems) {
@@ -347,9 +355,28 @@ fun EmberTheatreGuideScreen(
                 }
                 else -> {
                     val posterScale = LocalPosterScale.current
-                    val theatreGridState = rememberLazyGridState()
                     LaunchedEffect(state.theatreGuideFilter, state.discoverQuery, state.discoverFilters) {
+                        if (activeTheatreReturnTarget != null) return@LaunchedEffect
                         runCatching { theatreGridState.scrollToItem(0) }
+                    }
+                    LaunchedEffect(activeTheatreReturnTarget?.token, filteredItems.size) {
+                        val target = activeTheatreReturnTarget ?: return@LaunchedEffect
+                        val cardKeys = filteredItems.map { it.card.key }
+                        val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
+                            cardKeys = cardKeys,
+                            targetCardKey = target.cardKey,
+                            previousIndex = target.itemIndex,
+                            preferNextOnRemoval = target.preferNextOnRemoval
+                        )
+                        if (resolvedIdx >= 0) {
+                            val resolvedKey = cardKeys[resolvedIdx]
+                            onItemFocused(filteredItems[resolvedIdx])
+                            runCatching { theatreGridState.scrollToItem(resolvedIdx) }
+                            kotlinx.coroutines.yield()
+                            androidx.compose.runtime.withFrameNanos { }
+                            runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
+                        }
+                        onConsumeReturnTarget()
                     }
                     LazyVerticalGrid(
                         state = theatreGridState,
@@ -366,18 +393,30 @@ fun EmberTheatreGuideScreen(
                             .focusGroup()
                             .testTag("discover_poster_grid")
                     ) {
-                        items(filteredItems, key = { it.card.key }) { item ->
+                        items(filteredItems.size, key = { filteredItems[it].card.key }) { idx ->
+                            val item = filteredItems[idx]
                             val mediaKey = item.card.toProgressMediaKey()
-                            TheatreGuidePosterCard(
-                                item = item,
-                                isSelected = activeFocused?.card?.key == item.card.key,
-                                isReminderSet = item.card.tmdbId in state.theatreReminderTmdbIds,
-                                isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
-                                isWatched = mediaKey in watchedKeys || item.card.key in watchedKeys,
-                                onFocused = { onItemFocused(item) },
-                                onClick = { onOpenTitle(item.card) },
-                                onLongPress = { onLongPressCard(item.card) }
-                            )
+                            val cardRequester = remember(item.card.key) {
+                                cardFocusRequesters.getOrPut(item.card.key) { FocusRequester() }
+                            }
+                            Box(modifier = Modifier.focusRequester(cardRequester)) {
+                                TheatreGuidePosterCard(
+                                    item = item,
+                                    isSelected = activeFocused?.card?.key == item.card.key,
+                                    isReminderSet = item.card.tmdbId in state.theatreReminderTmdbIds,
+                                    isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
+                                    isWatched = mediaKey in watchedKeys || item.card.key in watchedKeys,
+                                    onFocused = { onItemFocused(item) },
+                                    onClick = { onOpenTitle(item.card) },
+                                    onLongPress = {
+                                        if (onLongPressCardWithContext != null) {
+                                            onLongPressCardWithContext(state.discoverCategory.key, idx, item.card)
+                                        } else {
+                                            onLongPressCard(item.card)
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }

@@ -110,6 +110,7 @@ fun EmberWatchlistsScreen(
     onOpenTraktFilters: (() -> Unit)? = null,
     hasParentFiltersButton: Boolean = false,
     onLongPressCard: (EmberCard) -> Unit = {},
+    onLongPressCardWithContext: ((selectionMode: String, listKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     onOpenTitleFromWatchlist: ((selectionMode: String, listKey: String, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
@@ -240,7 +241,8 @@ fun EmberWatchlistsScreen(
                 }
             } else {
                 val builtinRails = state.homeWatchlistRails.filter {
-                    (it.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(it.watchlistId)) &&
+                    HomeRailConfigItem.isHomeEligibleRailId(it.watchlistId) &&
+                        (it.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(it.watchlistId)) &&
                         HomeRailConfigItem.isRailCompatibleWithMediaType(it.watchlistId, activeMediaTypeKey)
                 }
                 if (builtinRails.isNotEmpty()) {
@@ -256,7 +258,8 @@ fun EmberWatchlistsScreen(
                 } else {
                     HomeRailConfigItem.ALL_BUILTIN_SPECS
                         .filter {
-                            it.isDefaultEnabled &&
+                            HomeRailConfigItem.isHomeEligibleRailId(it.railId) &&
+                                it.isDefaultEnabled &&
                                 HomeRailConfigItem.isRailCompatibleWithMediaType(it.railId, activeMediaTypeKey)
                         }
                         .forEach { spec ->
@@ -467,14 +470,25 @@ fun EmberWatchlistsScreen(
         val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
             cardKeys = cardKeys,
             targetCardKey = target.cardKey,
-            previousIndex = prevIdx
+            previousIndex = prevIdx,
+            preferNextOnRemoval = target.preferNextOnRemoval
         )
         if (resolvedIdx >= 0) {
             val resolvedKey = cardKeys[resolvedIdx]
             runCatching { gridState.scrollToItem(resolvedIdx) }
             yield()
             withFrameNanos { }
-            runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
+            val focused = runCatching {
+                cardFocusRequesters[resolvedKey]?.let {
+                    it.requestFocus()
+                    true
+                } ?: false
+            }.getOrDefault(false)
+            if (!focused) {
+                yield()
+                withFrameNanos { }
+                runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
+            }
         }
         onConsumeReturnTarget()
     }
@@ -863,7 +877,14 @@ fun EmberWatchlistsScreen(
                                     onOpenTitle(card)
                                 }
                             },
-                            onLongPress = { onLongPressCard(card) }
+                            onLongPress = {
+                                lastOpenedCardIndex = prepared.index
+                                if (onLongPressCardWithContext != null) {
+                                    onLongPressCardWithContext(activeSelectionMode, activeListKey, prepared.index, card)
+                                } else {
+                                    onLongPressCard(card)
+                                }
+                            }
                         )
                     }
                 }

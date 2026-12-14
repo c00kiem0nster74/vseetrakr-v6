@@ -77,6 +77,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -93,14 +95,18 @@ import com.example.data.repository.CamVideoDetector
 import com.example.data.repository.EpisodeMilestoneTagger
 import com.example.data.repository.EpisodeCastMember
 import com.example.data.repository.PreviewMetadataSnapshot
+import com.example.ember.DrillDownReturnTarget
 import com.example.ember.EmberCard
+import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.EmberWatchList
 import com.example.ember.StreamingServiceCatalog
 import com.example.ember.UnifiedWatchlistSummary
 import com.example.ember.WatchedFilterMode
+import com.example.ember.resolveReturnFocusIndex
 import com.example.model.CalendarEntry
 import com.example.model.MediaType
+import kotlinx.coroutines.delay
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
@@ -468,6 +474,9 @@ internal fun EmberCalendarSection(
     onRefreshTrakt: () -> Unit,
     onOpenCalendarEntry: (CalendarEntry) -> Unit = {},
     onLongPressCard: (EmberCard) -> Unit = {},
+    onLongPressEntryWithContext: ((entryKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
+    pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
+    onConsumeReturnTarget: () -> Unit = {},
     onPreviousWeek: (() -> Unit)? = null,
     onToday: (() -> Unit)? = null,
     onNextWeek: (() -> Unit)? = null,
@@ -664,6 +673,13 @@ internal fun EmberCalendarSection(
         }
     }
 
+    val visibleOrderedEntries = remember(weekDays, groupsByDate) {
+        weekDays.flatMap { day -> groupsByDate[day.toString()].orEmpty().map { it.primaryEntry } }
+    }
+    val entryFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val todayButtonFocusRequester = remember { FocusRequester() }
+    val activeCalendarReturnTarget = pendingReturnTarget?.takeIf { it.screen == EmberScreen.Calendar }
+
     // Automatically refresh the visible week when Calendar appears or week changes (cached/debounced in ViewModel)
     LaunchedEffect(weekMonday, state.isTraktConnected) {
         if (state.isTraktConnected) {
@@ -674,6 +690,38 @@ internal fun EmberCalendarSection(
     // Hydrate Main Cast + episode overview lazily when focused entry changes
     LaunchedEffect(focusedEntry?.id) {
         focusedEntry?.let { onFocusCalendarEntry?.invoke(it) }
+    }
+
+    // Restore D-pad focus after closing Quick Action / Watchlists modals or returning from Details
+    LaunchedEffect(activeCalendarReturnTarget?.token, visibleOrderedEntries.map { it.id }) {
+        val target = activeCalendarReturnTarget ?: return@LaunchedEffect
+        val keys = visibleOrderedEntries.map { it.id }
+        val resolvedIdx = resolveReturnFocusIndex(
+            cardKeys = keys,
+            targetCardKey = target.cardKey,
+            previousIndex = target.itemIndex,
+            preferNextOnRemoval = target.preferNextOnRemoval
+        )
+        if (resolvedIdx >= 0 && resolvedIdx < visibleOrderedEntries.size) {
+            val resolvedId = visibleOrderedEntries[resolvedIdx].id
+            focusedEntryId = resolvedId
+            var focused = false
+            repeat(6) {
+                if (!focused) {
+                    val req = entryFocusRequesters[resolvedId]
+                    if (req != null) {
+                        focused = runCatching { req.requestFocus(); true }.getOrDefault(false)
+                    }
+                    if (!focused) delay(30)
+                }
+            }
+            if (!focused) {
+                runCatching { todayButtonFocusRequester.requestFocus() }
+            }
+        } else {
+            runCatching { todayButtonFocusRequester.requestFocus() }
+        }
+        onConsumeReturnTarget()
     }
 
     Column(
@@ -745,7 +793,7 @@ internal fun EmberCalendarSection(
             }
         )
 
-        // 2. FIXED-HEIGHT CONTROL STRIP (Date Nav FIRST -> Media Type -> View Dropdown -> 2-State Watchlist -> 2-State Watched -> Key Episodes -> Icon-Only Sync)
+        // 2. FIXED-HEIGHT CONTROL STRIP (Today circle -> < Range > -> Icon-Only Shows/Movies -> View Dropdown -> Watchlist -> Watched -> Key Episodes -> Sync circle)
         CalendarControlStrip(
             activeRangeLabel = activeRangeLabel,
             visibleCount = filteredEntries.size,
@@ -755,6 +803,7 @@ internal fun EmberCalendarSection(
             watchlistFilterEnabled = watchlistFilterEnabled,
             premieresFinalesOnly = premieresOnly,
             isSyncing = state.isTraktSyncing || state.isCalendarLoading,
+            todayFocusRequester = todayButtonFocusRequester,
             onSelectMediaType = { type ->
                 if (onMediaTypeChange != null) onMediaTypeChange(type)
                 else localMediaType = type
@@ -809,6 +858,16 @@ internal fun EmberCalendarSection(
             )
         }
 
+        val handleLongPressEntry: (CalendarEntry) -> Unit = { entry ->
+            val card = entry.toQuickActionEmberCard()
+            val flatIndex = visibleOrderedEntries.indexOfFirst { it.id == entry.id }.coerceAtLeast(0)
+            if (onLongPressEntryWithContext != null) {
+                onLongPressEntryWithContext(entry.id, flatIndex, card)
+            } else {
+                onLongPressCard(card)
+            }
+        }
+
         // 3. 7-COLUMN WEEKLY CALENDAR GRID (MON–SUN) OR DAY-GROUPED AGENDA
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (filteredEntries.isEmpty() && !state.isTraktSyncing && !state.isCalendarLoading) {
@@ -833,9 +892,10 @@ internal fun EmberCalendarSection(
                     watchlistMembershipByKey = state.watchlistMembershipByKey,
                     vseeLists = state.vseeLists,
                     traktWatchlistKeys = traktWatchlistKeys,
+                    entryFocusRequesters = entryFocusRequesters,
                     onFocusEntry = { entry -> focusedEntryId = entry.id },
                     onOpenEntry = onOpenCalendarEntry,
-                    onLongPressEntry = { onLongPressCard(it.toQuickActionEmberCard()) }
+                    onLongPressEntry = handleLongPressEntry
                 )
             } else {
                 WeeklyCalendarGridView(
@@ -850,9 +910,10 @@ internal fun EmberCalendarSection(
                     watchlistMembershipByKey = state.watchlistMembershipByKey,
                     vseeLists = state.vseeLists,
                     traktWatchlistKeys = traktWatchlistKeys,
+                    entryFocusRequesters = entryFocusRequesters,
                     onFocusEntry = { entry -> focusedEntryId = entry.id },
                     onOpenEntry = onOpenCalendarEntry,
-                    onLongPressEntry = { onLongPressCard(it.toQuickActionEmberCard()) }
+                    onLongPressEntry = handleLongPressEntry
                 )
             }
         }
@@ -1160,7 +1221,9 @@ private fun CalendarCircularArrowButton(
     iconToken: StyleKitIconToken,
     contentDescription: String,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconSize: Dp = 18.dp
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
@@ -1182,7 +1245,7 @@ private fun CalendarCircularArrowButton(
                 MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
             }
         ),
-        modifier = Modifier
+        modifier = modifier
             .size(32.dp)
             .tvFocusBorderOverlay(
                 focused = focused,
@@ -1198,7 +1261,7 @@ private fun CalendarCircularArrowButton(
             StyleKitIcon(
                 token = iconToken,
                 contentDescription = contentDescription,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(iconSize)
             )
         }
     }
@@ -1214,6 +1277,7 @@ private fun CalendarControlStrip(
     watchlistFilterEnabled: Boolean,
     premieresFinalesOnly: Boolean,
     isSyncing: Boolean,
+    todayFocusRequester: FocusRequester,
     onSelectMediaType: (String) -> Unit,
     onSelectViewMode: (String) -> Unit,
     onToggleWatchlistFilter: () -> Unit,
@@ -1225,7 +1289,6 @@ private fun CalendarControlStrip(
     onNextWeek: () -> Unit
 ) {
     val controlChipShape = TrakrStyle.ChipShape
-    val controlBtnShape = TrakrStyle.PillShape
     val isAgenda = viewMode == "agenda"
     val viewDropdownOptions = remember {
         listOf(
@@ -1251,10 +1314,20 @@ private fun CalendarControlStrip(
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 4.dp)
                     .focusGroup(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. DATE NAVIGATION CONTROLS FIRST: (<) [Range (N)] (>) [Today]
+                // 1. Circular icon-only Today button FIRST
+                CalendarCircularArrowButton(
+                    iconToken = StyleKitIconToken.TODAY,
+                    contentDescription = "Today",
+                    testTag = "calendar_today",
+                    onClick = onToday,
+                    iconSize = 16.dp,
+                    modifier = Modifier.focusRequester(todayFocusRequester)
+                )
+
+                // 2. Previous Week (<)
                 CalendarCircularArrowButton(
                     iconToken = StyleKitIconToken.CHEVRON_LEFT,
                     contentDescription = "Previous Week",
@@ -1262,6 +1335,7 @@ private fun CalendarControlStrip(
                     onClick = onPreviousWeek
                 )
 
+                // 3. Active Date Range Label
                 Surface(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                     shape = RoundedCornerShape(8.dp),
@@ -1285,6 +1359,7 @@ private fun CalendarControlStrip(
                     }
                 }
 
+                // 4. Next Week (>)
                 CalendarCircularArrowButton(
                     iconToken = StyleKitIconToken.CHEVRON_RIGHT,
                     contentDescription = "Next Week",
@@ -1292,25 +1367,7 @@ private fun CalendarControlStrip(
                     onClick = onNextWeek
                 )
 
-                OutlinedButton(
-                    onClick = onToday,
-                    shape = controlBtnShape,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .tvSelectionOutline(shape = controlBtnShape, focusScale = 1.0f)
-                        .testTag("calendar_today")
-                ) {
-                    StyleKitIcon(
-                        token = StyleKitIconToken.TODAY,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Text("Today", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
-                }
-
-                // 2. Media Type chips: Shows | Movies (strictly synced with global media type; no "All" mode)
+                // 5. Compact icon-only Media Type toggle: Shows | Movies (no text labels)
                 val isMoviesMode = mediaType.equals("movies", ignoreCase = true) ||
                     mediaType.equals("movie", ignoreCase = true)
                 Surface(
@@ -1323,24 +1380,24 @@ private fun CalendarControlStrip(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        CalendarSegmentChip(
-                            label = "Shows",
+                        CalendarIconOnlyMediaSegmentButton(
+                            iconToken = StyleKitIconToken.TV_SHOW,
+                            contentDescription = "Shows",
                             selected = !isMoviesMode,
                             onClick = { onSelectMediaType("shows") },
-                            icon = StyleKitIcons.vectorFor(StyleKitIconToken.TV_SHOW),
                             tag = "calendar_media_shows"
                         )
-                        CalendarSegmentChip(
-                            label = "Movies",
+                        CalendarIconOnlyMediaSegmentButton(
+                            iconToken = StyleKitIconToken.MOVIE,
+                            contentDescription = "Movies",
                             selected = isMoviesMode,
                             onClick = { onSelectMediaType("movies") },
-                            icon = StyleKitIcons.vectorFor(StyleKitIconToken.MOVIE),
                             tag = "calendar_media_movies"
                         )
                     }
                 }
 
-                // 3. Calendar Layout Dropdown: Grid / Agenda
+                // 6. Calendar Layout Dropdown: Grid / Agenda
                 TrakrDropdownSelector(
                     dialogTitle = "Calendar View",
                     selectedLabel = if (isAgenda) "Agenda" else "Grid",
@@ -1356,14 +1413,14 @@ private fun CalendarControlStrip(
                     optionTestTagPrefix = "calendar_view"
                 )
 
-                // 4. Watchlist 2-State Toggle (OFF = all items; ON = watchlisted items across any watchlist for active profile)
+                // 7. Watchlist 2-State Toggle
                 TvSelectableChip(
                     label = "Watchlist",
                     selected = watchlistFilterEnabled,
                     onClick = onToggleWatchlistFilter,
                     shape = controlChipShape,
                     minHeight = 32.dp,
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
                     selectedContentColor = MaterialTheme.colorScheme.onSurface,
                     selectedBorderColor = MaterialTheme.colorScheme.primary,
@@ -1378,7 +1435,7 @@ private fun CalendarControlStrip(
                     modifier = Modifier.testTag("calendar_toggle_watchlist")
                 )
 
-                // 5. Watched 2-State Toggle: Show Watched (default) <-> Hide Watched
+                // 8. Watched 2-State Toggle: Show Watched <-> Hide Watched
                 val isHideWatched = watchedFilter == WatchedFilterMode.HIDE_WATCHED
                 val watchedTint = if (isHideWatched) PremiereGold else MaterialTheme.colorScheme.tertiary
                 TvSelectableChip(
@@ -1387,7 +1444,7 @@ private fun CalendarControlStrip(
                     onClick = onToggleWatchedFilter,
                     shape = controlChipShape,
                     minHeight = 32.dp,
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     selectedContainerColor = watchedTint.copy(alpha = 0.22f),
                     selectedContentColor = MaterialTheme.colorScheme.onSurface,
                     selectedBorderColor = watchedTint.copy(alpha = 0.75f),
@@ -1402,14 +1459,14 @@ private fun CalendarControlStrip(
                     modifier = Modifier.testTag("calendar_toggle_watched")
                 )
 
-                // 6. Key Episodes Toggle (Premieres & Finales)
+                // 9. Key Episodes Toggle (Premieres & Finales)
                 TvSelectableChip(
                     label = "Key Episodes",
                     selected = premieresFinalesOnly,
                     onClick = onTogglePremieresFinales,
                     shape = controlChipShape,
                     minHeight = 32.dp,
-                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     selectedContainerColor = PremiereGold.copy(alpha = 0.22f),
                     selectedContentColor = MaterialTheme.colorScheme.onSurface,
                     selectedBorderColor = PremiereGold.copy(alpha = 0.75f),
@@ -1424,7 +1481,7 @@ private fun CalendarControlStrip(
                     modifier = Modifier.testTag("calendar_toggle_premieres_finales")
                 )
 
-                // 7. Icon-only Sync chip (@sync, no text label; CAM filter & Filters chip intentionally omitted from Calendar)
+                // 10. Circular icon-only Sync button
                 TrakrIconOnlyChip(
                     styleToken = StyleKitIconToken.SYNC,
                     contentDescription = "Sync calendar",
@@ -1436,6 +1493,63 @@ private fun CalendarControlStrip(
                     shape = CircleShape
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun CalendarIconOnlyMediaSegmentButton(
+    iconToken: StyleKitIconToken,
+    contentDescription: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    tag: String
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val segmentShape = RoundedCornerShape(7.dp)
+    val bgColor = when {
+        selected -> MaterialTheme.colorScheme.primaryContainer
+        focused -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+        else -> Color.Transparent
+    }
+    val fgColor = when {
+        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        focused -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = segmentShape,
+        color = bgColor,
+        border = BorderStroke(
+            width = 1.dp,
+            color = when {
+                focused -> Color.Transparent
+                selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                else -> Color.Transparent
+            }
+        ),
+        modifier = Modifier
+            .size(28.dp)
+            .tvFocusBorderOverlay(
+                focused = focused,
+                shape = segmentShape,
+                focusScale = 1.0f
+            )
+            .testTag(tag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            StyleKitIcon(
+                token = iconToken,
+                contentDescription = contentDescription,
+                tint = fgColor,
+                modifier = Modifier.size(15.dp)
+            )
         }
     }
 }
@@ -1630,6 +1744,7 @@ private fun WeeklyCalendarGridView(
     watchlistMembershipByKey: Map<String, Set<String>> = emptyMap(),
     vseeLists: List<EmberWatchList> = emptyList(),
     traktWatchlistKeys: Set<String> = emptySet(),
+    entryFocusRequesters: MutableMap<String, FocusRequester> = mutableMapOf(),
     onFocusEntry: (CalendarEntry) -> Unit,
     onOpenEntry: (CalendarEntry) -> Unit,
     onLongPressEntry: (CalendarEntry) -> Unit = {}
@@ -1774,12 +1889,16 @@ private fun WeeklyCalendarGridView(
                     ) {
                         items(preparedDayGroups, key = { it.group.groupKey }) { prepared ->
                             val entry = prepared.group.primaryEntry
+                            val entryFocusRequester = remember(entry.id) {
+                                entryFocusRequesters.getOrPut(entry.id) { FocusRequester() }
+                            }
                             WeeklyGridCellCard(
                                 entry = entry,
                                 groupCount = prepared.group.count,
                                 isWatched = prepared.allWatched,
                                 isInWatchlist = prepared.isInWatchlist,
                                 dimWatchedCard = watchedFilter == WatchedFilterMode.SHOW_WATCHED,
+                                focusRequester = entryFocusRequester,
                                 onFocused = { onFocusEntry(entry) },
                                 onClick = { onOpenEntry(entry) },
                                 onLongPress = { onLongPressEntry(entry) }
@@ -1799,6 +1918,7 @@ private fun WeeklyGridCellCard(
     isWatched: Boolean,
     isInWatchlist: Boolean,
     dimWatchedCard: Boolean,
+    focusRequester: FocusRequester = remember { FocusRequester() },
     onFocused: () -> Unit,
     onClick: () -> Unit,
     onLongPress: () -> Unit = {}
@@ -1821,6 +1941,7 @@ private fun WeeklyGridCellCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .focusRequester(focusRequester)
             .onFocusChanged { if (it.isFocused) onFocused() }
             .tvFocusBorderOverlay(
                 focused = focused,
@@ -2028,6 +2149,7 @@ private fun DayGroupedAgendaView(
     watchlistMembershipByKey: Map<String, Set<String>> = emptyMap(),
     vseeLists: List<EmberWatchList> = emptyList(),
     traktWatchlistKeys: Set<String> = emptySet(),
+    entryFocusRequesters: MutableMap<String, FocusRequester> = mutableMapOf(),
     onFocusEntry: (CalendarEntry) -> Unit,
     onOpenEntry: (CalendarEntry) -> Unit,
     onLongPressEntry: (CalendarEntry) -> Unit = {}
@@ -2103,12 +2225,16 @@ private fun DayGroupedAgendaView(
                         traktWatchlistKeys = traktWatchlistKeys
                     )
                 }
+                val entryFocusRequester = remember(entry.id) {
+                    entryFocusRequesters.getOrPut(entry.id) { FocusRequester() }
+                }
                 AgendaTextOnlyCard(
                     entry = entry,
                     groupCount = group.count,
                     isWatched = allWatched,
                     isInWatchlist = isInWatchlist,
                     dimWatchedCard = watchedFilter == WatchedFilterMode.SHOW_WATCHED,
+                    focusRequester = entryFocusRequester,
                     onFocused = { onFocusEntry(entry) },
                     onClick = { onOpenEntry(entry) },
                     onLongPress = { onLongPressEntry(entry) }
@@ -2125,6 +2251,7 @@ private fun AgendaTextOnlyCard(
     isWatched: Boolean,
     isInWatchlist: Boolean,
     dimWatchedCard: Boolean,
+    focusRequester: FocusRequester = remember { FocusRequester() },
     onFocused: () -> Unit,
     onClick: () -> Unit,
     onLongPress: () -> Unit = {}
@@ -2143,6 +2270,7 @@ private fun AgendaTextOnlyCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .focusRequester(focusRequester)
             .onFocusChanged { if (it.isFocused) onFocused() }
             .tvFocusBorderOverlay(
                 focused = focused,

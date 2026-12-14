@@ -142,6 +142,7 @@ fun EmberDiscoverScreen(
     onOpenInlineTrailer: (CuratedDiscoverItem) -> Unit = onPlayTrailer,
     onCloseInlineTrailer: () -> Unit = {},
     onLongPressCard: (EmberCard) -> Unit = {},
+    onLongPressCardWithContext: ((categoryKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     onOpenTitleFromCategory: ((categoryKey: String, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
@@ -343,7 +344,7 @@ fun EmberDiscoverScreen(
         }
     }
 
-    // Restore focus directly back to the previously opened card (or the immediately preceding card if removed)
+    // Restore focus directly back to the previously opened/long-pressed card (or next/preceding/fallback)
     LaunchedEffect(activeDiscoverReturnTarget?.token, filteredItems.size) {
         val target = activeDiscoverReturnTarget ?: return@LaunchedEffect
         val cardKeys = filteredItems.map { it.card.key }
@@ -351,7 +352,8 @@ fun EmberDiscoverScreen(
         val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
             cardKeys = cardKeys,
             targetCardKey = target.cardKey,
-            previousIndex = prevIdx
+            previousIndex = prevIdx,
+            preferNextOnRemoval = target.preferNextOnRemoval
         )
         if (resolvedIdx >= 0) {
             val resolvedKey = cardKeys[resolvedIdx]
@@ -359,7 +361,21 @@ fun EmberDiscoverScreen(
             runCatching { gridState.scrollToItem(resolvedIdx) }
             yield()
             withFrameNanos { }
-            runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
+            val focused = runCatching {
+                cardFocusRequesters[resolvedKey]?.let {
+                    it.requestFocus()
+                    true
+                } ?: false
+            }.getOrDefault(false)
+            if (!focused) {
+                yield()
+                withFrameNanos { }
+                runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
+            }
+        } else {
+            yield()
+            withFrameNanos { }
+            runCatching { filterButtonFocusRequester.requestFocus() }
         }
         onConsumeReturnTarget()
     }
@@ -539,6 +555,9 @@ fun EmberDiscoverScreen(
                 onPlayExternalTrailer = onPlayTrailer,
                 onOpenTraktFilters = onOpenTraktFilters,
                 onLongPressCard = onLongPressCard,
+                onLongPressCardWithContext = onLongPressCardWithContext,
+                pendingReturnTarget = pendingReturnTarget,
+                onConsumeReturnTarget = onConsumeReturnTarget,
                 modifier = Modifier.weight(1f)
             )
             return
@@ -876,7 +895,14 @@ fun EmberDiscoverScreen(
                                         onOpenTitle(item.card)
                                     }
                                 },
-                                onLongPress = { onLongPressCard(item.card) }
+                                onLongPress = {
+                                    lastOpenedCardIndex = prepared.index
+                                    if (onLongPressCardWithContext != null) {
+                                        onLongPressCardWithContext(state.discoverCategory.key, prepared.index, item.card)
+                                    } else {
+                                        onLongPressCard(item.card)
+                                    }
+                                }
                             )
                         }
                     }

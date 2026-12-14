@@ -144,40 +144,30 @@ internal fun resolveInitialHomeRailKey(
     railTabKeys: List<String>,
     lastViewedRailId: String,
     isMoviesMode: Boolean = false,
-    returnRailKey: String? = null
+    returnRailKey: String? = null,
+    defaultStartupWatchlistId: String = "",
+    forceContinueWatching: Boolean = false
 ): String? {
+    val eligibleKeys = railTabKeys.filter { HomeRailConfigItem.isHomeEligibleRailId(it) }
     val cleanReturn = returnRailKey?.trim().orEmpty()
-    if (cleanReturn.isNotEmpty() && cleanReturn in railTabKeys) return cleanReturn
-    if (isMoviesMode && HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU in railTabKeys) {
-        return HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
-    }
-    val cleanLast = lastViewedRailId.trim()
-    if (cleanLast.isNotEmpty() && cleanLast in railTabKeys) return cleanLast
-    if (!isMoviesMode && "continue_watching" in railTabKeys) {
+    if (cleanReturn.isNotEmpty() && cleanReturn in eligibleKeys) return cleanReturn
+    if (forceContinueWatching && !isMoviesMode && "continue_watching" in eligibleKeys) {
         return "continue_watching"
     }
-    if (HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU in railTabKeys) {
-        return HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+    val cleanLast = lastViewedRailId.trim()
+    if (cleanLast.isNotEmpty() && cleanLast in eligibleKeys) return cleanLast
+    val cleanDefault = defaultStartupWatchlistId.trim()
+    if (cleanDefault.isNotEmpty() && cleanDefault in eligibleKeys) return cleanDefault
+    if (!isMoviesMode && "continue_watching" in eligibleKeys) {
+        return "continue_watching"
     }
-    return railTabKeys.firstOrNull()
+    return eligibleKeys.firstOrNull()
 }
 
 internal fun orderHomeRailKeysForMediaType(
     railKeys: List<String>,
     mediaType: String?
-): List<String> {
-    if (mediaType != "movie") return railKeys
-    val recKey = HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
-    if (recKey !in railKeys) return railKeys
-    val searchKey = "catalog_search"
-    return buildList(railKeys.size) {
-        if (searchKey in railKeys) add(searchKey)
-        add(recKey)
-        railKeys.forEach { key ->
-            if (key != searchKey && key != recKey) add(key)
-        }
-    }
-}
+): List<String> = railKeys.filter { HomeRailConfigItem.isHomeEligibleRailId(it) }
 
 private data class HomeRailTab(
     val key: String,
@@ -218,6 +208,7 @@ fun EmberHomeScreen(
     onQuickWatchHeatVod: (EmberCard) -> Unit = {},
     onQuickWatchVodUltra: (EmberCard) -> Unit = {},
     onLongPressCard: ((EmberCard) -> Unit)? = null,
+    onLongPressCardWithContext: ((railKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     onSelectHomeRail: (String) -> Unit = {},
     onOpenTitleFromRail: ((railKey: String, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
@@ -398,7 +389,8 @@ fun EmberHomeScreen(
             }
             resolvedHomeWatchlistRails
                 .filter { rail ->
-                    HomeRailConfigItem.isRailCompatibleWithMediaType(rail.watchlistId, activeMediaTypeKey)
+                    HomeRailConfigItem.isHomeEligibleRailId(rail.watchlistId) &&
+                        HomeRailConfigItem.isRailCompatibleWithMediaType(rail.watchlistId, activeMediaTypeKey)
                 }
                 .forEach { rail ->
                     val filteredItems = EmberCardFilterEngine.filterAndSort(
@@ -442,17 +434,7 @@ fun EmberHomeScreen(
                         )
                     )
                 }
-        }.let { tabs ->
-            // On Home – Movies, always place Recommended first in the rail selection bar
-            // (immediately after Search Results when searching, otherwise at index 0).
-            if (activeMediaTypeKey == "movie") {
-                val orderedKeys = orderHomeRailKeysForMediaType(tabs.map { it.key }, activeMediaTypeKey)
-                val byKey = tabs.associateBy { it.key }
-                orderedKeys.mapNotNull { byKey[it] }
-            } else {
-                tabs
-            }
-        }
+        }.filter { HomeRailConfigItem.isHomeEligibleRailId(it.key) }
     }
 
     val isMoviesMode = activeMediaTypeKey == "movie"
@@ -463,12 +445,21 @@ fun EmberHomeScreen(
     val railKeySignature = remember(railTabKeys) { railTabKeys.joinToString(",") }
     val railFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    val initialRailKey = remember(railTabKeys, state.lastViewedHomeRailId, isMoviesMode, activeHomeReturnTarget?.listKey) {
+    val initialRailKey = remember(
+        railTabKeys,
+        state.lastViewedHomeRailId,
+        state.defaultStartupWatchlistId,
+        state.startupForceContinueWatching,
+        isMoviesMode,
+        activeHomeReturnTarget?.listKey
+    ) {
         resolveInitialHomeRailKey(
             railTabKeys = railTabKeys,
             lastViewedRailId = state.lastViewedHomeRailId,
             isMoviesMode = isMoviesMode,
-            returnRailKey = activeHomeReturnTarget?.listKey
+            returnRailKey = activeHomeReturnTarget?.listKey,
+            defaultStartupWatchlistId = state.defaultStartupWatchlistId,
+            forceContinueWatching = state.startupForceContinueWatching
         )
     }
 
@@ -477,7 +468,7 @@ fun EmberHomeScreen(
             initialRailKey ?: if (!isMoviesMode && "continue_watching" in railTabKeys) {
                 "continue_watching"
             } else {
-                HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+                railTabKeys.firstOrNull().orEmpty()
             }
         )
     }
@@ -500,7 +491,9 @@ fun EmberHomeScreen(
             selectedRailKey = resolveInitialHomeRailKey(
                 railTabKeys = railTabKeys,
                 lastViewedRailId = state.lastViewedHomeRailId,
-                isMoviesMode = isMoviesMode
+                isMoviesMode = isMoviesMode,
+                defaultStartupWatchlistId = state.defaultStartupWatchlistId,
+                forceContinueWatching = state.startupForceContinueWatching
             ) ?: railTabKeys.firstOrNull().orEmpty()
         }
         previousQueryBlank = nowBlank
@@ -511,6 +504,8 @@ fun EmberHomeScreen(
     LaunchedEffect(
         state.filters.type,
         state.lastViewedHomeRailId,
+        state.defaultStartupWatchlistId,
+        state.startupForceContinueWatching,
         railKeySignature,
         state.query.isBlank(),
         activeHomeReturnTarget?.token
@@ -522,7 +517,9 @@ fun EmberHomeScreen(
                 ?: resolveInitialHomeRailKey(
                     railTabKeys = railTabKeys,
                     lastViewedRailId = state.lastViewedHomeRailId,
-                    isMoviesMode = isMoviesMode
+                    isMoviesMode = isMoviesMode,
+                    defaultStartupWatchlistId = state.defaultStartupWatchlistId,
+                    forceContinueWatching = state.startupForceContinueWatching
                 )
             if (restoredRail != null) {
                 hasManualRailChoiceForType = true
@@ -540,7 +537,9 @@ fun EmberHomeScreen(
             resolveInitialHomeRailKey(
                 railTabKeys = railTabKeys,
                 lastViewedRailId = state.lastViewedHomeRailId,
-                isMoviesMode = isMoviesMode
+                isMoviesMode = isMoviesMode,
+                defaultStartupWatchlistId = state.defaultStartupWatchlistId,
+                forceContinueWatching = state.startupForceContinueWatching
             )
         } else {
             selectedRailKey
@@ -588,7 +587,8 @@ fun EmberHomeScreen(
         val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
             cardKeys = cardKeys,
             targetCardKey = returnTarget.cardKey,
-            previousIndex = prevIdx
+            previousIndex = prevIdx,
+            preferNextOnRemoval = returnTarget.preferNextOnRemoval
         )
         if (resolvedIdx >= 0) {
             val resolvedKey = cardKeys[resolvedIdx]
@@ -601,15 +601,19 @@ fun EmberHomeScreen(
             yield()
             withFrameNanos { }
             val focused = runCatching {
-                cardFocusRequesters[resolvedKey]?.requestFocus()
-                true
+                cardFocusRequesters[resolvedKey]?.let {
+                    it.requestFocus()
+                    true
+                } ?: false
             }.getOrDefault(false)
             if (!focused) {
                 yield()
+                withFrameNanos { }
                 runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
             }
         } else {
             yield()
+            withFrameNanos { }
             runCatching { watchlistDropdownFocusRequester.requestFocus() }
         }
         onConsumeReturnTarget()
@@ -1078,8 +1082,13 @@ fun EmberHomeScreen(
                                             else onOpenTitle(item.card)
                                         },
                                         onLongPress = {
-                                            if (onLongPressCard != null) onLongPressCard(item.card)
-                                            else quickMenuCard = item.card
+                                            lastOpenedCardIndex = prepared.index
+                                            when {
+                                                onLongPressCardWithContext != null ->
+                                                    onLongPressCardWithContext(currentTab.key, prepared.index, item.card)
+                                                onLongPressCard != null -> onLongPressCard(item.card)
+                                                else -> quickMenuCard = item.card
+                                            }
                                         }
                                     )
                                 }
@@ -1110,8 +1119,13 @@ fun EmberHomeScreen(
                                         else onOpenTitle(card)
                                     },
                                     onLongPress = {
-                                        if (onLongPressCard != null) onLongPressCard(card)
-                                        else quickMenuCard = card
+                                        lastOpenedCardIndex = prepared.index
+                                        when {
+                                            onLongPressCardWithContext != null ->
+                                                onLongPressCardWithContext(currentTab.key, prepared.index, card)
+                                            onLongPressCard != null -> onLongPressCard(card)
+                                            else -> quickMenuCard = card
+                                        }
                                     }
                                 )
                             }
