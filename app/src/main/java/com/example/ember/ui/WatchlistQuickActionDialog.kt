@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ember.EmberCard
 import com.example.ember.UnifiedWatchlistSummary
+import com.example.ui.BrandEmblemRole
+import com.example.ui.StyleKitEmblem
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIcons
@@ -163,13 +165,12 @@ fun GlobalWatchlistQuickActionDialog(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_emblem_slate_silver),
+                StyleKitEmblem(
+                    role = BrandEmblemRole.SLATE_SILVER,
                     contentDescription = "vSeeTrakr emblem",
+                    shape = RoundedCornerShape(8.dp),
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier.size(34.dp)
                 )
                 Column(
                     verticalArrangement = Arrangement.spacedBy(2.dp),

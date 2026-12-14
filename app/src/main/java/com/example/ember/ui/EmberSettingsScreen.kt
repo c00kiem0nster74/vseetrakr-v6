@@ -69,6 +69,10 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.ember.EmberUiState
+import com.example.ui.BrandEmblemRole
+import com.example.ui.StyleKitEmblem
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
 import com.example.ui.components.tvSelectionOutline
 import kotlin.math.abs
 
@@ -175,13 +179,12 @@ fun EmberSettingsScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
                         modifier = Modifier.size(42.dp)
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_emblem_slate_silver),
+                        StyleKitEmblem(
+                            role = BrandEmblemRole.SLATE_SILVER,
                             contentDescription = "vSeeTrakr emblem",
+                            shape = RoundedCornerShape(12.dp),
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp))
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -210,7 +213,7 @@ fun EmberSettingsScreen(
                         .tvSelectionOutline(shape = checkUpdateBtnShape, focusScale = 1.0f)
                         .testTag("settings_check_updates_button")
                 ) {
-                    Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    StyleKitIcon(StyleKitIconToken.SYSTEM_UPDATE, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
                         if (state.isCheckingAppUpdate) "Checking GitHub Releases…"
@@ -313,7 +316,7 @@ fun EmberSettingsScreen(
                                 .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                                 .testTag("settings_google_signin_button")
                         ) {
-                            Icon(Icons.Default.CloudQueue, contentDescription = null, modifier = Modifier.size(18.dp))
+                            StyleKitIcon(StyleKitIconToken.CLOUD_QUEUE, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (state.isGoogleSigningIn) "Signing in…" else "Sign in with Google")
                         }
@@ -335,7 +338,7 @@ fun EmberSettingsScreen(
                                     .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                                     .testTag("settings_google_qr_signin_button")
                             ) {
-                                Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                StyleKitIcon(StyleKitIconToken.QR_CODE, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("TV QR Sign-In")
                             }
@@ -349,7 +352,7 @@ fun EmberSettingsScreen(
                                 .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                                 .testTag("settings_cloud_sync_button")
                         ) {
-                            Icon(Icons.Default.CloudDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                            StyleKitIcon(StyleKitIconToken.CLOUD_DONE, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (state.isCloudSyncing) "Syncing…" else "Sync Cloud & Trakt Now")
                         }
@@ -382,7 +385,7 @@ fun EmberSettingsScreen(
                         .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                         .testTag("settings_open_import_button")
                 ) {
-                    Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                    StyleKitIcon(StyleKitIconToken.UPLOAD_FILE, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Open Watchlist Importer")
                 }
@@ -520,7 +523,7 @@ fun EmberSettingsScreen(
                                 .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                                 .testTag("settings_trakt_sync_button")
                         ) {
-                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            StyleKitIcon(StyleKitIconToken.SYNC, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Sync Trakt Now")
                         }
@@ -531,7 +534,7 @@ fun EmberSettingsScreen(
                                 .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                                 .testTag("settings_trakt_disconnect_button")
                         ) {
-                            Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                            StyleKitIcon(StyleKitIconToken.LINK_OFF, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Disconnect Trakt")
                         }
@@ -544,7 +547,7 @@ fun EmberSettingsScreen(
                                 .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                                 .testTag("settings_trakt_connect_button")
                         ) {
-                            Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                            StyleKitIcon(StyleKitIconToken.LINK, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Connect Trakt.tv")
                         }
@@ -1023,7 +1026,7 @@ fun EmberSettingsScreen(
                             .tvSelectionOutline(shape = accBtnShape, focusScale = 1.0f)
                             .testTag("settings_accessibility_button")
                     ) {
-                        Icon(Icons.Default.AccessibilityNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                        StyleKitIcon(StyleKitIconToken.ACCESSIBILITY, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Accessibility Settings")
                     }
@@ -1045,8 +1048,8 @@ fun EmberSettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.WarningAmber,
+                                StyleKitIcon(
+                                    token = StyleKitIconToken.WARNING,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.size(20.dp)
@@ -1082,7 +1085,7 @@ fun EmberSettingsScreen(
                                     .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                                     .testTag("settings_app_info_button")
                             ) {
-                                Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                                StyleKitIcon(StyleKitIconToken.INFO, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Open App Info")
                             }
@@ -1207,13 +1210,12 @@ fun EmberSettingsScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
                         modifier = Modifier.size(48.dp)
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.img_emblem_slate_silver),
+                        StyleKitEmblem(
+                            role = BrandEmblemRole.SLATE_SILVER,
                             contentDescription = "vSeeTrakr logo",
+                            shape = RoundedCornerShape(12.dp),
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp))
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1242,9 +1244,10 @@ fun EmberSettingsScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_tmdb_logo),
+                        StyleKitEmblem(
+                            role = BrandEmblemRole.TMDB_LOGO,
                             contentDescription = "TMDB Logo",
+                            shape = RoundedCornerShape(0.dp),
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
                                 .width(154.dp)
@@ -1339,8 +1342,8 @@ private fun SecretStatusChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = if (active) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+            StyleKitIcon(
+                token = if (active) StyleKitIconToken.CHECK_CIRCLE else StyleKitIconToken.ERROR_OUTLINE,
                 contentDescription = null,
                 tint = fg,
                 modifier = Modifier.size(15.dp)

@@ -105,6 +105,8 @@ import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrCollapsibleSearchControl
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
 import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrStyle
@@ -666,8 +668,8 @@ fun EmberDiscoverScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.CalendarMonth,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.CALENDAR,
                                 contentDescription = "Expected release date",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(13.dp)
@@ -697,8 +699,8 @@ fun EmberDiscoverScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
+                                StyleKitIcon(
+                                    token = StyleKitIconToken.STAR,
                                     contentDescription = "IMDb rating",
                                     tint = DiscoverImdbGold,
                                     modifier = Modifier.size(13.dp)

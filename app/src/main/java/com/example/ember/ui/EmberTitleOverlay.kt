@@ -94,6 +94,9 @@ import com.example.ember.EmberTitleDetail
 import com.example.ember.EmberUiState
 import com.example.ember.EmberWatchApp
 import com.example.ember.StreamingServiceCatalog
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
+import com.example.ui.StyleKitIcons
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
@@ -606,7 +609,7 @@ fun EmberTitleOverlay(
                 ) {
                     SeasonBatchActionButton(
                         label = "Mark $seasonLabel Watched",
-                        icon = Icons.Default.DoneAll,
+                        icon = StyleKitIcons.vectorFor(StyleKitIconToken.DONE_ALL),
                         tint = ShowVioletAccent,
                         testTag = "mark_season_watched_button",
                         onClick = {
@@ -616,7 +619,7 @@ fun EmberTitleOverlay(
                     )
                     SeasonBatchActionButton(
                         label = "Mark $seasonLabel Unwatched",
-                        icon = Icons.Default.RemoveDone,
+                        icon = StyleKitIcons.vectorFor(StyleKitIconToken.REMOVE_DONE),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         testTag = "mark_season_unwatched_button",
                         onClick = {
@@ -626,7 +629,7 @@ fun EmberTitleOverlay(
                     )
                     SeasonBatchActionButton(
                         label = "Mark All Seasons Watched",
-                        icon = Icons.Default.DoneAll,
+                        icon = StyleKitIcons.vectorFor(StyleKitIconToken.DONE_ALL),
                         tint = TitleWatchlistGreen,
                         testTag = "mark_all_seasons_watched_button",
                         onClick = {
@@ -636,7 +639,7 @@ fun EmberTitleOverlay(
                     )
                     SeasonBatchActionButton(
                         label = "Mark All Seasons Unwatched",
-                        icon = Icons.Default.RemoveDone,
+                        icon = StyleKitIcons.vectorFor(StyleKitIconToken.REMOVE_DONE),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         testTag = "mark_all_seasons_unwatched_button",
                         onClick = {
@@ -647,7 +650,7 @@ fun EmberTitleOverlay(
                     if (isInContinueWatching) {
                         SeasonBatchActionButton(
                             label = "Remove from Continue Watching",
-                            icon = Icons.Default.RemoveCircleOutline,
+                            icon = StyleKitIcons.vectorFor(StyleKitIconToken.REMOVE_CIRCLE),
                             tint = TitleRtCoral,
                             testTag = "title_remove_continue_watching_button",
                             onClick = {
@@ -830,8 +833,8 @@ private fun TvShowReferenceDetailLayout(
                     .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
                     .testTag("title_back_button")
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                StyleKitIcon(
+                    token = StyleKitIconToken.BACK,
                     contentDescription = "Back",
                     tint = MaterialTheme.colorScheme.onBackground
                 )
@@ -952,8 +955,8 @@ private fun TvShowReferenceDetailLayout(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
+                        StyleKitIcon(
+                            token = StyleKitIconToken.STAR,
                             contentDescription = "Episode rating",
                             tint = TitleImdbGold,
                             modifier = Modifier.size(13.dp)
@@ -985,8 +988,8 @@ private fun TvShowReferenceDetailLayout(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.STAR,
                                 contentDescription = "IMDb rating",
                                 tint = TitleImdbGold,
                                 modifier = Modifier.size(13.dp)
@@ -1062,8 +1065,8 @@ private fun TvShowReferenceDetailLayout(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Icon(
-                        imageVector = Icons.Default.Tv,
+                    StyleKitIcon(
+                        token = StyleKitIconToken.TV_SHOW,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(36.dp)
@@ -1164,8 +1167,8 @@ private fun TvShowReferenceDetailLayout(
                                     .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
                                     .testTag("mark_season_batch_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
+                                StyleKitIcon(
+                                    token = StyleKitIconToken.CHECK,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(15.dp)
@@ -1582,7 +1585,7 @@ private fun TitleFrozenHeaderSection(
                     .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
                     .testTag("title_back_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                StyleKitIcon(StyleKitIconToken.BACK, contentDescription = "Back")
             }
             Text(
                 text = card.title,
@@ -1606,8 +1609,8 @@ private fun TitleFrozenHeaderSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
+                        StyleKitIcon(
+                            token = StyleKitIconToken.WATCHED,
                             contentDescription = "All caught up",
                             tint = TitleWatchlistGreen,
                             modifier = Modifier.size(16.dp)
@@ -1648,8 +1651,8 @@ private fun TitleFrozenHeaderSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.CheckCircle,
+                    StyleKitIcon(
+                        token = StyleKitIconToken.WATCHED,
                         contentDescription = "All caught up",
                         tint = TitleWatchlistGreen,
                         modifier = Modifier.size(22.dp)
@@ -1697,8 +1700,8 @@ private fun TitleFrozenHeaderSection(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Icon(
-                        imageVector = if (card.isShow) Icons.Default.Tv else Icons.Default.Movie,
+                    StyleKitIcon(
+                        token = if (card.isShow) StyleKitIconToken.TV_SHOW else StyleKitIconToken.MOVIE,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(38.dp)
@@ -2032,8 +2035,8 @@ private fun TitleFrozenHeaderSection(
                                 .tvSelectionOutline(shape = actionPillShape)
                                 .testTag("title_remove_continue_watching_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.RemoveCircleOutline,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.REMOVE_CIRCLE,
                                 contentDescription = null,
                                 tint = TitleRtCoral,
                                 modifier = Modifier.size(17.dp)
@@ -2107,8 +2110,8 @@ internal fun TitleCastChip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(
-                imageVector = Icons.Default.Person,
+            StyleKitIcon(
+                token = StyleKitIconToken.PERSON,
                 contentDescription = null,
                 tint = if (member.isGuestStar) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(13.dp)
@@ -2285,8 +2288,8 @@ private fun ConsolidatedTitleImdbInfoRow(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.STAR,
                                 contentDescription = "IMDb rating",
                                 tint = TitleImdbGold,
                                 modifier = Modifier.size(14.dp)
@@ -2366,8 +2369,8 @@ internal fun InertCamBadgeChip() {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Cancel,
+            StyleKitIcon(
+                token = StyleKitIconToken.CANCEL,
                 contentDescription = "CAM quality warning",
                 tint = CamRedAccent,
                 modifier = Modifier.size(16.dp)

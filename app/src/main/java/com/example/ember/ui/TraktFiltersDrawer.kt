@@ -99,6 +99,8 @@ import com.example.ember.ParentalGuidanceRange
 import com.example.ember.StreamingServiceCatalog
 import com.example.ember.TraktFilterOptions
 import com.example.ember.WatchedFilterMode
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIcons
@@ -245,8 +247,8 @@ fun TraktFiltersDrawerOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.FILTER,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
@@ -309,8 +311,8 @@ fun TraktFiltersDrawerOverlay(
                                     .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
                                     .testTag("trakt_filter_clear_all")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.DeleteSweep,
+                                StyleKitIcon(
+                                    token = StyleKitIconToken.DELETE_SWEEP,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(15.dp)
@@ -328,8 +330,8 @@ fun TraktFiltersDrawerOverlay(
                                         .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
                                         .testTag("trakt_filter_save_button")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Save,
+                                    StyleKitIcon(
+                                        token = StyleKitIconToken.SAVE,
                                         contentDescription = null,
                                         modifier = Modifier.size(15.dp)
                                     )
@@ -345,8 +347,8 @@ fun TraktFiltersDrawerOverlay(
                                 ) {
                                     DropdownMenuItem(
                                         leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Default.BookmarkAdd,
+                                            StyleKitIcon(
+                                                token = StyleKitIconToken.BOOKMARK_ADD,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.primary
                                             )
@@ -366,8 +368,8 @@ fun TraktFiltersDrawerOverlay(
                                     )
                                     DropdownMenuItem(
                                         leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Default.AutoAwesome,
+                                            StyleKitIcon(
+                                                token = StyleKitIconToken.SMART_LISTS,
                                                 contentDescription = null,
                                                 tint = Color(0xFF34D399)
                                             )
@@ -398,8 +400,8 @@ fun TraktFiltersDrawerOverlay(
                                     .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
                                     .testTag("trakt_filter_close_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
+                                StyleKitIcon(
+                                    token = StyleKitIconToken.CLOSE,
                                     contentDescription = "Close Filters",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(15.dp)
@@ -757,8 +759,8 @@ fun TraktFiltersDrawerOverlay(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Star,
+                                            StyleKitIcon(
+                                                token = StyleKitIconToken.STAR,
                                                 contentDescription = null,
                                                 tint = Color(0xFFF5C518),
                                                 modifier = Modifier.size(16.dp)
@@ -849,8 +851,8 @@ fun TraktFiltersDrawerOverlay(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Visibility,
+                                        StyleKitIcon(
+                                            token = StyleKitIconToken.VISIBLE,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(16.dp)
@@ -1051,8 +1053,8 @@ fun TraktFiltersDrawerOverlay(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Shield,
+                                            StyleKitIcon(
+                                                token = StyleKitIconToken.SHIELD,
                                                 contentDescription = null,
                                                 tint = Color(0xFFF59E0B),
                                                 modifier = Modifier.size(16.dp)
@@ -1425,11 +1427,11 @@ private fun DrawerDropdownButtonSurface(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Icon(
-                    imageVector = if (useChevronRight) {
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight
+                StyleKitIcon(
+                    token = if (useChevronRight) {
+                        StyleKitIconToken.CHEVRON_RIGHT
                     } else {
-                        Icons.Default.KeyboardArrowDown
+                        StyleKitIconToken.DROPDOWN
                     },
                     contentDescription = "Select option",
                     tint = MaterialTheme.colorScheme.onSurface,
@@ -1518,8 +1520,8 @@ private fun SingleChoiceFilterPopupDialog(
                                 }
                             }
                             if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
+                                StyleKitIcon(
+                                    token = StyleKitIconToken.CHECK,
                                     contentDescription = "Selected",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
@@ -1644,8 +1646,8 @@ internal fun StreamingServicesPopupDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = TrakrIcons.Filter,
+                        StyleKitIcon(
+                            token = StyleKitIconToken.FILTER,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
@@ -1699,8 +1701,8 @@ internal fun StreamingServicesPopupDialog(
                                 .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
                                 .testTag("streaming_services_popup_done")
                         ) {
-                            Icon(
-                                imageVector = TrakrIcons.Clear,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.CLEAR,
                                 contentDescription = "Close streaming services",
                                 modifier = Modifier.size(14.dp)
                             )
@@ -1737,8 +1739,8 @@ internal fun StreamingServicesPopupDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = TrakrIcons.Search,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.SEARCH,
                                 contentDescription = "Search streaming services",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
@@ -1767,8 +1769,8 @@ internal fun StreamingServicesPopupDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = TrakrIcons.Search,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.SEARCH,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(15.dp)
@@ -1816,8 +1818,8 @@ internal fun StreamingServicesPopupDialog(
                                     .testTag("streaming_services_search_clear")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = TrakrIcons.Clear,
+                                    StyleKitIcon(
+                                        token = StyleKitIconToken.CLEAR,
                                         contentDescription = "Clear search",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(13.dp)
@@ -1925,8 +1927,8 @@ internal fun StreamingServicesPopupDialog(
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
                                     )
-                                    Icon(
-                                        imageVector = if (effectiveMoreExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    StyleKitIcon(
+                                        token = if (effectiveMoreExpanded) StyleKitIconToken.EXPAND_LESS else StyleKitIconToken.EXPAND_MORE,
                                         contentDescription = if (effectiveMoreExpanded) "Collapse more services" else "Expand more services",
                                         tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(18.dp)
@@ -2092,8 +2094,8 @@ private fun ServiceToggleTile(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (isFavorite) {
-                    Icon(
-                        imageVector = TrakrIcons.Favorite,
+                    StyleKitIcon(
+                        token = StyleKitIconToken.STAR,
                         contentDescription = "Favorite service",
                         tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(13.dp)
@@ -2109,8 +2111,8 @@ private fun ServiceToggleTile(
                 )
             }
             if (selected) {
-                Icon(
-                    imageVector = TrakrIcons.Check,
+                StyleKitIcon(
+                    token = StyleKitIconToken.CHECK,
                     contentDescription = "$label selected",
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(14.dp)
@@ -2397,8 +2399,8 @@ private fun StepNudgeButton(
             .testTag(testTag)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = if (isPlus) Icons.Default.Add else Icons.Default.Remove,
+            StyleKitIcon(
+                token = if (isPlus) StyleKitIconToken.ADD else StyleKitIconToken.REMOVE,
                 contentDescription = contentDesc,
                 tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(13.dp)

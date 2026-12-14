@@ -102,6 +102,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ember.ui.GlobalClockOverlayTopPadding
 import com.example.ember.ui.GlobalClockPillHeight
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
+import com.example.ui.StyleKitIcons
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import kotlinx.coroutines.delay
@@ -202,8 +205,8 @@ enum class TrakrIconToken(
 }
 
 /**
- * Renders a `@vseetrakr` style-kit icon from its custom vector drawable resource, safely falling
- * back to [TrakrIconToken.fallbackVector] if the drawable resource is null or missing.
+ * Renders a `@vseetrakr` style-kit icon via the centralized [StyleKitIcons] helper,
+ * resolving its custom vector drawable resource with a guaranteed fallback.
  */
 @Composable
 fun TrakrStyleIcon(
@@ -212,27 +215,12 @@ fun TrakrStyleIcon(
     modifier: Modifier = Modifier,
     tint: Color = LocalContentColor.current
 ) {
-    val context = LocalContext.current
-    val resolvedRes = remember(token, context) {
-        token.drawableRes?.takeIf { resId ->
-            resId != 0 && runCatching { context.resources.getResourceTypeName(resId) == "drawable" }.getOrDefault(false)
-        }
-    }
-    if (resolvedRes != null) {
-        Icon(
-            painter = painterResource(id = resolvedRes),
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = modifier
-        )
-    } else {
-        Icon(
-            imageVector = token.fallbackVector,
-            contentDescription = contentDescription,
-            tint = tint,
-            modifier = modifier
-        )
-    }
+    StyleKitIcon(
+        token = StyleKitIcons.fromLegacyToken(token),
+        contentDescription = contentDescription,
+        modifier = modifier,
+        tint = tint
+    )
 }
 
 /**
@@ -391,6 +379,62 @@ fun TrakrIconOnlyChip(
     TrakrIconOnlyChip(
         icon = iconToken.fallbackVector,
         iconToken = iconToken,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        testTag = testTag,
+        badgeCount = badgeCount,
+        badgeTestTag = badgeTestTag,
+        enabled = enabled,
+        isActive = isActive,
+        isLoading = isLoading,
+        size = size,
+        iconSize = iconSize,
+        shape = shape,
+        containerColor = containerColor,
+        contentColor = contentColor,
+        borderColor = borderColor
+    )
+}
+
+/**
+ * Convenience overload of [TrakrIconOnlyChip] backed directly by a centralized [StyleKitIconToken].
+ */
+@Composable
+fun TrakrIconOnlyChip(
+    styleToken: StyleKitIconToken,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "",
+    badgeCount: Int = 0,
+    badgeTestTag: String? = null,
+    enabled: Boolean = true,
+    isActive: Boolean = false,
+    isLoading: Boolean = false,
+    size: Dp = TrakrStyle.TopBarControlHeight,
+    iconSize: Dp = 16.dp,
+    shape: Shape = CircleShape,
+    containerColor: Color = if (isActive) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.82f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant
+    },
+    contentColor: Color = if (isActive) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    },
+    borderColor: Color = if (isActive) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
+) {
+    val legacyToken = TrakrIconToken.fromToken(styleToken.token)
+    TrakrIconOnlyChip(
+        icon = StyleKitIcons.vectorFor(styleToken),
+        iconToken = legacyToken,
         contentDescription = contentDescription,
         onClick = onClick,
         modifier = modifier,

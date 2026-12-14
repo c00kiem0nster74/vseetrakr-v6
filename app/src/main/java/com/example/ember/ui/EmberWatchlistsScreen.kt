@@ -30,6 +30,9 @@ import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
+import com.example.ui.StyleKitIcons
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.theme.TrakrIconOnlyChip
@@ -496,7 +499,7 @@ fun EmberWatchlistsScreen(
                 id = c.id,
                 label = c.label,
                 count = c.count.takeIf { it > 0 },
-                leadingIcon = if (c.isContinueWatching) Icons.Default.PlayCircle else null
+                leadingIcon = if (c.isContinueWatching) StyleKitIcons.vectorFor(StyleKitIconToken.TRAILER) else null
             )
         }
     }
@@ -548,7 +551,7 @@ fun EmberWatchlistsScreen(
                             onSelectList(it)
                         }
                     },
-                    leadingIcon = Icons.Default.Bookmarks,
+                    leadingIcon = StyleKitIcons.vectorFor(StyleKitIconToken.WATCHLISTS),
                     isHighlighted = activeSelectionMode == "personal",
                     height = TrakrStyle.TopBarControlHeight,
                     shape = TrakrStyle.PillShape,
@@ -569,8 +572,8 @@ fun EmberWatchlistsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Layers,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.LAYERS,
                                 contentDescription = "Combined Watchlist",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(12.dp)
@@ -607,7 +610,7 @@ fun EmberWatchlistsScreen(
                             onSelectSyncedList(chosen.id)
                         }
                     },
-                    leadingIcon = if (selectedCuratedChip.isContinueWatching) Icons.Default.PlayCircle else null,
+                    leadingIcon = if (selectedCuratedChip.isContinueWatching) StyleKitIcons.vectorFor(StyleKitIconToken.TRAILER) else null,
                     isHighlighted = activeSelectionMode == "curated",
                     height = TrakrStyle.TopBarControlHeight,
                     shape = TrakrStyle.PillShape,
@@ -712,8 +715,8 @@ fun EmberWatchlistsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.Layers,
+                StyleKitIcon(
+                    token = StyleKitIconToken.LAYERS,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(13.dp)

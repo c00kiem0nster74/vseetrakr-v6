@@ -112,6 +112,11 @@ import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.EmberViewModel
 import com.example.ember.SmartFilterList
+import com.example.ui.BrandEmblemRole
+import com.example.ui.StyleKitEmblem
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
+import com.example.ui.StyleKitIcons
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.screens.LiveTvScreen
@@ -414,11 +419,11 @@ fun EmberAppRoot(
                                             }
                                         },
                                         icon = {
-                                            Icon(
-                                                imageVector = if (screen == EmberScreen.Settings) {
-                                                    Icons.Default.AccountCircle
+                                            StyleKitIcon(
+                                                token = if (screen == EmberScreen.Settings) {
+                                                    StyleKitIconToken.PROFILE
                                                 } else {
-                                                    screenIcon(screen)
+                                                    StyleKitIcons.screenIconToken(screen)
                                                 },
                                                 contentDescription = screenSidebarLabel(screen),
                                                 modifier = Modifier.size(20.dp)
@@ -1154,7 +1159,7 @@ internal fun EmberSidebar(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Brand Mark: Glossy Slate & Silver V Emblem
+        // Top Brand Mark: Crisp monochrome emblem on collapsed 56.dp rail; glossy slate & silver when expanded
         Surface(
             color = Color.Transparent,
             shape = RoundedCornerShape(10.dp),
@@ -1162,13 +1167,12 @@ internal fun EmberSidebar(
                 .size(38.dp)
                 .testTag("sidebar_brand_emblem")
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_emblem_slate_silver),
+            StyleKitEmblem(
+                role = if (isExpanded) BrandEmblemRole.SLATE_SILVER else BrandEmblemRole.COLLAPSED_RAIL_MONOCHROME,
                 contentDescription = "vSeeTrakr",
+                shape = RoundedCornerShape(10.dp),
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(10.dp))
+                modifier = Modifier.fillMaxSize()
             )
         }
 
@@ -1216,8 +1220,8 @@ internal fun EmberSidebar(
                         .testTag("nav_${screen.name.lowercase()}")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = screenIcon(screen),
+                        StyleKitIcon(
+                            token = StyleKitIcons.screenIconToken(screen),
                             contentDescription = screenSidebarLabel(screen),
                             tint = if (selected || focused) Color.White else Color.White.copy(alpha = 0.78f),
                             modifier = Modifier.size(22.dp)
@@ -1283,8 +1287,8 @@ internal fun EmberSidebar(
                 .testTag("sidebar_user_settings_chip")
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
+                StyleKitIcon(
+                    token = StyleKitIconToken.SETTINGS,
                     contentDescription = "Settings",
                     tint = Color.White,
                     modifier = Modifier.size(20.dp)
@@ -1343,8 +1347,8 @@ private fun SidebarTreeChildItem(
                 modifier = Modifier.weight(1f)
             )
             if (expandable) {
-                Icon(
-                    imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                StyleKitIcon(
+                    token = if (isExpanded) StyleKitIconToken.EXPAND_LESS else StyleKitIconToken.EXPAND_MORE,
                     contentDescription = if (isExpanded) "Collapse $label" else "Expand $label",
                     tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(15.dp)
@@ -1882,16 +1886,8 @@ internal fun GoogleDeviceQrDialog(
     )
 }
 
-private fun screenIcon(screen: EmberScreen): ImageVector = when (screen) {
-    EmberScreen.Home -> Icons.Default.Home
-    EmberScreen.Lists -> Icons.Default.AutoAwesome
-    EmberScreen.Calendar -> Icons.Default.CalendarMonth
-    EmberScreen.Discover -> Icons.Default.Explore
-    EmberScreen.Trakt -> Icons.Default.Sync
-    EmberScreen.Watchlists -> Icons.Default.Bookmarks
-    EmberScreen.Live -> Icons.Default.LiveTv
-    EmberScreen.Settings -> Icons.Default.Settings
-}
+private fun screenIcon(screen: EmberScreen): ImageVector =
+    StyleKitIcons.vectorFor(StyleKitIcons.screenIconToken(screen))
 
 private fun screenSidebarLabel(screen: EmberScreen): String = when (screen) {
     EmberScreen.Lists -> "Smart Lists"
@@ -1967,8 +1963,8 @@ fun HomeExitConfirmationDialog(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = TrakrIcons.Exit,
+                StyleKitIcon(
+                    token = StyleKitIconToken.EXIT,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)

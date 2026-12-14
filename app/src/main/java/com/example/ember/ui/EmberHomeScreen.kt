@@ -129,6 +129,9 @@ import com.example.ember.EmberUiState
 import com.example.ember.FocusedMediaFocusMode
 import com.example.ember.FocusedMediaHeroUiModel
 import com.example.ember.HomeRailConfigItem
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
+import com.example.ui.StyleKitIcons
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import kotlinx.coroutines.yield
@@ -748,7 +751,7 @@ fun EmberHomeScreen(
                 id = tab.key,
                 label = tab.title,
                 count = tab.count.takeIf { it > 0 },
-                leadingIcon = if (tab.isContinueWatching) Icons.Default.PlayCircle else null
+                leadingIcon = if (tab.isContinueWatching) StyleKitIcons.vectorFor(StyleKitIconToken.TRAILER) else null
             )
         }
     }
@@ -809,7 +812,7 @@ fun EmberHomeScreen(
                                 onSelectHomeRail(chosen.id)
                             }
                         },
-                        leadingIcon = if (activeTab?.isContinueWatching == true) Icons.Default.PlayCircle else null,
+                        leadingIcon = if (activeTab?.isContinueWatching == true) StyleKitIcons.vectorFor(StyleKitIconToken.TRAILER) else null,
                         isHighlighted = true,
                         height = TrakrStyle.TopBarControlHeight,
                         shape = TrakrStyle.PillShape,
@@ -1514,8 +1517,8 @@ internal fun NaboFocusedHeroBanner(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Icon(
-                        imageVector = if (hero.isShow) Icons.Default.Tv else Icons.Default.Movie,
+                    StyleKitIcon(
+                        token = if (hero.isShow) StyleKitIconToken.TV_SHOW else StyleKitIconToken.MOVIE,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(28.dp)
@@ -1615,8 +1618,8 @@ internal fun NaboFocusedHeroBanner(
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                             modifier = Modifier.testTag("hero_imdb_rating")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.STAR,
                                 contentDescription = "IMDb rating",
                                 tint = HeroImdbGold,
                                 modifier = Modifier.size(15.dp)
@@ -1704,8 +1707,8 @@ internal fun NaboFocusedHeroBanner(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.testTag("hero_runtime")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.SCHEDULE,
                                 contentDescription = "Runtime",
                                 tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                                 modifier = Modifier.size(13.dp)

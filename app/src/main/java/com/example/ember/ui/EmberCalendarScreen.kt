@@ -101,6 +101,9 @@ import com.example.ember.UnifiedWatchlistSummary
 import com.example.ember.WatchedFilterMode
 import com.example.model.CalendarEntry
 import com.example.model.MediaType
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
+import com.example.ui.StyleKitIcons
 import com.example.ui.components.TvSelectableChip
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
@@ -693,8 +696,8 @@ internal fun EmberCalendarSection(
                     .height(TrakrStyle.TopBarHeight)
                     .padding(end = GlobalClockHeaderClearanceEnd)
             ) {
-                Icon(
-                    imageVector = Icons.Default.CalendarMonth,
+                StyleKitIcon(
+                    token = StyleKitIconToken.CALENDAR,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)
@@ -879,8 +882,8 @@ private fun CalendarFocusedPreviewPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.CalendarMonth,
+                StyleKitIcon(
+                    token = StyleKitIconToken.CALENDAR,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)
@@ -994,8 +997,8 @@ private fun CalendarFocusedPreviewPanel(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Icon(
-                        imageVector = if (entry.mediaType == MediaType.SHOW) Icons.Default.Tv else Icons.Default.Movie,
+                    StyleKitIcon(
+                        token = if (entry.mediaType == MediaType.SHOW) StyleKitIconToken.TV_SHOW else StyleKitIconToken.MOVIE,
                         contentDescription = entry.title,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(30.dp)
@@ -1040,8 +1043,8 @@ private fun CalendarFocusedPreviewPanel(
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                             modifier = Modifier.testTag("calendar_preview_air_time")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.SCHEDULE,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(12.dp)
@@ -1154,7 +1157,7 @@ private fun CalendarFocusedPreviewPanel(
 
 @Composable
 private fun CalendarCircularArrowButton(
-    icon: ImageVector,
+    iconToken: StyleKitIconToken,
     contentDescription: String,
     testTag: String,
     onClick: () -> Unit
@@ -1192,8 +1195,8 @@ private fun CalendarCircularArrowButton(
             contentAlignment = Alignment.Center,
             modifier = Modifier.fillMaxSize()
         ) {
-            Icon(
-                imageVector = icon,
+            StyleKitIcon(
+                token = iconToken,
                 contentDescription = contentDescription,
                 modifier = Modifier.size(18.dp)
             )
@@ -1226,8 +1229,8 @@ private fun CalendarControlStrip(
     val isAgenda = viewMode == "agenda"
     val viewDropdownOptions = remember {
         listOf(
-            TrakrDropdownOption(id = "grid", label = "Grid", leadingIcon = Icons.Default.GridView),
-            TrakrDropdownOption(id = "agenda", label = "Agenda", leadingIcon = Icons.Default.ViewAgenda)
+            TrakrDropdownOption(id = "grid", label = "Grid", leadingIcon = StyleKitIcons.vectorFor(StyleKitIconToken.GRID_VIEW)),
+            TrakrDropdownOption(id = "agenda", label = "Agenda", leadingIcon = StyleKitIcons.vectorFor(StyleKitIconToken.AGENDA_VIEW))
         )
     }
 
@@ -1253,7 +1256,7 @@ private fun CalendarControlStrip(
             ) {
                 // 1. DATE NAVIGATION CONTROLS FIRST: (<) [Range (N)] (>) [Today]
                 CalendarCircularArrowButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    iconToken = StyleKitIconToken.CHEVRON_LEFT,
                     contentDescription = "Previous Week",
                     testTag = "calendar_prev_week",
                     onClick = onPreviousWeek
@@ -1283,7 +1286,7 @@ private fun CalendarControlStrip(
                 }
 
                 CalendarCircularArrowButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    iconToken = StyleKitIconToken.CHEVRON_RIGHT,
                     contentDescription = "Next Week",
                     testTag = "calendar_next_week",
                     onClick = onNextWeek
@@ -1298,8 +1301,8 @@ private fun CalendarControlStrip(
                         .tvSelectionOutline(shape = controlBtnShape, focusScale = 1.0f)
                         .testTag("calendar_today")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Today,
+                    StyleKitIcon(
+                        token = StyleKitIconToken.TODAY,
                         contentDescription = null,
                         modifier = Modifier.size(13.dp)
                     )
@@ -1324,14 +1327,14 @@ private fun CalendarControlStrip(
                             label = "Shows",
                             selected = !isMoviesMode,
                             onClick = { onSelectMediaType("shows") },
-                            icon = Icons.Default.Tv,
+                            icon = StyleKitIcons.vectorFor(StyleKitIconToken.TV_SHOW),
                             tag = "calendar_media_shows"
                         )
                         CalendarSegmentChip(
                             label = "Movies",
                             selected = isMoviesMode,
                             onClick = { onSelectMediaType("movies") },
-                            icon = Icons.Default.Movie,
+                            icon = StyleKitIcons.vectorFor(StyleKitIconToken.MOVIE),
                             tag = "calendar_media_movies"
                         )
                     }
@@ -1344,7 +1347,7 @@ private fun CalendarControlStrip(
                     options = viewDropdownOptions,
                     selectedId = if (isAgenda) "agenda" else "grid",
                     onSelect = { chosen -> onSelectViewMode(chosen.id) },
-                    leadingIcon = if (isAgenda) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                    leadingIcon = StyleKitIcons.vectorFor(if (isAgenda) StyleKitIconToken.AGENDA_VIEW else StyleKitIconToken.GRID_VIEW),
                     isHighlighted = true,
                     height = 32.dp,
                     shape = controlChipShape,
@@ -1365,8 +1368,8 @@ private fun CalendarControlStrip(
                     selectedContentColor = MaterialTheme.colorScheme.onSurface,
                     selectedBorderColor = MaterialTheme.colorScheme.primary,
                     leadingIcon = {
-                        TrakrStyleIcon(
-                            token = if (watchlistFilterEnabled) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
+                        StyleKitIcon(
+                            token = if (watchlistFilterEnabled) StyleKitIconToken.WATCHLIST_FILLED else StyleKitIconToken.WATCHLIST,
                             contentDescription = null,
                             tint = if (watchlistFilterEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp)
@@ -1389,8 +1392,8 @@ private fun CalendarControlStrip(
                     selectedContentColor = MaterialTheme.colorScheme.onSurface,
                     selectedBorderColor = watchedTint.copy(alpha = 0.75f),
                     leadingIcon = {
-                        Icon(
-                            imageVector = if (isHideWatched) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                        StyleKitIcon(
+                            token = if (isHideWatched) StyleKitIconToken.VISIBLE_OFF else StyleKitIconToken.VISIBLE,
                             contentDescription = null,
                             tint = watchedTint,
                             modifier = Modifier.size(13.dp)
@@ -1411,8 +1414,8 @@ private fun CalendarControlStrip(
                     selectedContentColor = MaterialTheme.colorScheme.onSurface,
                     selectedBorderColor = PremiereGold.copy(alpha = 0.75f),
                     leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
+                        StyleKitIcon(
+                            token = StyleKitIconToken.SMART_LISTS,
                             contentDescription = null,
                             tint = if (premieresFinalesOnly) PremiereGold else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(13.dp)
@@ -1423,7 +1426,7 @@ private fun CalendarControlStrip(
 
                 // 7. Icon-only Sync chip (@sync, no text label; CAM filter & Filters chip intentionally omitted from Calendar)
                 TrakrIconOnlyChip(
-                    iconToken = TrakrIconToken.SYNC,
+                    styleToken = StyleKitIconToken.SYNC,
                     contentDescription = "Sync calendar",
                     onClick = onSync,
                     testTag = "calendar_sync_button",
@@ -1848,8 +1851,8 @@ private fun WeeklyGridCellCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Schedule,
+                        StyleKitIcon(
+                            token = StyleKitIconToken.SCHEDULE,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(10.dp)
@@ -1874,8 +1877,8 @@ private fun WeeklyGridCellCard(
                                 shape = RoundedCornerShape(4.dp),
                                 modifier = Modifier.testTag("calendar_watchlist_badge_${entry.id}")
                             ) {
-                                Icon(
-                                    imageVector = com.example.ui.theme.TrakrIcons.Watchlist,
+                                StyleKitIcon(
+                                    token = StyleKitIconToken.WATCHLIST_FILLED,
                                     contentDescription = "In Watchlist",
                                     tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier
@@ -1987,8 +1990,8 @@ private fun WeeklyGridCellCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.CheckCircle,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.WATCHED,
                                 contentDescription = "Watched",
                                 tint = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(10.dp)
@@ -2197,8 +2200,8 @@ private fun AgendaTextOnlyCard(
                             shape = TrakrStyle.BadgeShape,
                             modifier = Modifier.testTag("calendar_watchlist_badge_${entry.id}")
                         ) {
-                            Icon(
-                                imageVector = com.example.ui.theme.TrakrIcons.Watchlist,
+                            StyleKitIcon(
+                                token = StyleKitIconToken.WATCHLIST_FILLED,
                                 contentDescription = "In Watchlist",
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier
@@ -2283,8 +2286,8 @@ private fun AgendaTextOnlyCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.testTag("calendar_watched_badge_${entry.id}")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
+                        StyleKitIcon(
+                            token = StyleKitIconToken.WATCHED,
                             contentDescription = "Watched",
                             tint = MaterialTheme.colorScheme.tertiary,
                             modifier = Modifier.size(14.dp)
@@ -2422,8 +2425,8 @@ private fun CalendarEmptyState(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Default.CalendarMonth,
+                StyleKitIcon(
+                    token = StyleKitIconToken.CALENDAR,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(34.dp)
