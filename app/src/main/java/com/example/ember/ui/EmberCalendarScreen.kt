@@ -726,7 +726,7 @@ internal fun EmberCalendarSection(
             "$weekMonday|$mediaType|$watchedFilter|$watchlistFilterEnabled|$premieresOnly|${activeStreamingServices.joinToString(",")}"
         }
 
-        // 1. FIXED-HEIGHT TOP FOCUSED PREVIEW PANEL (Originating Service + ENDED/CANCELED Status + Essential Playback Actions)
+        // 1. FIXED-HEIGHT TOP FOCUSED PREVIEW PANEL (Flush borderless metadata hero: poster, title, air time, originating service, premiere/finale, status, synopsis)
         CalendarFocusedPreviewPanel(
             entry = focusedEntry,
             previewSnapshot = focusedEntry?.let { entry ->
@@ -739,14 +739,7 @@ internal fun EmberCalendarSection(
                 if (entry.mediaType == MediaType.SHOW && entry.tmdbId > 0 && entry.seasonNumber != null && entry.episodeNumber != null) {
                     state.episodePreviewCache["tv_${entry.tmdbId}_s${entry.seasonNumber}_e${entry.episodeNumber}"]
                 } else null
-            },
-            onWatchHeatVod = { entry ->
-                if (onWatchHeatVod != null) onWatchHeatVod(entry) else onOpenCalendarEntry(entry)
-            },
-            onWatchVodUltra = { entry ->
-                if (onWatchVodUltra != null) onWatchVodUltra(entry) else onOpenCalendarEntry(entry)
-            },
-            onOpenTitle = onOpenCalendarEntry
+            }
         )
 
         // 2. FIXED-HEIGHT CONTROL STRIP (Date Nav FIRST -> Media Type -> View Dropdown -> 2-State Watchlist -> 2-State Watched -> Key Episodes -> Icon-Only Sync)
@@ -867,15 +860,12 @@ internal fun EmberCalendarSection(
 private fun CalendarFocusedPreviewPanel(
     entry: CalendarEntry?,
     previewSnapshot: PreviewMetadataSnapshot?,
-    episodeSnapshot: PreviewMetadataSnapshot?,
-    onWatchHeatVod: (CalendarEntry) -> Unit,
-    onWatchVodUltra: (CalendarEntry) -> Unit,
-    onOpenTitle: (CalendarEntry) -> Unit
+    episodeSnapshot: PreviewMetadataSnapshot?
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+        color = Color.Transparent,
         shape = TrakrStyle.CardShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        border = null,
         modifier = Modifier
             .fillMaxWidth()
             .height(TrakrStyle.CalendarHeroFixedHeight)
@@ -885,7 +875,7 @@ private fun CalendarFocusedPreviewPanel(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = GlobalClockHeaderClearanceEnd),
+                    .padding(start = 6.dp, top = 8.dp, bottom = 8.dp, end = GlobalClockHeaderClearanceEnd),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -903,7 +893,7 @@ private fun CalendarFocusedPreviewPanel(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Focus any episode or movie below to preview plot, originating service, and quick-play actions.",
+                        text = "Focus any episode or movie below to preview air time, originating service, and synopsis.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -927,6 +917,20 @@ private fun CalendarFocusedPreviewPanel(
                 EpisodeMilestoneTagger.resolveShowEndedOrCanceledBadge(rawStatus)
             } else {
                 null
+            }
+        }
+        val milestoneTag = remember(entry.episodeType, entry.isPremiere, entry.isFinale, entry.seasonNumber, entry.episodeNumber) {
+            entry.premiereOrFinaleLabel?.takeIf { it.isNotBlank() }
+        }
+        val formattedAirTime = remember(entry.airDate, entry.airTimeLabel) {
+            val parsedDate = CalendarWeekEngine.parseAirDate(entry.airDate)
+            val datePart = parsedDate?.let { "${CalendarWeekEngine.formatColDay(it)} ${CalendarWeekEngine.formatColDate(it)}" }
+                ?: entry.airDate.take(10)
+            val timePart = entry.airTimeLabel.trim()
+            when {
+                datePart.isNotBlank() && timePart.isNotBlank() -> "$datePart • $timePart"
+                timePart.isNotBlank() -> timePart
+                else -> datePart
             }
         }
 
@@ -968,7 +972,7 @@ private fun CalendarFocusedPreviewPanel(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 4.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -999,197 +1003,200 @@ private fun CalendarFocusedPreviewPanel(
                 }
             }
 
-            // Right Details + Originating Service + Quick Actions (Cast omitted; fixed-height layout)
+            // Right Details: Show/Movie Eyebrow + Air Time + Originating Service + Premiere/Finale + Ended/Canceled + Headline + Concise Synopsis
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.Center
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    // Eyebrow Row (clear of persistent top-right Date & Time pill)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(end = GlobalClockHeaderClearanceEnd),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (entry.mediaType == MediaType.SHOW) {
-                                entry.title.uppercase(Locale.US)
-                            } else {
-                                "MOVIE"
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                letterSpacing = 1.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("calendar_preview_parent_title")
-                        )
-
-                        if (resolvedOriginatingService.isNotBlank()) {
-                            TrakrOriginatingServiceBadge(
-                                serviceName = resolvedOriginatingService,
-                                testTag = "calendar_preview_originating_service"
-                            )
-                        }
-                        if (endedOrCanceledBadge != null) {
-                            val statusColor = if (endedOrCanceledBadge == "CANCELED") {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
-                            Surface(
-                                color = statusColor.copy(alpha = 0.22f),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(0.8.dp, statusColor.copy(alpha = 0.72f)),
-                                modifier = Modifier.testTag("calendar_preview_show_status_badge")
-                            ) {
-                                Text(
-                                    text = endedOrCanceledBadge,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        letterSpacing = 0.6.sp
-                                    ),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (endedOrCanceledBadge == "CANCELED") Color(0xFFFCA5A5) else Color.White,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Episode Code & Title (or Movie Title)
+                // Eyebrow Row (clear of persistent top-right Date & Time pill)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = GlobalClockHeaderClearanceEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = headline,
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = if (entry.mediaType == MediaType.SHOW) {
+                            entry.title.uppercase(Locale.US)
+                        } else {
+                            "MOVIE"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            letterSpacing = 1.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .padding(end = GlobalClockHeaderClearanceEnd)
-                            .testTag("calendar_preview_headline")
+                        modifier = Modifier.testTag("calendar_preview_parent_title")
                     )
 
-                    // Fixed 2-line Plot Synopsis (fixed height box ensures zero layout shift)
-                    Text(
-                        text = synopsis,
-                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        minLines = 2,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("calendar_preview_synopsis")
-                    )
-                }
-
-                // Quick-Action Controls Row: Watch on Heat | Watch on Ultra | Mark Watched / Watched
-                val actionBtnShape = TrakrStyle.PillShape
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusGroup(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(
-                            onClick = { onWatchHeatVod(entry) },
-                            shape = actionBtnShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
-                                .testTag("calendar_preview_watch_heat_vod")
+                    if (formattedAirTime.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.testTag("calendar_preview_air_time")
                         ) {
-                            TrakrStyleIcon(
-                                token = TrakrIconToken.PLAY,
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
                                 contentDescription = null,
-                                modifier = Modifier.size(14.dp)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(12.dp)
                             )
-                            Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "Watch on Heat",
+                                text = formattedAirTime,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-
-                        Button(
-                            onClick = { onWatchVodUltra(entry) },
-                            shape = actionBtnShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
-                                .testTag("calendar_preview_watch_vod_ultra")
-                        ) {
-                            TrakrStyleIcon(
-                                token = TrakrIconToken.PLAY,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Watch on Ultra",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = { onOpenTitle(entry) },
-                            shape = actionBtnShape,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                            ),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = Color.Transparent,
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
-                                .testTag("calendar_preview_open_title")
-                        ) {
-                            TrakrStyleIcon(
-                                token = TrakrIconToken.INFO,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Open Title",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 softWrap = false
                             )
                         }
                     }
+
+                    if (resolvedOriginatingService.isNotBlank()) {
+                        TrakrOriginatingServiceBadge(
+                            serviceName = resolvedOriginatingService,
+                            testTag = "calendar_preview_originating_service"
+                        )
+                    }
+
+                    if (!milestoneTag.isNullOrBlank()) {
+                        val milestoneColor = when {
+                            milestoneTag.contains("SERIES PREMIERE", ignoreCase = true) -> Color(0xFF059669)
+                            milestoneTag.contains("PREMIERE", ignoreCase = true) -> Color(0xFF0284C7)
+                            milestoneTag.contains("SERIES FINALE", ignoreCase = true) -> Color(0xFFDC2626)
+                            else -> Color(0xFFD97706)
+                        }
+                        Surface(
+                            color = milestoneColor.copy(alpha = 0.24f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(0.8.dp, milestoneColor.copy(alpha = 0.78f)),
+                            modifier = Modifier.testTag("calendar_preview_milestone_badge")
+                        ) {
+                            Text(
+                                text = milestoneTag,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.6.sp
+                                ),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    if (endedOrCanceledBadge != null) {
+                        val statusColor = if (endedOrCanceledBadge == "CANCELED") {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Surface(
+                            color = statusColor.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(0.8.dp, statusColor.copy(alpha = 0.72f)),
+                            modifier = Modifier.testTag("calendar_preview_show_status_badge")
+                        ) {
+                            Text(
+                                text = endedOrCanceledBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.6.sp
+                                ),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (endedOrCanceledBadge == "CANCELED") Color(0xFFFCA5A5) else Color.White,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
+
+                Spacer(Modifier.height(4.dp))
+
+                // Episode Code & Title (or Movie Title)
+                Text(
+                    text = headline,
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(end = GlobalClockHeaderClearanceEnd)
+                        .testTag("calendar_preview_headline")
+                )
+
+                Spacer(Modifier.height(4.dp))
+
+                // Concise Plot Synopsis (fixed max lines prevents layout shift)
+                Text(
+                    text = synopsis,
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    minLines = 2,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("calendar_preview_synopsis")
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun CalendarCircularArrowButton(
+    icon: ImageVector,
+    contentDescription: String,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = CircleShape,
+        color = if (focused) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+        },
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (focused) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+            }
+        ),
+        modifier = Modifier
+            .size(32.dp)
+            .tvFocusBorderOverlay(
+                focused = focused,
+                shape = CircleShape,
+                focusScale = 1.0f
+            )
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -1224,11 +1231,11 @@ private fun CalendarControlStrip(
         )
     }
 
-    // Locked fixed height so Calendar controls NEVER shift vertically
+    // Locked fixed height, flush borderless transparent strip against the dark canvas background
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+        color = Color.Transparent,
         shape = TrakrStyle.CardShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)),
+        border = null,
         modifier = Modifier
             .fillMaxWidth()
             .height(TrakrStyle.CalendarControlStripFixedHeight)
@@ -1239,27 +1246,18 @@ private fun CalendarControlStrip(
                 modifier = Modifier
                     .fillMaxSize()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp)
+                    .padding(horizontal = 4.dp)
                     .focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. DATE NAVIGATION CONTROLS FIRST: [<] [Range (N)] [>] [Today]
-                OutlinedButton(
-                    onClick = onPreviousWeek,
-                    shape = controlBtnShape,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .tvSelectionOutline(shape = controlBtnShape, focusScale = 1.0f)
-                        .testTag("calendar_prev_week")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = "Previous Week",
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                // 1. DATE NAVIGATION CONTROLS FIRST: (<) [Range (N)] (>) [Today]
+                CalendarCircularArrowButton(
+                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "Previous Week",
+                    testTag = "calendar_prev_week",
+                    onClick = onPreviousWeek
+                )
 
                 Surface(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
@@ -1284,21 +1282,12 @@ private fun CalendarControlStrip(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = onNextWeek,
-                    shape = controlBtnShape,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .height(32.dp)
-                        .tvSelectionOutline(shape = controlBtnShape, focusScale = 1.0f)
-                        .testTag("calendar_next_week")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = "Next Week",
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                CalendarCircularArrowButton(
+                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Next Week",
+                    testTag = "calendar_next_week",
+                    onClick = onNextWeek
+                )
 
                 OutlinedButton(
                     onClick = onToday,

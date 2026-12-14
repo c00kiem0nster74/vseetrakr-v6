@@ -222,7 +222,15 @@ fun EmberAppRoot(
                 onPreviewVseeBox = viewModel::previewImportFromVseeBox,
                 onPreviewRawText = viewModel::previewImportFromRawText,
                 onCommitImport = viewModel::commitWatchlistImport,
-                onClearImportPreview = viewModel::clearImportPreview
+                onClearImportPreview = viewModel::clearImportPreview,
+                onSaveCombinedWatchlist = { existingId, name, memberIds, defaultSourceId ->
+                    viewModel.saveCombinedWatchlist(
+                        existingId = existingId,
+                        name = name,
+                        memberListIds = memberIds,
+                        defaultSourceListId = defaultSourceId
+                    )
+                }
             )
         } else if (state.showImportOverlay) {
             WatchlistImportOverlay(

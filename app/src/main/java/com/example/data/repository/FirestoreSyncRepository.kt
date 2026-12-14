@@ -987,6 +987,37 @@ class FirestoreSyncRepository(
         }
     }
 
+    /**
+     * Persists a Combined Watchlist definition to `users/{uid}/watchlists/{combinedId}`
+     * using `source = "combined"` and structured metadata in `itemsJson` so it syncs
+     * seamlessly across devices under the existing zero-trust Firestore rules.
+     */
+    suspend fun upsertCombinedWatchlist(
+        profileId: String,
+        definition: com.example.ember.CombinedWatchlistDefinition,
+        mergedItemCount: Int = 0
+    ): Result<Unit> {
+        val doc = CloudWatchlistDoc(
+            watchlistId = definition.id,
+            name = definition.name,
+            description = "Combined (${definition.memberListIds.size} watchlists)",
+            source = com.example.ember.CombinedWatchlistDefinition.SOURCE_COMBINED,
+            showOnHome = definition.showOnHome,
+            homeOrder = 0,
+            itemCount = mergedItemCount.coerceAtLeast(0),
+            itemsJson = com.example.ember.CombinedWatchlistEngine.encodeMetadataJson(definition),
+            updatedAtMs = definition.updatedAtMs
+        )
+        return upsertCloudWatchlist(doc = doc, profileId = profileId)
+    }
+
+    /**
+     * Deletes ONLY the combined watchlist document from Firestore without touching
+     * any underlying member source watchlists.
+     */
+    suspend fun deleteCombinedWatchlist(combinedId: String): Result<Unit> =
+        deleteWatchlist(combinedId)
+
     suspend fun upsertCloudProgress(doc: CloudProgressDoc): Result<Unit> {
         var path = "users"
         return try {

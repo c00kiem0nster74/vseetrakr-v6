@@ -120,6 +120,7 @@ class UserPreferencesDataStore(private val context: Context) {
         const val LAST_VIEWED_HOME_RAIL_ID_NAME = "last_viewed_home_rail_id"
         const val PERSONAL_RATINGS_JSON_NAME = "personal_ratings_json"
         const val ACTIVE_MEDIA_TYPE_NAME = "active_media_type"
+        const val COMBINED_WATCHLISTS_JSON_NAME = "combined_watchlists_json"
 
         val ALL_SCOPED_STRING_NAMES = listOf(
             TRAKT_ACCESS_TOKEN_NAME,
@@ -140,7 +141,8 @@ class UserPreferencesDataStore(private val context: Context) {
             FAVORITE_STREAMING_SERVICES_JSON_NAME,
             LAST_VIEWED_HOME_RAIL_ID_NAME,
             PERSONAL_RATINGS_JSON_NAME,
-            ACTIVE_MEDIA_TYPE_NAME
+            ACTIVE_MEDIA_TYPE_NAME,
+            COMBINED_WATCHLISTS_JSON_NAME
         )
         val ALL_SCOPED_LONG_NAMES = listOf(TRAKT_EXPIRES_AT_NAME)
         val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME, POSTER_SCALE_NAME, FONT_SCALE_NAME)
@@ -1034,6 +1036,75 @@ class UserPreferencesDataStore(private val context: Context) {
         if (canonical.isBlank()) return
         val current = getFavoriteStreamingServices()
         setFavoriteStreamingServices(current.filterNot { it.equals(canonical, ignoreCase = true) })
+    }
+
+    // ── Per-Profile Persistent Combined Watchlists ──────────────────────────
+
+    val combinedWatchlistsFlow: Flow<List<com.example.ember.CombinedWatchlistDefinition>> =
+        context.vseeDataStore.data.map { prefs ->
+            val pid = activeProfileOf(prefs)
+            com.example.ember.CombinedWatchlistEngine.decodeDefinitionsJson(
+                prefs[stringKey(pid, Keys.COMBINED_WATCHLISTS_JSON_NAME)]
+            )
+        }
+
+    suspend fun getCombinedWatchlists(): List<com.example.ember.CombinedWatchlistDefinition> =
+        combinedWatchlistsFlow.first()
+
+    suspend fun saveCombinedWatchlist(definition: com.example.ember.CombinedWatchlistDefinition) {
+        val cleanMembers = definition.memberListIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (definition.id.isBlank() || definition.name.isBlank() || cleanMembers.size < 2) return
+        val normalized = definition.copy(
+            id = definition.id.trim(),
+            name = definition.name.trim(),
+            memberListIds = cleanMembers,
+            defaultSourceListId = definition.defaultSourceListId.trim()
+                .takeIf { it in cleanMembers } ?: cleanMembers.first()
+        )
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { prefs ->
+            val key = stringKey(pid, Keys.COMBINED_WATCHLISTS_JSON_NAME)
+            val current = com.example.ember.CombinedWatchlistEngine.decodeDefinitionsJson(prefs[key])
+                .toMutableList()
+            val idx = current.indexOfFirst { it.id == normalized.id }
+            if (idx >= 0) {
+                current[idx] = normalized
+            } else {
+                current.add(normalized)
+            }
+            prefs[key] = com.example.ember.CombinedWatchlistEngine.encodeDefinitionsJson(current)
+        }
+    }
+
+    suspend fun deleteCombinedWatchlist(combinedId: String) {
+        val cleanId = combinedId.trim()
+        if (cleanId.isEmpty()) return
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { prefs ->
+            val key = stringKey(pid, Keys.COMBINED_WATCHLISTS_JSON_NAME)
+            val updated = com.example.ember.CombinedWatchlistEngine.decodeDefinitionsJson(prefs[key])
+                .filterNot { it.id == cleanId }
+            prefs[key] = com.example.ember.CombinedWatchlistEngine.encodeDefinitionsJson(updated)
+        }
+    }
+
+    suspend fun mergeRemoteCombinedWatchlist(remote: com.example.ember.CombinedWatchlistDefinition) {
+        val cleanMembers = remote.memberListIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (remote.id.isBlank() || remote.name.isBlank() || cleanMembers.size < 2) return
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { prefs ->
+            val key = stringKey(pid, Keys.COMBINED_WATCHLISTS_JSON_NAME)
+            val current = com.example.ember.CombinedWatchlistEngine.decodeDefinitionsJson(prefs[key])
+                .toMutableList()
+            val idx = current.indexOfFirst { it.id == remote.id }
+            if (idx < 0) {
+                current.add(remote)
+                prefs[key] = com.example.ember.CombinedWatchlistEngine.encodeDefinitionsJson(current)
+            } else if (remote.updatedAtMs > current[idx].updatedAtMs) {
+                current[idx] = remote
+                prefs[key] = com.example.ember.CombinedWatchlistEngine.encodeDefinitionsJson(current)
+            }
+        }
     }
 
     internal suspend fun clearAll() {

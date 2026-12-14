@@ -31,19 +31,23 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -87,11 +91,22 @@ fun ManageListsOverlay(
     onPreviewRawText: (WatchlistImportSource, String, String) -> Unit,
     onCommitImport: (targetWatchlistId: String?, newListName: String?, showOnHome: Boolean) -> Unit,
     onClearImportPreview: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSaveCombinedWatchlist: (
+        existingId: String?,
+        name: String,
+        memberListIds: List<String>,
+        defaultSourceListId: String
+    ) -> Unit = { _, _, _, _ -> }
 ) {
     BackHandler { onClose() }
 
-    val resolvedUnifiedLists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
+    val resolvedUnifiedLists = remember(
+        state.unifiedWatchlists,
+        state.syncedWatchlists,
+        state.vseeLists,
+        state.combinedWatchlists
+    ) {
         if (state.unifiedWatchlists.isNotEmpty()) {
             state.unifiedWatchlists
         } else {
@@ -124,6 +139,22 @@ fun ManageListsOverlay(
                         )
                     )
                 }
+                state.combinedWatchlists.forEach { def ->
+                    add(
+                        UnifiedWatchlistSummary(
+                            id = def.id,
+                            cleanName = WatchlistNameSanitizer.clean(def.name, fallback = "Combined Watchlist"),
+                            rawName = def.name,
+                            itemCount = 0,
+                            source = com.example.ember.CombinedWatchlistDefinition.SOURCE_COMBINED,
+                            isVseeBoxList = false,
+                            isDeletable = true,
+                            isCombined = true,
+                            memberListIds = def.memberListIds,
+                            defaultSourceListId = def.defaultSourceListId
+                        )
+                    )
+                }
             }
         }
     }
@@ -133,6 +164,11 @@ fun ManageListsOverlay(
     }
     var pendingDeleteList by remember { mutableStateOf<UnifiedWatchlistSummary?>(null) }
     var deleteExportFormat by remember { mutableStateOf("json") }
+    var showCombineDialog by remember { mutableStateOf(false) }
+    var editingCombinedTarget by remember { mutableStateOf<UnifiedWatchlistSummary?>(null) }
+    val combinableSourceLists = remember(resolvedUnifiedLists) {
+        resolvedUnifiedLists.filterNot { it.isCombined }
+    }
 
     // Add New List tab state
     var newListName by remember { mutableStateOf("") }
@@ -276,6 +312,28 @@ fun ManageListsOverlay(
                         .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
                         .testTag("manage_lists_tab_export")
                 )
+                Spacer(Modifier.weight(1f))
+                Button(
+                    onClick = {
+                        editingCombinedTarget = null
+                        showCombineDialog = true
+                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                        .testTag("manage_lists_combine_button")
+                ) {
+                    Icon(Icons.Default.Layers, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Combine Watchlists",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
 
             Box(
@@ -339,6 +397,10 @@ fun ManageListsOverlay(
                             onExportWatchlist(list.id, fmt)
                             activeTab = "export"
                         },
+                        onEditCombined = { list ->
+                            editingCombinedTarget = list
+                            showCombineDialog = true
+                        },
                         onRequestDelete = { list ->
                             pendingDeleteList = list
                         },
@@ -376,6 +438,15 @@ fun ManageListsOverlay(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.testTag("delete_confirm_prompt_text")
                     )
+                    if (target.isCombined) {
+                        Text(
+                            text = "Deleting this combined watchlist removes only the combined view and will NOT delete any of its underlying member source watchlists.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("delete_combined_safe_note")
+                        )
+                    }
                     Text(
                         text = "Exporting saves a backup file to device storage and stages a QR download before permanently removing \"${target.cleanName}\".",
                         style = MaterialTheme.typography.bodySmall,
@@ -470,12 +541,300 @@ fun ManageListsOverlay(
             modifier = Modifier.testTag("delete_watchlist_confirm_dialog")
         )
     }
+
+    if (showCombineDialog) {
+        CombineWatchlistsDialog(
+            sourceLists = combinableSourceLists,
+            editingTarget = editingCombinedTarget,
+            onDismiss = {
+                showCombineDialog = false
+                editingCombinedTarget = null
+            },
+            onSave = { existingId, name, memberIds, defaultSourceId ->
+                onSaveCombinedWatchlist(existingId, name, memberIds, defaultSourceId)
+                showCombineDialog = false
+                editingCombinedTarget = null
+                activeTab = "manage"
+            }
+        )
+    }
+}
+
+@Composable
+private fun CombineWatchlistsDialog(
+    sourceLists: List<UnifiedWatchlistSummary>,
+    editingTarget: UnifiedWatchlistSummary?,
+    onDismiss: () -> Unit,
+    onSave: (existingId: String?, name: String, memberListIds: List<String>, defaultSourceListId: String) -> Unit
+) {
+    var selectedIds by remember(editingTarget?.id, sourceLists) {
+        mutableStateOf(
+            if (editingTarget != null) {
+                editingTarget.memberListIds.filter { mid -> sourceLists.any { it.id == mid } }.toSet()
+            } else {
+                emptySet()
+            }
+        )
+    }
+    var saveAsName by remember(editingTarget?.id) {
+        mutableStateOf(editingTarget?.cleanName.orEmpty())
+    }
+    var defaultSourceId by remember(editingTarget?.id, sourceLists) {
+        mutableStateOf(
+            editingTarget?.defaultSourceListId
+                ?.takeIf { it in selectedIds }
+                ?: selectedIds.firstOrNull().orEmpty()
+        )
+    }
+
+    val selectedLists = remember(sourceLists, selectedIds) {
+        sourceLists.filter { it.id in selectedIds }
+    }
+    val effectiveDefaultSourceId = remember(defaultSourceId, selectedLists) {
+        defaultSourceId.takeIf { id -> selectedLists.any { it.id == id } }
+            ?: selectedLists.firstOrNull()?.id.orEmpty()
+    }
+    val canSave = selectedLists.size >= 2 &&
+        saveAsName.trim().isNotBlank() &&
+        effectiveDefaultSourceId.isNotBlank()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Default.Layers,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = if (editingTarget != null) "Edit Combined Watchlist" else "Combine Watchlists",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState())
+                    .focusGroup(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (sourceLists.size < 2) {
+                    Text(
+                        text = "You need at least 2 watchlists to create a combined watchlist. Add or import another list first.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("combine_insufficient_lists_message")
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "1. Select Watchlists (2+ required)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${selectedLists.size} selected",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (selectedLists.size >= 2) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("combine_selected_count")
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        sourceLists.forEach { list ->
+                            val isChecked = list.id in selectedIds
+                            Surface(
+                                onClick = {
+                                    val next = if (isChecked) selectedIds - list.id else selectedIds + list.id
+                                    selectedIds = next
+                                    if (defaultSourceId !in next) {
+                                        defaultSourceId = sourceLists.firstOrNull { it.id in next }?.id.orEmpty()
+                                    }
+                                },
+                                color = if (isChecked) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isChecked) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
+                                    .testTag("combine_member_checkbox_${list.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = null
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = list.cleanName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${list.itemCount} ${if (list.itemCount == 1) "title" else "titles"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "2. Save As",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedTextField(
+                        value = saveAsName,
+                        onValueChange = { saveAsName = it },
+                        singleLine = true,
+                        label = { Text("Save As (Combined Watchlist Name)") },
+                        placeholder = { Text("e.g., Weekend Watchlist") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("combine_save_as_input")
+                    )
+
+                    Text(
+                        text = "3. Default Source List",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Items added or removed inside this combined watchlist will sync directly to this default source list.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (selectedLists.isEmpty()) {
+                        Text(
+                            text = "Select 2 or more watchlists above to choose a default source list.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            selectedLists.forEach { member ->
+                                val isDefault = member.id == effectiveDefaultSourceId
+                                Surface(
+                                    onClick = { defaultSourceId = member.id },
+                                    color = if (isDefault) {
+                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isDefault) {
+                                            MaterialTheme.colorScheme.secondary
+                                        } else {
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp), focusScale = 1.0f)
+                                        .testTag("combine_default_source_${member.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        RadioButton(
+                                            selected = isDefault,
+                                            onClick = null
+                                        )
+                                        Text(
+                                            text = member.cleanName,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = if (isDefault) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val orderedMemberIds = selectedLists.map { it.id }
+                    onSave(
+                        editingTarget?.id,
+                        saveAsName.trim(),
+                        orderedMemberIds,
+                        effectiveDefaultSourceId
+                    )
+                },
+                enabled = canSave,
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(20.dp), focusScale = 1.0f)
+                    .testTag("combine_save_button")
+            ) {
+                Text(if (editingTarget != null) "Save Changes" else "Save As Combined List")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(20.dp), focusScale = 1.0f)
+                    .testTag("combine_cancel_button")
+            ) {
+                Text("Cancel")
+            }
+        },
+        modifier = Modifier.testTag("combine_watchlists_dialog")
+    )
 }
 
 @Composable
 private fun ManageListsOverviewTab(
     lists: List<UnifiedWatchlistSummary>,
     onExportQuick: (UnifiedWatchlistSummary, String) -> Unit,
+    onEditCombined: (UnifiedWatchlistSummary) -> Unit,
     onRequestDelete: (UnifiedWatchlistSummary) -> Unit,
     onJumpToAdd: () -> Unit,
     onJumpToImport: () -> Unit
@@ -548,19 +907,67 @@ private fun ManageListsOverviewTab(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = list.cleanName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (list.isCombined) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                                    modifier = Modifier.testTag("manage_list_combined_badge_${list.id}")
+                                ) {
+                                    Text(
+                                        text = "COMBINED • ${list.memberListIds.size} LISTS",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        val defaultSourceName = if (list.isCombined && !list.defaultSourceListId.isNullOrBlank()) {
+                            lists.firstOrNull { it.id == list.defaultSourceListId }?.cleanName
+                        } else null
                         Text(
-                            text = list.cleanName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = buildString {
+                                append("${list.itemCount} ${if (list.itemCount == 1) "title" else "titles"}")
+                                if (!defaultSourceName.isNullOrBlank()) {
+                                    append(" • Default source: $defaultSourceName")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            text = "${list.itemCount} ${if (list.itemCount == 1) "title" else "titles"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    }
+
+                    if (list.isCombined) {
+                        OutlinedButton(
+                            onClick = { onEditCombined(list) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                .testTag("manage_list_edit_${list.id}")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Edit", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
 
                     OutlinedButton(

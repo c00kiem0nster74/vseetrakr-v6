@@ -462,8 +462,319 @@ data class UnifiedWatchlistSummary(
     val isVseeBoxList: Boolean = false,
     val vseeListId: Int? = null,
     val traktSlug: String = "",
-    val isDeletable: Boolean = true
+    val isDeletable: Boolean = true,
+    val isCombined: Boolean = false,
+    val memberListIds: List<String> = emptyList(),
+    val defaultSourceListId: String? = null
 )
+
+/**
+ * Persisted definition of a dynamically merged Combined Watchlist.
+ * Member items are merged and deduplicated live from [memberListIds],
+ * and direct add/remove mutations inside the combined view propagate to [defaultSourceListId].
+ */
+@Serializable
+data class CombinedWatchlistDefinition(
+    val id: String,
+    val name: String,
+    val memberListIds: List<String>,
+    val defaultSourceListId: String,
+    val showOnHome: Boolean = true,
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val updatedAtMs: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val SOURCE_COMBINED: String = "combined"
+        const val ID_PREFIX: String = "combined_"
+    }
+}
+
+/**
+ * Pure engine for validating, merging, deduplicating, and serializing
+ * persistent Combined Watchlists across Room, Trakt, vSeeBox, and Firestore sources.
+ */
+object CombinedWatchlistEngine {
+    private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+
+    fun normalizeTitle(raw: String): String =
+        raw.trim().lowercase(Locale.US).replace(NON_ALNUM_REGEX, " ").trim()
+
+    /**
+     * Canonical deduplication key scoped strictly by media type (`show` vs `movie`)
+     * with priority: TMDB ID -> IMDb ID -> normalized title + year.
+     */
+    fun canonicalMediaKey(card: EmberCard): String {
+        val mediaType = if (card.isShow) "show" else "movie"
+        if (card.tmdbId > 0) return "$mediaType:tmdb:${card.tmdbId}"
+        val imdb = card.imdbId?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
+        if (imdb != null) return "$mediaType:imdb:$imdb"
+        val normTitle = normalizeTitle(card.title)
+        val yearPart = card.year ?: 0
+        return if (normTitle.isNotBlank()) {
+            "$mediaType:title:$normTitle:$yearPart"
+        } else {
+            "$mediaType:key:${card.key.trim().lowercase(Locale.US)}"
+        }
+    }
+
+    /**
+     * All match keys a card can collide on within the same media type, ensuring
+     * cross-source duplicates (e.g., one list with TMDB+IMDb and another with IMDb or Title+Year)
+     * collapse into a single deduplicated item.
+     */
+    fun aliasMatchKeys(card: EmberCard): Set<String> {
+        val mediaType = if (card.isShow) "show" else "movie"
+        return buildSet {
+            add(canonicalMediaKey(card))
+            if (card.tmdbId > 0) add("$mediaType:tmdb:${card.tmdbId}")
+            val imdb = card.imdbId?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
+            if (imdb != null) add("$mediaType:imdb:$imdb")
+            val normTitle = normalizeTitle(card.title)
+            if (normTitle.isNotBlank()) {
+                val yearPart = card.year ?: 0
+                if (yearPart > 0) {
+                    add("$mediaType:title:$normTitle:$yearPart")
+                } else {
+                    add("$mediaType:title:$normTitle:0")
+                }
+            }
+        }
+    }
+
+    fun cardsMatch(a: EmberCard, b: EmberCard): Boolean {
+        if (a.isShow != b.isShow) return false
+        if (a.tmdbId > 0 && b.tmdbId > 0 && a.tmdbId == b.tmdbId) return true
+        val imdbA = a.imdbId?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
+        val imdbB = b.imdbId?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotBlank() }
+        if (imdbA != null && imdbB != null && imdbA == imdbB) return true
+        val titleA = normalizeTitle(a.title)
+        val titleB = normalizeTitle(b.title)
+        if (titleA.isNotBlank() && titleA == titleB) {
+            val yearA = a.year ?: 0
+            val yearB = b.year ?: 0
+            if (yearA == 0 || yearB == 0 || yearA == yearB) return true
+        }
+        return a.key.equals(b.key, ignoreCase = true)
+    }
+
+    /**
+     * Dynamically merges cards from all member source watchlists, preserving member order
+     * while deduplicating by media type + canonical ID (`tmdbId`, `imdbId`, or `title + year`)
+     * and enriching duplicates with the richest available metadata.
+     */
+    fun mergeAndDeduplicate(memberCardLists: List<List<EmberCard>>): List<EmberCard> {
+        val merged = mutableListOf<EmberCard>()
+        val indexByAlias = HashMap<String, Int>()
+
+        memberCardLists.forEach { list ->
+            list.forEach { card ->
+                val aliases = aliasMatchKeys(card)
+                var existingIndex = aliases.firstNotNullOfOrNull { indexByAlias[it] }
+                if (existingIndex == null) {
+                    // Fallback fuzzy match when one side has year=null and another has year=2024
+                    existingIndex = merged.indexOfFirst { cardsMatch(it, card) }.takeIf { it >= 0 }
+                }
+                if (existingIndex == null) {
+                    val idx = merged.size
+                    merged.add(card)
+                    aliases.forEach { indexByAlias[it] = idx }
+                } else {
+                    val enriched = mergeRichCardMetadata(merged[existingIndex], card)
+                    merged[existingIndex] = enriched
+                    aliasMatchKeys(enriched).forEach { indexByAlias[it] = existingIndex }
+                    aliases.forEach { indexByAlias[it] = existingIndex }
+                }
+            }
+        }
+        return merged
+    }
+
+    private fun mergeRichCardMetadata(primary: EmberCard, incoming: EmberCard): EmberCard {
+        val mergedServices = (primary.services + incoming.services)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(Locale.US) }
+        val mergedNetworks = (primary.networks + incoming.networks)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(Locale.US) }
+        val mergedGenres = (primary.genres + incoming.genres)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase(Locale.US) }
+        return primary.copy(
+            year = primary.year ?: incoming.year,
+            runtime = primary.runtime ?: incoming.runtime,
+            poster = primary.poster?.takeIf { it.isNotBlank() } ?: incoming.poster,
+            imdb = primary.imdb ?: incoming.imdb,
+            votes = primary.votes ?: incoming.votes,
+            rt = primary.rt ?: incoming.rt,
+            mc = primary.mc ?: incoming.mc,
+            imdbId = primary.imdbId?.takeIf { it.isNotBlank() } ?: incoming.imdbId,
+            slug = primary.slug?.takeIf { it.isNotBlank() } ?: incoming.slug,
+            genres = mergedGenres,
+            services = mergedServices,
+            networks = mergedNetworks,
+            availableOnVseeBox = primary.availableOnVseeBox || incoming.availableOnVseeBox,
+            releaseDate = primary.releaseDate?.takeIf { it.isNotBlank() } ?: incoming.releaseDate,
+            catalogStatus = primary.catalogStatus?.takeIf { it.isNotBlank() } ?: incoming.catalogStatus,
+            isCam = primary.isCam || incoming.isCam
+        )
+    }
+
+    fun validate(
+        name: String,
+        memberListIds: List<String>,
+        defaultSourceListId: String
+    ): String? {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return "Enter a name in Save As."
+        val distinctMembers = memberListIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (distinctMembers.size < 2) return "Select at least 2 watchlists to combine."
+        if (defaultSourceListId.trim() !in distinctMembers) {
+            return "Choose a default source watchlist from the selected lists."
+        }
+        return null
+    }
+
+    fun generateId(name: String, nowMs: Long = System.currentTimeMillis()): String {
+        val slug = normalizeTitle(name)
+            .replace(" ", "_")
+            .take(28)
+            .ifBlank { "list" }
+        return "${CombinedWatchlistDefinition.ID_PREFIX}${nowMs}_$slug"
+    }
+
+    fun resolveTargetSourceListId(
+        definition: CombinedWatchlistDefinition,
+        availableListIds: Set<String>
+    ): String? {
+        val defaultId = definition.defaultSourceListId.trim()
+        if (defaultId.isNotEmpty() && (availableListIds.isEmpty() || defaultId in availableListIds)) {
+            return defaultId
+        }
+        val firstAvailable = definition.memberListIds.firstOrNull { it in availableListIds }
+        return firstAvailable ?: defaultId.takeIf { it.isNotEmpty() }
+    }
+
+    fun encodeDefinitionsJson(definitions: List<CombinedWatchlistDefinition>): String {
+        val arr = org.json.JSONArray()
+        definitions.forEach { def ->
+            val cleanMembers = def.memberListIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            if (def.id.isNotBlank() && def.name.isNotBlank() && cleanMembers.size >= 2) {
+                val obj = org.json.JSONObject()
+                obj.put("id", def.id.trim())
+                obj.put("name", def.name.trim())
+                val membersArr = org.json.JSONArray()
+                cleanMembers.forEach { membersArr.put(it) }
+                obj.put("memberListIds", membersArr)
+                obj.put(
+                    "defaultSourceListId",
+                    def.defaultSourceListId.trim().takeIf { it in cleanMembers } ?: cleanMembers.first()
+                )
+                obj.put("showOnHome", def.showOnHome)
+                obj.put("createdAtMs", def.createdAtMs)
+                obj.put("updatedAtMs", def.updatedAtMs)
+                arr.put(obj)
+            }
+        }
+        return arr.toString()
+    }
+
+    fun decodeDefinitionsJson(raw: String?): List<CombinedWatchlistDefinition> {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank() || !trimmed.startsWith("[")) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(trimmed)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("name").trim()
+                    val membersArr = obj.optJSONArray("memberListIds") ?: continue
+                    val members = buildList {
+                        for (m in 0 until membersArr.length()) {
+                            val mid = membersArr.optString(m).trim()
+                            if (mid.isNotEmpty()) add(mid)
+                        }
+                    }.distinct()
+                    if (id.isBlank() || name.isBlank() || members.size < 2) continue
+                    val defaultSource = obj.optString("defaultSourceListId").trim()
+                        .takeIf { it in members }
+                        ?: members.first()
+                    add(
+                        CombinedWatchlistDefinition(
+                            id = id,
+                            name = name,
+                            memberListIds = members,
+                            defaultSourceListId = defaultSource,
+                            showOnHome = obj.optBoolean("showOnHome", true),
+                            createdAtMs = obj.optLong("createdAtMs", 0L),
+                            updatedAtMs = obj.optLong("updatedAtMs", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Compact JSON payload stored in `CloudWatchlistDoc.itemsJson` for Firestore sync
+     * under `users/{uid}/watchlists/{combinedId}` with `source = "combined"`.
+     */
+    fun encodeMetadataJson(definition: CombinedWatchlistDefinition): String {
+        val cleanMembers = definition.memberListIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val obj = org.json.JSONObject()
+        obj.put("type", "combined_watchlist")
+        val membersArr = org.json.JSONArray()
+        cleanMembers.forEach { membersArr.put(it) }
+        obj.put("memberListIds", membersArr)
+        obj.put(
+            "defaultSourceListId",
+            definition.defaultSourceListId.trim().takeIf { it in cleanMembers } ?: cleanMembers.firstOrNull().orEmpty()
+        )
+        obj.put("createdAtMs", definition.createdAtMs)
+        obj.put("updatedAtMs", definition.updatedAtMs)
+        return obj.toString()
+    }
+
+    fun decodeFromCloudMetadata(
+        watchlistId: String,
+        name: String,
+        showOnHome: Boolean,
+        itemsJson: String,
+        updatedAtMs: Long
+    ): CombinedWatchlistDefinition? {
+        val trimmed = itemsJson.trim()
+        if (!trimmed.startsWith("{")) return null
+        return runCatching {
+            val obj = org.json.JSONObject(trimmed)
+            if (obj.optString("type") != "combined_watchlist") return null
+            val membersArr = obj.optJSONArray("memberListIds") ?: return null
+            val members = buildList {
+                for (i in 0 until membersArr.length()) {
+                    val mid = membersArr.optString(i).trim()
+                    if (mid.isNotEmpty()) add(mid)
+                }
+            }.distinct()
+            if (members.size < 2) return null
+            val defaultSource = obj.optString("defaultSourceListId").trim()
+                .takeIf { it in members }
+                ?: members.first()
+            val parsedUpdated = maxOf(updatedAtMs, obj.optLong("updatedAtMs", 0L))
+            val parsedCreated = obj.optLong("createdAtMs", parsedUpdated)
+            CombinedWatchlistDefinition(
+                id = watchlistId.trim(),
+                name = name.trim().ifBlank { "Combined Watchlist" },
+                memberListIds = members,
+                defaultSourceListId = defaultSource,
+                showOnHome = showOnHome,
+                createdAtMs = parsedCreated,
+                updatedAtMs = parsedUpdated
+            )
+        }.getOrNull()
+    }
+}
 
 @Serializable
 data class EmberWatchList(

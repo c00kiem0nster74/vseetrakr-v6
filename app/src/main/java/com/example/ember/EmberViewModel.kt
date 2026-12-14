@@ -281,6 +281,7 @@ data class EmberUiState(
     val dismissedContinueWatchingCount: Int = 0,
     val expandHomeWatchlistsOnSettingsOpen: Boolean = false,
     val syncedWatchlists: List<SyncedWatchlistEntity> = emptyList(),
+    val combinedWatchlists: List<CombinedWatchlistDefinition> = emptyList(),
     val unifiedWatchlists: List<UnifiedWatchlistSummary> = emptyList(),
     val selectedUnifiedWatchlistId: String? = null,
     val selectedUnifiedWatchlistCards: List<EmberCard> = emptyList(),
@@ -4481,7 +4482,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val traktCustomLists: List<TraktResolvedList>,
         val vseeLists: List<EmberWatchList>,
         val vseeCardsMap: Map<Int, List<EmberCard>>,
-        val builtinRailCards: Map<String, List<EmberCard>> = emptyMap()
+        val builtinRailCards: Map<String, List<EmberCard>> = emptyMap(),
+        val combinedWatchlists: List<CombinedWatchlistDefinition> = emptyList()
     )
 
     private data class RailCandidate(
@@ -4501,6 +4503,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     private data class HomeRailsComputedState(
         val sortedRoomLists: List<SyncedWatchlistEntity>,
+        val combinedWatchlists: List<CombinedWatchlistDefinition>,
         val itemsByList: Map<String, List<SyncedWatchlistItemEntity>>,
         val unifiedWatchlists: List<UnifiedWatchlistSummary>,
         val unifiedCardsById: Map<String, List<EmberCard>>,
@@ -4899,9 +4902,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 userListsFlow,
                 builtinRailCardsFlow,
                 vseeCatalogCardsFlow,
-                db.dao().observeAllCachedMedia()
-            ) { snap, builtinMap, catalogCards, cachedMedia ->
-                Triple(snap.copy(builtinRailCards = builtinMap), catalogCards, cachedMedia)
+                db.dao().observeAllCachedMedia(),
+                prefs.combinedWatchlistsFlow
+            ) { snap, builtinMap, catalogCards, cachedMedia, combinedDefs ->
+                Triple(
+                    snap.copy(builtinRailCards = builtinMap, combinedWatchlists = combinedDefs),
+                    catalogCards,
+                    cachedMedia
+                )
             }
             combine(
                 localDataFlow,
@@ -5174,6 +5182,55 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
+                // 6. Persistent Combined Watchlists: dynamically merge & deduplicate member lists live
+                val combinedVseeIdsToLoad = mutableListOf<Int>()
+                snapshot.combinedWatchlists.forEachIndexed { idx, def ->
+                    val cleanMembers = def.memberListIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    if (cleanMembers.size < 2) return@forEachIndexed
+                    val memberListsCards = cleanMembers.map { memberId ->
+                        if (memberId.startsWith("vsee_list_")) {
+                            val vId = memberId.removePrefix("vsee_list_").toIntOrNull()
+                            if (vId != null && unifiedCardsById[memberId].isNullOrEmpty()) {
+                                combinedVseeIdsToLoad.add(vId)
+                            }
+                        }
+                        unifiedCardsById[memberId].orEmpty()
+                    }
+                    val mergedCards = CombinedWatchlistEngine.mergeAndDeduplicate(memberListsCards)
+                    val cleanName = WatchlistNameSanitizer.clean(def.name, fallback = "Combined Watchlist")
+                    val resolvedDefault = CombinedWatchlistEngine.resolveTargetSourceListId(
+                        definition = def,
+                        availableListIds = unifiedSummaries.keys
+                    ) ?: cleanMembers.first()
+
+                    candidates[def.id] = RailCandidate(
+                        railId = def.id,
+                        name = cleanName,
+                        source = CombinedWatchlistDefinition.SOURCE_COMBINED,
+                        sourceLabel = "COMBINED (${cleanMembers.size})",
+                        isVipList = false,
+                        roomShowOnHome = def.showOnHome,
+                        roomHomeOrder = 40 + idx,
+                        updatedAtMs = def.updatedAtMs,
+                        itemCount = mergedCards.size,
+                        cards = mergedCards,
+                        isBuiltinCurated = false
+                    )
+                    unifiedSummaries[def.id] = UnifiedWatchlistSummary(
+                        id = def.id,
+                        cleanName = cleanName,
+                        rawName = def.name,
+                        itemCount = mergedCards.size,
+                        source = CombinedWatchlistDefinition.SOURCE_COMBINED,
+                        isVseeBoxList = false,
+                        isDeletable = true,
+                        isCombined = true,
+                        memberListIds = cleanMembers,
+                        defaultSourceListId = resolvedDefault
+                    )
+                    unifiedCardsById[def.id] = mergedCards
+                }
+
                 val enabledCandidates = candidates.values
                     .filter { c ->
                         if (hasCustomSelection) c.railId in enabledRailIds
@@ -5227,9 +5284,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val vseeIdsToLoad = enabledCandidates.mapNotNull { c ->
-                    if (c.vseeListId != null && c.cards.isEmpty()) c.vseeListId else null
-                }
+                val vseeIdsToLoad = (
+                    enabledCandidates.mapNotNull { c ->
+                        if (c.vseeListId != null && c.cards.isEmpty()) c.vseeListId else null
+                    } + combinedVseeIdsToLoad
+                ).distinct()
                 val builtinIdsToLoad = enabledCandidates.mapNotNull { c ->
                     if (c.isBuiltinCurated && c.cards.isEmpty()) c.railId else null
                 }
@@ -5281,6 +5340,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
                 HomeRailsComputedState(
                     sortedRoomLists = sortedRoomLists,
+                    combinedWatchlists = snapshot.combinedWatchlists,
                     itemsByList = itemsByList,
                     unifiedWatchlists = sortedUnified,
                     unifiedCardsById = unifiedCardsById,
@@ -5318,6 +5378,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
                     state.copy(
                         syncedWatchlists = computed.sortedRoomLists,
+                        combinedWatchlists = computed.combinedWatchlists,
                         unifiedWatchlists = computed.unifiedWatchlists,
                         selectedUnifiedWatchlistId = currentUnifiedSel,
                         selectedUnifiedWatchlistCards = selectedUnifiedCards,
@@ -6389,11 +6450,50 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Toggles [card] in ANY unified watchlist (Room synced list, Trakt Watchlist, or vSeeBox list)
-     * directly from the consolidated Watchlists Selector Modal on Title or Filmography screens.
+     * Toggles [card] in ANY unified watchlist (Room synced list, Trakt Watchlist, vSeeBox list,
+     * or Combined Watchlist) directly from the consolidated Watchlists Selector Modal on Title or Filmography screens.
+     *
+     * For a Combined Watchlist, add/remove mutations propagate to its designated [CombinedWatchlistDefinition.defaultSourceListId]
+     * (and its Room / Firestore / Trakt / vSeeBox sync targets) rather than detaching from source lists.
      */
     fun toggleCardInUnifiedWatchlist(watchlistId: String, card: EmberCard) {
-        val summary = _uiState.value.unifiedWatchlists.firstOrNull { it.id == watchlistId }
+        val state = _uiState.value
+        val combinedDef = state.combinedWatchlists.firstOrNull { it.id == watchlistId }
+        if (combinedDef != null) {
+            val availableIds = state.unifiedWatchlists.filterNot { it.isCombined }.map { it.id }.toSet()
+            val defaultSourceId = CombinedWatchlistEngine.resolveTargetSourceListId(
+                definition = combinedDef,
+                availableListIds = availableIds
+            )
+            if (defaultSourceId.isNullOrBlank()) {
+                showMessage("No available default source watchlist for \"${combinedDef.name}\"")
+                return
+            }
+            val mediaKey = card.toProgressMediaKey()
+            val membership = state.watchlistMembershipByKey[mediaKey].orEmpty() +
+                state.watchlistMembershipByKey[card.key].orEmpty()
+            val inDefaultSource = defaultSourceId in membership
+            val holdingMembers = combinedDef.memberListIds.filter { it in membership }
+            when {
+                inDefaultSource -> {
+                    // Remove directly from designated default source list (propagates to sync targets)
+                    toggleCardInUnifiedWatchlist(defaultSourceId, card)
+                }
+                holdingMembers.isNotEmpty() -> {
+                    // Item exists in another member source list; propagate removal to holding source(s)
+                    holdingMembers.forEach { memberId ->
+                        toggleCardInUnifiedWatchlist(memberId, card)
+                    }
+                }
+                else -> {
+                    // Add directly into designated default source list (propagates to sync targets & live combined view)
+                    toggleCardInUnifiedWatchlist(defaultSourceId, card)
+                }
+            }
+            return
+        }
+
+        val summary = state.unifiedWatchlists.firstOrNull { it.id == watchlistId }
         when {
             summary?.isVseeBoxList == true && summary.vseeListId != null -> {
                 toggleCardInVseeList(summary.vseeListId, card)
@@ -6688,7 +6788,20 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         cloudWatchlistsJob = viewModelScope.launch {
             repo.observeCloudWatchlists(uid).collectLatest { docs ->
                 docs.forEach { doc ->
-                    runCatching { traktListSyncRepo.reconcileCloudWatchlist(doc) }
+                    if (doc.source.equals(CombinedWatchlistDefinition.SOURCE_COMBINED, ignoreCase = true)) {
+                        val combinedDef = CombinedWatchlistEngine.decodeFromCloudMetadata(
+                            watchlistId = doc.watchlistId,
+                            name = doc.name,
+                            showOnHome = doc.showOnHome,
+                            itemsJson = doc.itemsJson,
+                            updatedAtMs = doc.updatedAtMs
+                        )
+                        if (combinedDef != null) {
+                            runCatching { prefs.mergeRemoteCombinedWatchlist(combinedDef) }
+                        }
+                    } else {
+                        runCatching { traktListSyncRepo.reconcileCloudWatchlist(doc) }
+                    }
                 }
             }
         }
@@ -7119,6 +7232,21 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val updatedWl = db.syncedWatchlistDao().getWatchlist(watchlistId) ?: wl.copy(showOnHome = showOnHome)
                 val items = db.syncedWatchlistDao().getWatchlistItems(watchlistId)
                 runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(updatedWl, items) }
+            } else {
+                val combinedDef = _uiState.value.combinedWatchlists.firstOrNull { it.id == watchlistId }
+                if (combinedDef != null) {
+                    val updatedDef = combinedDef.copy(showOnHome = showOnHome, updatedAtMs = now)
+                    prefs.saveCombinedWatchlist(updatedDef)
+                    if (Firebase.auth.currentUser != null) {
+                        val activeProfile = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+                        runCatching {
+                            firestoreRepo?.upsertCombinedWatchlist(
+                                profileId = activeProfile,
+                                definition = updatedDef
+                            )
+                        }
+                    }
+                }
             }
 
             // Eagerly fetch titles if enabling a Watch on vSeeBox list or Built-in Curated Rail
@@ -7238,7 +7366,86 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Creates or updates a persistent Combined Watchlist backed by 2+ member watchlists
+     * and a designated default source list, saving locally in DataStore and syncing to Firestore when signed in.
+     */
+    fun saveCombinedWatchlist(
+        existingId: String?,
+        name: String,
+        memberListIds: List<String>,
+        defaultSourceListId: String,
+        showOnHome: Boolean = true
+    ) {
+        val cleanName = WatchlistNameSanitizer.clean(name, fallback = "")
+        val cleanMembers = memberListIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val validationError = CombinedWatchlistEngine.validate(cleanName, cleanMembers, defaultSourceListId)
+        if (validationError != null) {
+            showMessage(validationError)
+            return
+        }
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val existing = existingId?.let { id ->
+                _uiState.value.combinedWatchlists.firstOrNull { it.id == id }
+            }
+            val id = existing?.id ?: CombinedWatchlistEngine.generateId(cleanName, nowMs = now)
+            val definition = CombinedWatchlistDefinition(
+                id = id,
+                name = cleanName,
+                memberListIds = cleanMembers,
+                defaultSourceListId = defaultSourceListId.trim(),
+                showOnHome = existing?.showOnHome ?: showOnHome,
+                createdAtMs = existing?.createdAtMs ?: now,
+                updatedAtMs = now
+            )
+            prefs.saveCombinedWatchlist(definition)
+
+            if (existing == null && showOnHome) {
+                val hasCustom = prefs.hasCustomHomeRailSelectionFlow.first()
+                if (hasCustom) {
+                    val enabled = prefs.getEnabledHomeRailIds()
+                    if (id !in enabled) {
+                        prefs.setEnabledHomeRailIds(enabled + id)
+                    }
+                }
+            }
+
+            if (Firebase.auth.currentUser != null) {
+                val activeProfile = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+                val mergedCount = resolveCombinedWatchlistCardsForExport(definition).size
+                runCatching {
+                    firestoreRepo?.upsertCombinedWatchlist(
+                        profileId = activeProfile,
+                        definition = definition,
+                        mergedItemCount = mergedCount
+                    )
+                }
+            }
+
+            showMessage(
+                if (existing != null) "Updated combined watchlist \"$cleanName\""
+                else "Saved combined watchlist \"$cleanName\""
+            )
+        }
+    }
+
+    private suspend fun resolveCombinedWatchlistCardsForExport(
+        definition: CombinedWatchlistDefinition
+    ): List<EmberCard> {
+        val memberCardLists = definition.memberListIds.map { memberId ->
+            resolveWatchlistCardsForExport(memberId).second
+        }
+        return CombinedWatchlistEngine.mergeAndDeduplicate(memberCardLists)
+    }
+
     private suspend fun resolveWatchlistCardsForExport(watchlistId: String): Pair<String, List<EmberCard>> {
+        val combinedDef = _uiState.value.combinedWatchlists.firstOrNull { it.id == watchlistId }
+            ?: runCatching { prefs.getCombinedWatchlists().firstOrNull { it.id == watchlistId } }.getOrNull()
+        if (combinedDef != null) {
+            val merged = resolveCombinedWatchlistCardsForExport(combinedDef)
+            return WatchlistNameSanitizer.clean(combinedDef.name, fallback = "Combined Watchlist") to merged
+        }
         val unified = _uiState.value.unifiedWatchlists.firstOrNull { it.id == watchlistId }
         val posterMap = roomPosterMapFlow.value
         if (watchlistId.startsWith("vsee_list_")) {
@@ -7361,12 +7568,20 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             val unified = _uiState.value.unifiedWatchlists.firstOrNull { it.id == watchlistId }
+            val isCombined = unified?.isCombined == true ||
+                _uiState.value.combinedWatchlists.any { it.id == watchlistId }
             val displayName = unified?.cleanName ?: "Watchlist"
             if (exportFirst) {
                 performWatchlistExport(watchlistId, exportFormat, saveToDevice = true)
             }
 
-            if (watchlistId.startsWith("vsee_list_")) {
+            if (isCombined) {
+                // Safe delete: remove ONLY the combined watchlist definition without deleting member source lists
+                prefs.deleteCombinedWatchlist(watchlistId)
+                if (Firebase.auth.currentUser != null) {
+                    runCatching { firestoreRepo?.deleteCombinedWatchlist(watchlistId) }
+                }
+            } else if (watchlistId.startsWith("vsee_list_")) {
                 val listId = watchlistId.removePrefix("vsee_list_").toIntOrNull()
                 if (listId != null) {
                     vseeListsFlow.update { lists -> lists.filterNot { it.id == listId } }
@@ -7410,8 +7625,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             showMessage(
-                if (exportFirst) "Exported & deleted \"$displayName\""
-                else "Deleted \"$displayName\""
+                when {
+                    isCombined && exportFirst -> "Exported & deleted \"$displayName\" (member lists kept)"
+                    isCombined -> "Deleted \"$displayName\" (member lists kept)"
+                    exportFirst -> "Exported & deleted \"$displayName\""
+                    else -> "Deleted \"$displayName\""
+                }
             )
         }
     }
@@ -8603,6 +8822,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun quickToggleWatchlist(card: EmberCard) {
+        val currentState = _uiState.value
+        val activeCombinedId = currentState.selectedUnifiedWatchlistId?.takeIf { selId ->
+            currentState.currentScreen == EmberScreen.Lists &&
+                currentState.selectedListsSection == "watchlists" &&
+                currentState.combinedWatchlists.any { it.id == selId }
+        }
+        if (activeCombinedId != null) {
+            toggleCardInUnifiedWatchlist(activeCombinedId, card)
+            return
+        }
         viewModelScope.launch {
             val mediaKey = card.toProgressMediaKey()
             val activeProfId = _uiState.value.activeProfileId
