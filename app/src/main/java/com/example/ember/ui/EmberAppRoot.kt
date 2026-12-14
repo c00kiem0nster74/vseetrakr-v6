@@ -919,7 +919,8 @@ private fun EmberScreenHost(
                 viewModel.openTitleFromList(card = card, listKey = listKey, selectionMode = mode)
             },
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
-            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("watchlists") }
+            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("watchlists") },
+            onSelectGlobalMediaType = viewModel::setGlobalMediaType
         )
         EmberScreen.Calendar -> EmberCalendarSection(
             state = state,

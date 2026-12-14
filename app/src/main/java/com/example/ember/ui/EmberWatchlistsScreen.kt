@@ -109,8 +109,11 @@ fun EmberWatchlistsScreen(
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
+    onSelectGlobalMediaType: (String?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val activeMediaTypeKey = state.activeMediaTypeKey
+    val isMoviesMode = activeMediaTypeKey == "movie"
     val allUnifiedLists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
         if (state.unifiedWatchlists.isNotEmpty()) {
             state.unifiedWatchlists
@@ -169,27 +172,40 @@ fun EmberWatchlistsScreen(
         }
     }
 
-    // Row 2: Curated watchlists enabled as rails, with Continue Watching first & Seasonal Picks always surfaced
-    val enabledCuratedChips = remember(state.homeRailConfigs, state.homeWatchlistRails, state.continueWatchingItems, state.unifiedWatchlists) {
+    // Row 2: Curated watchlists enabled as rails, strictly scoped to active global media type (no combined/opposite-type lists)
+    val enabledCuratedChips = remember(
+        state.homeRailConfigs,
+        state.homeWatchlistRails,
+        state.continueWatchingItems,
+        state.unifiedWatchlists,
+        activeMediaTypeKey
+    ) {
+        fun List<EmberCard>.countForActiveType(): Int =
+            count { card -> if (isMoviesMode) !card.isShow else card.isShow }
+
         buildList {
-            add(
-                CuratedWatchlistChip(
-                    id = "continue_watching",
-                    label = "Continue Watching",
-                    count = state.continueWatchingItems.size,
-                    isContinueWatching = true
+            if (!isMoviesMode) {
+                add(
+                    CuratedWatchlistChip(
+                        id = "continue_watching",
+                        label = "Continue Watching",
+                        count = state.continueWatchingItems.count { it.card.isShow },
+                        isContinueWatching = true
+                    )
                 )
-            )
+            }
             val railItemsById = state.homeWatchlistRails.associateBy { it.watchlistId }
             val unifiedById = state.unifiedWatchlists.associateBy { it.id }
             val curatedConfigs = state.homeRailConfigs.filter {
-                (it.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(it.railId)) && it.isEnabled
+                (it.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(it.railId)) &&
+                    it.isEnabled &&
+                    HomeRailConfigItem.isRailCompatibleWithMediaType(it.railId, activeMediaTypeKey)
             }
             if (curatedConfigs.isNotEmpty()) {
                 curatedConfigs.forEach { cfg ->
                     val railItems = railItemsById[cfg.railId]?.items.orEmpty()
                     val count = when {
-                        railItems.isNotEmpty() -> railItems.size
+                        railItems.isNotEmpty() -> railItems.countForActiveType()
                         cfg.itemCount > 0 -> cfg.itemCount
                         else -> unifiedById[cfg.railId]?.itemCount ?: 0
                     }
@@ -203,7 +219,8 @@ fun EmberWatchlistsScreen(
                 }
             } else {
                 val builtinRails = state.homeWatchlistRails.filter {
-                    it.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(it.watchlistId)
+                    (it.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(it.watchlistId)) &&
+                        HomeRailConfigItem.isRailCompatibleWithMediaType(it.watchlistId, activeMediaTypeKey)
                 }
                 if (builtinRails.isNotEmpty()) {
                     builtinRails.forEach { rail ->
@@ -211,13 +228,16 @@ fun EmberWatchlistsScreen(
                             CuratedWatchlistChip(
                                 id = rail.watchlistId,
                                 label = rail.name,
-                                count = rail.items.size
+                                count = rail.items.countForActiveType()
                             )
                         )
                     }
                 } else {
                     HomeRailConfigItem.ALL_BUILTIN_SPECS
-                        .filter { it.isDefaultEnabled }
+                        .filter {
+                            it.isDefaultEnabled &&
+                                HomeRailConfigItem.isRailCompatibleWithMediaType(it.railId, activeMediaTypeKey)
+                        }
                         .forEach { spec ->
                             add(
                                 CuratedWatchlistChip(
@@ -233,12 +253,14 @@ fun EmberWatchlistsScreen(
             if (none { it.id == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS }) {
                 val seasonalUnified = unifiedById[HomeRailConfigItem.BUILTIN_SEASONAL_PICKS]
                 val seasonalRail = railItemsById[HomeRailConfigItem.BUILTIN_SEASONAL_PICKS]
+                val seasonalCount = seasonalRail?.items?.countForActiveType()
+                    ?: seasonalUnified?.itemCount ?: 0
                 add(
-                    1,
+                    if (isNotEmpty()) 1 else 0,
                     CuratedWatchlistChip(
                         id = HomeRailConfigItem.BUILTIN_SEASONAL_PICKS,
                         label = seasonalUnified?.cleanName ?: "Seasonal Picks",
-                        count = maxOf(seasonalRail?.items?.size ?: 0, seasonalUnified?.itemCount ?: 0)
+                        count = seasonalCount
                     )
                 )
             }
@@ -351,8 +373,8 @@ fun EmberWatchlistsScreen(
         selectedPersonalList?.cleanName ?: "Watchlist"
     }
 
-    // Home-aligned compact filters (All | Shows | Movies + Advanced Filters including Hide CAM & global Services)
-    var localFilters by remember { mutableStateOf(EmberFilters(type = null, hideCam = state.filters.hideCam)) }
+    // Home-aligned compact filters ([Shows | Movies] synced globally + Advanced Filters including Hide CAM & global Services)
+    var localFilters by remember { mutableStateOf(EmberFilters(type = activeMediaTypeKey, hideCam = state.filters.hideCam)) }
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
 
@@ -371,9 +393,10 @@ fun EmberWatchlistsScreen(
         state.traktCustomLists
     ) { state.allWatchlistMediaKeys() }
 
-    val effectiveFilters = remember(localFilters, state.filters, activeSelectionMode, selectedCuratedChip) {
+    val effectiveFilters = remember(localFilters, state.filters, activeMediaTypeKey, activeSelectionMode, selectedCuratedChip) {
         val skipWatchedHide = activeSelectionMode == "curated" && selectedCuratedChip.isContinueWatching
         localFilters.copy(
+            type = activeMediaTypeKey,
             hideCam = localFilters.hideCam || state.filters.hideCam,
             camFilter = localFilters.camFilter ?: state.filters.camFilter,
             services = (localFilters.services + state.filters.services).distinct(),
@@ -589,17 +612,28 @@ fun EmberWatchlistsScreen(
         }
         }
 
-        // 4. Compact Media Filter Bar (All | Shows | Movies)
+        // 4. Compact Media Filter Bar ([Shows | Movies] synced globally)
         EmberBasicAndAdvancedFilterBar(
-            filters = localFilters,
+            filters = localFilters.copy(type = activeMediaTypeKey),
             facets = state.facets,
             isAdvancedExpanded = isAdvancedFiltersExpanded,
             onToggleAdvanced = {
                 if (onOpenTraktFilters != null) onOpenTraktFilters()
                 else isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded
             },
-            onUpdateFilters = { transform -> localFilters = transform(localFilters) },
-            onResetFilters = { localFilters = EmberFilters() },
+            onUpdateFilters = { transform ->
+                val next = transform(localFilters.copy(type = activeMediaTypeKey))
+                val nextType = if (next.type.equals("movie", ignoreCase = true) || next.type.equals("movies", ignoreCase = true)) {
+                    "movie"
+                } else {
+                    "show"
+                }
+                localFilters = next.copy(type = nextType)
+                if (nextType != activeMediaTypeKey) {
+                    onSelectGlobalMediaType(nextType)
+                }
+            },
+            onResetFilters = { localFilters = EmberFilters(type = activeMediaTypeKey) },
             showSliderButton = !hasParentFiltersButton
         )
 
@@ -667,6 +701,36 @@ fun EmberWatchlistsScreen(
                 } else {
                     selectedPersonalId ?: "personal"
                 }
+                val preparedWatchlistItems = remember(
+                    filteredCards,
+                    activeListKey,
+                    isContinueWatchingActive,
+                    continueWatchingByKey,
+                    state.unwatchedEpisodeCounts,
+                    state.movieProgressMap,
+                    watchedKeys,
+                    watchlistKeys,
+                    activeSelectionMode
+                ) {
+                    filteredCards.mapIndexed { idx, card ->
+                        val mediaKey = card.toProgressMediaKey()
+                        val cwItem = if (isContinueWatchingActive) continueWatchingByKey[card.key] else null
+                        PreparedWatchlistPosterItem(
+                            index = idx,
+                            gridKey = "${activeListKey}_${card.key}",
+                            card = card,
+                            badgeText = cwItem?.badgeText,
+                            subtitleOverride = cwItem?.subtitle,
+                            unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: (cwItem?.unwatchedCount ?: 0),
+                            progressFraction = maxOf(
+                                cwItem?.progressFraction ?: 0f,
+                                state.movieProgressMap[mediaKey] ?: 0f
+                            ),
+                            isWatched = !isContinueWatchingActive && (mediaKey in watchedKeys || card.key in watchedKeys),
+                            isInWatchlist = activeSelectionMode == "personal" || mediaKey in watchlistKeys || card.key in watchlistKeys
+                        )
+                    }
+                }
                 LazyVerticalGrid(
                     state = gridState,
                     columns = UiScalingConfig.cappedPosterGridCells(
@@ -682,29 +746,23 @@ fun EmberWatchlistsScreen(
                         .fillMaxWidth()
                         .testTag("unified_watchlists_grid")
                 ) {
-                    items(filteredCards, key = { "${activeListKey}_${it.key}" }) { card ->
-                        val mediaKey = card.toProgressMediaKey()
+                    items(preparedWatchlistItems, key = { it.gridKey }) { prepared ->
+                        val card = prepared.card
                         val cardRequester = remember(card.key) {
                             cardFocusRequesters.getOrPut(card.key) { FocusRequester() }
                         }
-                        val cwItem: ContinueWatchingRailItem? = if (isContinueWatchingActive) {
-                            continueWatchingByKey[card.key]
-                        } else null
                         EmberPosterCard(
                             card = card,
                             modifier = Modifier.focusRequester(cardRequester),
-                            badgeText = cwItem?.badgeText,
-                            subtitleOverride = cwItem?.subtitle,
-                            unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: (cwItem?.unwatchedCount ?: 0),
-                            progressFraction = maxOf(
-                                cwItem?.progressFraction ?: 0f,
-                                state.movieProgressMap[mediaKey] ?: 0f
-                            ),
-                            isWatched = !isContinueWatchingActive && (mediaKey in watchedKeys || card.key in watchedKeys),
-                            isInWatchlist = activeSelectionMode == "personal" || mediaKey in watchlistKeys || card.key in watchlistKeys,
+                            badgeText = prepared.badgeText,
+                            subtitleOverride = prepared.subtitleOverride,
+                            unwatchedCount = prepared.unwatchedCount,
+                            progressFraction = prepared.progressFraction,
+                            isWatched = prepared.isWatched,
+                            isInWatchlist = prepared.isInWatchlist,
                             compact = true,
                             onClick = {
-                                lastOpenedCardIndex = filteredCards.indexOfFirst { it.key == card.key }
+                                lastOpenedCardIndex = prepared.index
                                 if (onOpenTitleFromWatchlist != null) {
                                     onOpenTitleFromWatchlist(activeSelectionMode, activeListKey, card)
                                 } else {
@@ -719,3 +777,15 @@ fun EmberWatchlistsScreen(
         }
     }
 }
+
+private data class PreparedWatchlistPosterItem(
+    val index: Int,
+    val gridKey: String,
+    val card: EmberCard,
+    val badgeText: String?,
+    val subtitleOverride: String?,
+    val unwatchedCount: Int,
+    val progressFraction: Float,
+    val isWatched: Boolean,
+    val isInWatchlist: Boolean
+)

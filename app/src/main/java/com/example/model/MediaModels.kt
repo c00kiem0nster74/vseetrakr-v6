@@ -372,7 +372,8 @@ data class CalendarEntry(
     val isFinale: Boolean = false,
     val hasHeatVod: Boolean = false,
     val hasVodUltra: Boolean = false,
-    val isCam: Boolean = false
+    val isCam: Boolean = false,
+    val showStatus: String = ""
 ) {
     val codeLabel: String?
         get() = if (mediaType == MediaType.SHOW && seasonNumber != null && episodeNumber != null) {

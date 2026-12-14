@@ -58,6 +58,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -123,6 +125,7 @@ fun EmberSettingsScreen(
 ) {
     val context = LocalContext.current
     val settingsListState = rememberLazyListState()
+    val checkUpdatesFocusRequester = remember { FocusRequester() }
     var showCreateProfileDialog by remember { mutableStateOf(false) }
     var editingSettingsProfile by remember { mutableStateOf<com.example.data.local.UserProfileEntity?>(null) }
     var isHomeWatchlistsExpanded by remember { mutableStateOf(state.expandHomeWatchlistsOnSettingsOpen) }
@@ -133,6 +136,9 @@ fun EmberSettingsScreen(
     }
     LaunchedEffect(Unit) {
         onRefreshStatus()
+        if (!state.expandHomeWatchlistsOnSettingsOpen) {
+            runCatching { checkUpdatesFocusRequester.requestFocus() }
+        }
     }
     LaunchedEffect(state.expandHomeWatchlistsOnSettingsOpen) {
         if (state.expandHomeWatchlistsOnSettingsOpen) {
@@ -151,39 +157,66 @@ fun EmberSettingsScreen(
         contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(end = GlobalClockHeaderClearanceEnd),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+        item(key = "settings_header_and_updates") {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-                    modifier = Modifier.size(42.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = GlobalClockHeaderClearanceEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_emblem_slate_silver),
-                        contentDescription = "vSeeTrakr emblem",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(12.dp))
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_emblem_slate_silver),
+                            contentDescription = "vSeeTrakr emblem",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Settings",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "vSeeTrakr v${BuildConfig.VERSION_NAME} • Home Watchlists, Cloud Sync, Trakt.tv, Importer & Autopilot",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                Column {
+
+                // Top-of-Settings Check for Updates row (first focusable item when opening Settings)
+                val checkUpdateBtnShape = RoundedCornerShape(12.dp)
+                Button(
+                    onClick = onCheckForUpdates,
+                    enabled = !state.isCheckingAppUpdate,
+                    shape = checkUpdateBtnShape,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .focusRequester(checkUpdatesFocusRequester)
+                        .tvSelectionOutline(shape = checkUpdateBtnShape, focusScale = 1.0f)
+                        .testTag("settings_check_updates_button")
+                ) {
+                    Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Settings",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "vSeeTrakr v${BuildConfig.VERSION_NAME} • Home Watchlists, Cloud Sync, Trakt.tv, Importer & Autopilot",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (state.isCheckingAppUpdate) "Checking GitHub Releases…"
+                        else "Check for Updates (v${BuildConfig.VERSION_NAME})",
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -934,7 +967,7 @@ fun EmberSettingsScreen(
                         }
                     }
 
-                    // Actions: Reset Scaling + Check for GitHub Releases Update
+                    // Actions: Reset Scaling
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -950,24 +983,6 @@ fun EmberSettingsScreen(
                                 .testTag("settings_scaling_reset_button")
                         ) {
                             Text("Reset Scaling (100%)", maxLines = 1, softWrap = false)
-                        }
-                        Button(
-                            onClick = onCheckForUpdates,
-                            enabled = !state.isCheckingAppUpdate,
-                            shape = settingsBtnShape,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = settingsBtnShape, focusScale = 1.0f)
-                                .testTag("settings_check_updates_button")
-                        ) {
-                            Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (state.isCheckingAppUpdate) "Checking GitHub Releases…"
-                                else "Check for Updates (v${BuildConfig.VERSION_NAME})",
-                                maxLines = 1,
-                                softWrap = false
-                            )
                         }
                     }
                 }

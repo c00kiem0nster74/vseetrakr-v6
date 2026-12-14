@@ -119,6 +119,7 @@ class UserPreferencesDataStore(private val context: Context) {
         const val FAVORITE_STREAMING_SERVICES_JSON_NAME = "favorite_streaming_services_json"
         const val LAST_VIEWED_HOME_RAIL_ID_NAME = "last_viewed_home_rail_id"
         const val PERSONAL_RATINGS_JSON_NAME = "personal_ratings_json"
+        const val ACTIVE_MEDIA_TYPE_NAME = "active_media_type"
 
         val ALL_SCOPED_STRING_NAMES = listOf(
             TRAKT_ACCESS_TOKEN_NAME,
@@ -138,7 +139,8 @@ class UserPreferencesDataStore(private val context: Context) {
             GLOBAL_STREAMING_SERVICES_JSON_NAME,
             FAVORITE_STREAMING_SERVICES_JSON_NAME,
             LAST_VIEWED_HOME_RAIL_ID_NAME,
-            PERSONAL_RATINGS_JSON_NAME
+            PERSONAL_RATINGS_JSON_NAME,
+            ACTIVE_MEDIA_TYPE_NAME
         )
         val ALL_SCOPED_LONG_NAMES = listOf(TRAKT_EXPIRES_AT_NAME)
         val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME, POSTER_SCALE_NAME, FONT_SCALE_NAME)
@@ -441,6 +443,14 @@ class UserPreferencesDataStore(private val context: Context) {
         prefs[stringKey(pid, Keys.LAST_VIEWED_HOME_RAIL_ID_NAME)]?.trim().orEmpty()
     }
 
+    val activeMediaTypeFlow: Flow<com.example.model.MediaType> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        when (prefs[stringKey(pid, Keys.ACTIVE_MEDIA_TYPE_NAME)]?.trim()?.lowercase(java.util.Locale.US)) {
+            "movie", "movies" -> com.example.model.MediaType.MOVIE
+            else -> com.example.model.MediaType.SHOW
+        }
+    }
+
     val traktFilterDrawerModeFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
         val pid = activeProfileOf(prefs)
         prefs[stringKey(pid, Keys.TRAKT_FILTER_DRAWER_MODE_NAME)]
@@ -497,6 +507,14 @@ class UserPreferencesDataStore(private val context: Context) {
     suspend fun setShowTraktHub(show: Boolean) {
         val pid = getActiveProfileId()
         context.vseeDataStore.edit { it[booleanKey(pid, Keys.SHOW_TRAKT_HUB_NAME)] = show }
+    }
+
+    suspend fun getActiveMediaType(): com.example.model.MediaType = activeMediaTypeFlow.first()
+
+    suspend fun setActiveMediaType(mediaType: com.example.model.MediaType) {
+        val pid = getActiveProfileId()
+        val stored = if (mediaType == com.example.model.MediaType.MOVIE) "movie" else "show"
+        context.vseeDataStore.edit { it[stringKey(pid, Keys.ACTIVE_MEDIA_TYPE_NAME)] = stored }
     }
 
     suspend fun getDefaultFilter(): com.example.ember.EmberFilters? = defaultFilterFlow.first()

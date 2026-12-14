@@ -26,8 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -88,6 +90,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.repository.CamVideoDetector
+import com.example.data.repository.EpisodeMilestoneTagger
 import com.example.data.repository.EpisodeCastMember
 import com.example.data.repository.PreviewMetadataSnapshot
 import com.example.ember.EmberCard
@@ -377,10 +380,9 @@ object CalendarWeekEngine {
             // Calendar ALWAYS excludes CAM items unconditionally
             .filter { entry -> !isEntryCam(entry) }
             .filter { entry ->
-                when (mediaTypeFilter.lowercase(Locale.US)) {
-                    "shows", "show" -> entry.mediaType == MediaType.SHOW
+                when (mediaTypeFilter.trim().lowercase(Locale.US)) {
                     "movies", "movie" -> entry.mediaType == MediaType.MOVIE
-                    else -> true
+                    else -> entry.mediaType == MediaType.SHOW
                 }
             }
             .filter { entry ->
@@ -513,7 +515,20 @@ internal fun EmberCalendarSection(
 
     val effectiveWeekStartIso = if (onPreviousWeek != null) state.calendarWeekStartIso else localWeekStartIso
     val viewMode = if (onViewModeChange != null) state.calendarViewMode else localViewMode
-    val mediaType = if (onMediaTypeChange != null) state.calendarMediaType else localMediaType
+    val rawMediaType = if (onMediaTypeChange != null) {
+        if (state.activeMediaType == MediaType.MOVIE || state.calendarMediaType.equals("movies", ignoreCase = true) || state.calendarMediaType.equals("movie", ignoreCase = true)) {
+            "movies"
+        } else {
+            "shows"
+        }
+    } else {
+        if (localMediaType.equals("movies", ignoreCase = true) || localMediaType.equals("movie", ignoreCase = true)) {
+            "movies"
+        } else {
+            "shows"
+        }
+    }
+    val mediaType = rawMediaType
     val rawWatchedFilter = if (onWatchedFilterChange != null || onCycleWatchedFilter != null) {
         state.calendarWatchedFilter
     } else if (onShowWatchedChange != null) {
@@ -700,15 +715,20 @@ internal fun EmberCalendarSection(
             return@Column
         }
 
-        // 1. FIXED-HEIGHT TOP FOCUSED PREVIEW PANEL (No cast info; displays Originating Streaming Service + Quick Actions)
+        val calendarFilterResetKey = remember(
+            weekMonday,
+            mediaType,
+            watchedFilter,
+            watchlistFilterEnabled,
+            premieresOnly,
+            activeStreamingServices
+        ) {
+            "$weekMonday|$mediaType|$watchedFilter|$watchlistFilterEnabled|$premieresOnly|${activeStreamingServices.joinToString(",")}"
+        }
+
+        // 1. FIXED-HEIGHT TOP FOCUSED PREVIEW PANEL (Originating Service + ENDED/CANCELED Status + Essential Playback Actions)
         CalendarFocusedPreviewPanel(
             entry = focusedEntry,
-            groupedCount = focusedGroup?.count ?: 1,
-            isWatched = focusedEntry != null && CalendarWeekEngine.isEntryWatched(
-                focusedEntry,
-                state.watchedEpisodeKeys,
-                state.movieWatchedMap
-            ),
             previewSnapshot = focusedEntry?.let { entry ->
                 if (entry.tmdbId > 0) {
                     val key = if (entry.mediaType == MediaType.SHOW) "tv_${entry.tmdbId}" else "movie_${entry.tmdbId}"
@@ -726,9 +746,7 @@ internal fun EmberCalendarSection(
             onWatchVodUltra = { entry ->
                 if (onWatchVodUltra != null) onWatchVodUltra(entry) else onOpenCalendarEntry(entry)
             },
-            onToggleWatched = { entry ->
-                onToggleEntryWatched?.invoke(entry)
-            }
+            onOpenTitle = onOpenCalendarEntry
         )
 
         // 2. FIXED-HEIGHT CONTROL STRIP (Date Nav FIRST -> Media Type -> View Dropdown -> 2-State Watchlist -> 2-State Watched -> Key Episodes -> Icon-Only Sync)
@@ -812,6 +830,7 @@ internal fun EmberCalendarSection(
                     groupsByDate = groupsByDate,
                     today = today,
                     watchedFilter = watchedFilter,
+                    filterResetKey = calendarFilterResetKey,
                     watchedEpisodeKeys = state.watchedEpisodeKeys,
                     movieWatchedMap = state.movieWatchedMap,
                     watchlistMediaKeys = allProfileWatchlistKeys,
@@ -828,6 +847,7 @@ internal fun EmberCalendarSection(
                     groupsByDate = groupsByDate,
                     today = today,
                     watchedFilter = watchedFilter,
+                    filterResetKey = calendarFilterResetKey,
                     watchedEpisodeKeys = state.watchedEpisodeKeys,
                     movieWatchedMap = state.movieWatchedMap,
                     watchlistMediaKeys = allProfileWatchlistKeys,
@@ -846,13 +866,11 @@ internal fun EmberCalendarSection(
 @Composable
 private fun CalendarFocusedPreviewPanel(
     entry: CalendarEntry?,
-    groupedCount: Int,
-    isWatched: Boolean,
     previewSnapshot: PreviewMetadataSnapshot?,
     episodeSnapshot: PreviewMetadataSnapshot?,
     onWatchHeatVod: (CalendarEntry) -> Unit,
     onWatchVodUltra: (CalendarEntry) -> Unit,
-    onToggleWatched: (CalendarEntry) -> Unit
+    onOpenTitle: (CalendarEntry) -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
@@ -896,10 +914,21 @@ private fun CalendarFocusedPreviewPanel(
             return@Surface
         }
 
-        val posterUrl = entry.posterUrl?.takeIf { it.isNotBlank() }
-            ?: previewSnapshot?.posterUrl?.takeIf { it.isNotBlank() }
-            ?: entry.stillUrl?.takeIf { it.isNotBlank() }
-            ?: entry.backdropUrl?.takeIf { it.isNotBlank() }
+        val posterUrl = remember(entry.posterUrl, previewSnapshot?.posterUrl, entry.stillUrl, entry.backdropUrl) {
+            val raw = entry.posterUrl?.takeIf { it.isNotBlank() }
+                ?: previewSnapshot?.posterUrl?.takeIf { it.isNotBlank() }
+                ?: entry.stillUrl?.takeIf { it.isNotBlank() }
+                ?: entry.backdropUrl?.takeIf { it.isNotBlank() }
+            EmberCard.resolvePosterUrl(raw, width = 342) ?: raw
+        }
+        val endedOrCanceledBadge = remember(entry.mediaType, entry.showStatus, previewSnapshot?.showStatus) {
+            if (entry.mediaType == MediaType.SHOW) {
+                val rawStatus = previewSnapshot?.showStatus?.takeIf { it.isNotBlank() } ?: entry.showStatus
+                EpisodeMilestoneTagger.resolveShowEndedOrCanceledBadge(rawStatus)
+            } else {
+                null
+            }
+        }
 
         val headline = remember(entry) {
             if (entry.mediaType == MediaType.SHOW) {
@@ -1002,26 +1031,37 @@ private fun CalendarFocusedPreviewPanel(
                             modifier = Modifier.testTag("calendar_preview_parent_title")
                         )
 
-                        if (entry.airTimeLabel.isNotBlank()) {
-                            CalendarBadgePill(text = entry.airTimeLabel, color = MaterialTheme.colorScheme.primary)
-                        }
                         if (resolvedOriginatingService.isNotBlank()) {
                             TrakrOriginatingServiceBadge(
                                 serviceName = resolvedOriginatingService,
                                 testTag = "calendar_preview_originating_service"
                             )
                         }
-                        entry.premiereOrFinaleLabel?.let { flag ->
-                            CalendarBadgePill(
-                                text = flag,
-                                color = if (entry.isFinale) FinaleMagenta else PremiereGold
-                            )
-                        }
-                        if (groupedCount > 1) {
-                            CalendarBadgePill(
-                                text = "$groupedCount episodes today",
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                        if (endedOrCanceledBadge != null) {
+                            val statusColor = if (endedOrCanceledBadge == "CANCELED") {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Surface(
+                                color = statusColor.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.8.dp, statusColor.copy(alpha = 0.72f)),
+                                modifier = Modifier.testTag("calendar_preview_show_status_badge")
+                            ) {
+                                Text(
+                                    text = endedOrCanceledBadge,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        letterSpacing = 0.6.sp
+                                    ),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (endedOrCanceledBadge == "CANCELED") Color(0xFFFCA5A5) else Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
 
@@ -1117,30 +1157,30 @@ private fun CalendarFocusedPreviewPanel(
                         }
 
                         OutlinedButton(
-                            onClick = { onToggleWatched(entry) },
+                            onClick = { onOpenTitle(entry) },
                             shape = actionBtnShape,
                             border = BorderStroke(
                                 width = 1.dp,
-                                color = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                             ),
                             colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (isWatched) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f) else Color.Transparent,
-                                contentColor = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                                containerColor = Color.Transparent,
+                                contentColor = MaterialTheme.colorScheme.onSurface
                             ),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .height(32.dp)
                                 .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
-                                .testTag("calendar_preview_mark_watched")
+                                .testTag("calendar_preview_open_title")
                         ) {
                             TrakrStyleIcon(
-                                token = if (isWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
+                                token = TrakrIconToken.INFO,
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (isWatched) "Watched" else "Mark Watched",
+                                text = "Open Title",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -1278,7 +1318,9 @@ private fun CalendarControlStrip(
                     Text("Today", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                 }
 
-                // 2. Media Type chips: All | Shows | Movies
+                // 2. Media Type chips: Shows | Movies (strictly synced with global media type; no "All" mode)
+                val isMoviesMode = mediaType.equals("movies", ignoreCase = true) ||
+                    mediaType.equals("movie", ignoreCase = true)
                 Surface(
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
                     shape = RoundedCornerShape(9.dp),
@@ -1290,21 +1332,15 @@ private fun CalendarControlStrip(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         CalendarSegmentChip(
-                            label = "All",
-                            selected = mediaType == "all",
-                            onClick = { onSelectMediaType("all") },
-                            tag = "calendar_media_all"
-                        )
-                        CalendarSegmentChip(
                             label = "Shows",
-                            selected = mediaType == "shows",
+                            selected = !isMoviesMode,
                             onClick = { onSelectMediaType("shows") },
                             icon = Icons.Default.Tv,
                             tag = "calendar_media_shows"
                         )
                         CalendarSegmentChip(
                             label = "Movies",
-                            selected = mediaType == "movies",
+                            selected = isMoviesMode,
                             onClick = { onSelectMediaType("movies") },
                             icon = Icons.Default.Movie,
                             tag = "calendar_media_movies"
@@ -1580,6 +1616,12 @@ private fun CalendarSegmentChip(
     )
 }
 
+private data class PreparedCalendarGroupItem(
+    val group: CalendarDayGroup,
+    val allWatched: Boolean,
+    val isInWatchlist: Boolean
+)
+
 /**
  * 7-Column Weekly Grid (Monday through Sunday) with same-show daily grouping and overflow badges.
  */
@@ -1589,6 +1631,7 @@ private fun WeeklyCalendarGridView(
     groupsByDate: Map<String, List<CalendarDayGroup>>,
     today: LocalDate,
     watchedFilter: WatchedFilterMode,
+    filterResetKey: String = "",
     watchedEpisodeKeys: Set<String>,
     movieWatchedMap: Map<String, Boolean>,
     watchlistMediaKeys: Set<String> = emptySet(),
@@ -1599,17 +1642,57 @@ private fun WeeklyCalendarGridView(
     onOpenEntry: (CalendarEntry) -> Unit,
     onLongPressEntry: (CalendarEntry) -> Unit = {}
 ) {
+    // Dedicated LazyListState per day column (MON..SUN) so toggling any calendar filter immediately
+    // resets every day column's vertical scroll position back to the top (index 0).
+    val dayListStates: List<LazyListState> = List(7) { rememberLazyListState() }
+    LaunchedEffect(filterResetKey) {
+        dayListStates.forEach { columnState ->
+            runCatching { columnState.scrollToItem(0) }
+        }
+    }
+
+    val preparedGroupsByDate = remember(
+        groupsByDate,
+        watchedEpisodeKeys,
+        movieWatchedMap,
+        watchlistMediaKeys,
+        watchlistMembershipByKey,
+        vseeLists,
+        traktWatchlistKeys
+    ) {
+        groupsByDate.mapValues { (_, dayGroups) ->
+            dayGroups.map { group ->
+                PreparedCalendarGroupItem(
+                    group = group,
+                    allWatched = group.entries.all {
+                        CalendarWeekEngine.isEntryWatched(it, watchedEpisodeKeys, movieWatchedMap)
+                    },
+                    isInWatchlist = group.entries.any {
+                        CalendarWeekEngine.isEntryOnAnyWatchlist(
+                            entry = it,
+                            watchlistMediaKeys = watchlistMediaKeys,
+                            watchlistMembershipByKey = watchlistMembershipByKey,
+                            vseeLists = vseeLists,
+                            traktWatchlistKeys = traktWatchlistKeys
+                        )
+                    }
+                )
+            }
+        }
+    }
+
     Row(
         modifier = Modifier
             .fillMaxSize()
             .testTag("calendar_weekly_grid"),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        weekDays.forEach { day ->
+        weekDays.forEachIndexed { dayIndex, day ->
             val iso = day.toString()
-            val dayGroups = groupsByDate[iso].orEmpty()
-            val totalDayCount = dayGroups.sumOf { it.count }
+            val preparedDayGroups = preparedGroupsByDate[iso].orEmpty()
+            val totalDayCount = preparedDayGroups.sumOf { it.group.count }
             val isToday = day == today
+            val columnListState = dayListStates[dayIndex.coerceIn(0, dayListStates.lastIndex)]
 
             Column(
                 modifier = Modifier
@@ -1674,7 +1757,7 @@ private fun WeeklyCalendarGridView(
 
                 // Day Entries List with generous top & horizontal contentPadding so the first card's
                 // focus outline is never clipped beneath the date header.
-                if (dayGroups.isEmpty()) {
+                if (preparedDayGroups.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1690,29 +1773,20 @@ private fun WeeklyCalendarGridView(
                     }
                 } else {
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                        state = columnListState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("calendar_day_list_${day.dayOfWeek.name.lowercase(Locale.US)}"),
                         contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp, start = 3.dp, end = 3.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(dayGroups, key = { it.groupKey }) { group ->
-                            val entry = group.primaryEntry
-                            val allWatched = group.entries.all {
-                                CalendarWeekEngine.isEntryWatched(it, watchedEpisodeKeys, movieWatchedMap)
-                            }
-                            val isInWatchlist = group.entries.any {
-                                CalendarWeekEngine.isEntryOnAnyWatchlist(
-                                    entry = it,
-                                    watchlistMediaKeys = watchlistMediaKeys,
-                                    watchlistMembershipByKey = watchlistMembershipByKey,
-                                    vseeLists = vseeLists,
-                                    traktWatchlistKeys = traktWatchlistKeys
-                                )
-                            }
+                        items(preparedDayGroups, key = { it.group.groupKey }) { prepared ->
+                            val entry = prepared.group.primaryEntry
                             WeeklyGridCellCard(
                                 entry = entry,
-                                groupCount = group.count,
-                                isWatched = allWatched,
-                                isInWatchlist = isInWatchlist,
+                                groupCount = prepared.group.count,
+                                isWatched = prepared.allWatched,
+                                isInWatchlist = prepared.isInWatchlist,
                                 dimWatchedCard = watchedFilter == WatchedFilterMode.SHOW_WATCHED,
                                 onFocused = { onFocusEntry(entry) },
                                 onClick = { onOpenEntry(entry) },
@@ -1955,6 +2029,7 @@ private fun DayGroupedAgendaView(
     groupsByDate: Map<String, List<CalendarDayGroup>>,
     today: LocalDate,
     watchedFilter: WatchedFilterMode,
+    filterResetKey: String = "",
     watchedEpisodeKeys: Set<String>,
     movieWatchedMap: Map<String, Boolean>,
     watchlistMediaKeys: Set<String> = emptySet(),
@@ -1965,11 +2040,16 @@ private fun DayGroupedAgendaView(
     onOpenEntry: (CalendarEntry) -> Unit,
     onLongPressEntry: (CalendarEntry) -> Unit = {}
 ) {
+    val agendaListState = rememberLazyListState()
+    LaunchedEffect(filterResetKey) {
+        runCatching { agendaListState.scrollToItem(0) }
+    }
     val activeDays = remember(weekDays, groupsByDate) {
         weekDays.filter { !groupsByDate[it.toString()].isNullOrEmpty() }
     }
 
     LazyColumn(
+        state = agendaListState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("calendar_agenda_list"),

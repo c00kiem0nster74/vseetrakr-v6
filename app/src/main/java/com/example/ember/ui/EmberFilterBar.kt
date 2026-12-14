@@ -70,7 +70,8 @@ import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.theme.TrakrStyle
 
 /**
- * Reusable 34.dp-aligned [All | Shows | Movies] segmented interactive pill group.
+ * Reusable 34.dp-aligned [Shows | Movies] segmented interactive pill group.
+ * Strictly switches between Shows ("show") and Movies ("movie") with no "All" mode.
  */
 @Composable
 fun MediaTypeSegmentedPills(
@@ -78,6 +79,8 @@ fun MediaTypeSegmentedPills(
     onSelectType: (String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isMovieSelected = selectedType.equals("movie", ignoreCase = true) ||
+        selectedType.equals("movies", ignoreCase = true)
     Surface(
         shape = RoundedCornerShape(50),
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -92,20 +95,14 @@ fun MediaTypeSegmentedPills(
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             BasicFilterSegmentPill(
-                label = "All",
-                selected = selectedType == null,
-                onClick = { onSelectType(null) },
-                testTag = "filter_pill_all"
-            )
-            BasicFilterSegmentPill(
                 label = "Shows",
-                selected = selectedType == "show",
+                selected = !isMovieSelected,
                 onClick = { onSelectType("show") },
                 testTag = "filter_pill_shows"
             )
             BasicFilterSegmentPill(
                 label = "Movies",
-                selected = selectedType == "movie",
+                selected = isMovieSelected,
                 onClick = { onSelectType("movie") },
                 testTag = "filter_pill_movies"
             )

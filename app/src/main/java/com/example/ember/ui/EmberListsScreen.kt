@@ -143,7 +143,8 @@ fun EmberListsScreen(
     onOpenTitleFromWatchlist: ((selectionMode: String, listKey: String, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
-    onAutoRefreshLists: () -> Unit = {}
+    onAutoRefreshLists: () -> Unit = {},
+    onSelectGlobalMediaType: (String?) -> Unit = {}
 ) {
     val unifiedWatchlistCount = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists) {
         if (state.unifiedWatchlists.isNotEmpty()) state.unifiedWatchlists.size
@@ -225,7 +226,25 @@ fun EmberListsScreen(
             }
             val showListsHeaderFilters = onOpenTraktFilters != null &&
                 (selectedSection == "watchlists" || selectedSection == "smart_lists")
-            if (showListsHeaderFilters) {
+            if (selectedSection == "smart_lists") {
+                Spacer(Modifier.weight(1f))
+                MediaTypeSegmentedPills(
+                    selectedType = state.activeMediaTypeKey,
+                    onSelectType = onSelectGlobalMediaType
+                )
+                if (showListsHeaderFilters) {
+                    val activeFilterCount = state.filters.activeFilterCount
+                    TrakrIconOnlyChip(
+                        icon = Icons.Default.Tune,
+                        contentDescription = "Open Filters",
+                        onClick = onOpenTraktFilters,
+                        badgeCount = activeFilterCount,
+                        badgeTestTag = "lists_filter_count_badge",
+                        isActive = activeFilterCount > 0,
+                        testTag = "lists_open_filters_button"
+                    )
+                }
+            } else if (showListsHeaderFilters) {
                 Spacer(Modifier.weight(1f))
                 val activeFilterCount = state.filters.activeFilterCount
                 TrakrIconOnlyChip(
@@ -294,7 +313,8 @@ fun EmberListsScreen(
                         onOpenTitleFromWatchlist = onOpenTitleFromWatchlist,
                         pendingReturnTarget = pendingReturnTarget,
                         onConsumeReturnTarget = onConsumeReturnTarget,
-                        onAutoRefreshLists = onAutoRefreshLists
+                        onAutoRefreshLists = onAutoRefreshLists,
+                        onSelectGlobalMediaType = onSelectGlobalMediaType
                     )
                 }
                 "smart_lists" -> EmberSmartListsSection(
@@ -328,7 +348,8 @@ fun EmberListsScreen(
                     onOpenTitleFromWatchlist = onOpenTitleFromWatchlist,
                     pendingReturnTarget = pendingReturnTarget,
                     onConsumeReturnTarget = onConsumeReturnTarget,
-                    onAutoRefreshLists = onAutoRefreshLists
+                    onAutoRefreshLists = onAutoRefreshLists,
+                    onSelectGlobalMediaType = onSelectGlobalMediaType
                 )
             }
         }

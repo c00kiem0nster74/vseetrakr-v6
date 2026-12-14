@@ -418,6 +418,8 @@ fun TraktFiltersDrawerOverlay(
                                 .fillMaxWidth()
                                 .testTag("trakt_filter_media_type_toggle")
                         ) {
+                            val isMovieSelected = filters.type.equals("movie", ignoreCase = true) ||
+                                filters.type.equals("movies", ignoreCase = true)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -426,22 +428,15 @@ fun TraktFiltersDrawerOverlay(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 DrawerSegmentButton(
-                                    label = "All",
-                                    selected = filters.type == null,
-                                    onClick = { onUpdateFilters { it.copy(type = null) } },
-                                    testTag = "trakt_filter_type_all",
-                                    modifier = Modifier.weight(1f)
-                                )
-                                DrawerSegmentButton(
                                     label = "Shows",
-                                    selected = filters.type == "show",
+                                    selected = !isMovieSelected,
                                     onClick = { onUpdateFilters { it.copy(type = "show") } },
                                     testTag = "trakt_filter_type_shows",
                                     modifier = Modifier.weight(1f)
                                 )
                                 DrawerSegmentButton(
                                     label = "Movies",
-                                    selected = filters.type == "movie",
+                                    selected = isMovieSelected,
                                     onClick = { onUpdateFilters { it.copy(type = "movie") } },
                                     testTag = "trakt_filter_type_movies",
                                     modifier = Modifier.weight(1f)

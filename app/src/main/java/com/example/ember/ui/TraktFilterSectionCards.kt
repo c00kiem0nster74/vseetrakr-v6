@@ -15,7 +15,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -23,8 +27,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -114,6 +122,7 @@ internal fun StreamingServicesFilterSectionCard(
 ) {
     val isActive = selectedServices.isNotEmpty()
     val statusBadgeText = if (isActive) "${selectedServices.size} Selected" else "All Services"
+    var isExpanded by remember { mutableStateOf(false) }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -133,46 +142,51 @@ internal fun StreamingServicesFilterSectionCard(
                 .focusGroup(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterSectionHeaderRow(
+            CollapsibleFilterSectionHeaderRow(
                 title = "Streaming Services",
                 statusBadgeText = statusBadgeText,
                 isActive = isActive,
+                isExpanded = isExpanded,
+                headerTestTag = "streaming_services_section_header",
                 badgeTestTag = "streaming_services_status_badge",
                 clearLabel = "Clear",
                 clearTestTag = "trakt_filter_services_clear_button",
+                onToggleExpand = { isExpanded = !isExpanded },
                 onClear = onClear
             )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("streaming_services_2col_grid"),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                StreamingServiceCatalog.MAJOR_DRAWER_SERVICE_ROWS.forEachIndexed { rowIndex, (leftService, rightService) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("streaming_service_grid_row_${rowIndex + 1}"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val leftSelected = isMajorServiceSelected(leftService, selectedServices)
-                        DrawerFilterGridTile(
-                            label = leftService,
-                            selected = leftSelected,
-                            testTag = "trakt_filter_service_${StreamingServiceCatalog.slugFor(leftService)}",
-                            onClick = { onToggleService(leftService) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        val rightSelected = isMajorServiceSelected(rightService, selectedServices)
-                        DrawerFilterGridTile(
-                            label = rightService,
-                            selected = rightSelected,
-                            testTag = "trakt_filter_service_${StreamingServiceCatalog.slugFor(rightService)}",
-                            onClick = { onToggleService(rightService) },
-                            modifier = Modifier.weight(1f)
-                        )
+            if (isExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("streaming_services_2col_grid"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StreamingServiceCatalog.MAJOR_DRAWER_SERVICE_ROWS.forEachIndexed { rowIndex, (leftService, rightService) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("streaming_service_grid_row_${rowIndex + 1}"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val leftSelected = isMajorServiceSelected(leftService, selectedServices)
+                            DrawerFilterGridTile(
+                                label = leftService,
+                                selected = leftSelected,
+                                testTag = "trakt_filter_service_${StreamingServiceCatalog.slugFor(leftService)}",
+                                onClick = { onToggleService(leftService) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            val rightSelected = isMajorServiceSelected(rightService, selectedServices)
+                            DrawerFilterGridTile(
+                                label = rightService,
+                                selected = rightSelected,
+                                testTag = "trakt_filter_service_${StreamingServiceCatalog.slugFor(rightService)}",
+                                onClick = { onToggleService(rightService) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -231,6 +245,7 @@ internal fun GenresFilterSectionCard(
 ) {
     val isActive = selectedGenres.isNotEmpty()
     val statusBadgeText = if (isActive) "${selectedGenres.size} Selected" else "All Genres"
+    var isExpanded by remember { mutableStateOf(false) }
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -250,80 +265,85 @@ internal fun GenresFilterSectionCard(
                 .focusGroup(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterSectionHeaderRow(
+            CollapsibleFilterSectionHeaderRow(
                 title = "Genres",
                 statusBadgeText = statusBadgeText,
                 isActive = isActive,
+                isExpanded = isExpanded,
+                headerTestTag = "genres_section_header",
                 badgeTestTag = "genres_status_badge",
                 clearLabel = "Clear",
                 clearTestTag = "trakt_filter_genres_clear_button",
+                onToggleExpand = { isExpanded = !isExpanded },
                 onClear = onClear
             )
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("genres_2col_grid"),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TraktGenreGridSpec.BALANCED_GENRE_ROWS.forEachIndexed { rowIndex, (leftGenre, rightGenre) ->
+            if (isExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("genres_2col_grid"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TraktGenreGridSpec.BALANCED_GENRE_ROWS.forEachIndexed { rowIndex, (leftGenre, rightGenre) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("genre_drawer_grid_row_${rowIndex + 1}"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val leftSelected = isUnifiedGenreSelected(leftGenre, selectedGenres)
+                            DrawerFilterGridTile(
+                                label = leftGenre,
+                                selected = leftSelected,
+                                testTag = "genre_grid_btn_${TraktGenreGridSpec.tagSlugFor(leftGenre)}",
+                                onClick = { onToggleGenre(leftGenre) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            val rightSelected = isUnifiedGenreSelected(rightGenre, selectedGenres)
+                            DrawerFilterGridTile(
+                                label = rightGenre,
+                                selected = rightSelected,
+                                testTag = "genre_grid_btn_${TraktGenreGridSpec.tagSlugFor(rightGenre)}",
+                                onClick = { onToggleGenre(rightGenre) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+
+                // Compact Match Any (OR, default) vs. Match All (AND) segmented toggle
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("trakt_filter_genre_match_mode")
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("genre_drawer_grid_row_${rowIndex + 1}"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(3.dp)
+                            .focusGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        val leftSelected = isUnifiedGenreSelected(leftGenre, selectedGenres)
-                        DrawerFilterGridTile(
-                            label = leftGenre,
-                            selected = leftSelected,
-                            testTag = "genre_grid_btn_${TraktGenreGridSpec.tagSlugFor(leftGenre)}",
-                            onClick = { onToggleGenre(leftGenre) },
+                        FilterInlineSegmentPill(
+                            label = "Match Any (OR)",
+                            selected = !matchAll,
+                            testTag = "trakt_filter_genre_match_any",
+                            onClick = { onMatchAllChange(false) },
                             modifier = Modifier.weight(1f)
                         )
-                        val rightSelected = isUnifiedGenreSelected(rightGenre, selectedGenres)
-                        DrawerFilterGridTile(
-                            label = rightGenre,
-                            selected = rightSelected,
-                            testTag = "genre_grid_btn_${TraktGenreGridSpec.tagSlugFor(rightGenre)}",
-                            onClick = { onToggleGenre(rightGenre) },
+                        FilterInlineSegmentPill(
+                            label = "Match All (AND)",
+                            selected = matchAll,
+                            testTag = "trakt_filter_genre_match_all",
+                            onClick = { onMatchAllChange(true) },
                             modifier = Modifier.weight(1f)
                         )
                     }
-                }
-            }
-
-            // Compact Match Any (OR, default) vs. Match All (AND) segmented toggle
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("trakt_filter_genre_match_mode")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(3.dp)
-                        .focusGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    FilterInlineSegmentPill(
-                        label = "Match Any (OR)",
-                        selected = !matchAll,
-                        testTag = "trakt_filter_genre_match_any",
-                        onClick = { onMatchAllChange(false) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterInlineSegmentPill(
-                        label = "Match All (AND)",
-                        selected = matchAll,
-                        testTag = "trakt_filter_genre_match_all",
-                        onClick = { onMatchAllChange(true) },
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
         }
@@ -551,6 +571,124 @@ internal fun MaturityRatingFilterSectionCard(
                         checked = includeUnrated,
                         onCheckedChange = onIncludeUnratedChange,
                         modifier = Modifier.testTag("maturity_include_unrated_switch")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleFilterSectionHeaderRow(
+    title: String,
+    statusBadgeText: String,
+    isActive: Boolean,
+    isExpanded: Boolean,
+    headerTestTag: String,
+    badgeTestTag: String,
+    clearLabel: String,
+    clearTestTag: String,
+    onToggleExpand: () -> Unit,
+    onClear: () -> Unit
+) {
+    val headerInteraction = remember { MutableInteractionSource() }
+    val headerFocused by headerInteraction.collectIsFocusedAsState()
+    val headerShape = RoundedCornerShape(8.dp)
+
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                onClick = onToggleExpand,
+                interactionSource = headerInteraction,
+                shape = headerShape,
+                color = if (headerFocused) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                } else {
+                    Color.Transparent
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 34.dp)
+                    .tvFocusBorderOverlay(focused = headerFocused, shape = headerShape, focusScale = 1.0f)
+                    .testTag(headerTestTag)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isActive || headerFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .semantics(mergeDescendants = true) {}
+                                .testTag(badgeTestTag)
+                        ) {
+                            Text(
+                                text = statusBadgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = if (isExpanded) "Collapse $title" else "Expand $title",
+                            tint = if (isActive || headerFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (isActive) {
+                TextButton(
+                    onClick = onClear,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .heightIn(min = 30.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp), focusScale = 1.0f)
+                        .testTag(clearTestTag)
+                ) {
+                    Text(
+                        text = clearLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }

@@ -159,7 +159,8 @@ data class FocusedMediaHeroUiModel(
         else -> FocusedMediaFocusMode.TOP_LEVEL_SHOW
     },
     val focusKey: String = cardKey,
-    val originatingService: String = ""
+    val originatingService: String = "",
+    val showStatus: String = ""
 )
 
 /**
@@ -432,6 +433,19 @@ data class HomeRailConfigItem(
         fun isBuiltinRailId(railId: String): Boolean = railId in BUILTIN_SPEC_MAP
 
         fun curatedRailSpec(railId: String): CuratedHomeRailSpec? = BUILTIN_SPEC_MAP[railId]
+
+        /**
+         * Returns true when a rail is compatible with the active global media type ("show" or "movie").
+         * Movie-only built-in rails are hidden in Shows mode and show-only built-in rails are hidden in Movies mode.
+         */
+        fun isRailCompatibleWithMediaType(railId: String, mediaTypeKey: String?): Boolean {
+            val hint = curatedRailSpec(railId)?.mediaTypeHint ?: return true
+            val normalizedActive = if (
+                mediaTypeKey.equals("movie", ignoreCase = true) ||
+                mediaTypeKey.equals("movies", ignoreCase = true)
+            ) "movie" else "show"
+            return hint.equals(normalizedActive, ignoreCase = true)
+        }
     }
 }
 
@@ -3194,9 +3208,12 @@ object FullCatalogPaginationEngine {
         fetchPage: suspend (page: Int) -> EmberSearchResponse?
     ): PaginationResult {
         val safeMaxPages = maxPages.coerceAtLeast(1)
-        val normalizedType = mediaType?.trim()?.lowercase(Locale.US)?.takeIf { it == "show" || it == "movie" }
-        val includeTv = normalizedType == null || normalizedType == "show"
-        val includeMovies = normalizedType == null || normalizedType == "movie"
+        val normalizedType = when (mediaType?.trim()?.lowercase(Locale.US)) {
+            "movie", "movies" -> "movie"
+            else -> "show"
+        }
+        val includeTv = normalizedType == "show"
+        val includeMovies = normalizedType == "movie"
 
         val fetchedByKey = LinkedHashMap<String, EmberCard>()
         var pagesFetched = 0

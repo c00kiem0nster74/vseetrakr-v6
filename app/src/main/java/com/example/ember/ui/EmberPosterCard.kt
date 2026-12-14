@@ -117,12 +117,7 @@ fun EmberPosterCard(
     // D-pad OK / Enter long-press tracker
     var okDownTimeMs by remember { mutableLongStateOf(0L) }
     var okLongPressFired by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isFocused) {
-        if (isFocused) {
-            onFocused?.invoke()
-        }
-    }
+    var wasFocused by remember { mutableStateOf(false) }
 
     val keyModifier = if (onLongPress != null) {
         Modifier.onPreviewKeyEvent { ev ->
@@ -168,9 +163,11 @@ fun EmberPosterCard(
             .fillMaxWidth()
             .then(keyModifier)
             .onFocusChanged { focusState ->
-                if (focusState.isFocused || focusState.hasFocus) {
+                val nowFocused = focusState.isFocused
+                if (nowFocused && !wasFocused) {
                     onFocused?.invoke()
                 }
+                wasFocused = nowFocused
             }
             .tvFocusBorderOverlay(
                 focused = isFocused,
@@ -217,14 +214,18 @@ fun EmberPosterCard(
             ) {
                 // Element 1: Poster or 16:9 Still Artwork
                 if (!artworkUrl.isNullOrBlank() && !imageFailed) {
-                    val request = remember(context, artworkUrl) {
+                    val request = remember(context, artworkUrl, landscapeMode) {
                         ImageRequest.Builder(context)
                             .data(artworkUrl)
+                            .size(
+                                width = if (landscapeMode) 500 else 342,
+                                height = if (landscapeMode) 281 else 513
+                            )
                             .memoryCacheKey(artworkUrl)
                             .diskCacheKey(artworkUrl)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
-                            .crossfade(true)
+                            .crossfade(150)
                             .build()
                     }
                     AsyncImage(
@@ -290,11 +291,13 @@ fun EmberPosterCard(
                 }
 
                 // Conditional Top-Left Special Flags (ONLY when CAM, Calendar Milestone, Continue Watching Episode Tag, or non-Streaming-Now status is present)
-                val statusTag = card.catalogStatus?.takeIf {
-                    it.isNotBlank() && !it.equals(
-                        com.example.data.repository.VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW,
-                        ignoreCase = true
-                    )
+                val statusTag = remember(card.catalogStatus) {
+                    card.catalogStatus?.takeIf {
+                        it.isNotBlank() && !it.equals(
+                            com.example.data.repository.VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW,
+                            ignoreCase = true
+                        )
+                    }
                 }
                 if (card.isCamRelease || !milestoneBadgeText.isNullOrBlank() || (!badgeText.isNullOrBlank() && landscapeMode) || statusTag != null) {
                     Column(
@@ -489,10 +492,12 @@ fun EmberPosterCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val meta = subtitleOverride ?: listOfNotNull(
-                    card.year?.toString(),
-                    if (card.isShow) "Show" else "Movie"
-                ).joinToString(" • ")
+                val meta = remember(subtitleOverride, card.year, card.isShow) {
+                    subtitleOverride ?: listOfNotNull(
+                        card.year?.toString(),
+                        if (card.isShow) "Show" else "Movie"
+                    ).joinToString(" • ")
+                }
                 Text(
                     text = meta,
                     style = MaterialTheme.typography.labelSmall.copy(

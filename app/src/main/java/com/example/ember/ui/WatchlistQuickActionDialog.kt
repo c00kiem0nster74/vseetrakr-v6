@@ -249,10 +249,10 @@ fun GlobalWatchlistQuickActionDialog(
                         )
                     }
 
-                    // 2nd Option: Mark as watched / Mark as unwatched
+                    // 2nd Option: Smart Mark as Watched / Mark as Unwatched
                     item(key = "quick_mark_watched") {
                         GlobalQuickActionRow(
-                            label = if (isWatched) "Mark as unwatched" else "Mark as watched",
+                            label = if (isWatched) "Mark as Unwatched" else "Mark as Watched",
                             icon = if (isWatched) TrakrIcons.Watched else TrakrIcons.Unwatched,
                             showFocusHighlight = hasUserDpadInput,
                             testTag = "quick_action_mark_watched",

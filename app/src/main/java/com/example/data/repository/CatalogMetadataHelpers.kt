@@ -130,6 +130,20 @@ object EpisodeMilestoneTagger {
     fun isEndedStatus(showStatus: String?): Boolean =
         showStatus?.trim()?.lowercase(Locale.US) in ENDED_STATUSES
 
+    /**
+     * Resolves a concise hero status badge ("CANCELED" or "ENDED") when a TV show's status
+     * indicates it has ended or been canceled, or null for returning/in-production/unknown shows.
+     */
+    fun resolveShowEndedOrCanceledBadge(showStatus: String?): String? {
+        val normalized = showStatus?.trim()?.lowercase(Locale.US).orEmpty()
+        if (normalized.isBlank()) return null
+        return when {
+            normalized.contains("cancel") -> "CANCELED"
+            normalized == "ended" -> "ENDED"
+            else -> null
+        }
+    }
+
     fun computeFlags(
         seasonNumber: Int,
         episodeNumber: Int,
@@ -168,7 +182,9 @@ data class SeasonalKeywordResolution(
     val seasonKey: String,
     val narrowKeywords: String,
     val broadKeywords: String,
-    val fallbackGenres: String
+    val fallbackGenres: String,
+    val tvFallbackGenres: String = fallbackGenres,
+    val searchQueries: List<String> = emptyList()
 )
 
 enum class SeasonalHoliday(
@@ -177,7 +193,9 @@ enum class SeasonalHoliday(
     val windowLabel: String,
     val tmdbKeywords: String,
     val broadTmdbKeywords: String,
-    val tmdbGenres: String
+    val tmdbGenres: String,
+    val tvTmdbGenres: String,
+    val searchQueries: List<String>
 ) {
     EASTER(
         key = "easter",
@@ -185,7 +203,9 @@ enum class SeasonalHoliday(
         windowLabel = "Mar 1 – May 1",
         tmdbKeywords = "10085|156866", // easter, spring
         broadTmdbKeywords = "10085|156866|9921|18035|179431", // easter, spring, bunny, family renewal
-        tmdbGenres = "10751,16"
+        tmdbGenres = "10751|16|35", // Family OR Animation OR Comedy
+        tvTmdbGenres = "10751|16|35|10762", // Family OR Animation OR Comedy OR Kids
+        searchQueries = listOf("Easter", "Spring", "Rabbit")
     ),
     USA_PATRIOTIC(
         key = "usa_patriotic",
@@ -193,7 +213,9 @@ enum class SeasonalHoliday(
         windowLabel = "May 30 – Jul 15",
         tmdbKeywords = "210024|6075|1812", // independence day, patriotism, american history
         broadTmdbKeywords = "210024|6075|1812|1956|33457|10683", // adds military, summer classics
-        tmdbGenres = "10752,36"
+        tmdbGenres = "10752|36|28", // War OR History OR Action
+        tvTmdbGenres = "10768|10759|18", // War & Politics OR Action & Adventure OR Drama
+        searchQueries = listOf("Independence Day", "Patriot", "American")
     ),
     HALLOWEEN_HORROR(
         key = "halloween_horror",
@@ -201,7 +223,9 @@ enum class SeasonalHoliday(
         windowLabel = "Sep 15 – Nov 3",
         tmdbKeywords = "3335|162846", // halloween, autumn/ghost
         broadTmdbKeywords = "3335|162846|12339|6152|224636|9826", // ghost, slasher, supernatural, witch
-        tmdbGenres = "27,53"
+        tmdbGenres = "27|53|9648", // Horror OR Thriller OR Mystery
+        tvTmdbGenres = "9648|10765|18", // Mystery OR Sci-Fi & Fantasy OR Drama
+        searchQueries = listOf("Halloween", "Haunted", "Ghost")
     ),
     CHRISTMAS(
         key = "christmas",
@@ -209,7 +233,9 @@ enum class SeasonalHoliday(
         windowLabel = "Nov 5 – Jan 15",
         tmdbKeywords = "207317|65|189966", // christmas, holiday, christmas movie/special
         broadTmdbKeywords = "207317|65|189966|1991|1442|293198|10163", // adds santa claus, winter, holiday season
-        tmdbGenres = "10751,10749,35"
+        tmdbGenres = "10751|10749|35", // Family OR Romance OR Comedy
+        tvTmdbGenres = "10751|35|16", // Family OR Comedy OR Animation
+        searchQueries = listOf("Christmas", "Holiday", "Santa")
     );
 
     fun isActiveOn(month: Int, dayOfMonth: Int): Boolean {
@@ -263,7 +289,8 @@ enum class SeasonalHoliday(
 
         /**
          * Resolves the active seasonal holiday, deterministic season key (grouping Nov–Jan
-         * Christmas into one season), focused narrow keywords, and broader fallback keywords.
+         * Christmas into one season), focused narrow keywords, broader fallback keywords,
+         * movie/TV OR-genres, and seasonal search fallback queries.
          */
         fun resolveKeywordsForIsoDate(
             isoDate: String = WatchProgressRepository.todayIsoDate()
@@ -278,7 +305,9 @@ enum class SeasonalHoliday(
                 seasonKey = "${holiday.key}_$seasonYear",
                 narrowKeywords = holiday.tmdbKeywords,
                 broadKeywords = holiday.broadTmdbKeywords,
-                fallbackGenres = holiday.tmdbGenres
+                fallbackGenres = holiday.tmdbGenres,
+                tvFallbackGenres = holiday.tvTmdbGenres,
+                searchQueries = holiday.searchQueries
             )
         }
     }
@@ -306,9 +335,8 @@ enum class DiscoverCategory(val key: String, val label: String) {
     }
 
     fun displayLabelForMediaType(mediaType: String): String = when {
-        this == POPULAR && mediaType.equals("all", ignoreCase = true) -> "Popular"
-        this == POPULAR && mediaType.equals("show", ignoreCase = true) -> "Popular TV Shows"
-        this == POPULAR && mediaType.equals("movie", ignoreCase = true) -> "Popular Movies"
+        this == POPULAR && (mediaType.equals("movie", ignoreCase = true) || mediaType.equals("movies", ignoreCase = true)) -> "Popular Movies"
+        this == POPULAR -> "Popular TV Shows"
         else -> label
     }
 
@@ -320,12 +348,13 @@ enum class DiscoverCategory(val key: String, val label: String) {
         }
 
         fun topBarCategories(mediaType: String): List<DiscoverCategory> = when {
-            mediaType.equals("show", ignoreCase = true) -> listOf(
+            mediaType.equals("movie", ignoreCase = true) || mediaType.equals("movies", ignoreCase = true) -> listOf(
                 FULL_CATALOG,
                 RECOMMENDED_FOR_YOU,
                 NEWLY_AVAILABLE,
                 POPULAR,
                 COMING_SOON,
+                IN_THEATRES_NOW,
                 SEASONAL_PICKS,
                 HALLMARK
             )
@@ -335,7 +364,6 @@ enum class DiscoverCategory(val key: String, val label: String) {
                 NEWLY_AVAILABLE,
                 POPULAR,
                 COMING_SOON,
-                IN_THEATRES_NOW,
                 SEASONAL_PICKS,
                 HALLMARK
             )

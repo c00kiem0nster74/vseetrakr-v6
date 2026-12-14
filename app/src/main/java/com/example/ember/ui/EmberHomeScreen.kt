@@ -263,15 +263,23 @@ fun EmberHomeScreen(
         state.traktCustomLists
     ) { state.allWatchlistMediaKeys() }
 
-    // Filter Continue Watching items according to media type, CAM policy, query, and active filters
+    val activeMediaTypeKey = if (
+        state.activeMediaType == com.example.model.MediaType.MOVIE ||
+        state.filters.type.equals("movie", ignoreCase = true)
+    ) "movie" else "show"
+    val homeFilters = remember(state.filters, activeMediaTypeKey) {
+        state.filters.copy(type = activeMediaTypeKey)
+    }
+
+    // Filter Continue Watching items strictly according to active global media type, CAM policy, query, and active filters
     val filteredContinueWatching = remember(
         state.continueWatchingItems,
         state.query,
-        state.filters,
+        homeFilters,
         watchlistKeys,
         state.serviceEnrichmentByKey
     ) {
-        val cwFilters = state.filters.copy(watchedFilter = com.example.ember.WatchedFilterMode.SHOW_WATCHED)
+        val cwFilters = homeFilters.copy(watchedFilter = com.example.ember.WatchedFilterMode.SHOW_WATCHED)
         state.continueWatchingItems.filter { item ->
             EmberCardFilterEngine.filterAndSort(
                 cards = listOf(item.card),
@@ -314,10 +322,10 @@ fun EmberHomeScreen(
         }
     }
 
-    val isDefaultBrowseMode = state.query.isBlank() && state.filters.advancedFilterCount == 0
+    val isDefaultBrowseMode = state.query.isBlank() && homeFilters.advancedFilterCount == 0
     val visibleCatalogCards = remember(
         state.cards,
-        state.filters,
+        homeFilters,
         watchedKeys,
         watchlistKeys,
         isDefaultBrowseMode,
@@ -327,7 +335,7 @@ fun EmberHomeScreen(
         else EmberCardFilterEngine.filterAndSort(
             cards = state.cards,
             query = "", // API already filtered catalog cards by state.query
-            filters = state.filters,
+            filters = homeFilters,
             watchedKeys = watchedKeys,
             watchlistedKeys = watchlistKeys,
             serviceCacheByKey = state.serviceEnrichmentByKey
@@ -344,8 +352,8 @@ fun EmberHomeScreen(
         state.allKnownCardsForSmartLists()
     }
 
-    // Build ordered horizontal rail selector tabs:
-    // Continue Watching -> enabled curated & personal Watchlists -> opt-in pinned Smart Lists (+ Search Results when searching)
+    // Build ordered horizontal rail selector tabs strictly scoped to the active global media type:
+    // Continue Watching (Shows) -> enabled compatible curated & personal Watchlists -> opt-in pinned Smart Lists (+ Search Results when searching)
     val railTabs = remember(
         filteredContinueWatching,
         resolvedHomeWatchlistRails,
@@ -353,7 +361,8 @@ fun EmberHomeScreen(
         state.smartLists,
         allSmartListCandidateCards,
         state.query,
-        state.filters,
+        homeFilters,
+        activeMediaTypeKey,
         watchedKeys,
         watchlistKeys,
         state.serviceEnrichmentByKey,
@@ -371,7 +380,7 @@ fun EmberHomeScreen(
                     )
                 )
             }
-            if (state.filters.type != "movie") {
+            if (activeMediaTypeKey != "movie") {
                 add(
                     HomeRailTab(
                         key = "continue_watching",
@@ -381,36 +390,36 @@ fun EmberHomeScreen(
                     )
                 )
             }
-            resolvedHomeWatchlistRails.forEach { rail ->
-                val filteredItems = EmberCardFilterEngine.filterAndSort(
-                    cards = rail.items,
-                    query = state.query,
-                    filters = state.filters,
-                    watchedKeys = watchedKeys,
-                    watchlistedKeys = watchlistKeys,
-                    serviceCacheByKey = state.serviceEnrichmentByKey
-                )
-                if (rail.isBuiltinCurated || filteredItems.isNotEmpty() || state.query.isBlank()) {
-                    add(
-                        HomeRailTab(
-                            key = rail.watchlistId,
-                            title = rail.name,
-                            isVipList = rail.isVipList,
-                            isBuiltinCurated = rail.isBuiltinCurated,
-                            cards = filteredItems
-                        )
-                    )
+            resolvedHomeWatchlistRails
+                .filter { rail ->
+                    HomeRailConfigItem.isRailCompatibleWithMediaType(rail.watchlistId, activeMediaTypeKey)
                 }
-            }
-            // Opt-in pinned Smart Lists (explicitly toggled "Add to Home Screen" by the user)
+                .forEach { rail ->
+                    val filteredItems = EmberCardFilterEngine.filterAndSort(
+                        cards = rail.items,
+                        query = state.query,
+                        filters = homeFilters,
+                        watchedKeys = watchedKeys,
+                        watchlistedKeys = watchlistKeys,
+                        serviceCacheByKey = state.serviceEnrichmentByKey
+                    )
+                    if (rail.isBuiltinCurated || filteredItems.isNotEmpty() || state.query.isBlank()) {
+                        add(
+                            HomeRailTab(
+                                key = rail.watchlistId,
+                                title = rail.name,
+                                isVipList = rail.isVipList,
+                                isBuiltinCurated = rail.isBuiltinCurated,
+                                cards = filteredItems
+                            )
+                        )
+                    }
+                }
+            // Opt-in pinned Smart Lists (always scoped strictly to active global media type — never combined)
             state.smartLists
                 .filter { it.showOnHome }
                 .forEach { smartList ->
-                    val effectiveFilters = if (state.filters.type != null) {
-                        smartList.filters.copy(type = state.filters.type)
-                    } else {
-                        smartList.filters
-                    }
+                    val effectiveFilters = smartList.filters.copy(type = activeMediaTypeKey)
                     val matchingSmartCards = EmberCardFilterEngine.filterAndSort(
                         cards = allSmartListCandidateCards,
                         query = state.query,
@@ -430,8 +439,8 @@ fun EmberHomeScreen(
         }.let { tabs ->
             // On Home – Movies, always place Recommended first in the rail selection bar
             // (immediately after Search Results when searching, otherwise at index 0).
-            if (state.filters.type == "movie") {
-                val orderedKeys = orderHomeRailKeysForMediaType(tabs.map { it.key }, state.filters.type)
+            if (activeMediaTypeKey == "movie") {
+                val orderedKeys = orderHomeRailKeysForMediaType(tabs.map { it.key }, activeMediaTypeKey)
                 val byKey = tabs.associateBy { it.key }
                 orderedKeys.mapNotNull { byKey[it] }
             } else {
@@ -440,7 +449,7 @@ fun EmberHomeScreen(
         }
     }
 
-    val isMoviesMode = state.filters.type == "movie"
+    val isMoviesMode = activeMediaTypeKey == "movie"
     val activeHomeReturnTarget = remember(pendingReturnTarget) {
         pendingReturnTarget?.takeIf { it.screen == EmberScreen.Home }
     }
@@ -750,9 +759,16 @@ fun EmberHomeScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         EmberSharedTopBar(
-            selectedMediaType = state.filters.type,
-            onSelectMediaType = { chosen -> onUpdateFilters { it.copy(type = chosen) } },
-            filters = state.filters,
+            selectedMediaType = activeMediaTypeKey,
+            onSelectMediaType = { chosen ->
+                val normalized = if (chosen.equals("movie", ignoreCase = true) || chosen.equals("movies", ignoreCase = true)) {
+                    "movie"
+                } else {
+                    "show"
+                }
+                onUpdateFilters { it.copy(type = normalized) }
+            },
+            filters = homeFilters,
             onOpenTraktFilters = onOpenTraktFilters,
             isInlineAdvancedFiltersExpanded = isAdvancedFiltersExpanded,
             onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
@@ -948,6 +964,68 @@ fun EmberHomeScreen(
                     }
                 }
                 else -> {
+                    val preparedCwItems = remember(
+                        currentTab.isContinueWatching,
+                        currentTab.continueWatchingItems,
+                        state.unwatchedEpisodeCounts,
+                        state.movieProgressMap,
+                        watchlistKeys
+                    ) {
+                        if (!currentTab.isContinueWatching) emptyList()
+                        else currentTab.continueWatchingItems.mapIndexed { idx, item ->
+                            val mediaKey = item.card.toProgressMediaKey()
+                            PreparedHomeCwItem(
+                                index = idx,
+                                gridKey = "cw_${item.card.key}",
+                                item = item,
+                                unwatchedCount = if (item.card.isShow) {
+                                    state.unwatchedEpisodeCounts[mediaKey] ?: item.unwatchedCount
+                                } else 0,
+                                progressFraction = if (!item.card.isShow) {
+                                    maxOf(item.progressFraction, state.movieProgressMap[mediaKey] ?: 0f)
+                                } else item.progressFraction,
+                                subtitleOverride = resolvePosterLine2Subtitle(
+                                    card = item.card,
+                                    queuedContinueWatching = item,
+                                    fallbackCategory = "Continue Watching"
+                                ),
+                                isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys
+                            )
+                        }
+                    }
+                    val preparedTabCards = remember(
+                        currentTab.isContinueWatching,
+                        currentTab.key,
+                        currentTab.title,
+                        currentTab.cards,
+                        continueWatchingByCardKey,
+                        state.unwatchedEpisodeCounts,
+                        state.movieProgressMap,
+                        watchedKeys,
+                        watchlistKeys
+                    ) {
+                        if (currentTab.isContinueWatching) emptyList()
+                        else currentTab.cards.mapIndexed { idx, card ->
+                            val mediaKey = card.toProgressMediaKey()
+                            val matchedCw = continueWatchingByCardKey[card.key]
+                            PreparedHomePosterItem(
+                                index = idx,
+                                gridKey = "${currentTab.key}_${card.key}",
+                                card = card,
+                                unwatchedCount = if (card.isShow) {
+                                    state.unwatchedEpisodeCounts[mediaKey] ?: matchedCw?.unwatchedCount ?: 0
+                                } else 0,
+                                progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
+                                subtitleOverride = resolvePosterLine2Subtitle(
+                                    card = card,
+                                    queuedContinueWatching = matchedCw,
+                                    fallbackCategory = currentTab.title
+                                ),
+                                isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
+                                isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys
+                            )
+                        }
+                    }
                     LazyVerticalGrid(
                         state = gridState,
                         columns = UiScalingConfig.cappedPosterGridCells(
@@ -965,43 +1043,27 @@ fun EmberHomeScreen(
                     ) {
                         if (currentTab.isContinueWatching) {
                             items(
-                                items = currentTab.continueWatchingItems,
-                                key = { "cw_${it.card.key}" }
-                            ) { item ->
-                                val mediaKey = item.card.toProgressMediaKey()
+                                items = preparedCwItems,
+                                key = { it.gridKey }
+                            ) { prepared ->
+                                val item = prepared.item
                                 val cardRequester = remember(item.card.key) {
                                     cardFocusRequesters.getOrPut(item.card.key) { FocusRequester() }
                                 }
-                                val unwatched = if (item.card.isShow) {
-                                    state.unwatchedEpisodeCounts[mediaKey] ?: item.unwatchedCount
-                                } else 0
-                                val progress = if (!item.card.isShow) {
-                                    maxOf(
-                                        item.progressFraction,
-                                        state.movieProgressMap[mediaKey] ?: 0f
-                                    )
-                                } else item.progressFraction
-                                val line2 = resolvePosterLine2Subtitle(
-                                    card = item.card,
-                                    queuedContinueWatching = item,
-                                    fallbackCategory = "Continue Watching"
-                                )
                                 Box(modifier = Modifier.testTag("cw_item_${item.card.key}")) {
                                     EmberPosterCard(
                                         card = item.card,
                                         modifier = Modifier.focusRequester(cardRequester),
-                                        subtitleOverride = line2,
-                                        unwatchedCount = unwatched,
-                                        progressFraction = progress,
+                                        subtitleOverride = prepared.subtitleOverride,
+                                        unwatchedCount = prepared.unwatchedCount,
+                                        progressFraction = prepared.progressFraction,
                                         isWatched = false,
-                                        isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
+                                        isInWatchlist = prepared.isInWatchlist,
                                         compact = true,
                                         landscapeMode = false,
                                         onFocused = { onContinueWatchingFocused(item) },
                                         onClick = {
-                                            lastOpenedCardIndex = currentTab.continueWatchingItems.indexOfFirst {
-                                                it.card.key == item.card.key
-                                            }
+                                            lastOpenedCardIndex = prepared.index
                                             if (onOpenTitleFromRail != null) onOpenTitleFromRail(currentTab.key, item.card)
                                             else onOpenTitle(item.card)
                                         },
@@ -1014,35 +1076,26 @@ fun EmberHomeScreen(
                             }
                         } else {
                             items(
-                                items = currentTab.cards,
-                                key = { "${currentTab.key}_${it.key}" }
-                            ) { card ->
-                                val mediaKey = card.toProgressMediaKey()
+                                items = preparedTabCards,
+                                key = { it.gridKey }
+                            ) { prepared ->
+                                val card = prepared.card
                                 val cardRequester = remember(card.key) {
                                     cardFocusRequesters.getOrPut(card.key) { FocusRequester() }
                                 }
-                                val matchedCw = continueWatchingByCardKey[card.key]
-                                val unwatched = if (card.isShow) {
-                                    state.unwatchedEpisodeCounts[mediaKey] ?: matchedCw?.unwatchedCount ?: 0
-                                } else 0
-                                val line2 = resolvePosterLine2Subtitle(
-                                    card = card,
-                                    queuedContinueWatching = matchedCw,
-                                    fallbackCategory = currentTab.title
-                                )
                                 EmberPosterCard(
                                     card = card,
                                     modifier = Modifier.focusRequester(cardRequester),
-                                    subtitleOverride = line2,
-                                    unwatchedCount = unwatched,
-                                    progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
-                                    isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
-                                    isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys,
+                                    subtitleOverride = prepared.subtitleOverride,
+                                    unwatchedCount = prepared.unwatchedCount,
+                                    progressFraction = prepared.progressFraction,
+                                    isWatched = prepared.isWatched,
+                                    isInWatchlist = prepared.isInWatchlist,
                                     compact = true,
                                     landscapeMode = false,
                                     onFocused = { onCardFocused(card) },
                                     onClick = {
-                                        lastOpenedCardIndex = currentTab.cards.indexOfFirst { it.key == card.key }
+                                        lastOpenedCardIndex = prepared.index
                                         if (onOpenTitleFromRail != null) onOpenTitleFromRail(currentTab.key, card)
                                         else onOpenTitle(card)
                                     },
@@ -1232,9 +1285,9 @@ internal fun PosterQuickActionsDialog(
                     modifier = Modifier.focusRequester(firstOptionFocusRequester),
                     onClick = onToggleWatchlist
                 )
-                // 2nd Option: Mark as watched / Mark as unwatched
+                // 2nd Option: Smart Mark as Watched / Mark as Unwatched
                 QuickActionMenuRow(
-                    label = if (isWatched) "Mark as unwatched" else "Mark as watched",
+                    label = if (isWatched) "Mark as Unwatched" else "Mark as Watched",
                     icon = if (isWatched) com.example.ui.theme.TrakrIcons.Watched else com.example.ui.theme.TrakrIcons.Unwatched,
                     showFocusHighlight = hasUserDpadInput,
                     testTag = "quick_action_mark_watched",
@@ -1518,6 +1571,37 @@ internal fun NaboFocusedHeroBanner(
                             testTag = "hero_originating_service_badge"
                         )
                     }
+                    val showStatusBadge = remember(hero.isShow, hero.showStatus) {
+                        if (hero.isShow) {
+                            com.example.data.repository.EpisodeMilestoneTagger
+                                .resolveShowEndedOrCanceledBadge(hero.showStatus)
+                        } else null
+                    }
+                    if (showStatusBadge != null) {
+                        val badgeColor = if (showStatusBadge == "CANCELED") {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Surface(
+                            color = badgeColor.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.72f)),
+                            modifier = Modifier.testTag("hero_show_status_badge")
+                        ) {
+                            Text(
+                                text = showStatusBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    letterSpacing = 0.5.sp
+                                ),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (showStatusBadge == "CANCELED") Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     if (hero.imdbRating.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1696,3 +1780,24 @@ internal fun NaboFocusedHeroBanner(
         }
     }
 }
+
+private data class PreparedHomeCwItem(
+    val index: Int,
+    val gridKey: String,
+    val item: ContinueWatchingRailItem,
+    val unwatchedCount: Int,
+    val progressFraction: Float,
+    val subtitleOverride: String?,
+    val isInWatchlist: Boolean
+)
+
+private data class PreparedHomePosterItem(
+    val index: Int,
+    val gridKey: String,
+    val card: EmberCard,
+    val unwatchedCount: Int,
+    val progressFraction: Float,
+    val subtitleOverride: String?,
+    val isWatched: Boolean,
+    val isInWatchlist: Boolean
+)

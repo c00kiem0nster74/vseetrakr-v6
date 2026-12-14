@@ -196,10 +196,13 @@ data class EmberUiState(
     val traktCustomLists: List<TraktResolvedList> = emptyList(),
     val selectedTraktTab: String = "up_next",
 
+    // Global Media Type ("Shows" default; strictly SHOW or MOVIE across all screens — no "All" mode)
+    val activeMediaType: MediaType = MediaType.SHOW,
+
     // Trakt.tv Weekly Grid & Day-Grouped Agenda Calendar controls
     val calendarWeekStartIso: String = "",
     val calendarViewMode: String = "grid",
-    val calendarMediaType: String = "all",
+    val calendarMediaType: String = "shows",
     val calendarShowWatched: Boolean = true,
     val calendarWatchedFilter: WatchedFilterMode = WatchedFilterMode.SHOW_WATCHED,
     val calendarWatchlistFilterEnabled: Boolean = false,
@@ -308,13 +311,13 @@ data class EmberUiState(
     // Optional Trakt.tv Hub toggle (default false — Calendar stays always available under Lists)
     val showTraktHub: Boolean = false,
 
-    // Discover experience (All / Shows / Movies + top category chips starting with Full Catalog)
-    val discoverMediaType: String = "all",
-    val discoverCategory: DiscoverCategory = DiscoverCategory.FULL_CATALOG,
+    // Discover experience (Shows / Movies synced globally + dropdown selector defaulting to Recommended)
+    val discoverMediaType: String = "show",
+    val discoverCategory: DiscoverCategory = DiscoverCategory.RECOMMENDED_FOR_YOU,
     val activeSeasonalHoliday: SeasonalHoliday = SeasonalHoliday.currentForIsoDate(),
     val discoverItems: List<CuratedDiscoverItem> = emptyList(),
     val discoverQuery: String = "",
-    val discoverFilters: EmberFilters = EmberFilters(type = null),
+    val discoverFilters: EmberFilters = EmberFilters(type = "show"),
     val isDiscoverLoading: Boolean = false,
     val discoverError: String? = null,
     val focusedDiscoverItem: CuratedDiscoverItem? = null,
@@ -376,7 +379,23 @@ data class EmberUiState(
 
     val isKidsModeActive: Boolean
         get() = activeProfile.isKidsProfile
+    val activeMediaTypeKey: String
+        get() = if (activeMediaType == MediaType.MOVIE) "movie" else "show"
+
+    val activeCalendarMediaTypeKey: String
+        get() = if (activeMediaType == MediaType.MOVIE) "movies" else "shows"
+
     fun watchedMediaKeys(): Set<String> = buildSet {
+        val explicitlyUnwatchedMovieAliases = buildSet {
+            movieWatchedMap.forEach { (key, watched) ->
+                if (!watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+            }
+        }
+        val explicitlyUnwatchedShowAliases = buildSet {
+            showWatchedMap.forEach { (key, watched) ->
+                if (!watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+            }
+        }
         movieWatchedMap.forEach { (key, watched) ->
             if (watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
         }
@@ -384,10 +403,16 @@ data class EmberUiState(
             if (watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
         }
         traktWatchedMovieKeys.forEach { key ->
-            addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+            val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(key)
+            if (aliases.none { it in explicitlyUnwatchedMovieAliases }) {
+                addAll(aliases)
+            }
         }
         traktWatchedShowKeys.forEach { key ->
-            addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+            val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(key)
+            if (aliases.none { it in explicitlyUnwatchedShowAliases }) {
+                addAll(aliases)
+            }
         }
     }
 
@@ -808,18 +833,24 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
+            prefs.activeMediaTypeFlow.collectLatest { savedMediaType ->
+                applyGlobalMediaTypeState(savedMediaType, reloadActive = false)
+            }
+        }
+        viewModelScope.launch {
             var appliedInitialDefault = false
             prefs.defaultFilterFlow.collectLatest { savedDefault ->
                 _uiState.update { state ->
                     if (!appliedInitialDefault && savedDefault != null) {
                         appliedInitialDefault = true
+                        val scopedDefault = savedDefault.copy(type = state.activeMediaTypeKey)
                         state.copy(
-                            defaultFilters = savedDefault,
-                            filters = savedDefault,
-                            discoverFilters = savedDefault.copy(type = state.discoverFilters.type ?: savedDefault.type)
+                            defaultFilters = scopedDefault,
+                            filters = scopedDefault,
+                            discoverFilters = scopedDefault.copy(type = state.activeMediaTypeKey)
                         )
                     } else {
-                        state.copy(defaultFilters = savedDefault)
+                        state.copy(defaultFilters = savedDefault?.copy(type = state.activeMediaTypeKey))
                     }
                 }
             }
@@ -1258,18 +1289,100 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun normalizeMediaType(raw: String?, fallback: MediaType = _uiState.value.activeMediaType): MediaType =
+        when (raw?.trim()?.lowercase(Locale.US)) {
+            "movie", "movies" -> MediaType.MOVIE
+            "show", "shows", "tv" -> MediaType.SHOW
+            else -> fallback
+        }
+
+    private fun applyGlobalMediaTypeState(
+        mediaType: MediaType,
+        reloadActive: Boolean
+    ): Boolean {
+        val typeKey = if (mediaType == MediaType.MOVIE) "movie" else "show"
+        val calendarKey = if (mediaType == MediaType.MOVIE) "movies" else "shows"
+        val prev = _uiState.value
+        val changed = prev.activeMediaType != mediaType ||
+            prev.filters.type != typeKey ||
+            prev.discoverMediaType != typeKey ||
+            prev.discoverFilters.type != typeKey ||
+            prev.calendarMediaType != calendarKey
+        if (!changed) return false
+        val adjustedCategory = if (mediaType == MediaType.SHOW && prev.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
+            DiscoverCategory.RECOMMENDED_FOR_YOU
+        } else {
+            prev.discoverCategory
+        }
+        _uiState.update { state ->
+            state.copy(
+                activeMediaType = mediaType,
+                filters = state.filters.copy(type = typeKey),
+                discoverMediaType = typeKey,
+                discoverFilters = state.discoverFilters.copy(type = typeKey),
+                discoverCategory = adjustedCategory,
+                calendarMediaType = calendarKey,
+                pendingDrillDownReturn = if (state.activeMediaType != mediaType) null else state.pendingDrillDownReturn
+            )
+        }
+        if (reloadActive) {
+            loadCatalog(reset = true)
+            if (_uiState.value.currentScreen == EmberScreen.Discover) {
+                loadDiscoverItems()
+            }
+        }
+        return true
+    }
+
+    fun setGlobalMediaType(mediaType: MediaType) {
+        val changed = applyGlobalMediaTypeState(mediaType, reloadActive = true)
+        viewModelScope.launch { prefs.setActiveMediaType(mediaType) }
+        if (!changed && _uiState.value.cards.isEmpty()) {
+            loadCatalog(reset = true)
+        }
+    }
+
+    fun setGlobalMediaType(raw: String?) {
+        setGlobalMediaType(normalizeMediaType(raw, fallback = MediaType.SHOW))
+    }
+
     fun updateFilters(transform: (EmberFilters) -> EmberFilters) {
         val currentState = _uiState.value
         val previous = currentState.filters
-        val updated = transform(previous)
+        val rawUpdated = transform(previous)
+        val resolvedMediaType = normalizeMediaType(rawUpdated.type, fallback = currentState.activeMediaType)
+        val resolvedTypeKey = if (resolvedMediaType == MediaType.MOVIE) "movie" else "show"
+        val resolvedCalendarKey = if (resolvedMediaType == MediaType.MOVIE) "movies" else "shows"
+        val updated = rawUpdated.copy(type = resolvedTypeKey)
+        val typeChanged = resolvedMediaType != currentState.activeMediaType || updated.type != previous.type
         val servicesChanged = updated.services != previous.services
+        val adjustedDiscoverCategory = if (
+            resolvedMediaType == MediaType.SHOW &&
+            currentState.discoverCategory == DiscoverCategory.IN_THEATRES_NOW
+        ) {
+            DiscoverCategory.RECOMMENDED_FOR_YOU
+        } else {
+            currentState.discoverCategory
+        }
         _uiState.update { state ->
-            state.copy(
-                filters = updated,
-                discoverFilters = if (servicesChanged) state.discoverFilters.copy(services = updated.services) else state.discoverFilters,
-                globalStreamingServices = if (servicesChanged) updated.services else state.globalStreamingServices,
-                pendingDrillDownReturn = if (updated.type != previous.type) null else state.pendingDrillDownReturn
+            val nextDiscoverFilters = state.discoverFilters.copy(
+                type = resolvedTypeKey,
+                services = if (servicesChanged) updated.services else state.discoverFilters.services,
+                hideCam = if (updated.hideCam != previous.hideCam) updated.hideCam else state.discoverFilters.hideCam
             )
+            state.copy(
+                activeMediaType = resolvedMediaType,
+                filters = updated,
+                discoverMediaType = resolvedTypeKey,
+                discoverFilters = nextDiscoverFilters,
+                discoverCategory = adjustedDiscoverCategory,
+                calendarMediaType = resolvedCalendarKey,
+                globalStreamingServices = if (servicesChanged) updated.services else state.globalStreamingServices,
+                pendingDrillDownReturn = if (typeChanged) null else state.pendingDrillDownReturn
+            )
+        }
+        if (typeChanged) {
+            viewModelScope.launch { prefs.setActiveMediaType(resolvedMediaType) }
         }
         if (updated.hideCam != previous.hideCam) {
             viewModelScope.launch { prefs.setHideCam(updated.hideCam) }
@@ -1282,7 +1395,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         val needsCatalogReload = currentState.cards.isEmpty() ||
             currentState.query.isNotBlank() ||
-            updated.type != previous.type ||
+            typeChanged ||
             updated.genres != previous.genres ||
             updated.yearMin != previous.yearMin ||
             updated.yearMax != previous.yearMax ||
@@ -1295,6 +1408,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         if (needsCatalogReload) {
             loadCatalog(reset = true)
         }
+        if (typeChanged && _uiState.value.currentScreen == EmberScreen.Discover) {
+            loadDiscoverItems()
+        }
     }
 
     fun setHideCam(hide: Boolean) {
@@ -1304,7 +1420,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun resetFilters() {
-        val fallback = (_uiState.value.defaultFilters ?: EmberFilters(type = null)).copy(
+        val currentTypeKey = _uiState.value.activeMediaTypeKey
+        val fallback = (_uiState.value.defaultFilters ?: EmberFilters(type = currentTypeKey)).copy(
+            type = currentTypeKey,
             services = _uiState.value.globalStreamingServices
         )
         _uiState.update { it.copy(query = "", filters = fallback) }
@@ -1342,14 +1460,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearAllTraktFilters() {
-        // Restore canonical defaults: Hide Watched + Hide CAM, all other filters cleared
-        val cleared = EmberFilters(type = null, services = emptyList())
+        // Restore canonical defaults while preserving the active global Shows/Movies mode
+        val currentTypeKey = _uiState.value.activeMediaTypeKey
+        val cleared = EmberFilters(type = currentTypeKey, services = emptyList())
         if (_uiState.value.traktFiltersDrawerContext == "discover") {
             _uiState.update { state ->
                 state.copy(
                     discoverQuery = "",
                     discoverFilters = cleared,
-                    filters = state.filters.copy(services = emptyList()).withCamFilter(CamFilterMode.HIDE_CAM),
+                    filters = state.filters.copy(type = currentTypeKey, services = emptyList()).withCamFilter(CamFilterMode.HIDE_CAM),
                     globalStreamingServices = emptyList()
                 )
             }
@@ -1358,7 +1477,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 state.copy(
                     query = "",
                     filters = cleared,
-                    discoverFilters = state.discoverFilters.copy(services = emptyList()).withCamFilter(CamFilterMode.HIDE_CAM),
+                    discoverFilters = state.discoverFilters.copy(type = currentTypeKey, services = emptyList()).withCamFilter(CamFilterMode.HIDE_CAM),
                     globalStreamingServices = emptyList()
                 )
             }
@@ -1419,21 +1538,40 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applySmartListToHome(smartList: SmartFilterList) {
-        _uiState.update {
-            it.copy(
+        val resolvedMediaType = normalizeMediaType(smartList.filters.type, fallback = _uiState.value.activeMediaType)
+        val resolvedTypeKey = if (resolvedMediaType == MediaType.MOVIE) "movie" else "show"
+        val resolvedCalendarKey = if (resolvedMediaType == MediaType.MOVIE) "movies" else "shows"
+        val scopedFilters = smartList.filters.copy(type = resolvedTypeKey)
+        _uiState.update { state ->
+            state.copy(
                 currentScreen = EmberScreen.Home,
-                filters = smartList.filters
+                activeMediaType = resolvedMediaType,
+                filters = scopedFilters,
+                discoverMediaType = resolvedTypeKey,
+                discoverFilters = state.discoverFilters.copy(type = resolvedTypeKey),
+                calendarMediaType = resolvedCalendarKey
             )
         }
-        viewModelScope.launch { prefs.setHideCam(smartList.filters.hideCam) }
+        viewModelScope.launch {
+            prefs.setActiveMediaType(resolvedMediaType)
+            prefs.setHideCam(scopedFilters.hideCam)
+        }
         loadCatalog(reset = true)
         showMessage("Applied Smart List \"${smartList.name}\" to Home.")
     }
 
     fun editSmartListInDrawer(smartList: SmartFilterList) {
-        _uiState.update {
-            it.copy(
-                filters = smartList.filters,
+        val resolvedMediaType = normalizeMediaType(smartList.filters.type, fallback = _uiState.value.activeMediaType)
+        val resolvedTypeKey = if (resolvedMediaType == MediaType.MOVIE) "movie" else "show"
+        val resolvedCalendarKey = if (resolvedMediaType == MediaType.MOVIE) "movies" else "shows"
+        val scopedFilters = smartList.filters.copy(type = resolvedTypeKey)
+        _uiState.update { state ->
+            state.copy(
+                activeMediaType = resolvedMediaType,
+                filters = scopedFilters,
+                discoverMediaType = resolvedTypeKey,
+                discoverFilters = state.discoverFilters.copy(type = resolvedTypeKey),
+                calendarMediaType = resolvedCalendarKey,
                 showTraktFiltersDrawer = true,
                 traktFiltersDrawerContext = "lists"
             )
@@ -2381,6 +2519,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         if (traktId > 0) traktHub.removeFromHistory(isTvShow = true, traktId = traktId, tmdbId = card.tmdbId)
                     }
                 }
+                _uiState.update { cur ->
+                    cur.copy(showWatchedMap = cur.showWatchedMap + (mediaKey to false))
+                }
                 showMessage("Marked \"${card.title}\" unwatched")
             } else {
                 runCatching {
@@ -2415,6 +2556,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         val traktId = traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId)
                         if (traktId > 0) traktHub.markAsWatched(isTvShow = true, traktId = traktId, tmdbId = card.tmdbId)
                     }
+                }
+                _uiState.update { cur ->
+                    cur.copy(showWatchedMap = cur.showWatchedMap + (mediaKey to true))
                 }
                 showMessage("Marked \"${card.title}\" watched")
             }
@@ -2932,12 +3076,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCalendarMediaType(mediaType: String) {
-        val normalized = when (mediaType.lowercase(Locale.US)) {
-            "shows", "show" -> "shows"
-            "movies", "movie" -> "movies"
-            else -> "all"
-        }
-        _uiState.update { it.copy(calendarMediaType = normalized) }
+        setGlobalMediaType(normalizeMediaType(mediaType, fallback = MediaType.SHOW))
     }
 
     fun setCalendarShowWatched(showWatched: Boolean) {
@@ -4793,7 +4932,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
                 // 1. All Room synced watchlists (Local, Imported, and synced Trakt Watchlist/Personal/VIP)
                 snapshot.roomLists.forEach { wl ->
-                    val cards = itemsByList[wl.watchlistId].orEmpty().map { applyCachedPoster(it.toEmberCard(), posterMap) }
+                    val isSeasonalList = wl.watchlistId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS ||
+                        wl.source.equals(SyncedWatchlistEntity.SOURCE_SEASONAL, ignoreCase = true)
+                    val cards = itemsByList[wl.watchlistId].orEmpty().map { entity ->
+                        val baseCard = if (isSeasonalList) {
+                            com.example.data.repository.SeasonalWatchlistMerger.toNormalizedEmberCard(entity)
+                        } else {
+                            entity.toEmberCard()
+                        }
+                        applyCachedPoster(baseCard, posterMap)
+                    }
                     val traktFallbackCards = when {
                         cards.isNotEmpty() -> cards
                         wl.watchlistId == "trakt_watchlist" -> snapshot.traktWatchlist.map { applyCachedPoster(it.emberCard, posterMap) }
@@ -4803,8 +4951,6 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         else -> emptyList()
                     }
                     val cleanName = WatchlistNameSanitizer.clean(wl.name, fallback = "Watchlist")
-                    val isSeasonalList = wl.watchlistId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS ||
-                        wl.source.equals(SyncedWatchlistEntity.SOURCE_SEASONAL, ignoreCase = true)
                     if (wl.traktListId.isNotBlank()) coveredTraktIds.add(wl.traktListId)
                     candidates[wl.watchlistId] = RailCandidate(
                         railId = wl.watchlistId,
@@ -4930,17 +5076,27 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 // 5. All 11 Nabo-style Built-in Curated Home Rails (plus optional Hallmark)
                 // Cross-referenced live against vSeeBox Heat VOD / VOD Ultra catalog state
                 val isKidsActive = _uiState.value.isKidsModeActive
+                val hideCamActive = _uiState.value.filters.hideCam
                 HomeRailConfigItem.ALL_BUILTIN_SPECS.forEach { spec ->
-                    val existingRoomSeasonal = if (spec.railId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS) {
+                    val isSeasonalRail = spec.railId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS
+                    val existingRoomSeasonal = if (isSeasonalRail) {
                         candidates[spec.railId]
                     } else {
                         null
                     }
+                    val liveBuiltinCards = snapshot.builtinRailCards[spec.railId].orEmpty()
                     val rawCards = if (existingRoomSeasonal != null && existingRoomSeasonal.cards.isNotEmpty()) {
-                        existingRoomSeasonal.cards
+                        if (liveBuiltinCards.size > existingRoomSeasonal.cards.size) {
+                            // Keep manual/Room items first while surfacing the richer live seasonal pool
+                            (existingRoomSeasonal.cards + liveBuiltinCards).distinctBy { it.key }
+                        } else {
+                            existingRoomSeasonal.cards
+                        }
                     } else {
-                        snapshot.builtinRailCards[spec.railId].orEmpty()
+                        liveBuiltinCards
                     }
+                    // Cross-reference against local Heat VOD / VOD Ultra catalog to attach badges
+                    // without ever dropping seasonal titles that have no local VOD match.
                     val crossReferenced = com.example.data.repository.VSeeBoxCatalogCrossReferencer
                         .crossReferenceRail(
                             cards = rawCards.map { applyCachedPoster(it, posterMap) },
@@ -4960,17 +5116,36 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         crossReferenced
                     }
-                    val enrichedCards = if (isKidsActive) {
+                    val camFiltered = if (isSeasonalRail && hideCamActive) {
                         comingSoonFiltered.filter { card ->
+                            com.example.data.repository.CamVideoDetector.shouldInclude(
+                                isCam = card.isCamRelease,
+                                hideCamVideos = true
+                            )
+                        }
+                    } else {
+                        comingSoonFiltered
+                    }
+                    val enrichedCards = if (isKidsActive) {
+                        camFiltered.filter { card ->
                             KidsContentFilter.isAllowedForKids(
                                 certification = null,
                                 genres = card.genres
                             )
                         }
                     } else {
-                        comingSoonFiltered
+                        camFiltered
                     }
-                    val isSeasonalRail = spec.railId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS
+                    if (isSeasonalRail && rawCards.isNotEmpty()) {
+                        runCatching {
+                            android.util.Log.d(
+                                "SeasonalPicks",
+                                "Home/Watchlist pipeline: raw=${rawCards.size}, crossRef=${crossReferenced.size}, " +
+                                    "vodMatched=${crossReferenced.count { it.availableOnVseeBox }}, " +
+                                    "postFilter=${enrichedCards.size} (hideCam=$hideCamActive, kidsMode=$isKidsActive)"
+                            )
+                        }
+                    }
                     candidates[spec.railId] = RailCandidate(
                         railId = spec.railId,
                         name = spec.title,
@@ -5217,16 +5392,30 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             todayIso = todayIso,
                             hideCam = hideCam,
                             profileId = activeProfile,
-                            limit = 24
+                            limit = MetadataRepository.DEFAULT_SEASONAL_LIMIT
                         )
                     }
                     _uiState.update { it.copy(activeSeasonalHoliday = refreshResult.holiday) }
-                    val seasonalCards = refreshResult.cards.map { base ->
+                    // Attach Heat VOD / VOD Ultra availability badges without dropping unmatched seasonal items
+                    val crossReferenced = refreshResult.cards.map { base ->
                         com.example.data.repository.VSeeBoxCatalogCrossReferencer.crossReferenceCard(
                             card = base,
                             index = localVodIndex,
                             railId = railId,
                             todayIso = todayIso
+                        )
+                    }
+                    val kidsActive = _uiState.value.isKidsModeActive
+                    val seasonalCards = crossReferenced.filter { card ->
+                        (!hideCam || !card.isCamRelease) &&
+                            (!kidsActive || KidsContentFilter.isAllowedForKids(certification = null, genres = card.genres))
+                    }
+                    runCatching {
+                        android.util.Log.d(
+                            "SeasonalPicks",
+                            "ensureBuiltinRailLoaded[${refreshResult.seasonKey}]: raw=${refreshResult.cards.size}, " +
+                                "vodMatched=${crossReferenced.count { it.availableOnVseeBox }}, " +
+                                "postFilter=${seasonalCards.size} (hideCam=$hideCam, kidsMode=$kidsActive)"
                         )
                     }
                     if (seasonalCards.isNotEmpty()) {
@@ -5627,7 +5816,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
         focusedHomeSummaryJob?.cancel()
         focusedHomeSummaryJob = viewModelScope.launch {
-            // 1. Immediate Room watch summary (+ specific episode record ONLY when focusing a specific episode)
+            // Debounce rapid D-pad navigation across poster grids before running Room queries or network calls.
+            delay(120L)
+            if (_uiState.value.focusedHomeHero?.focusKey != focusKey) return@launch
+
+            // 1. Room watch summary (+ specific episode record ONLY when focusing a specific episode)
             val summary = runCatching {
                 if (card.isShow) {
                     watchProgressRepo.getShowWatchSummary(
@@ -5693,8 +5886,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            // 2. Debounced TMDB + cached OMDb + watchonvseebox detail fetch so focused cards never show blank descriptions
-            delay(140L)
+            // 2. TMDB + cached OMDb + watchonvseebox detail fetch so focused cards never show blank descriptions
             if (_uiState.value.focusedHomeHero?.focusKey != focusKey) return@launch
 
             val tmdbEnrichment = runCatching {
@@ -5895,7 +6087,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     isLoadingDetails = isLoadingDetails,
                     focusMode = FocusedMediaFocusMode.SPECIFIC_EPISODE,
                     focusKey = focusKey,
-                    originatingService = originatingService
+                    originatingService = originatingService,
+                    showStatus = enrichment?.showStatus.orEmpty()
                 )
             } else {
                 // Top-Level TV Show in focus (Watchlists, Search, Trending/Catalog rails):
@@ -5931,7 +6124,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     isLoadingDetails = isLoadingDetails,
                     focusMode = FocusedMediaFocusMode.TOP_LEVEL_SHOW,
                     focusKey = focusKey,
-                    originatingService = originatingService
+                    originatingService = originatingService,
+                    showStatus = enrichment?.showStatus.orEmpty()
                 )
             }
         } else {
@@ -6680,12 +6874,45 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
+            val isSeasonalSelection = watchlistId == HomeRailConfigItem.BUILTIN_SEASONAL_PICKS
             val roomCards = runCatching {
-                db.syncedWatchlistDao().getWatchlistItems(watchlistId).map {
-                    applyCachedPoster(it.toEmberCard(), posterMap)
+                db.syncedWatchlistDao().getWatchlistItems(watchlistId).map { entity ->
+                    val base = if (isSeasonalSelection) {
+                        com.example.data.repository.SeasonalWatchlistMerger.toNormalizedEmberCard(entity)
+                    } else {
+                        entity.toEmberCard()
+                    }
+                    applyCachedPoster(base, posterMap)
                 }
             }.getOrDefault(emptyList())
             val resolvedCards = when {
+                isSeasonalSelection -> {
+                    val liveSeasonal = builtinRailCardsFlow.value[watchlistId].orEmpty()
+                    val combined = if (liveSeasonal.size > roomCards.size) {
+                        (roomCards + liveSeasonal).distinctBy { it.key }
+                    } else {
+                        roomCards.ifEmpty { liveSeasonal }
+                    }
+                    val localVodIndex = buildLocalVodCatalogIndex(
+                        buildList {
+                            addAll(vseeCatalogCardsFlow.value)
+                            addAll(_uiState.value.cards)
+                        }.distinctBy { it.key }
+                    )
+                    val hideCam = _uiState.value.filters.hideCam
+                    val kidsActive = _uiState.value.isKidsModeActive
+                    com.example.data.repository.VSeeBoxCatalogCrossReferencer
+                        .crossReferenceRail(
+                            cards = combined,
+                            index = localVodIndex,
+                            railId = watchlistId,
+                            todayIso = WatchProgressRepository.todayIsoDate()
+                        )
+                        .filter { card ->
+                            (!hideCam || !card.isCamRelease) &&
+                                (!kidsActive || KidsContentFilter.isAllowedForKids(certification = null, genres = card.genres))
+                        }
+                }
                 roomCards.isNotEmpty() -> roomCards
                 watchlistId == "trakt_watchlist" -> traktListsFlow.value.first.map {
                     applyCachedPoster(it.emberCard, posterMap)
@@ -6705,6 +6932,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     selectedUnifiedWatchlistId = watchlistId,
                     selectedUnifiedWatchlistCards = resolvedCards
                 )
+            }
+            if (isSeasonalSelection && resolvedCards.size < com.example.data.repository.SeasonalWatchlistMerger.DEFAULT_MIN_HEALTHY_AUTO_COUNT) {
+                ensureBuiltinRailLoaded(HomeRailConfigItem.BUILTIN_SEASONAL_PICKS, forceRefresh = true)
             }
             if (resolvedCards.isNotEmpty()) {
                 backfillMissingPosters(resolvedCards)
@@ -7414,7 +7644,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         holiday = holiday,
         mediaType = mediaType,
         hideCam = _uiState.value.filters.hideCam,
-        todayIso = todayIso
+        todayIso = todayIso,
+        limit = MetadataRepository.DEFAULT_SEASONAL_LIMIT,
+        allowNearestHolidayFallback = true
     )
 
     suspend fun fetchHallmarkCatalog(
@@ -7555,32 +7787,25 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---- Discover Screen Navigation, Filtering, Hero Focus & Quick Watchlist ----
 
-    private fun supportsMixedMediaDiscover(category: DiscoverCategory): Boolean =
-        category != DiscoverCategory.IN_THEATRES_NOW || true
+    private fun supportsMixedMediaDiscover(@Suppress("UNUSED_PARAMETER") category: DiscoverCategory): Boolean = false
 
     fun openDiscover(mediaType: String, category: DiscoverCategory) {
-        val normalizedType = when {
-            mediaType.equals("movie", true) -> "movie"
-            mediaType.equals("show", true) -> "show"
-            else -> "all"
-        }
+        val resolvedMediaType = normalizeMediaType(mediaType, fallback = _uiState.value.activeMediaType)
+        val normalizedType = if (resolvedMediaType == MediaType.MOVIE) "movie" else "show"
+        val calendarKey = if (resolvedMediaType == MediaType.MOVIE) "movies" else "shows"
         val resolvedCategory = if (normalizedType == "show" && category == DiscoverCategory.IN_THEATRES_NOW) {
-            DiscoverCategory.COMING_SOON
+            DiscoverCategory.RECOMMENDED_FOR_YOU
         } else {
             category
         }
-        val filterType = if (normalizedType == "all") null else normalizedType
+        val mediaTypeChanged = _uiState.value.activeMediaType != resolvedMediaType
         val stateChanged = _uiState.value.discoverMediaType != normalizedType ||
             _uiState.value.discoverCategory != resolvedCategory
         val preseededItems = if (resolvedCategory == DiscoverCategory.RECOMMENDED_FOR_YOU) {
             val cachedCards = builtinRailCardsFlow.value[HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU].orEmpty()
             cachedCards
                 .filter { card ->
-                    when (filterType) {
-                        "show" -> card.isShow
-                        "movie" -> !card.isShow
-                        else -> true
-                    }
+                    if (normalizedType == "movie") !card.isShow else card.isShow
                 }
                 .map { card ->
                     CuratedDiscoverItem(
@@ -7602,6 +7827,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             state.copy(
                 currentScreen = EmberScreen.Discover,
+                activeMediaType = resolvedMediaType,
+                filters = state.filters.copy(type = normalizedType),
+                calendarMediaType = calendarKey,
                 discoverMediaType = normalizedType,
                 discoverCategory = resolvedCategory,
                 discoverQuery = if (stateChanged) "" else state.discoverQuery,
@@ -7611,13 +7839,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     state.discoverItems
                 },
                 discoverFilters = state.discoverFilters.copy(
-                    type = filterType,
+                    type = normalizedType,
                     hideCam = state.filters.hideCam
                 ),
                 discoverError = null,
                 focusedDiscoverItem = if (stateChanged) preseededItems.firstOrNull() else state.focusedDiscoverItem,
                 focusedDiscoverHero = if (stateChanged) null else state.focusedDiscoverHero
             )
+        }
+        if (mediaTypeChanged) {
+            viewModelScope.launch { prefs.setActiveMediaType(resolvedMediaType) }
         }
         if (stateChanged || _uiState.value.discoverItems.isEmpty()) {
             loadDiscoverItems()
@@ -7633,33 +7864,38 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateDiscoverFilters(transform: (EmberFilters) -> EmberFilters) {
-        val prevHideCam = _uiState.value.discoverFilters.hideCam
-        val prevServices = _uiState.value.discoverFilters.services
-        val prevType = _uiState.value.discoverMediaType
-        val allowsAll = supportsMixedMediaDiscover(_uiState.value.discoverCategory)
-        val updated = transform(_uiState.value.discoverFilters)
+        val currentState = _uiState.value
+        val prevHideCam = currentState.discoverFilters.hideCam
+        val prevServices = currentState.discoverFilters.services
+        val prevType = currentState.discoverMediaType
+        val rawUpdated = transform(currentState.discoverFilters)
+        val resolvedMediaType = normalizeMediaType(rawUpdated.type, fallback = currentState.activeMediaType)
+        val newType = if (resolvedMediaType == MediaType.MOVIE) "movie" else "show"
+        val calendarKey = if (resolvedMediaType == MediaType.MOVIE) "movies" else "shows"
+        val updated = rawUpdated.copy(type = newType)
         val servicesChanged = updated.services != prevServices
-        val newType = when (updated.type) {
-            "movie" -> "movie"
-            "show" -> "show"
-            else -> if (allowsAll) "all" else prevType
-        }
-        val adjustedCategory = if (newType == "show" && _uiState.value.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
-            DiscoverCategory.COMING_SOON
+        val typeChanged = newType != prevType || resolvedMediaType != currentState.activeMediaType
+        val adjustedCategory = if (newType == "show" && currentState.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
+            DiscoverCategory.RECOMMENDED_FOR_YOU
         } else {
-            _uiState.value.discoverCategory
+            currentState.discoverCategory
         }
         _uiState.update { state ->
-            var nextHomeFilters = state.filters
+            var nextHomeFilters = state.filters.copy(type = newType)
             if (updated.hideCam != prevHideCam) nextHomeFilters = nextHomeFilters.copy(hideCam = updated.hideCam)
             if (servicesChanged) nextHomeFilters = nextHomeFilters.copy(services = updated.services)
             state.copy(
+                activeMediaType = resolvedMediaType,
+                calendarMediaType = calendarKey,
                 discoverFilters = updated,
                 discoverMediaType = newType,
                 discoverCategory = adjustedCategory,
                 filters = nextHomeFilters,
                 globalStreamingServices = if (servicesChanged) updated.services else state.globalStreamingServices
             )
+        }
+        if (typeChanged) {
+            viewModelScope.launch { prefs.setActiveMediaType(resolvedMediaType) }
         }
         if (updated.hideCam != prevHideCam) {
             viewModelScope.launch { prefs.setHideCam(updated.hideCam) }
@@ -7670,18 +7906,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 hydrateMissingStreamingServicesForActiveLists()
             }
         }
-        if (newType != prevType || updated.hideCam != prevHideCam) {
+        if (typeChanged || updated.hideCam != prevHideCam) {
             loadDiscoverItems()
         }
     }
 
     fun resetDiscoverFilters() {
-        val allowsAll = supportsMixedMediaDiscover(_uiState.value.discoverCategory)
-        val currentType = if (allowsAll) "all" else _uiState.value.discoverMediaType
+        val currentType = _uiState.value.activeMediaTypeKey
         val prevHideCam = _uiState.value.discoverFilters.hideCam
         val hadServices = _uiState.value.discoverFilters.services.isNotEmpty()
         val cleared = EmberFilters(
-            type = if (currentType == "all") null else currentType,
+            type = currentType,
             services = emptyList()
         )
         _uiState.update { state ->
@@ -7690,6 +7925,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 discoverMediaType = currentType,
                 discoverFilters = cleared,
                 filters = state.filters.copy(
+                    type = currentType,
                     services = emptyList()
                 ).withCamFilter(CamFilterMode.HIDE_CAM),
                 globalStreamingServices = emptyList()
@@ -7707,8 +7943,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun loadDiscoverItems() {
         val state = _uiState.value
         val category = state.discoverCategory
-        val mediaType = state.discoverMediaType
-        val queryMediaType = if (mediaType == "all") null else mediaType
+        val mediaType = state.activeMediaTypeKey
+        val queryMediaType = mediaType
         val hideCam = state.discoverFilters.hideCam
 
         discoverLoadJob?.cancel()
@@ -7735,6 +7971,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val localVodIndex = buildLocalVodCatalogIndex(catalogPool)
                 val isTheatreGuide = category == DiscoverCategory.IN_THEATRES_NOW && mediaType != "show"
                 val rawItems = if (category == DiscoverCategory.FULL_CATALOG) {
+                    val isMovieCatalog = queryMediaType == "movie"
                     val cachedVodPool = buildList {
                         addAll(catalogPool)
                         _uiState.value.homeWatchlistRails.forEach { rail ->
@@ -7745,7 +7982,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.value.selectedUnifiedWatchlistCards.forEach { card ->
                             if (card.availableOnVseeBox) add(card)
                         }
-                    }.distinctBy { it.key }
+                    }
+                        .filter { card -> if (isMovieCatalog) !card.isShow else card.isShow }
+                        .distinctBy { it.key }
 
                     // Actively paginate across Heat VOD + VOD Ultra catalog pages beyond page 3
                     // up to FullCatalogPaginationEngine.DEFAULT_MAX_PAGES and merge with cached catalog cards.
@@ -7932,14 +8171,27 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         todayIso = todayIso
                     )
                 }
-                val comingSoonEnforced = if (category == DiscoverCategory.COMING_SOON) {
-                    com.example.data.repository.VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
+                val comingSoonEnforced = when (category) {
+                    DiscoverCategory.COMING_SOON -> com.example.data.repository.VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
                         items = rawItems,
                         index = localVodIndex,
                         todayIso = todayIso
                     )
-                } else {
-                    rawItems
+                    DiscoverCategory.SEASONAL_PICKS -> rawItems.map { item ->
+                        // Attach Heat VOD / VOD Ultra availability metadata without dropping unmatched seasonal titles
+                        val enriched = com.example.data.repository.VSeeBoxCatalogCrossReferencer.crossReferenceCard(
+                            card = item.card,
+                            index = localVodIndex,
+                            railId = HomeRailConfigItem.BUILTIN_SEASONAL_PICKS,
+                            todayIso = todayIso
+                        )
+                        item.copy(card = enriched, isCam = item.isCam || enriched.isCamRelease)
+                    }.filter { item ->
+                        !hideCam || (!item.isCam && !item.card.isCamRelease)
+                    }
+                    else -> rawItems
+                }.filter { item ->
+                    if (queryMediaType == "movie") !item.card.isShow else item.card.isShow
                 }
                 val kidsActive = _uiState.value.isKidsModeActive
                 val kidsFiltered = if (kidsActive) {
@@ -7951,6 +8203,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     comingSoonEnforced
+                }
+                if (category == DiscoverCategory.SEASONAL_PICKS) {
+                    runCatching {
+                        android.util.Log.d(
+                            "SeasonalPicks",
+                            "Discover[$mediaType]: raw=${rawItems.size}, vodMatched=${comingSoonEnforced.count { it.card.availableOnVseeBox }}, " +
+                                "postFilter=${kidsFiltered.size} (hideCam=$hideCam, kidsMode=$kidsActive)"
+                        )
+                    }
                 }
                 val withRoomMilestones = mergeRoomMilestones(kidsFiltered)
                 _uiState.update { cur ->
@@ -8025,6 +8286,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun onDiscoverItemFocused(item: CuratedDiscoverItem) {
         val card = item.card
         val focusKey = "discover:${card.key}"
+        if (_uiState.value.focusedDiscoverHero?.focusKey == focusKey) {
+            return
+        }
         val mediaKey = card.toProgressMediaKey()
         val cachedEnrichment = heroMetadataCache[card.key]
         val initialHero = FocusedMediaHeroUiModel(
@@ -8050,7 +8314,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             backdropUrl = cachedEnrichment?.backdropUrl,
             isLoadingDetails = item.overview.isBlank() && cachedEnrichment == null,
             focusMode = if (card.isShow) FocusedMediaFocusMode.TOP_LEVEL_SHOW else FocusedMediaFocusMode.MOVIE,
-            focusKey = focusKey
+            focusKey = focusKey,
+            originatingService = cachedEnrichment?.originatingService.orEmpty(),
+            showStatus = cachedEnrichment?.showStatus.orEmpty()
         )
 
         _uiState.update {
@@ -8062,6 +8328,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
         focusedDiscoverJob?.cancel()
         focusedDiscoverJob = viewModelScope.launch {
+            // Debounce rapid D-pad scrolling across Discover poster grid before hitting Room or TMDB.
+            delay(120L)
+            if (_uiState.value.focusedDiscoverHero?.focusKey != focusKey) return@launch
+
             val summary = runCatching {
                 if (card.isShow) {
                     watchProgressRepo.getShowWatchSummary(

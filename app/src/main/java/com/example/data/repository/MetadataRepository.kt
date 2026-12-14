@@ -217,7 +217,8 @@ data class HeroMetadataEnrichment(
     val episodeRuntimeMinutes: Int = 0,
     val episodeAirDateIso: String = "",
     val originatingService: String = "",
-    val usStreamingServices: List<String> = emptyList()
+    val usStreamingServices: List<String> = emptyList(),
+    val showStatus: String = ""
 )
 
 data class ResolvedPosterResult(
@@ -240,7 +241,8 @@ data class PreviewMetadataSnapshot(
     val runtimeMinutes: Int = 0,
     val voteAverage: Double = 0.0,
     val originatingService: String = "",
-    val usStreamingServices: List<String> = emptyList()
+    val usStreamingServices: List<String> = emptyList(),
+    val showStatus: String = ""
 )
 
 class MetadataRepository(
@@ -264,6 +266,7 @@ class MetadataRepository(
         const val COMING_SOON_TV_MONTHS = 3
         const val COMING_SOON_MOVIE_MONTHS = 6
         const val DEFAULT_DISCOVER_LIMIT = 20
+        const val DEFAULT_SEASONAL_LIMIT = 28
         const val RECOMMENDED_DISCOVER_LIMIT = 48
         const val MAX_RECOMMENDED_LIMIT = 50
 
@@ -597,7 +600,8 @@ class MetadataRepository(
                 runtimeMinutes = dto.episodeRunTime.firstOrNull { it > 0 } ?: 0,
                 voteAverage = dto.voteAverage ?: 0.0,
                 originatingService = originating,
-                usStreamingServices = combinedUs
+                usStreamingServices = combinedUs,
+                showStatus = dto.status?.trim().orEmpty()
             )
         } else {
             val dto = runCatching {
@@ -1486,7 +1490,8 @@ class MetadataRepository(
                 episodeRuntimeMinutes = epDto?.runtime ?: 0,
                 episodeAirDateIso = epDto?.airDate?.takeIf { it.isNotBlank() && !it.equals("null", true) }.orEmpty(),
                 originatingService = originating,
-                usStreamingServices = combinedUs
+                usStreamingServices = combinedUs,
+                showStatus = tv.status?.trim().orEmpty()
             )
         } else {
             val movie = runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull() ?: return@withContext null
@@ -1548,7 +1553,7 @@ class MetadataRepository(
         mediaType: String? = null,
         hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         todayIso: String = WatchProgressRepository.todayIsoDate(),
-        limit: Int = DEFAULT_DISCOVER_LIMIT,
+        limit: Int = DEFAULT_SEASONAL_LIMIT,
         allowNearestHolidayFallback: Boolean = false,
         cachedFallbackItems: List<CuratedDiscoverItem> = emptyList()
     ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
@@ -1558,15 +1563,28 @@ class MetadataRepository(
 
         val includeTv = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
         val includeMovies = mediaType == null || mediaType.equals("movie", true)
-        val minTargetItems = minOf(6, limit.coerceAtLeast(1))
+        val targetLimit = limit.coerceAtLeast(1)
+        val perMediaTarget = if (includeMovies && includeTv) {
+            (targetLimit / 2).coerceAtLeast(1)
+        } else {
+            targetLimit
+        }
+        val minHealthyPool = minOf(6, targetLimit)
 
         data class RankedSeasonalEntry(
             val item: CuratedDiscoverItem,
             val popularity: Double,
-            val tier: Int // 0 = narrow keyword, 1 = broad keyword, 2 = genre, 3 = cached/fallback
+            val tier: Int // 0 = narrow keyword, 1 = broad keyword, 2 = genre, 3 = search, 4 = cached, 5 = static fallback
         )
 
         val collected = LinkedHashMap<String, RankedSeasonalEntry>()
+        var rawMovieHits = 0
+        var rawTvHits = 0
+
+        fun movieCount(): Int = collected.values.count { !it.item.card.isShow }
+        fun tvCount(): Int = collected.values.count { it.item.card.isShow }
+        fun needsMoreMovies(): Boolean = includeMovies && (collected.size < targetLimit || (includeTv && movieCount() < perMediaTarget))
+        fun needsMoreTv(): Boolean = includeTv && (collected.size < targetLimit || (includeMovies && tvCount() < perMediaTarget))
 
         fun dedupKeyFor(isShow: Boolean, id: Int, fallbackKey: String): String {
             val kind = if (isShow) "show" else "movie"
@@ -1574,6 +1592,7 @@ class MetadataRepository(
         }
 
         fun ingestDtos(dtos: List<TmdbSearchItemDto>, isShow: Boolean, tier: Int, reasonSuffix: String = "") {
+            if (isShow) rawTvHits += dtos.size else rawMovieHits += dtos.size
             val reason = if (reasonSuffix.isBlank()) targetHoliday.windowLabel else "${targetHoliday.windowLabel} • $reasonSuffix"
             dtos.forEach { dto ->
                 val item = mapTmdbSearchItemToCurated(
@@ -1597,82 +1616,117 @@ class MetadataRepository(
             }
         }
 
-        suspend fun querySeasonalMovies(withKeywords: String? = null, withGenres: String? = null): List<TmdbSearchItemDto> {
-            val filtered = runCatching {
-                tmdbService.discoverMoviesFiltered(
-                    withGenres = withGenres,
-                    withKeywords = withKeywords,
-                    watchRegion = "US",
-                    sortBy = "popularity.desc",
-                    page = 1
-                ).results
-            }.getOrDefault(emptyList())
-            if (filtered.isNotEmpty()) return filtered
-            return runCatching {
-                tmdbService.discoverMovies(
-                    withGenres = withGenres,
-                    withKeywords = withKeywords,
-                    sortBy = "popularity.desc",
-                    region = "US",
-                    page = 1
-                ).results
-            }.getOrDefault(emptyList())
+        suspend fun querySeasonalMovies(
+            withKeywords: String? = null,
+            withGenres: String? = null,
+            pages: IntRange = 1..2
+        ): List<TmdbSearchItemDto> {
+            val out = mutableListOf<TmdbSearchItemDto>()
+            val seenPageIds = HashSet<Int>()
+            for (page in pages) {
+                val filtered = runCatching {
+                    tmdbService.discoverMoviesFiltered(
+                        withGenres = withGenres,
+                        withKeywords = withKeywords,
+                        watchRegion = "US",
+                        sortBy = "popularity.desc",
+                        page = page
+                    ).results
+                }.getOrDefault(emptyList())
+                val pageResults = if (filtered.isNotEmpty()) {
+                    filtered
+                } else if (page == 1) {
+                    runCatching {
+                        tmdbService.discoverMovies(
+                            withGenres = withGenres,
+                            withKeywords = withKeywords,
+                            sortBy = "popularity.desc",
+                            region = "US",
+                            page = page
+                        ).results
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                if (pageResults.isEmpty()) break
+                val addedNew = pageResults.count { it.id <= 0 || seenPageIds.add(it.id) }
+                out.addAll(pageResults)
+                if (addedNew == 0) break
+            }
+            return out
         }
 
-        suspend fun querySeasonalTv(withKeywords: String? = null, withGenres: String? = null): List<TmdbSearchItemDto> {
-            val filtered = runCatching {
-                tmdbService.discoverTvFiltered(
-                    withGenres = withGenres,
-                    withKeywords = withKeywords,
-                    watchRegion = "US",
-                    sortBy = "popularity.desc",
-                    page = 1
-                ).results
-            }.getOrDefault(emptyList())
-            if (filtered.isNotEmpty()) return filtered
-            return runCatching {
-                tmdbService.discoverTv(
-                    withGenres = withGenres,
-                    withKeywords = withKeywords,
-                    sortBy = "popularity.desc",
-                    page = 1
-                ).results
-            }.getOrDefault(emptyList())
+        suspend fun querySeasonalTv(
+            withKeywords: String? = null,
+            withGenres: String? = null,
+            pages: IntRange = 1..2
+        ): List<TmdbSearchItemDto> {
+            val out = mutableListOf<TmdbSearchItemDto>()
+            val seenPageIds = HashSet<Int>()
+            for (page in pages) {
+                val filtered = runCatching {
+                    tmdbService.discoverTvFiltered(
+                        withGenres = withGenres,
+                        withKeywords = withKeywords,
+                        watchRegion = "US",
+                        sortBy = "popularity.desc",
+                        page = page
+                    ).results
+                }.getOrDefault(emptyList())
+                val pageResults = if (filtered.isNotEmpty()) {
+                    filtered
+                } else if (page == 1) {
+                    runCatching {
+                        tmdbService.discoverTv(
+                            withGenres = withGenres,
+                            withKeywords = withKeywords,
+                            sortBy = "popularity.desc",
+                            page = page
+                        ).results
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                if (pageResults.isEmpty()) break
+                val addedNew = pageResults.count { it.id <= 0 || seenPageIds.add(it.id) }
+                out.addAll(pageResults)
+                if (addedNew == 0) break
+            }
+            return out
         }
 
         if (isTmdbConfigured()) {
-            // Tier 0: Focused / narrow date-resolved seasonal keywords across both movies and TV
+            // Tier 0: Focused / narrow date-resolved seasonal keywords across pages 1-2 for both movies and TV
             if (includeMovies) {
                 ingestDtos(
-                    dtos = querySeasonalMovies(withKeywords = targetHoliday.tmdbKeywords),
+                    dtos = querySeasonalMovies(withKeywords = targetHoliday.tmdbKeywords, pages = 1..2),
                     isShow = false,
                     tier = 0
                 )
             }
             if (includeTv) {
                 ingestDtos(
-                    dtos = querySeasonalTv(withKeywords = targetHoliday.tmdbKeywords),
+                    dtos = querySeasonalTv(withKeywords = targetHoliday.tmdbKeywords, pages = 1..2),
                     isShow = true,
                     tier = 0
                 )
             }
 
-            // Tier 1: Broaden to broader seasonal keyword set if narrow query returned too few items
-            if (collected.size < minTargetItems &&
-                targetHoliday.broadTmdbKeywords.isNotBlank() &&
+            // Tier 1: Broaden to broader seasonal keyword set across pages 1-2 whenever combined or per-type pool is below target
+            if (targetHoliday.broadTmdbKeywords.isNotBlank() &&
                 targetHoliday.broadTmdbKeywords != targetHoliday.tmdbKeywords
             ) {
-                if (includeMovies) {
+                if (needsMoreMovies()) {
                     ingestDtos(
-                        dtos = querySeasonalMovies(withKeywords = targetHoliday.broadTmdbKeywords),
+                        dtos = querySeasonalMovies(withKeywords = targetHoliday.broadTmdbKeywords, pages = 1..2),
                         isShow = false,
                         tier = 1,
                         reasonSuffix = "Seasonal"
                     )
                 }
-                if (includeTv) {
+                if (needsMoreTv()) {
                     ingestDtos(
-                        dtos = querySeasonalTv(withKeywords = targetHoliday.broadTmdbKeywords),
+                        dtos = querySeasonalTv(withKeywords = targetHoliday.broadTmdbKeywords, pages = 1..2),
                         isShow = true,
                         tier = 1,
                         reasonSuffix = "Seasonal"
@@ -1680,29 +1734,58 @@ class MetadataRepository(
                 }
             }
 
-            // Tier 2: Broaden further to seasonal genres if still sparse
-            if (collected.size < minTargetItems && targetHoliday.tmdbGenres.isNotBlank()) {
-                if (includeMovies) {
-                    ingestDtos(
-                        dtos = querySeasonalMovies(withGenres = targetHoliday.tmdbGenres),
-                        isShow = false,
-                        tier = 2,
-                        reasonSuffix = "Featured"
-                    )
-                }
-                if (includeTv) {
-                    ingestDtos(
-                        dtos = querySeasonalTv(withGenres = targetHoliday.tmdbGenres),
-                        isShow = true,
-                        tier = 2,
-                        reasonSuffix = "Featured"
-                    )
+            // Tier 2: Broaden to seasonal OR-genres (movie genres for movies, TV-safe genres for TV) across pages 1-2
+            if (needsMoreMovies() && targetHoliday.tmdbGenres.isNotBlank()) {
+                ingestDtos(
+                    dtos = querySeasonalMovies(withGenres = targetHoliday.tmdbGenres, pages = 1..2),
+                    isShow = false,
+                    tier = 2,
+                    reasonSuffix = "Featured"
+                )
+            }
+            if (needsMoreTv() && targetHoliday.tvTmdbGenres.isNotBlank()) {
+                ingestDtos(
+                    dtos = querySeasonalTv(withGenres = targetHoliday.tvTmdbGenres, pages = 1..2),
+                    isShow = true,
+                    tier = 2,
+                    reasonSuffix = "Featured"
+                )
+            }
+
+            // Tier 3: Popular seasonal TMDB search fallback whenever movies or TV remain below target
+            if (targetHoliday.searchQueries.isNotEmpty() && (needsMoreMovies() || needsMoreTv())) {
+                for (query in targetHoliday.searchQueries) {
+                    if (!needsMoreMovies() && !needsMoreTv()) break
+                    if (needsMoreMovies()) {
+                        val searchMovies = runCatching {
+                            tmdbService.searchMovie(query = query, includeAdult = false).results
+                        }.getOrDefault(emptyList())
+                        ingestDtos(
+                            dtos = searchMovies,
+                            isShow = false,
+                            tier = 3,
+                            reasonSuffix = "Seasonal Search"
+                        )
+                    }
+                    if (needsMoreTv()) {
+                        val searchTv = runCatching {
+                            tmdbService.searchTv(query = query, includeAdult = false).results
+                        }.getOrDefault(emptyList())
+                        ingestDtos(
+                            dtos = searchTv,
+                            isShow = true,
+                            tier = 3,
+                            reasonSuffix = "Seasonal Search"
+                        )
+                    }
                 }
             }
         }
 
-        // Tier 3a: Cached seasonal results fallback before static catalog so list is never empty offline
-        if (collected.size < minTargetItems && cachedFallbackItems.isNotEmpty()) {
+        // Tier 4: Cached seasonal results fallback whenever live TMDB returned fewer than targetLimit
+        if ((collected.size < targetLimit || (includeMovies && movieCount() == 0) || (includeTv && tvCount() == 0)) &&
+            cachedFallbackItems.isNotEmpty()
+        ) {
             cachedFallbackItems
                 .filter { cached ->
                     val typeOk = (cached.card.isShow && includeTv) || (!cached.card.isShow && includeMovies)
@@ -1714,51 +1797,107 @@ class MetadataRepository(
                         id = cached.card.tmdbId,
                         fallbackKey = cached.card.key
                     )
+                    val normalizedCard = cached.card.copy(
+                        poster = EmberCard.resolvePosterUrl(cached.card.poster, width = 342)
+                    )
                     collected.putIfAbsent(
                         key,
                         RankedSeasonalEntry(
-                            item = cached.copy(holidayTag = cached.holidayTag ?: targetHoliday),
+                            item = cached.copy(
+                                card = normalizedCard,
+                                holidayTag = cached.holidayTag ?: targetHoliday
+                            ),
                             popularity = cached.card.imdb ?: 0.0,
-                            tier = 3
+                            tier = 4
                         )
                     )
                 }
         }
 
-        // Tier 3b: Last-resort curated fallback catalog if both network and cache are empty
-        if (collected.isEmpty()) {
+        // Tier 5: Last-resort curated fallback catalog if still empty or missing a requested media type after offline/sparse failure
+        val missingMovies = includeMovies && movieCount() == 0
+        val missingTv = includeTv && tvCount() == 0
+        val needsStaticFallback = collected.size < minHealthyPool || missingMovies || missingTv
+        if (needsStaticFallback) {
             ResilientCuratedFallbackCatalog.forRail(
                 railId = com.example.ember.HomeRailConfigItem.BUILTIN_SEASONAL_PICKS,
                 mediaType = mediaType,
                 hideCam = hideCam,
                 todayIso = todayIso,
                 holiday = targetHoliday,
-                limit = limit
+                limit = targetLimit
             ).forEach { fallback ->
-                val key = dedupKeyFor(
-                    isShow = fallback.card.isShow,
-                    id = fallback.card.tmdbId,
-                    fallbackKey = fallback.card.key
-                )
-                collected.putIfAbsent(
-                    key,
-                    RankedSeasonalEntry(
-                        item = fallback,
-                        popularity = fallback.card.imdb ?: 0.0,
-                        tier = 4
+                val isShow = fallback.card.isShow
+                val shouldAdd = collected.size < minHealthyPool ||
+                    (isShow && missingTv) ||
+                    (!isShow && missingMovies)
+                if (shouldAdd) {
+                    val key = dedupKeyFor(
+                        isShow = isShow,
+                        id = fallback.card.tmdbId,
+                        fallbackKey = fallback.card.key
                     )
-                )
+                    collected.putIfAbsent(
+                        key,
+                        RankedSeasonalEntry(
+                            item = fallback,
+                            popularity = fallback.card.imdb ?: 0.0,
+                            tier = 5
+                        )
+                    )
+                }
             }
         }
 
-        collected.values
-            .sortedWith(
-                compareBy<RankedSeasonalEntry> { it.tier }
-                    .thenByDescending { it.popularity }
-                    .thenByDescending { it.item.card.imdb ?: 0.0 }
+        val rankComparator = compareBy<RankedSeasonalEntry> { it.tier }
+            .thenByDescending { it.popularity }
+            .thenByDescending { it.item.card.imdb ?: 0.0 }
+
+        val finalEntries: List<RankedSeasonalEntry> = if (includeMovies && includeTv) {
+            val sortedMovies = collected.values.filter { !it.item.card.isShow }.sortedWith(rankComparator)
+            val sortedTv = collected.values.filter { it.item.card.isShow }.sortedWith(rankComparator)
+            if (sortedMovies.isEmpty() || sortedTv.isEmpty()) {
+                (sortedMovies + sortedTv).sortedWith(rankComparator).take(targetLimit)
+            } else {
+                // Interleave movies and TV shows cleanly so neither medium starves out the other
+                val balanced = ArrayList<RankedSeasonalEntry>(targetLimit)
+                var mi = 0
+                var ti = 0
+                var pickMovieNext = sortedMovies.first().let { m ->
+                    val t = sortedTv.first()
+                    m.tier < t.tier || (m.tier == t.tier && m.popularity >= t.popularity)
+                }
+                while (balanced.size < targetLimit && (mi < sortedMovies.size || ti < sortedTv.size)) {
+                    when {
+                        mi >= sortedMovies.size -> balanced.add(sortedTv[ti++])
+                        ti >= sortedTv.size -> balanced.add(sortedMovies[mi++])
+                        pickMovieNext -> {
+                            balanced.add(sortedMovies[mi++])
+                            pickMovieNext = false
+                        }
+                        else -> {
+                            balanced.add(sortedTv[ti++])
+                            pickMovieNext = true
+                        }
+                    }
+                }
+                balanced
+            }
+        } else {
+            collected.values.sortedWith(rankComparator).take(targetLimit)
+        }
+
+        val finalItems = finalEntries.map { it.item }
+        runCatching {
+            Log.d(
+                TAG,
+                "SeasonalPicks[${targetHoliday.key}] rawMovies=$rawMovieHits rawTv=$rawTvHits " +
+                    "deduped=${collected.size} returned=${finalItems.size} " +
+                    "(movies=${finalItems.count { !it.card.isShow }}, tv=${finalItems.count { it.card.isShow }}) " +
+                    "hideCam=$hideCam mediaType=${mediaType ?: "all"}"
             )
-            .map { it.item }
-            .take(limit.coerceAtLeast(1))
+        }
+        finalItems
     }
 
     /**
@@ -1944,7 +2083,7 @@ class MetadataRepository(
             mediaType = mediaType,
             hideCam = hideCam,
             todayIso = todayIso,
-            limit = limit,
+            limit = if (limit == DEFAULT_DISCOVER_LIMIT) DEFAULT_SEASONAL_LIMIT else limit,
             allowNearestHolidayFallback = true
         )
         DiscoverCategory.HALLMARK -> fetchHallmarkCatalog(
@@ -3427,7 +3566,7 @@ class MetadataRepository(
             mediaType = null,
             hideCam = hideCam,
             todayIso = todayIso,
-            limit = limit,
+            limit = if (limit == DEFAULT_DISCOVER_LIMIT) DEFAULT_SEASONAL_LIMIT else limit,
             allowNearestHolidayFallback = true
         )
         com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU -> {

@@ -97,12 +97,20 @@ fun EmberSmartListsSection(
         state.traktCustomLists
     ) { state.allWatchlistMediaKeys() }
     val gridState = rememberLazyGridState()
-    val matchingCards = remember(activeSmartList, allCandidateCards, watchedKeys, watchlistKeys, state.serviceEnrichmentByKey) {
+    val activeMediaTypeKey = state.activeMediaTypeKey
+    val matchingCards = remember(
+        activeSmartList,
+        allCandidateCards,
+        activeMediaTypeKey,
+        watchedKeys,
+        watchlistKeys,
+        state.serviceEnrichmentByKey
+    ) {
         if (activeSmartList == null) emptyList()
         else EmberCardFilterEngine.filterAndSort(
             cards = allCandidateCards,
             query = "",
-            filters = activeSmartList.filters,
+            filters = activeSmartList.filters.copy(type = activeMediaTypeKey),
             watchedKeys = watchedKeys,
             watchlistedKeys = watchlistKeys,
             serviceCacheByKey = state.serviceEnrichmentByKey
@@ -379,6 +387,26 @@ fun EmberSmartListsSection(
                     }
                 } else {
                     val posterScale = LocalPosterScale.current
+                    val preparedSmartCards = remember(
+                        matchingCards,
+                        current.id,
+                        state.unwatchedEpisodeCounts,
+                        state.movieProgressMap,
+                        watchedKeys,
+                        watchlistKeys
+                    ) {
+                        matchingCards.map { card ->
+                            val mediaKey = card.toProgressMediaKey()
+                            PreparedSmartListPosterItem(
+                                gridKey = "${current.id}_${card.key}",
+                                card = card,
+                                unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
+                                progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
+                                isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
+                                isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys
+                            )
+                        }
+                    }
                     LazyVerticalGrid(
                         state = gridState,
                         columns = UiScalingConfig.cappedPosterGridCells(
@@ -394,14 +422,14 @@ fun EmberSmartListsSection(
                             .fillMaxWidth()
                             .testTag("smart_list_results_grid")
                     ) {
-                        items(matchingCards, key = { "${current.id}_${it.key}" }) { card ->
-                            val mediaKey = card.toProgressMediaKey()
+                        items(preparedSmartCards, key = { it.gridKey }) { prepared ->
+                            val card = prepared.card
                             EmberPosterCard(
                                 card = card,
-                                unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
-                                progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
-                                isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
-                                isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys,
+                                unwatchedCount = prepared.unwatchedCount,
+                                progressFraction = prepared.progressFraction,
+                                isWatched = prepared.isWatched,
+                                isInWatchlist = prepared.isInWatchlist,
                                 compact = true,
                                 onClick = { onOpenTitle(card) },
                                 onLongPress = { onLongPressCard(card) }
@@ -413,3 +441,12 @@ fun EmberSmartListsSection(
         }
     }
 }
+
+private data class PreparedSmartListPosterItem(
+    val gridKey: String,
+    val card: EmberCard,
+    val unwatchedCount: Int,
+    val progressFraction: Float,
+    val isWatched: Boolean,
+    val isInWatchlist: Boolean
+)
