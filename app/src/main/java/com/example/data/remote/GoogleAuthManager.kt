@@ -109,7 +109,7 @@ sealed class GoogleDevicePollResult {
  *    credentials are configured, plus direct Android TV "Add Google Account" settings launch.
  */
 class GoogleAuthManager(
-    private val auth: FirebaseAuth = Firebase.auth,
+    private val auth: FirebaseAuth? = com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(),
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
@@ -203,7 +203,7 @@ class GoogleAuthManager(
     }
 
     val currentUser: GoogleUserSummary?
-        get() = runCatching { auth.currentUser?.let { toUserSummary(it) } }.getOrNull()
+        get() = runCatching { auth?.currentUser?.let { toUserSummary(it) } }.getOrNull()
 
     fun isDeviceFlowConfigured(): Boolean {
         val id = tvClientIdProvider().trim()
@@ -214,10 +214,11 @@ class GoogleAuthManager(
      * Checks if a previous Firebase browser OAuth sign-in finished while the Activity was recreated.
      */
     suspend fun checkPendingWebAuthResult(): GoogleUserSummary? {
-        runCatching { auth.currentUser }.getOrNull()?.let { return toUserSummary(it) }
+        val firebaseAuth = auth ?: return null
+        runCatching { firebaseAuth.currentUser }.getOrNull()?.let { return toUserSummary(it) }
         return try {
-            val pending = auth.pendingAuthResult?.awaitResult()
-            val user = pending?.user ?: auth.currentUser
+            val pending = firebaseAuth.pendingAuthResult?.awaitResult()
+            val user = pending?.user ?: firebaseAuth.currentUser
             user?.let { toUserSummary(it) }
         } catch (e: CancellationException) {
             throw e
@@ -366,9 +367,12 @@ class GoogleAuthManager(
             providerBuilder.addCustomParameter("login_hint", cleanEmail)
         }
 
+        val firebaseAuth = auth
+            ?: return GoogleSignInResult.Error("Cloud sync is not configured in this build. Local Room storage remains active.")
+
         return try {
-            val result = auth.startActivityForSignInWithProvider(activity, providerBuilder.build()).awaitResult()
-            val user = result?.user ?: auth.currentUser
+            val result = firebaseAuth.startActivityForSignInWithProvider(activity, providerBuilder.build()).awaitResult()
+            val user = result?.user ?: firebaseAuth.currentUser
             if (user != null) {
                 GoogleSignInResult.Success(toUserSummary(user))
             } else {
@@ -543,13 +547,14 @@ class GoogleAuthManager(
      * Signs out cleanly from Credential Manager & FirebaseAuth under `NonCancellable` so
      * cancelling a UI scope never leaves half-signed-out state.
      * Callers MUST cancel active Firestore snapshot listeners BEFORE invoking signOut.
+     * Note: Signing out of Google/Firebase NEVER clears independent Trakt OAuth tokens.
      */
     suspend fun signOut(context: Context) = withContext(NonCancellable) {
         runCatching {
             CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
         }
         runCatching {
-            auth.signOut()
+            auth?.signOut()
         }
     }
 
@@ -567,9 +572,10 @@ class GoogleAuthManager(
         idToken: String?,
         accessToken: String?
     ): GoogleUserSummary? {
+        val firebaseAuth = auth ?: return null
         return runCatching {
             val firebaseCred = GoogleAuthProvider.getCredential(idToken, accessToken)
-            val result = auth.signInWithCredential(firebaseCred).awaitResult()
+            val result = firebaseAuth.signInWithCredential(firebaseCred).awaitResult()
             result?.user?.let { toUserSummary(it) }
         }.onFailure {
             Log.w(TAG, "Firebase Google credential sign-in failed: ${it.message}")

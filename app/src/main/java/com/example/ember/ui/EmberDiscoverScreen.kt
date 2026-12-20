@@ -128,6 +128,7 @@ fun EmberDiscoverScreen(
     state: EmberUiState,
     onSelectCategory: (String, DiscoverCategory) -> Unit,
     onQueryChange: (String) -> Unit,
+    onSubmitSearch: (String) -> Unit = onQueryChange,
     onUpdateFilters: ((EmberFilters) -> EmberFilters) -> Unit,
     onResetFilters: () -> Unit,
     onRefresh: () -> Unit,
@@ -433,6 +434,7 @@ fun EmberDiscoverScreen(
             searchQuery = state.discoverQuery,
             onSearchQueryChange = onQueryChange,
             onVoiceMessage = onShowMessage,
+            onSubmitSearch = onSubmitSearch,
             searchPlaceholder = "Search Discover",
             searchVoicePrompt = "Say a title to filter Discover",
             onClearSearchWhenEmpty = {

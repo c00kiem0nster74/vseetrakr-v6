@@ -86,6 +86,8 @@ class UserPreferencesDataStore(private val context: Context) {
         val AUTO_PLAY_ON_LAUNCH = booleanPreferencesKey("auto_play_on_launch")
         val TV_RECEIVER_ENABLED = booleanPreferencesKey("tv_receiver_enabled")
         val DEVICE_ID = stringPreferencesKey("device_id")
+        val LINKED_EMAILS_JSON = stringPreferencesKey("linked_emails_json")
+        val ACTIVE_ACCOUNT_EMAIL = stringPreferencesKey("active_account_email")
 
         // Cached Firestore app_config/global remote config keys
         val APP_CONFIG_INVITE_ONLY = booleanPreferencesKey("app_config_invite_only")
@@ -98,6 +100,10 @@ class UserPreferencesDataStore(private val context: Context) {
         const val TRAKT_ACCESS_TOKEN_NAME = "trakt_access_token"
         const val TRAKT_REFRESH_TOKEN_NAME = "trakt_refresh_token"
         const val TRAKT_EXPIRES_AT_NAME = "trakt_expires_at"
+        const val TRAKT_SYNC_ENABLED_NAME = "trakt_sync_enabled"
+        const val TRAKT_USERNAME_NAME = "trakt_username"
+        const val TRAKT_SLUG_NAME = "trakt_slug"
+        const val LINKED_TRAKT_ACCOUNT_NAME = "linked_trakt_account"
         const val LAST_KNOWN_EPISODES_JSON_NAME = "last_known_episodes_json"
         const val UP_NEXT_VIEW_MODE_NAME = "up_next_view_mode"
         const val HOME_WATCHLIST_IDS_JSON_NAME = "home_watchlist_ids_json"
@@ -127,6 +133,9 @@ class UserPreferencesDataStore(private val context: Context) {
         val ALL_SCOPED_STRING_NAMES = listOf(
             TRAKT_ACCESS_TOKEN_NAME,
             TRAKT_REFRESH_TOKEN_NAME,
+            TRAKT_USERNAME_NAME,
+            TRAKT_SLUG_NAME,
+            LINKED_TRAKT_ACCOUNT_NAME,
             LAST_KNOWN_EPISODES_JSON_NAME,
             UP_NEXT_VIEW_MODE_NAME,
             HOME_WATCHLIST_IDS_JSON_NAME,
@@ -149,7 +158,12 @@ class UserPreferencesDataStore(private val context: Context) {
         )
         val ALL_SCOPED_LONG_NAMES = listOf(TRAKT_EXPIRES_AT_NAME)
         val ALL_SCOPED_FLOAT_NAMES = listOf(WATCHED_THRESHOLD_NAME, POSTER_SCALE_NAME, FONT_SCALE_NAME)
-        val ALL_SCOPED_BOOL_NAMES = listOf(HIDE_CAM_NAME, SHOW_TRAKT_HUB_NAME, PENDING_CLEAN_STARTUP_RESET_NAME)
+        val ALL_SCOPED_BOOL_NAMES = listOf(
+            HIDE_CAM_NAME,
+            SHOW_TRAKT_HUB_NAME,
+            PENDING_CLEAN_STARTUP_RESET_NAME,
+            TRAKT_SYNC_ENABLED_NAME
+        )
     }
 
     private fun activeProfileOf(prefs: Preferences): String =
@@ -236,7 +250,66 @@ class UserPreferencesDataStore(private val context: Context) {
         }
     }
 
-    // ── Per-Profile Isolated Trakt Credentials ──────────────────────────────
+    // ── Per-Profile Isolated Trakt Credentials & Optional Trakt Mode ─────────
+    // Trakt credentials are completely decoupled from Google/Firebase auth and linked emails.
+
+    val traktSyncEnabledFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        prefs[booleanKey(pid, Keys.TRAKT_SYNC_ENABLED_NAME)] ?: false
+    }
+
+    suspend fun isTraktSyncEnabled(): Boolean = traktSyncEnabledFlow.first()
+
+    suspend fun isTraktSyncEnabledForProfile(profileId: String): Boolean =
+        context.vseeDataStore.data.first()[booleanKey(profileId, Keys.TRAKT_SYNC_ENABLED_NAME)] ?: false
+
+    suspend fun setTraktSyncEnabled(enabled: Boolean) {
+        val pid = getActiveProfileId()
+        context.vseeDataStore.edit { prefs ->
+            prefs[booleanKey(pid, Keys.TRAKT_SYNC_ENABLED_NAME)] = enabled
+        }
+    }
+
+    val traktUsernameFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        prefs[stringKey(pid, Keys.TRAKT_USERNAME_NAME)]?.trim().orEmpty()
+    }
+
+    suspend fun getTraktUsername(): String = traktUsernameFlow.first()
+
+    val linkedTraktAccountFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        prefs[stringKey(pid, Keys.LINKED_TRAKT_ACCOUNT_NAME)]?.trim().orEmpty()
+    }
+
+    suspend fun getLinkedTraktAccount(): String = linkedTraktAccountFlow.first()
+
+    suspend fun setLinkedTraktAccount(traktAccountLabel: String) {
+        val pid = getActiveProfileId()
+        val clean = traktAccountLabel.trim()
+        context.vseeDataStore.edit { prefs ->
+            if (clean.isEmpty()) {
+                prefs.remove(stringKey(pid, Keys.LINKED_TRAKT_ACCOUNT_NAME))
+            } else {
+                prefs[stringKey(pid, Keys.LINKED_TRAKT_ACCOUNT_NAME)] = clean
+            }
+        }
+    }
+
+    suspend fun saveTraktIdentity(username: String, slug: String = "") {
+        val pid = getActiveProfileId()
+        val cleanUser = username.trim()
+        val cleanSlug = slug.trim()
+        context.vseeDataStore.edit { prefs ->
+            if (cleanUser.isNotEmpty()) {
+                prefs[stringKey(pid, Keys.TRAKT_USERNAME_NAME)] = cleanUser
+                prefs[stringKey(pid, Keys.LINKED_TRAKT_ACCOUNT_NAME)] = cleanUser
+            }
+            if (cleanSlug.isNotEmpty()) {
+                prefs[stringKey(pid, Keys.TRAKT_SLUG_NAME)] = cleanSlug
+            }
+        }
+    }
 
     val isTraktConnected: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
         val pid = activeProfileOf(prefs)
@@ -276,6 +349,9 @@ class UserPreferencesDataStore(private val context: Context) {
             prefs.remove(stringKey(profileId, Keys.TRAKT_ACCESS_TOKEN_NAME))
             prefs.remove(stringKey(profileId, Keys.TRAKT_REFRESH_TOKEN_NAME))
             prefs.remove(longKey(profileId, Keys.TRAKT_EXPIRES_AT_NAME))
+            prefs.remove(stringKey(profileId, Keys.TRAKT_USERNAME_NAME))
+            prefs.remove(stringKey(profileId, Keys.TRAKT_SLUG_NAME))
+            prefs.remove(stringKey(profileId, Keys.LINKED_TRAKT_ACCOUNT_NAME))
         }
     }
 
@@ -293,6 +369,94 @@ class UserPreferencesDataStore(private val context: Context) {
 
     suspend fun getTraktExpiresAtForProfile(profileId: String): Long =
         context.vseeDataStore.data.first()[longKey(profileId, Keys.TRAKT_EXPIRES_AT_NAME)] ?: 0L
+
+    // ── Linked Google/Cloud Account Emails (Supports Second Email) ──────────
+    // Completely independent of Trakt OAuth tokens.
+
+    val linkedEmailsFlow: Flow<List<String>> = context.vseeDataStore.data.map { prefs ->
+        decodeIdListJson(prefs[Keys.LINKED_EMAILS_JSON])
+            .map { com.example.data.repository.CanonicalSyncEngine.normalizeEmail(it) }
+            .filter { it.contains("@") }
+            .distinct()
+    }
+
+    suspend fun getLinkedEmails(): List<String> = linkedEmailsFlow.first()
+
+    val activeAccountEmailFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->
+        com.example.data.repository.CanonicalSyncEngine.normalizeEmail(prefs[Keys.ACTIVE_ACCOUNT_EMAIL])
+    }
+
+    suspend fun getActiveAccountEmail(): String = activeAccountEmailFlow.first()
+
+    suspend fun setActiveAccountEmail(email: String?) {
+        val normalized = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(email)
+        context.vseeDataStore.edit { prefs ->
+            if (normalized.isEmpty()) {
+                prefs.remove(Keys.ACTIVE_ACCOUNT_EMAIL)
+            } else {
+                prefs[Keys.ACTIVE_ACCOUNT_EMAIL] = normalized
+                val existing = decodeIdListJson(prefs[Keys.LINKED_EMAILS_JSON])
+                    .map { com.example.data.repository.CanonicalSyncEngine.normalizeEmail(it) }
+                    .filter { it.contains("@") }
+                if (normalized.contains("@") && normalized !in existing) {
+                    prefs[Keys.LINKED_EMAILS_JSON] = encodeIdListJson(existing + normalized)
+                }
+            }
+        }
+    }
+
+    suspend fun addLinkedEmail(email: String, makeActive: Boolean = false): List<String> {
+        val normalized = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(email)
+        if (!normalized.contains("@")) return getLinkedEmails()
+        var updated = emptyList<String>()
+        context.vseeDataStore.edit { prefs ->
+            val existing = decodeIdListJson(prefs[Keys.LINKED_EMAILS_JSON])
+                .map { com.example.data.repository.CanonicalSyncEngine.normalizeEmail(it) }
+                .filter { it.contains("@") }
+            updated = (existing + normalized).distinct()
+            prefs[Keys.LINKED_EMAILS_JSON] = encodeIdListJson(updated)
+            if (makeActive || prefs[Keys.ACTIVE_ACCOUNT_EMAIL].isNullOrBlank()) {
+                prefs[Keys.ACTIVE_ACCOUNT_EMAIL] = normalized
+            }
+        }
+        return updated
+    }
+
+    suspend fun setLinkedEmails(emails: Collection<String>) {
+        val clean = emails
+            .map { com.example.data.repository.CanonicalSyncEngine.normalizeEmail(it) }
+            .filter { it.contains("@") }
+            .distinct()
+        context.vseeDataStore.edit { prefs ->
+            prefs[Keys.LINKED_EMAILS_JSON] = encodeIdListJson(clean)
+        }
+    }
+
+    suspend fun unlinkEmail(email: String, fallbackPrimaryEmail: String? = null): List<String> {
+        val normalized = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(email)
+        val fallback = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(fallbackPrimaryEmail)
+        var updated = emptyList<String>()
+        context.vseeDataStore.edit { prefs ->
+            val existing = decodeIdListJson(prefs[Keys.LINKED_EMAILS_JSON])
+                .map { com.example.data.repository.CanonicalSyncEngine.normalizeEmail(it) }
+                .filter { it.contains("@") }
+            updated = existing.filterNot { it == normalized }
+            prefs[Keys.LINKED_EMAILS_JSON] = encodeIdListJson(updated)
+            val currentActive = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
+                prefs[Keys.ACTIVE_ACCOUNT_EMAIL]
+            )
+            if (currentActive == normalized) {
+                val nextActive = fallback.takeIf { it.isNotEmpty() && it != normalized }
+                    ?: updated.firstOrNull().orEmpty()
+                if (nextActive.isEmpty()) {
+                    prefs.remove(Keys.ACTIVE_ACCOUNT_EMAIL)
+                } else {
+                    prefs[Keys.ACTIVE_ACCOUNT_EMAIL] = nextActive
+                }
+            }
+        }
+        return updated
+    }
 
     // ── Device-Global Preferences ───────────────────────────────────────────
 

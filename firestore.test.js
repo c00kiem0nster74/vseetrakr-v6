@@ -558,4 +558,135 @@ test("PersonalRatings (0-4 scale): create, update, bounds, immutability, list, d
   await assertSucceeds(movieRef.delete());
 });
 
+test("Structured Profile Watchlists, Items, Progress, Ratings & LinkedEmails: owner CRUD + cross-user denial", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+  const nowMs = Date.now() - 1000;
+
+  // Root user account with linkedEmails
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      primaryEmail: "alice@gmail.com",
+      linkedEmails: ["alice@gmail.com", "alice.second@gmail.com"],
+      activeProfileId: "prof_main",
+      darkModeEnabled: true,
+      notificationsEnabled: true,
+      autoScrobbleEnabled: true,
+      preferredVodApp: "HEAT_VOD",
+      updatedAtMs: nowMs,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  const profileRef = aliceDb.collection("users").doc(ALICE_UID).collection("profiles").doc("prof_main");
+  await assertSucceeds(
+    profileRef.set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      name: "Primary",
+      accountEmail: "alice@gmail.com",
+      pinHash: "",
+      isDefault: true,
+      linkedTraktAccount: "trakt_user_x",
+      updatedAtMs: nowMs,
+      updatedAt: past,
+    })
+  );
+
+  const wlRef = profileRef.collection("watchlists").doc("custom_family");
+  await assertSucceeds(
+    wlRef.set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      listId: "custom_family",
+      name: "Family Night",
+      type: "local",
+      ownerEmail: "alice@gmail.com",
+      sourceListIds: [],
+      isRailEnabled: true,
+      isDeleted: false,
+      updatedAtMs: nowMs,
+      updatedAt: past,
+    })
+  );
+
+  const itemRef = wlRef.collection("items").doc("movie_550");
+  await assertSucceeds(
+    itemRef.set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      listId: "custom_family",
+      canonicalKey: "movie_550",
+      tmdbId: 550,
+      imdbId: "tt0137523",
+      mediaType: "movie",
+      title: "Fight Club",
+      year: 1999,
+      addedAtMs: nowMs,
+      updatedAtMs: nowMs,
+      isRemoved: false,
+    })
+  );
+
+  // Progress with unwatchedAtMs tombstone
+  const progRef = profileRef.collection("progress").doc("tv_1399_s1_e8");
+  await assertSucceeds(
+    progRef.set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      canonicalKey: "tv_1399_s1_e8",
+      tmdbId: 1399,
+      mediaType: "show",
+      season: 1,
+      episode: 8,
+      progressPct: 45.5,
+      isWatched: false,
+      lastWatchedAtMs: nowMs,
+      updatedAtMs: nowMs,
+    })
+  );
+
+  // Rating 0..4 valid, 5 rejected
+  const ratingRef = profileRef.collection("ratings").doc("movie_550");
+  await assertSucceeds(
+    ratingRef.set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      canonicalKey: "movie_550",
+      mediaType: "movie",
+      personalRating: 4,
+      updatedAtMs: nowMs,
+    })
+  );
+  await assertFails(
+    ratingRef.set({
+      userId: ALICE_UID,
+      profileId: "prof_main",
+      canonicalKey: "movie_550",
+      mediaType: "movie",
+      personalRating: 5,
+      updatedAtMs: nowMs,
+    })
+  );
+
+  // Cross-user isolation on nested profile subcollections
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("profiles").doc("prof_main").collection("watchlists").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("profiles").doc("prof_main").collection("watchlists").doc("custom_family").collection("items").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("profiles").doc("prof_main").collection("progress").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("profiles").doc("prof_main").collection("ratings").get()
+  );
+});
+
+
 

@@ -1,5 +1,6 @@
 package com.example.ember.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -66,13 +67,22 @@ fun PersonalRatingChip(
     testTag: String = "personal_rating_chip"
 ) {
     var showPicker by remember(title) { mutableStateOf(false) }
-    var pinHelpVisible by remember(title) { mutableStateOf(false) }
+    var showRatingDescription by remember(title) { mutableStateOf(false) }
 
     val activeLevel = PersonalRatingLevel.fromScore(currentScore)
     val chipInteraction = remember { MutableInteractionSource() }
     val chipFocused by chipInteraction.collectIsFocusedAsState()
-    val chipHovered by chipInteraction.collectIsHoveredAsState()
-    val showHelpNote = chipFocused || chipHovered || pinHelpVisible
+    val showHelpNote = showRatingDescription
+
+    LaunchedEffect(chipFocused, showPicker) {
+        if (!chipFocused && !showPicker && showRatingDescription) {
+            showRatingDescription = false
+        }
+    }
+
+    BackHandler(enabled = showRatingDescription && !showPicker) {
+        showRatingDescription = false
+    }
 
     val pillShape = TrakrStyle.PillShape
     val accentColor = when (activeLevel) {
@@ -94,7 +104,10 @@ fun PersonalRatingChip(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
-                    onClick = { showPicker = true },
+                    onClick = {
+                        showRatingDescription = !showRatingDescription
+                        showPicker = true
+                    },
                     interactionSource = chipInteraction,
                     shape = pillShape,
                     color = if (activeLevel != null) {
@@ -183,8 +196,12 @@ fun PersonalRatingChip(
             onSelectRating = { chosen ->
                 onSelectRating(chosen)
                 showPicker = false
+                showRatingDescription = false
             },
-            onDismiss = { showPicker = false }
+            onDismiss = {
+                showPicker = false
+                showRatingDescription = false
+            }
         )
     }
 }

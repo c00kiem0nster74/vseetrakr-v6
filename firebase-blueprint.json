@@ -25,6 +25,8 @@
         "vodLaunchMode": { "type": "string", "enum": ["BUILT_IN_AUTOPILOT", "WATCH_ON_VSEEBOX", "DIRECT_VOD"], "description": "Preferred VOD launch mode synced across devices" },
         "autoPlayOnLaunch": { "type": "boolean", "description": "Whether Watch on vSeeBox handoffs and Play on TV commands auto-play immediately" },
         "email": { "type": "string", "description": "Signed-in account email address" },
+        "primaryEmail": { "type": "string", "description": "Primary Google/Firebase account email" },
+        "linkedEmails": { "type": "array", "description": "Linked emails under the authenticated Firebase user" },
         "appVersion": { "type": "string", "description": "Last seen vSeeTrakr versionName" },
         "deviceModel": { "type": "string", "description": "Last seen Android TV device model" },
         "tier": { "type": "string", "enum": ["founder", "pro", "vip", "free", "beta"], "description": "Account entitlement tier (defaults to founder)" },
@@ -57,6 +59,8 @@
         "avatarColorHex": { "type": "string" },
         "kidFriendly": { "type": "boolean" },
         "preferredGenres": { "type": "array" },
+        "accountEmail": { "type": "string", "description": "Optional active linked email scoped to this profile" },
+        "linkedTraktAccount": { "type": "string", "description": "Optional Trakt sync-bridge metadata (never an auth key)" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

@@ -31,17 +31,25 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 class FirestoreSyncRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val dbOrNull: FirebaseFirestore?,
+    private val authOrNull: FirebaseAuth? = FirebaseRuntimeGuard.safeFirebaseAuth()
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        FirebaseRuntimeGuard.safeFirestore(context),
+        FirebaseRuntimeGuard.safeFirebaseAuth(context)
     )
 
+    private val db: FirebaseFirestore
+        get() = dbOrNull ?: throw IllegalStateException("Firebase Firestore is not initialized.")
+
+    private val auth: FirebaseAuth?
+        get() = authOrNull
+
+    val isAvailable: Boolean
+        get() = dbOrNull != null && authOrNull != null
+
     private fun requireUserId(): String =
-        auth.currentUser?.uid
+        auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
     private fun sanitizeDocId(raw: String): String =
@@ -50,7 +58,7 @@ class FirestoreSyncRepository(
     // --- OBSERVE STREAMS ---
 
     fun observeUserAccount(userId: String): Flow<UserAccount?> = flow {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(null)
             return@flow
         }
@@ -67,7 +75,7 @@ class FirestoreSyncRepository(
     }
 
     fun observeProfiles(userId: String): Flow<List<HouseholdProfile>> = flow {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(emptyList())
             return@flow
         }
@@ -84,7 +92,7 @@ class FirestoreSyncRepository(
     }
 
     fun observeWatchlists(userId: String): Flow<List<UserWatchlist>> = flow {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(emptyList())
             return@flow
         }
@@ -101,7 +109,7 @@ class FirestoreSyncRepository(
     }
 
     fun observeWatchlistItems(userId: String): Flow<List<WatchlistEntry>> = flow {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(emptyList())
             return@flow
         }
@@ -118,7 +126,7 @@ class FirestoreSyncRepository(
     }
 
     fun observeWatchedHistory(userId: String): Flow<List<WatchedRecord>> = flow {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(emptyList())
             return@flow
         }
@@ -135,7 +143,7 @@ class FirestoreSyncRepository(
     }
 
     fun observeEpisodeProgress(userId: String): Flow<List<EpisodeProgress>> = flow {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(emptyList())
             return@flow
         }
@@ -152,7 +160,7 @@ class FirestoreSyncRepository(
     }
 
     fun observePersonalRatings(userId: String): Flow<List<PersonalRatingDoc>> = flow {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(emptyList())
             return@flow
         }
@@ -270,7 +278,7 @@ class FirestoreSyncRepository(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         val exceptionToLog = firestoreError ?: (error as? Exception)
-        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+        if (exceptionToLog != null && auth?.currentUser?.uid == expectedUid) {
             handleFirestoreError(exceptionToLog, op, path)
         }
     }
@@ -287,7 +295,7 @@ class FirestoreSyncRepository(
             val safeName = displayName.trim().take(80).ifBlank { "vSeeBox Viewer" }
 
             if (!snap.exists()) {
-                val safeEmail = auth.currentUser?.email?.trim().orEmpty().take(160)
+                val safeEmail = auth?.currentUser?.email?.trim().orEmpty().take(160)
                 val safeAppVersion = com.example.BuildConfig.VERSION_NAME.take(64)
                 val safeDeviceModel = "${android.os.Build.MANUFACTURER.orEmpty()} ${android.os.Build.MODEL.orEmpty()}".trim().take(120)
                 userRef.set(
@@ -738,7 +746,7 @@ class FirestoreSyncRepository(
     // --- PLAY ON TV REMOTE LAUNCH COMMANDS ---
 
     fun observePendingTvCommands(userId: String): Flow<List<TvLaunchCommand>> = flow {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(emptyList())
             return@flow
         }
@@ -759,7 +767,7 @@ class FirestoreSyncRepository(
     }
 
     fun observeTvCommandStatus(userId: String, commandId: String): Flow<String?> = flow {
-        if (userId.isBlank() || commandId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || commandId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(null)
             return@flow
         }
@@ -851,7 +859,7 @@ class FirestoreSyncRepository(
     // --- CROSS-DEVICE CLOUD WATCHLISTS & PROGRESS SYNC (users/{uid}/watchlists & users/{uid}/progress) ---
 
     fun observeCloudWatchlists(userId: String): Flow<List<CloudWatchlistDoc>> = flow {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(emptyList())
             return@flow
         }
@@ -889,7 +897,7 @@ class FirestoreSyncRepository(
     }
 
     fun observeCloudProgress(userId: String): Flow<List<CloudProgressDoc>> = flow {
-        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+        if (dbOrNull == null || userId.isBlank() || auth?.currentUser?.uid != userId) {
             emit(emptyList())
             return@flow
         }
@@ -1582,13 +1590,402 @@ class FirestoreSyncRepository(
         fun profileWatchlistsCollectionPath(uid: String, profileId: String): String =
             "${profileDocumentPath(uid, profileId)}/watchlists"
 
+        fun profileWatchlistItemsCollectionPath(uid: String, profileId: String, listId: String): String =
+            "${profileWatchlistsCollectionPath(uid, profileId)}/${sanitizeStaticDocId(listId)}/items"
+
         fun profileProgressCollectionPath(uid: String, profileId: String): String =
             "${profileDocumentPath(uid, profileId)}/progress"
+
+        fun profileRatingsCollectionPath(uid: String, profileId: String): String =
+            "${profileDocumentPath(uid, profileId)}/ratings"
 
         fun isEligibleForCloudSync(profile: com.example.data.local.UserProfileEntity): Boolean =
             !profile.isKidsProfile
     }
+
+    // ── Structured Multi-Email & Profile-Scoped Cloud Sync Paths ────────────
+    // Paths:
+    //   users/{uid} (primaryEmail, linkedEmails[], updatedAtMs)
+    //   users/{uid}/profiles/{profileId} (name, accountEmail, pinHash, isDefault, linkedTraktAccount, updatedAtMs)
+    //   users/{uid}/profiles/{profileId}/watchlists/{listId} (name, type, ownerEmail, sourceListIds[], isRailEnabled, isDeleted, updatedAtMs)
+    //   users/{uid}/profiles/{profileId}/watchlists/{listId}/items/{itemKey} (canonicalKey, tmdbId, imdbId, mediaType, title, year, addedAtMs, updatedAtMs, isRemoved)
+    //   users/{uid}/profiles/{profileId}/progress/{mediaKey} (canonicalKey, tmdbId, mediaType, season, episode, progressPct, isWatched, lastWatchedAtMs, unwatchedAtMs, updatedAtMs)
+    //   users/{uid}/profiles/{profileId}/ratings/{mediaKey} (canonicalKey, mediaType, personalRating, updatedAtMs)
+
+    suspend fun upsertUserLinkedEmails(
+        primaryEmail: String,
+        linkedEmails: List<String>,
+        updatedAtMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val firestore = dbOrNull ?: return false
+        val uid = auth?.currentUser?.uid ?: return false
+        val normalizedPrimary = CanonicalSyncEngine.normalizeEmail(primaryEmail)
+        val normalizedLinked = (listOfNotNull(normalizedPrimary.takeIf { it.contains("@") }) +
+            linkedEmails.map { CanonicalSyncEngine.normalizeEmail(it) })
+            .filter { it.contains("@") }
+            .distinct()
+            .take(10)
+        return runCatching {
+            firestore.collection("users").document(uid).set(
+                mapOf(
+                    "userId" to uid,
+                    "primaryEmail" to normalizedPrimary,
+                    "linkedEmails" to normalizedLinked,
+                    "updatedAtMs" to updatedAtMs,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ),
+                SetOptions.merge()
+            ).await()
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun fetchUserLinkedEmails(): Pair<String, List<String>>? {
+        val firestore = dbOrNull ?: return null
+        val uid = auth?.currentUser?.uid ?: return null
+        return runCatching {
+            val snap = firestore.collection("users").document(uid).get().await()
+            if (!snap.exists()) return@runCatching null
+            val primary = CanonicalSyncEngine.normalizeEmail(
+                snap.getString("primaryEmail") ?: snap.getString("email")
+            )
+            val rawList = snap.get("linkedEmails") as? List<*>
+            val linked = rawList.orEmpty()
+                .mapNotNull { it as? String }
+                .map { CanonicalSyncEngine.normalizeEmail(it) }
+                .filter { it.contains("@") }
+                .distinct()
+            primary to linked
+        }.getOrNull()
+    }
+
+    suspend fun upsertProfileMetadata(
+        profileId: String,
+        name: String,
+        accountEmail: String,
+        pinHash: String = "",
+        isDefault: Boolean = profileId == com.example.data.local.UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID,
+        linkedTraktAccount: String = "",
+        updatedAtMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val firestore = dbOrNull ?: return false
+        val uid = auth?.currentUser?.uid ?: return false
+        val safeProfile = sanitizeDocId(profileId)
+        return runCatching {
+            firestore.collection("users").document(uid)
+                .collection("profiles").document(safeProfile)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "profileId" to safeProfile,
+                        "name" to name.trim().take(80).ifBlank { "Primary" },
+                        "accountEmail" to CanonicalSyncEngine.normalizeEmail(accountEmail).take(160),
+                        "pinHash" to pinHash.trim().take(128),
+                        "isDefault" to isDefault,
+                        "linkedTraktAccount" to linkedTraktAccount.trim().take(120),
+                        "updatedAtMs" to updatedAtMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun upsertProfileWatchlist(
+        profileId: String,
+        listId: String,
+        name: String,
+        type: String,
+        ownerEmail: String,
+        sourceListIds: List<String> = emptyList(),
+        isRailEnabled: Boolean = false,
+        isDeleted: Boolean = false,
+        updatedAtMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val firestore = dbOrNull ?: return false
+        val uid = auth?.currentUser?.uid ?: return false
+        val safeProfile = sanitizeDocId(profileId)
+        val safeListId = sanitizeDocId(listId)
+        return runCatching {
+            firestore.collection("users").document(uid)
+                .collection("profiles").document(safeProfile)
+                .collection("watchlists").document(safeListId)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "profileId" to safeProfile,
+                        "listId" to safeListId,
+                        "name" to name.trim().take(120).ifBlank { "Watchlist" },
+                        "type" to type.trim().take(40).ifBlank { "local" },
+                        "ownerEmail" to CanonicalSyncEngine.normalizeEmail(ownerEmail).take(160),
+                        "sourceListIds" to sourceListIds.map { sanitizeDocId(it) }.distinct().take(20),
+                        "isRailEnabled" to isRailEnabled,
+                        "isDeleted" to isDeleted,
+                        "updatedAtMs" to updatedAtMs,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ),
+                    SetOptions.merge()
+                ).await()
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun fetchProfileWatchlists(
+        profileId: String,
+        ownerEmailFilter: String? = null
+    ): List<StructuredWatchlistDoc> {
+        val firestore = dbOrNull ?: return emptyList()
+        val uid = auth?.currentUser?.uid ?: return emptyList()
+        val safeProfile = sanitizeDocId(profileId)
+        val normalizedFilter = CanonicalSyncEngine.normalizeEmail(ownerEmailFilter)
+        return runCatching {
+            val snap = firestore.collection("users").document(uid)
+                .collection("profiles").document(safeProfile)
+                .collection("watchlists")
+                .get().await()
+            snap.documents.mapNotNull { doc ->
+                val owner = CanonicalSyncEngine.normalizeEmail(doc.getString("ownerEmail"))
+                if (normalizedFilter.isNotEmpty() && owner.isNotEmpty() && owner != normalizedFilter) {
+                    return@mapNotNull null
+                }
+                val sourceListIds = (doc.get("sourceListIds") as? List<*>)
+                    .orEmpty().mapNotNull { it as? String }
+                StructuredWatchlistDoc(
+                    listId = doc.id,
+                    name = doc.getString("name")?.trim().orEmpty().ifBlank { "Watchlist" },
+                    type = doc.getString("type")?.trim().orEmpty().ifBlank { "local" },
+                    ownerEmail = owner,
+                    sourceListIds = sourceListIds,
+                    isRailEnabled = doc.getBoolean("isRailEnabled") ?: false,
+                    isDeleted = doc.getBoolean("isDeleted") ?: false,
+                    updatedAtMs = doc.getLong("updatedAtMs") ?: 0L
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun upsertProfileWatchlistItem(
+        profileId: String,
+        listId: String,
+        item: WatchlistItemSyncRecord
+    ): Boolean {
+        val firestore = dbOrNull ?: return false
+        val uid = auth?.currentUser?.uid ?: return false
+        val safeProfile = sanitizeDocId(profileId)
+        val safeListId = sanitizeDocId(listId)
+        val safeItemKey = sanitizeDocId(item.itemKey.ifBlank { item.canonicalKey })
+        return runCatching {
+            firestore.collection("users").document(uid)
+                .collection("profiles").document(safeProfile)
+                .collection("watchlists").document(safeListId)
+                .collection("items").document(safeItemKey)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "profileId" to safeProfile,
+                        "listId" to safeListId,
+                        "canonicalKey" to item.canonicalKey.ifBlank { safeItemKey }.take(120),
+                        "tmdbId" to item.tmdbId.coerceAtLeast(0).toLong(),
+                        "imdbId" to item.imdbId.trim().take(32),
+                        "mediaType" to item.mediaType.trim().lowercase().take(16).ifBlank { "movie" },
+                        "title" to item.title.trim().take(200),
+                        "year" to item.year.coerceIn(0, 3000).toLong(),
+                        "addedAtMs" to item.addedAtMs,
+                        "updatedAtMs" to item.updatedAtMs,
+                        "isRemoved" to item.isRemoved
+                    ),
+                    SetOptions.merge()
+                ).await()
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun fetchProfileWatchlistItems(
+        profileId: String,
+        listId: String
+    ): List<WatchlistItemSyncRecord> {
+        val firestore = dbOrNull ?: return emptyList()
+        val uid = auth?.currentUser?.uid ?: return emptyList()
+        val safeProfile = sanitizeDocId(profileId)
+        val safeListId = sanitizeDocId(listId)
+        return runCatching {
+            val snap = firestore.collection("users").document(uid)
+                .collection("profiles").document(safeProfile)
+                .collection("watchlists").document(safeListId)
+                .collection("items")
+                .get().await()
+            snap.documents.map { doc ->
+                val canonical = doc.getString("canonicalKey")?.trim().orEmpty().ifBlank { doc.id }
+                WatchlistItemSyncRecord(
+                    itemKey = doc.id,
+                    canonicalKey = canonical,
+                    tmdbId = (doc.getLong("tmdbId") ?: 0L).toInt(),
+                    imdbId = doc.getString("imdbId").orEmpty(),
+                    mediaType = doc.getString("mediaType").orEmpty().ifBlank { "movie" },
+                    title = doc.getString("title").orEmpty(),
+                    year = (doc.getLong("year") ?: 0L).toInt(),
+                    addedAtMs = doc.getLong("addedAtMs") ?: 0L,
+                    updatedAtMs = doc.getLong("updatedAtMs") ?: 0L,
+                    isRemoved = doc.getBoolean("isRemoved") ?: false
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun upsertProfileProgress(
+        profileId: String,
+        canonicalKey: String,
+        tmdbId: Int,
+        mediaType: String,
+        season: Int = 0,
+        episode: Int = 0,
+        progressPct: Double,
+        isWatched: Boolean,
+        lastWatchedAtMs: Long? = null,
+        unwatchedAtMs: Long? = null,
+        updatedAtMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val firestore = dbOrNull ?: return false
+        val uid = auth?.currentUser?.uid ?: return false
+        val safeProfile = sanitizeDocId(profileId)
+        val safeMediaKey = sanitizeDocId(canonicalKey)
+        return runCatching {
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "profileId" to safeProfile,
+                "canonicalKey" to safeMediaKey,
+                "tmdbId" to tmdbId.coerceAtLeast(0).toLong(),
+                "mediaType" to mediaType.trim().lowercase().take(16).ifBlank { "movie" },
+                "season" to season.coerceAtLeast(0).toLong(),
+                "episode" to episode.coerceAtLeast(0).toLong(),
+                "progressPct" to progressPct.coerceIn(0.0, 100.0),
+                "isWatched" to isWatched,
+                "updatedAtMs" to updatedAtMs
+            )
+            if (lastWatchedAtMs != null && lastWatchedAtMs > 0L) {
+                payload["lastWatchedAtMs"] = lastWatchedAtMs
+            }
+            if (unwatchedAtMs != null && unwatchedAtMs > 0L) {
+                payload["unwatchedAtMs"] = unwatchedAtMs
+            }
+            firestore.collection("users").document(uid)
+                .collection("profiles").document(safeProfile)
+                .collection("progress").document(safeMediaKey)
+                .set(payload, SetOptions.merge()).await()
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun fetchProfileProgress(profileId: String): List<StructuredProgressDoc> {
+        val firestore = dbOrNull ?: return emptyList()
+        val uid = auth?.currentUser?.uid ?: return emptyList()
+        val safeProfile = sanitizeDocId(profileId)
+        return runCatching {
+            val snap = firestore.collection("users").document(uid)
+                .collection("profiles").document(safeProfile)
+                .collection("progress")
+                .get().await()
+            snap.documents.map { doc ->
+                StructuredProgressDoc(
+                    canonicalKey = doc.getString("canonicalKey")?.trim().orEmpty().ifBlank { doc.id },
+                    tmdbId = (doc.getLong("tmdbId") ?: 0L).toInt(),
+                    mediaType = doc.getString("mediaType").orEmpty().ifBlank { "movie" },
+                    season = (doc.getLong("season") ?: 0L).toInt(),
+                    episode = (doc.getLong("episode") ?: 0L).toInt(),
+                    progressPct = doc.getDouble("progressPct") ?: 0.0,
+                    isWatched = doc.getBoolean("isWatched") ?: false,
+                    lastWatchedAtMs = doc.getLong("lastWatchedAtMs"),
+                    unwatchedAtMs = doc.getLong("unwatchedAtMs"),
+                    updatedAtMs = doc.getLong("updatedAtMs") ?: 0L
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun upsertProfileRating(
+        profileId: String,
+        canonicalKey: String,
+        mediaType: String,
+        personalRating: Int,
+        updatedAtMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val firestore = dbOrNull ?: return false
+        val uid = auth?.currentUser?.uid ?: return false
+        val safeProfile = sanitizeDocId(profileId)
+        val safeMediaKey = sanitizeDocId(canonicalKey)
+        return runCatching {
+            firestore.collection("users").document(uid)
+                .collection("profiles").document(safeProfile)
+                .collection("ratings").document(safeMediaKey)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "profileId" to safeProfile,
+                        "canonicalKey" to safeMediaKey,
+                        "mediaType" to mediaType.trim().lowercase().take(16).ifBlank { "movie" },
+                        "personalRating" to personalRating.coerceIn(0, 4).toLong(),
+                        "updatedAtMs" to updatedAtMs
+                    ),
+                    SetOptions.merge()
+                ).await()
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun fetchProfileRatings(profileId: String): List<StructuredRatingDoc> {
+        val firestore = dbOrNull ?: return emptyList()
+        val uid = auth?.currentUser?.uid ?: return emptyList()
+        val safeProfile = sanitizeDocId(profileId)
+        return runCatching {
+            val snap = firestore.collection("users").document(uid)
+                .collection("profiles").document(safeProfile)
+                .collection("ratings")
+                .get().await()
+            snap.documents.mapNotNull { doc ->
+                val rating = doc.getLong("personalRating")?.toInt() ?: return@mapNotNull null
+                if (rating !in 0..4) return@mapNotNull null
+                StructuredRatingDoc(
+                    canonicalKey = doc.getString("canonicalKey")?.trim().orEmpty().ifBlank { doc.id },
+                    mediaType = doc.getString("mediaType").orEmpty().ifBlank { "movie" },
+                    personalRating = rating,
+                    updatedAtMs = doc.getLong("updatedAtMs") ?: 0L
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
 }
+
+data class StructuredWatchlistDoc(
+    val listId: String,
+    val name: String,
+    val type: String = "local",
+    val ownerEmail: String = "",
+    val sourceListIds: List<String> = emptyList(),
+    val isRailEnabled: Boolean = false,
+    val isDeleted: Boolean = false,
+    val updatedAtMs: Long = 0L
+)
+
+data class StructuredProgressDoc(
+    val canonicalKey: String,
+    val tmdbId: Int = 0,
+    val mediaType: String = "movie",
+    val season: Int = 0,
+    val episode: Int = 0,
+    val progressPct: Double = 0.0,
+    val isWatched: Boolean = false,
+    val lastWatchedAtMs: Long? = null,
+    val unwatchedAtMs: Long? = null,
+    val updatedAtMs: Long = 0L
+)
+
+data class StructuredRatingDoc(
+    val canonicalKey: String,
+    val mediaType: String = "movie",
+    val personalRating: Int = 0,
+    val updatedAtMs: Long = 0L
+)
 
 sealed interface ProfileCloudSyncOutcome {
     data class SkippedKidsProfile(val profileId: String) : ProfileCloudSyncOutcome

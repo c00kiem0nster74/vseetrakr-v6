@@ -298,6 +298,7 @@ data class HomeRailConfigItem(
     companion object {
         // The 11 Nabo-style Curated Home Rails (exact order 1..11)
         const val BUILTIN_SEASONAL_PICKS = "builtin_seasonal_picks"
+        const val BUILTIN_FULL_CATALOG = "builtin_full_catalog"
         const val BUILTIN_RECOMMENDED_FOR_YOU = "builtin_recommended_for_you"
         const val BUILTIN_IN_THEATERS_NOW = "builtin_in_theaters_now"
         const val BUILTIN_NEWLY_AVAILABLE = "builtin_newly_available"
@@ -312,13 +313,22 @@ data class HomeRailConfigItem(
         // Optional legacy curated rail preserved for compatibility
         const val BUILTIN_HALLMARK = "builtin_hallmark"
 
-        /** Curated home rails in default display order (Recommended is Discover-only). */
+        /** Curated home rails in default display order (Recommended is Discover-only; Full Catalog appears on both Home & Discover). */
         val CURATED_11_SPECS: List<CuratedHomeRailSpec> = listOf(
             CuratedHomeRailSpec(
                 railId = BUILTIN_SEASONAL_PICKS,
                 title = "Seasonal Picks",
                 sourceLabel = "CURATED • SEASONAL",
                 defaultOrder = 1,
+                mediaTypeHint = null,
+                isDefaultEnabled = true,
+                isUpcomingByDefault = false
+            ),
+            CuratedHomeRailSpec(
+                railId = BUILTIN_FULL_CATALOG,
+                title = "Full Catalog",
+                sourceLabel = "CURATED • CATALOG",
+                defaultOrder = 2,
                 mediaTypeHint = null,
                 isDefaultEnabled = true,
                 isUpcomingByDefault = false

@@ -242,9 +242,10 @@ interface VSeeTrakrDao {
         SyncedWatchlistEntity::class,
         SyncedWatchlistItemEntity::class,
         TmdbPosterCacheEntity::class,
-        UserProfileEntity::class
+        UserProfileEntity::class,
+        PendingScrobbleEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class VSeeTrakrDatabase : RoomDatabase() {
@@ -254,6 +255,7 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
     abstract fun syncedWatchlistDao(): SyncedWatchlistDao
     abstract fun tmdbPosterCacheDao(): TmdbPosterCacheDao
     abstract fun userProfileDao(): UserProfileDao
+    abstract fun pendingScrobbleDao(): PendingScrobbleDao
 
     companion object {
         @Volatile
@@ -477,6 +479,51 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 7 -> 8: Adds offline-first `pending_scrobbles` outbox table, explicit
+         * `unwatchedAtMs` progress tombstones, email-scoped `ownerEmail` + soft-delete/removal
+         * tombstones on watchlists/items, and profile `accountEmail` / `linkedTraktAccount` metadata.
+         */
+        val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `movie_watch_progress` ADD COLUMN `unwatchedAtMs` INTEGER")
+                db.execSQL("ALTER TABLE `episode_watch_progress` ADD COLUMN `unwatchedAtMs` INTEGER")
+
+                db.execSQL("ALTER TABLE `synced_watchlists` ADD COLUMN `ownerEmail` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `synced_watchlists` ADD COLUMN `isDeleted` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `synced_watchlists` ADD COLUMN `sourceListIdsJson` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_synced_watchlists_ownerEmail` ON `synced_watchlists` (`ownerEmail`)")
+
+                db.execSQL("ALTER TABLE `synced_watchlist_items` ADD COLUMN `isRemoved` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `synced_watchlist_items` ADD COLUMN `updatedAtMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `synced_watchlist_items` SET `updatedAtMs` = `addedAtMs` WHERE `updatedAtMs` = 0")
+
+                db.execSQL("ALTER TABLE `user_profiles` ADD COLUMN `accountEmail` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `user_profiles` ADD COLUMN `linkedTraktAccount` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `user_profiles` ADD COLUMN `updatedAtMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE `user_profiles` SET `updatedAtMs` = `createdAtMs` WHERE `updatedAtMs` = 0")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_scrobbles` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `profileId` TEXT NOT NULL,
+                        `ownerEmail` TEXT NOT NULL,
+                        `target` TEXT NOT NULL,
+                        `opType` TEXT NOT NULL,
+                        `canonicalKey` TEXT NOT NULL,
+                        `payloadJson` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        `retryCount` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_scrobbles_profileId` ON `pending_scrobbles` (`profileId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_scrobbles_target` ON `pending_scrobbles` (`target`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pending_scrobbles_createdAtMs` ON `pending_scrobbles` (`createdAtMs`)")
+            }
+        }
+
         fun getInstance(context: Context): VSeeTrakrDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -484,7 +531,15 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
                     VSeeTrakrDatabase::class.java,
                     "vseetrakr_cache.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
+                    )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                             super.onCreate(db)
@@ -492,8 +547,8 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
                             db.execSQL(
                                 """
                                 INSERT OR IGNORE INTO `user_profiles`
-                                (`id`, `name`, `avatarColorHex`, `avatarInitials`, `pinCode`, `isKidsProfile`, `askOnStartup`, `createdAtMs`)
-                                VALUES ('${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID}', '${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_NAME}', '${UserProfileEntity.DEFAULT_PRIMARY_COLOR_HEX}', 'P', NULL, 0, 0, $nowMs)
+                                (`id`, `name`, `avatarColorHex`, `avatarInitials`, `pinCode`, `isKidsProfile`, `askOnStartup`, `createdAtMs`, `accountEmail`, `linkedTraktAccount`, `updatedAtMs`)
+                                VALUES ('${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID}', '${UserProfileEntity.DEFAULT_PRIMARY_PROFILE_NAME}', '${UserProfileEntity.DEFAULT_PRIMARY_COLOR_HEX}', 'P', NULL, 0, 0, $nowMs, '', '', $nowMs)
                                 """.trimIndent()
                             )
                         }

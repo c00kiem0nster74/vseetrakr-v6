@@ -8,6 +8,9 @@ import com.example.model.VodTitle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -22,10 +25,14 @@ import java.util.Locale
 class TraktHubManager(
     private val authManager: TraktAuthManager,
     private val client: OkHttpClient = OkHttpClient(),
-    private val apiBaseUrl: String = TraktAuthManager.DEFAULT_API_BASE
+    private val apiBaseUrl: String = TraktAuthManager.DEFAULT_API_BASE,
+    private val requestPacingMs: Long = DEFAULT_REQUEST_PACING_MS
 ) {
     private val baseUrl = apiBaseUrl.trimEnd('/')
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val pacingMutex = Mutex()
+    @Volatile
+    private var lastRequestAtMs: Long = 0L
 
     private data class TraktHttpResponse(
         val code: Int,
@@ -33,14 +40,29 @@ class TraktHubManager(
         val body: String
     )
 
+    private suspend fun paceTraktRequest() {
+        val spacing = requestPacingMs.coerceAtLeast(0L)
+        if (spacing <= 0L) return
+        pacingMutex.withLock {
+            val now = System.currentTimeMillis()
+            val elapsed = now - lastRequestAtMs
+            if (lastRequestAtMs > 0L && elapsed in 0 until spacing) {
+                delay(spacing - elapsed)
+            }
+            lastRequestAtMs = System.currentTimeMillis()
+        }
+    }
+
     /**
-     * Executes an authenticated Trakt API request and automatically forces a single OAuth token
-     * refresh + retry on HTTP 401 across every read and write endpoint.
+     * Executes an authenticated Trakt API request ONLY when optional Trakt sync mode is enabled
+     * and valid tokens exist. Paces requests (~1100ms) and automatically retries once on HTTP 401.
      */
     private suspend fun executeAuthenticated(
         buildRequest: (token: String) -> Request
     ): TraktHttpResponse? {
-        val token = authManager.getValidAccessToken() ?: return null
+        if (!authManager.isTraktSyncEnabled()) return null
+        val token = authManager.getValidAccessToken(requireSyncEnabled = true) ?: return null
+        paceTraktRequest()
         val first = runCatching {
             client.newCall(buildRequest(token)).execute().use { resp ->
                 TraktHttpResponse(resp.code, resp.isSuccessful, resp.body?.string().orEmpty())
@@ -49,8 +71,10 @@ class TraktHubManager(
 
         if (first.code != 401) return first
 
-        val refreshed = authManager.getValidAccessToken(forceRefresh = true) ?: return first
+        val refreshed = authManager.getValidAccessToken(forceRefresh = true, requireSyncEnabled = true)
+            ?: return first
         if (refreshed == token) return first
+        paceTraktRequest()
         return runCatching {
             client.newCall(buildRequest(refreshed)).execute().use { resp ->
                 TraktHttpResponse(resp.code, resp.isSuccessful, resp.body?.string().orEmpty())
@@ -637,6 +661,7 @@ class TraktHubManager(
     }
 
     suspend fun resolveTraktIdFromTmdb(isTvShow: Boolean, tmdbId: Int): Int = withContext(Dispatchers.IO) {
+        if (!authManager.isTraktSyncEnabled()) return@withContext 0
         if (tmdbId <= 0 || !authManager.isClientConfigured()) return@withContext 0
         val type = if (isTvShow) "show" else "movie"
         val req = Request.Builder()
@@ -647,6 +672,7 @@ class TraktHubManager(
             .header("trakt-api-key", authManager.clientId)
             .build()
         try {
+            paceTraktRequest()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext 0
                 val arr = JSONArray(resp.body?.string() ?: "[]")
@@ -825,10 +851,12 @@ class TraktHubManager(
         url: String,
         mediaType: MediaType
     ): List<TraktMediaItem> {
+        if (!authManager.isTraktSyncEnabled()) return emptyList()
         val authed = executeAuthenticated { token -> buildGet(url, token) }
         val body = when {
             authed != null && authed.isSuccessful -> authed.body
             authManager.clientId.isNotBlank() -> runCatching {
+                paceTraktRequest()
                 val req = Request.Builder()
                     .url(url)
                     .get()
@@ -1224,6 +1252,7 @@ class TraktHubManager(
             .build()
 
     companion object {
+        const val DEFAULT_REQUEST_PACING_MS = 1100L
         const val CALENDAR_LOOKBACK_DAYS = 14L
         const val CALENDAR_LOOKAHEAD_DAYS = 7L
         const val CALENDAR_WINDOW_DAYS = 21

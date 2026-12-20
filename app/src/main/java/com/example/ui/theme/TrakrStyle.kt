@@ -466,6 +466,7 @@ fun TrakrCollapsibleSearchControl(
     query: String,
     onQueryChange: (String) -> Unit,
     onVoiceMessage: (String) -> Unit,
+    onSubmitSearch: (String) -> Unit = onQueryChange,
     placeholder: String = "Search",
     voicePrompt: String = "Say a movie or TV show title",
     onClearWhenEmpty: (() -> Unit)? = null,
@@ -486,13 +487,30 @@ fun TrakrCollapsibleSearchControl(
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val spoken = result.data
+        val rawSpoken = result.data
             ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             ?.firstOrNull()
-            ?.trim()
-        if (!spoken.isNullOrBlank()) {
+        val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(rawSpoken)
+        if (normalized.isNotBlank()) {
             isExpanded = true
-            onQueryChange(spoken)
+            keyboardController?.hide()
+            onQueryChange(normalized)
+            onSubmitSearch(normalized)
+        }
+    }
+
+    fun launchVoiceRecognition() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(RecognizerIntent.EXTRA_PROMPT, voicePrompt)
+        }
+        try {
+            voiceLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            onVoiceMessage("Voice search is not available on this device.")
         }
     }
 
@@ -532,6 +550,17 @@ fun TrakrCollapsibleSearchControl(
             modifier = modifier
                 .size(TrakrStyle.TopBarControlHeight)
                 .focusRequester(triggerFocusRequester)
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown &&
+                        (ev.key == Key.Search || ev.key == Key.VoiceAssist)
+                    ) {
+                        isExpanded = true
+                        launchVoiceRecognition()
+                        true
+                    } else {
+                        false
+                    }
+                }
                 .tvFocusBorderOverlay(focused = triggerFocused, shape = CircleShape, focusScale = 1.0f)
                 .testTag(triggerTestTag)
         ) {
@@ -585,7 +614,12 @@ fun TrakrCollapsibleSearchControl(
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
-                        onSearch = { keyboardController?.hide() }
+                        onSearch = {
+                            val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(query)
+                            if (normalized != query) onQueryChange(normalized)
+                            onSubmitSearch(normalized)
+                            keyboardController?.hide()
+                        }
                     ),
                     decorationBox = { innerTextField ->
                         Box(
@@ -609,6 +643,11 @@ fun TrakrCollapsibleSearchControl(
                         .focusRequester(inputFocusRequester)
                         .onPreviewKeyEvent { ev ->
                             when {
+                                ev.type == KeyEventType.KeyDown &&
+                                    (ev.key == Key.Search || ev.key == Key.VoiceAssist) -> {
+                                    launchVoiceRecognition()
+                                    true
+                                }
                                 ev.type == KeyEventType.KeyDown && ev.key == Key.Back -> {
                                     keyboardController?.hide()
                                     if (query.isEmpty()) {
@@ -634,6 +673,7 @@ fun TrakrCollapsibleSearchControl(
                     onClick = {
                         if (query.isNotEmpty()) {
                             onQueryChange("")
+                            onSubmitSearch("")
                         } else {
                             onClearWhenEmpty?.invoke()
                             isExpanded = false
@@ -662,20 +702,7 @@ fun TrakrCollapsibleSearchControl(
                 val micInteraction = remember { MutableInteractionSource() }
                 val micFocused by micInteraction.collectIsFocusedAsState()
                 Surface(
-                    onClick = {
-                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                            putExtra(
-                                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                            )
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, voicePrompt)
-                        }
-                        try {
-                            voiceLauncher.launch(intent)
-                        } catch (_: ActivityNotFoundException) {
-                            onVoiceMessage("Voice search is not available on this device.")
-                        }
-                    },
+                    onClick = { launchVoiceRecognition() },
                     interactionSource = micInteraction,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,

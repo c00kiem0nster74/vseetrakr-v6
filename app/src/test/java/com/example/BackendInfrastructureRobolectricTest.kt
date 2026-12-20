@@ -215,6 +215,7 @@ class BackendInfrastructureRobolectricTest {
                 refreshToken = "test_trakt_refresh",
                 expiresAtSec = (System.currentTimeMillis() / 1000L) + 3600L
             )
+            prefs.setTraktSyncEnabled(true)
 
             val authManager = TraktAuthManager(
                 prefs = prefs,

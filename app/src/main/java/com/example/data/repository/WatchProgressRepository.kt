@@ -669,7 +669,8 @@ class WatchProgressRepository(
             progress = if (watched) 1.0f else 0.0f,
             isWatched = watched,
             lastWatchedAtMs = if (watched) now else null,
-            updatedAtMs = now
+            updatedAtMs = now,
+            unwatchedAtMs = if (watched) null else now
         )
         dao.upsertMovieProgress(entity)
         triggerBackgroundSync(
@@ -727,7 +728,8 @@ class WatchProgressRepository(
             isSeasonPremiere = existing?.isSeasonPremiere == true,
             isSeriesPremiere = existing?.isSeriesPremiere == true,
             isSeasonFinale = existing?.isSeasonFinale == true,
-            isSeriesFinale = existing?.isSeriesFinale == true
+            isSeriesFinale = existing?.isSeriesFinale == true,
+            unwatchedAtMs = if (watched) null else now
         )
         dao.upsertEpisode(entity)
         if (enqueueSync) {
@@ -936,39 +938,158 @@ class WatchProgressRepository(
     }
 
     /**
-     * Timestamp-based conflict resolution (latest updatedAtMs wins) for remote movie progress.
+     * Deterministic conflict resolution for remote movie progress:
+     * compares lastWatchedAtMs first, prefers isWatched=true on ties/clock skew (unless an explicit
+     * newer unwatchedAtMs tombstone exists), and retains higher progressPct within the same session.
      */
     suspend fun reconcileRemoteMovieProgress(remote: MovieWatchProgressEntity): Boolean {
         val local = dao.getMovieProgress(remote.mediaKey)
-        if (local == null || remote.updatedAtMs > local.updatedAtMs) {
+        if (local == null) {
             dao.upsertMovieProgress(remote)
             return true
         }
-        return false
+        val resolved = CanonicalSyncEngine.resolveProgressConflict(
+            local = ProgressSyncState(
+                canonicalKey = local.mediaKey,
+                tmdbId = local.tmdbId,
+                mediaType = "MOVIE",
+                progressPct = kotlin.math.round(local.progress * 100f).toInt().coerceIn(0, 100),
+                isWatched = local.isWatched,
+                lastWatchedAtMs = local.lastWatchedAtMs,
+                unwatchedAtMs = local.unwatchedAtMs,
+                updatedAtMs = local.updatedAtMs
+            ),
+            remote = ProgressSyncState(
+                canonicalKey = remote.mediaKey,
+                tmdbId = remote.tmdbId,
+                mediaType = "MOVIE",
+                progressPct = kotlin.math.round(remote.progress * 100f).toInt().coerceIn(0, 100),
+                isWatched = remote.isWatched,
+                lastWatchedAtMs = remote.lastWatchedAtMs,
+                unwatchedAtMs = remote.unwatchedAtMs,
+                updatedAtMs = remote.updatedAtMs
+            )
+        )
+        val merged = local.copy(
+            tmdbId = if (remote.tmdbId > 0) remote.tmdbId else local.tmdbId,
+            traktId = if (remote.traktId > 0) remote.traktId else local.traktId,
+            imdbId = remote.imdbId.ifBlank { local.imdbId },
+            title = remote.title.ifBlank { local.title },
+            progress = (resolved.progressPct / 100.0).toFloat().coerceIn(0f, 1f),
+            isWatched = resolved.isWatched,
+            lastWatchedAtMs = resolved.lastWatchedAtMs,
+            unwatchedAtMs = resolved.unwatchedAtMs,
+            updatedAtMs = maxOf(local.updatedAtMs, remote.updatedAtMs, resolved.updatedAtMs)
+        )
+        val changed = merged.isWatched != local.isWatched ||
+            kotlin.math.abs(merged.progress - local.progress) > 0.001f ||
+            merged.lastWatchedAtMs != local.lastWatchedAtMs ||
+            merged.unwatchedAtMs != local.unwatchedAtMs
+        if (changed) {
+            dao.upsertMovieProgress(merged)
+        }
+        return changed
     }
 
     /**
-     * Timestamp-based conflict resolution (latest updatedAtMs wins) for remote episode progress.
+     * Deterministic conflict resolution for remote episode progress using
+     * [CanonicalSyncEngine.resolveProgressConflict].
      */
     suspend fun reconcileRemoteEpisodeProgress(remote: EpisodeWatchProgressEntity): Boolean {
         val local = dao.getEpisode(remote.episodeKey)
-        if (local == null || remote.updatedAtMs > local.updatedAtMs) {
-            val merged = if (local != null) {
-                remote.copy(
-                    title = remote.title.ifBlank { local.title },
-                    overview = remote.overview.ifBlank { local.overview },
-                    airDate = remote.airDate ?: local.airDate,
-                    stillUrl = remote.stillUrl ?: local.stillUrl,
-                    runtimeMinutes = if (remote.runtimeMinutes > 0) remote.runtimeMinutes else local.runtimeMinutes,
-                    voteAverage = if (remote.voteAverage > 0.0) remote.voteAverage else local.voteAverage
-                )
-            } else {
-                remote
-            }
-            dao.upsertEpisode(merged)
+        if (local == null) {
+            dao.upsertEpisode(remote)
             return true
         }
-        return false
+        val resolved = CanonicalSyncEngine.resolveProgressConflict(
+            local = ProgressSyncState(
+                canonicalKey = local.episodeKey,
+                tmdbId = local.showTmdbId,
+                mediaType = "SHOW",
+                season = local.seasonNumber,
+                episode = local.episodeNumber,
+                progressPct = kotlin.math.round(local.progress * 100f).toInt().coerceIn(0, 100),
+                isWatched = local.isWatched,
+                lastWatchedAtMs = local.lastWatchedAtMs,
+                unwatchedAtMs = local.unwatchedAtMs,
+                updatedAtMs = local.updatedAtMs
+            ),
+            remote = ProgressSyncState(
+                canonicalKey = remote.episodeKey,
+                tmdbId = remote.showTmdbId,
+                mediaType = "SHOW",
+                season = remote.seasonNumber,
+                episode = remote.episodeNumber,
+                progressPct = kotlin.math.round(remote.progress * 100f).toInt().coerceIn(0, 100),
+                isWatched = remote.isWatched,
+                lastWatchedAtMs = remote.lastWatchedAtMs,
+                unwatchedAtMs = remote.unwatchedAtMs,
+                updatedAtMs = remote.updatedAtMs
+            )
+        )
+        val merged = local.copy(
+            title = remote.title.ifBlank { local.title },
+            overview = remote.overview.ifBlank { local.overview },
+            airDate = remote.airDate ?: local.airDate,
+            stillUrl = remote.stillUrl ?: local.stillUrl,
+            runtimeMinutes = if (remote.runtimeMinutes > 0) remote.runtimeMinutes else local.runtimeMinutes,
+            voteAverage = if (remote.voteAverage > 0.0) remote.voteAverage else local.voteAverage,
+            progress = (resolved.progressPct / 100.0).toFloat().coerceIn(0f, 1f),
+            isWatched = resolved.isWatched,
+            lastWatchedAtMs = resolved.lastWatchedAtMs,
+            unwatchedAtMs = resolved.unwatchedAtMs,
+            updatedAtMs = maxOf(local.updatedAtMs, remote.updatedAtMs, resolved.updatedAtMs)
+        )
+        val changed = merged.isWatched != local.isWatched ||
+            kotlin.math.abs(merged.progress - local.progress) > 0.001f ||
+            merged.lastWatchedAtMs != local.lastWatchedAtMs ||
+            merged.unwatchedAtMs != local.unwatchedAtMs
+        if (changed) {
+            dao.upsertEpisode(merged)
+        }
+        return changed
+    }
+
+    /**
+     * Deterministically resolves the next unwatched available episode strictly AFTER
+     * `(currentSeason, currentEpisode)` sorted by `(seasonNumber ASC, episodeNumber ASC)`.
+     * Handles season boundaries cleanly (e.g. S01E08 -> S02E01) and never regresses to an
+     * earlier episode or `history.first()`.
+     */
+    fun resolveNextEpisode(
+        episodes: List<EpisodeWatchProgressEntity>,
+        currentSeason: Int? = null,
+        currentEpisode: Int? = null,
+        todayIso: String = todayIsoProvider()
+    ): EpisodeWatchProgressEntity? {
+        val sorted = episodes
+            .filter { it.seasonNumber > 0 && it.episodeNumber > 0 }
+            .sortedWith(compareBy<EpisodeWatchProgressEntity> { it.seasonNumber }.thenBy { it.episodeNumber })
+        if (sorted.isEmpty()) return null
+
+        val availableUnwatched = sorted.filter { ep ->
+            !ep.isWatched && isAiredAndAvailable(ep.airDate, ep.isAvailable, todayIso)
+        }
+        if (availableUnwatched.isEmpty()) return null
+
+        val anchor: Pair<Int, Int>? = when {
+            currentSeason != null && currentEpisode != null && currentSeason > 0 && currentEpisode > 0 ->
+                currentSeason to currentEpisode
+            else -> sorted
+                .filter { it.isWatched }
+                .maxWithOrNull(compareBy<EpisodeWatchProgressEntity> { it.seasonNumber }.thenBy { it.episodeNumber })
+                ?.let { it.seasonNumber to it.episodeNumber }
+        }
+
+        if (anchor != null) {
+            val (anchorS, anchorE) = anchor
+            val strictlyAfter = availableUnwatched.firstOrNull { ep ->
+                ep.seasonNumber > anchorS || (ep.seasonNumber == anchorS && ep.episodeNumber > anchorE)
+            }
+            if (strictlyAfter != null) return strictlyAfter
+        }
+
+        return availableUnwatched.firstOrNull()
     }
 
     fun observeMovieWatchSummary(mediaKey: String, fallbackReleaseDate: String? = null): Flow<WatchProgressSummary> =

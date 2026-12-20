@@ -60,7 +60,7 @@ class StartupFocusSettingsCalendarRobolectricTest {
         assertEquals("", prefs.getDefaultStartupWatchlistId())
         val railKeys = listOf(
             "continue_watching",
-            HomeRailConfigItem.BUILTIN_TOP_10_WEEK,
+            HomeRailConfigItem.BUILTIN_TOP_RATED_TV,
             "trakt_watchlist"
         )
         assertEquals(
@@ -136,8 +136,8 @@ class StartupFocusSettingsCalendarRobolectricTest {
         assertFalse(HomeRailConfigItem.CURATED_11_SPECS.any { it.railId == HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU })
         assertFalse(
             orderHomeRailKeysForMediaType(
-                listOf("continue_watching", HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU, HomeRailConfigItem.BUILTIN_TOP_10_WEEK),
-                isMoviesMode = true
+                listOf("continue_watching", HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU, HomeRailConfigItem.BUILTIN_TOP_RATED_TV),
+                mediaType = "movie"
             ).contains(HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU)
         )
 
@@ -145,24 +145,33 @@ class StartupFocusSettingsCalendarRobolectricTest {
             listOf(
                 HomeRailConfigItem(
                     railId = HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU,
-                    title = "Recommended",
+                    name = "Recommended",
+                    source = "builtin",
+                    sourceLabel = "CURATED",
+                    itemCount = 12,
                     isEnabled = true,
                     sortOrder = 0,
-                    isBuiltIn = true
+                    isBuiltinCurated = true
                 ),
                 HomeRailConfigItem(
-                    railId = HomeRailConfigItem.BUILTIN_TOP_10_WEEK,
-                    title = "Top 10 This Week",
+                    railId = HomeRailConfigItem.BUILTIN_TOP_RATED_TV,
+                    name = "Top Rated TV",
+                    source = "builtin",
+                    sourceLabel = "CURATED",
+                    itemCount = 12,
                     isEnabled = true,
                     sortOrder = 1,
-                    isBuiltIn = true
+                    isBuiltinCurated = true
                 ),
                 HomeRailConfigItem(
                     railId = "trakt_watchlist",
-                    title = "My Trakt Watchlist",
+                    name = "My Trakt Watchlist",
+                    source = "trakt",
+                    sourceLabel = "TRAKT",
+                    itemCount = 8,
                     isEnabled = true,
                     sortOrder = 2,
-                    isBuiltIn = false
+                    isBuiltinCurated = false
                 )
             )
         )
@@ -198,7 +207,7 @@ class StartupFocusSettingsCalendarRobolectricTest {
         // Recommended is excluded from Home Screen Watchlists
         composeRule.onNodeWithTag("home_rail_row_${HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU}")
             .assertDoesNotExist()
-        composeRule.onNodeWithTag("home_rail_row_${HomeRailConfigItem.BUILTIN_TOP_10_WEEK}")
+        composeRule.onNodeWithTag("home_rail_row_${HomeRailConfigItem.BUILTIN_TOP_RATED_TV}")
             .assertIsDisplayed()
         composeRule.onNodeWithTag("home_rail_row_trakt_watchlist")
             .assertIsDisplayed()
@@ -221,12 +230,11 @@ class StartupFocusSettingsCalendarRobolectricTest {
     @Test
     fun quickWatchlistDialogRemovesHeatUltraAndBottomSectionShowsCountAndOpensPicker() {
         val sampleCard = EmberCard(
-            key = "show:1399",
+            key = "show/95396",
+            type = "show",
             title = "Severance",
-            subtitle = "2022 • Drama",
-            mediaType = MediaType.SHOW,
-            tmdbId = 95396,
-            year = 2022
+            year = 2022,
+            genres = listOf("Drama")
         )
         var watchlistClicks = 0
         var countState by mutableStateOf(0)
@@ -238,13 +246,13 @@ class StartupFocusSettingsCalendarRobolectricTest {
                     isInWatchlist = countState > 0,
                     watchlistCount = countState,
                     isWatched = false,
-                    watchlists = listOf(
-                        UnifiedWatchlistSummary(id = "wl1", cleanName = "Favorites", rawName = "Favorites", itemCount = 3),
-                        UnifiedWatchlistSummary(id = "wl2", cleanName = "Sci-Fi", rawName = "Sci-Fi", itemCount = 5)
+                    unifiedWatchlists = listOf(
+                        UnifiedWatchlistSummary(id = "wl1", cleanName = "Favorites", rawName = "Favorites", itemCount = 3, source = "local"),
+                        UnifiedWatchlistSummary(id = "wl2", cleanName = "Sci-Fi", rawName = "Sci-Fi", itemCount = 5, source = "local")
                     ),
-                    onTogglePrimaryWatchlist = { watchlistClicks++ },
-                    onToggleInSpecificWatchlist = {},
-                    onToggleWatched = {},
+                    onToggleDefaultWatchlist = { watchlistClicks++ },
+                    onToggleSpecificWatchlist = {},
+                    onMarkWatched = {},
                     onOpenDetails = {},
                     onDismiss = {}
                 )
@@ -325,6 +333,7 @@ class StartupFocusSettingsCalendarRobolectricTest {
     fun calendarToolbarHasCircularTodayFirstIconOnlyShowsMoviesAndExactSingleRowOrder() {
         val sampleEntry = CalendarEntry(
             id = "ep_1",
+            mediaKey = "show/95396",
             title = "Severance",
             episodeTitle = "Hello, Ms. Cobel",
             airDate = "2026-05-05T02:00:00Z",
@@ -344,7 +353,7 @@ class StartupFocusSettingsCalendarRobolectricTest {
                         calendarWeekStartIso = "2026-05-04",
                         calendarViewMode = "grid",
                         calendarMediaType = "shows",
-                        traktCalendarEntries = listOf(sampleEntry)
+                        traktCalendar = listOf(sampleEntry)
                     ),
                     onConnectTrakt = {},
                     onRefreshTrakt = {},

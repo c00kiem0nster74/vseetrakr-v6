@@ -1028,6 +1028,7 @@ private fun EmberScreenHost(
             state = state,
             onSelectCategory = viewModel::openDiscover,
             onQueryChange = viewModel::updateDiscoverQuery,
+            onSubmitSearch = viewModel::submitDiscoverSearch,
             onUpdateFilters = viewModel::updateDiscoverFilters,
             onResetFilters = viewModel::resetDiscoverFilters,
             onRefresh = viewModel::refreshDiscover,
@@ -1072,6 +1073,7 @@ private fun EmberScreenHost(
             EmberHomeScreen(
                 state = state,
                 onQueryChange = viewModel::updateQuery,
+                onSubmitSearch = viewModel::submitSearch,
                 onUpdateFilters = viewModel::updateFilters,
                 onResetFilters = viewModel::resetFilters,
                 onRefresh = { viewModel.loadCatalog(reset = true) },
@@ -1147,7 +1149,13 @@ private fun EmberScreenHost(
             onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
             onConsumeExpandHomeWatchlists = viewModel::consumeExpandHomeWatchlistsOnSettingsOpen,
             onRestoreDismissedContinueWatching = viewModel::restoreDismissedContinueWatching,
-            onSetDefaultStartupWatchlist = viewModel::setDefaultStartupWatchlist
+            onSetDefaultStartupWatchlist = viewModel::setDefaultStartupWatchlist,
+            onSetTraktSyncEnabled = viewModel::setTraktSyncEnabled,
+            onSwitchTraktAccount = viewModel::switchTraktAccount,
+            onSwitchGoogleAccount = viewModel::switchGoogleAccount,
+            onAddLinkedEmail = viewModel::addLinkedEmail,
+            onSwitchActiveEmail = viewModel::switchActiveAccountEmail,
+            onUnlinkEmail = viewModel::unlinkAccountEmail
         )
     }
 }

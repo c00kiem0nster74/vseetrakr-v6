@@ -56,6 +56,7 @@ class TraktCalendarWeeklyAgendaRobolectricTest {
             refreshToken = "test_refresh_token",
             expiresAtSec = (System.currentTimeMillis() / 1000L) + 3600L
         )
+        prefs.setTraktSyncEnabled(true)
         val requestedUrls = mutableListOf<String>()
         val mockClient = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->

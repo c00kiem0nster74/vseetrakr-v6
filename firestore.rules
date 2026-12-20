@@ -50,6 +50,9 @@ service cloud.firestore {
              (!('vodLaunchMode' in data) || (data.vodLaunchMode is string && data.vodLaunchMode in ['BUILT_IN_AUTOPILOT', 'WATCH_ON_VSEEBOX', 'DIRECT_VOD'])) &&
              (!('autoPlayOnLaunch' in data) || data.autoPlayOnLaunch is bool) &&
              (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('primaryEmail' in data) || (data.primaryEmail is string && data.primaryEmail.size() <= 160)) &&
+             (!('linkedEmails' in data) || (data.linkedEmails is list && data.linkedEmails.size() <= 10)) &&
+             (!('updatedAtMs' in data) || (data.updatedAtMs is int && data.updatedAtMs >= 0)) &&
              (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() <= 64)) &&
              (!('deviceModel' in data) || (data.deviceModel is string && data.deviceModel.size() <= 120)) &&
              (!('tier' in data) || (data.tier is string && data.tier in ['founder', 'pro', 'vip', 'free', 'beta'])) &&
@@ -62,11 +65,16 @@ service cloud.firestore {
 
     function isValidHouseholdProfile(data, userId) {
       return data.userId is string && data.userId == userId &&
-             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
-             data.avatarColorHex is string && data.avatarColorHex.size() >= 4 && data.avatarColorHex.size() <= 16 &&
-             data.kidFriendly is bool &&
-             data.preferredGenres is list && data.preferredGenres.size() <= 10 &&
-             (data.preferredGenres.size() == 0 || (data.preferredGenres[0] is string && data.preferredGenres[0].size() <= 40)) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             (!('profileId' in data) || (data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 80)) &&
+             (!('avatarColorHex' in data) || (data.avatarColorHex is string && data.avatarColorHex.size() >= 4 && data.avatarColorHex.size() <= 16)) &&
+             (!('kidFriendly' in data) || data.kidFriendly is bool) &&
+             (!('preferredGenres' in data) || (data.preferredGenres is list && data.preferredGenres.size() <= 10 &&
+               (data.preferredGenres.size() == 0 || (data.preferredGenres[0] is string && data.preferredGenres[0].size() <= 40)))) &&
+             (!('accountEmail' in data) || (data.accountEmail is string && data.accountEmail.size() <= 160)) &&
+             (!('pinHash' in data) || (data.pinHash is string && data.pinHash.size() <= 128)) &&
+             (!('isDefault' in data) || data.isDefault is bool) &&
+             (!('linkedTraktAccount' in data) || (data.linkedTraktAccount is string && data.linkedTraktAccount.size() <= 120)) &&
              (!('avatarInitials' in data) || (data.avatarInitials is string && data.avatarInitials.size() >= 1 && data.avatarInitials.size() <= 4)) &&
              (!('isKidsProfile' in data) || data.isKidsProfile is bool) &&
              (!('askOnStartup' in data) || data.askOnStartup is bool) &&
@@ -78,8 +86,61 @@ service cloud.firestore {
              (!('watchedThreshold' in data) || ((data.watchedThreshold is float || data.watchedThreshold is int) && data.watchedThreshold >= 0.5 && data.watchedThreshold <= 1.0)) &&
              (!('hideCam' in data) || data.hideCam is bool) &&
              (!('updatedAtMs' in data) || (data.updatedAtMs is int && data.updatedAtMs >= 0)) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
-             data.updatedAt is timestamp && data.updatedAt <= request.time;
+             (!('createdAt' in data) || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidStructuredWatchlist(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 80 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             (!('listId' in data) || (data.listId is string && data.listId.size() >= 1 && data.listId.size() <= 128)) &&
+             (!('type' in data) || (data.type is string && data.type.size() <= 40)) &&
+             (!('ownerEmail' in data) || (data.ownerEmail is string && data.ownerEmail.size() <= 160)) &&
+             (!('sourceListIds' in data) || (data.sourceListIds is list && data.sourceListIds.size() <= 20)) &&
+             (!('isRailEnabled' in data) || data.isRailEnabled is bool) &&
+             (!('isDeleted' in data) || data.isDeleted is bool) &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+             (!('updatedAt' in data) || (data.updatedAt is timestamp && data.updatedAt <= request.time));
+    }
+
+    function isValidStructuredWatchlistItem(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 80 &&
+             data.listId is string && data.listId.size() >= 1 && data.listId.size() <= 128 &&
+             data.canonicalKey is string && data.canonicalKey.size() >= 1 && data.canonicalKey.size() <= 120 &&
+             data.tmdbId is int && data.tmdbId >= 0 &&
+             (!('imdbId' in data) || (data.imdbId is string && data.imdbId.size() <= 32)) &&
+             data.mediaType is string && data.mediaType in ['movie', 'show', 'tv', 'MOVIE', 'SHOW'] &&
+             data.title is string && data.title.size() <= 200 &&
+             data.year is int && data.year >= 0 && data.year <= 3000 &&
+             data.addedAtMs is int && data.addedAtMs >= 0 &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+             data.isRemoved is bool;
+    }
+
+    function isValidStructuredProgress(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 80 &&
+             data.canonicalKey is string && data.canonicalKey.size() >= 1 && data.canonicalKey.size() <= 120 &&
+             data.tmdbId is int && data.tmdbId >= 0 &&
+             data.mediaType is string && data.mediaType in ['movie', 'show', 'tv', 'episode', 'MOVIE', 'SHOW'] &&
+             (!('season' in data) || (data.season is int && data.season >= 0 && data.season <= 200)) &&
+             (!('episode' in data) || (data.episode is int && data.episode >= 0 && data.episode <= 2000)) &&
+             (data.progressPct is float || data.progressPct is int) && data.progressPct >= 0 && data.progressPct <= 100.0 &&
+             data.isWatched is bool &&
+             (!('lastWatchedAtMs' in data) || (data.lastWatchedAtMs is int && data.lastWatchedAtMs >= 0)) &&
+             (!('unwatchedAtMs' in data) || (data.unwatchedAtMs is int && data.unwatchedAtMs >= 0)) &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0;
+    }
+
+    function isValidStructuredRating(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.profileId is string && data.profileId.size() >= 1 && data.profileId.size() <= 80 &&
+             data.canonicalKey is string && data.canonicalKey.size() >= 1 && data.canonicalKey.size() <= 120 &&
+             data.mediaType is string && data.mediaType in ['movie', 'show', 'tv', 'MOVIE', 'SHOW'] &&
+             data.personalRating is int && data.personalRating >= 0 && data.personalRating <= 4 &&
+             data.updatedAtMs is int && data.updatedAtMs >= 0;
     }
 
     function isValidUserWatchlist(data, userId) {
@@ -220,7 +281,7 @@ service cloud.firestore {
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'upNextViewMode', 'updateFeedUrl', 'traktAccessToken', 'traktRefreshToken', 'traktExpiresAt', 'dismissedUpNextJson', 'dismissedRecommendedJson', 'vodLaunchMode', 'autoPlayOnLaunch', 'appVersion', 'deviceModel', 'tier', 'status', 'betaAccess', 'createdAt', 'updatedAt', 'lastSeenAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'primaryEmail', 'linkedEmails', 'updatedAtMs', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'upNextViewMode', 'updateFeedUrl', 'traktAccessToken', 'traktRefreshToken', 'traktExpiresAt', 'dismissedUpNextJson', 'dismissedRecommendedJson', 'vodLaunchMode', 'autoPlayOnLaunch', 'appVersion', 'deviceModel', 'tier', 'status', 'betaAccess', 'createdAt', 'updatedAt', 'lastSeenAt']) &&
                        (!('tier' in incoming()) || incoming().tier == 'founder') &&
                        (!('status' in incoming()) || incoming().status == 'active') &&
                        isValidUserAccount(incoming(), userId);
@@ -234,7 +295,7 @@ service cloud.firestore {
                        (!('tier' in incoming()) || ('tier' in existing()) || incoming().tier == 'founder') &&
                        (!('status' in existing()) || incoming().status == existing().status) &&
                        (!('status' in incoming()) || ('status' in existing()) || incoming().status == 'active') &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'upNextViewMode', 'updateFeedUrl', 'traktAccessToken', 'traktRefreshToken', 'traktExpiresAt', 'dismissedUpNextJson', 'dismissedRecommendedJson', 'vodLaunchMode', 'autoPlayOnLaunch', 'appVersion', 'deviceModel', 'tier', 'status', 'betaAccess', 'updatedAt', 'lastSeenAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'primaryEmail', 'linkedEmails', 'updatedAtMs', 'displayName', 'activeProfileId', 'darkModeEnabled', 'notificationsEnabled', 'autoScrobbleEnabled', 'preferredVodApp', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'upNextViewMode', 'updateFeedUrl', 'traktAccessToken', 'traktRefreshToken', 'traktExpiresAt', 'dismissedUpNextJson', 'dismissedRecommendedJson', 'vodLaunchMode', 'autoPlayOnLaunch', 'appVersion', 'deviceModel', 'tier', 'status', 'betaAccess', 'updatedAt', 'lastSeenAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
@@ -245,16 +306,16 @@ service cloud.firestore {
 
         allow create: if isOwner(userId) &&
                          isValidId(profileId) &&
-                         incoming().keys().hasAll(['userId', 'name', 'avatarColorHex', 'kidFriendly', 'preferredGenres', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'name', 'avatarColorHex', 'avatarInitials', 'kidFriendly', 'isKidsProfile', 'askOnStartup', 'hasPin', 'preferredGenres', 'defaultFilterJson', 'smartListsJson', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'hideCam', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasAll(['userId', 'name']) &&
+                         incoming().keys().hasOnly(['userId', 'profileId', 'name', 'accountEmail', 'pinHash', 'isDefault', 'linkedTraktAccount', 'avatarColorHex', 'avatarInitials', 'kidFriendly', 'isKidsProfile', 'askOnStartup', 'hasPin', 'preferredGenres', 'defaultFilterJson', 'smartListsJson', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'hideCam', 'updatedAtMs', 'createdAt', 'updatedAt']) &&
                          isValidHouseholdProfile(incoming(), userId);
 
         allow update: if isOwner(userId) &&
                          isValidId(profileId) &&
                          isValidHouseholdProfile(incoming(), userId) &&
                          incoming().userId == existing().userId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarColorHex', 'avatarInitials', 'kidFriendly', 'isKidsProfile', 'askOnStartup', 'hasPin', 'preferredGenres', 'defaultFilterJson', 'smartListsJson', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'hideCam', 'updatedAtMs', 'updatedAt']);
+                         (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['profileId', 'name', 'accountEmail', 'pinHash', 'isDefault', 'linkedTraktAccount', 'avatarColorHex', 'avatarInitials', 'kidFriendly', 'isKidsProfile', 'askOnStartup', 'hasPin', 'preferredGenres', 'defaultFilterJson', 'smartListsJson', 'homeWatchlistIdsJson', 'homeWatchlistOrderJson', 'watchedThreshold', 'hideCam', 'updatedAtMs', 'updatedAt']);
 
         allow delete: if isOwner(userId) && isValidId(profileId);
 
@@ -262,23 +323,49 @@ service cloud.firestore {
           allow get: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId);
           allow list: if isOwner(userId) && isValidId(profileId);
           allow create: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId) &&
-                           isValidUserWatchlist(incoming(), userId);
+                           (isValidUserWatchlist(incoming(), userId) || isValidStructuredWatchlist(incoming(), userId));
           allow update: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId) &&
-                           isValidUserWatchlist(incoming(), userId) &&
+                           (isValidUserWatchlist(incoming(), userId) || isValidStructuredWatchlist(incoming(), userId)) &&
                            incoming().userId == existing().userId &&
-                           incoming().createdAt == existing().createdAt;
+                           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt);
           allow delete: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId);
+
+          match /items/{itemKey} {
+            allow get: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId) && isValidId(itemKey);
+            allow list: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId);
+            allow create: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId) && isValidId(itemKey) &&
+                             incoming().keys().hasOnly(['userId', 'profileId', 'listId', 'canonicalKey', 'tmdbId', 'imdbId', 'mediaType', 'title', 'year', 'addedAtMs', 'updatedAtMs', 'isRemoved']) &&
+                             isValidStructuredWatchlistItem(incoming(), userId);
+            allow update: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId) && isValidId(itemKey) &&
+                             incoming().keys().hasOnly(['userId', 'profileId', 'listId', 'canonicalKey', 'tmdbId', 'imdbId', 'mediaType', 'title', 'year', 'addedAtMs', 'updatedAtMs', 'isRemoved']) &&
+                             incoming().userId == existing().userId &&
+                             isValidStructuredWatchlistItem(incoming(), userId);
+            allow delete: if isOwner(userId) && isValidId(profileId) && isValidId(watchlistId) && isValidId(itemKey);
+          }
         }
 
         match /progress/{mediaKey} {
           allow get: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey);
           allow list: if isOwner(userId) && isValidId(profileId);
           allow create: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey) &&
-                           isValidCloudProgress(incoming(), userId);
+                           (isValidCloudProgress(incoming(), userId) || isValidStructuredProgress(incoming(), userId));
           allow update: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey) &&
-                           isValidCloudProgress(incoming(), userId) &&
+                           (isValidCloudProgress(incoming(), userId) || isValidStructuredProgress(incoming(), userId)) &&
                            incoming().userId == existing().userId &&
-                           incoming().createdAt == existing().createdAt;
+                           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt);
+          allow delete: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey);
+        }
+
+        match /ratings/{mediaKey} {
+          allow get: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey);
+          allow list: if isOwner(userId) && isValidId(profileId);
+          allow create: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey) &&
+                           incoming().keys().hasOnly(['userId', 'profileId', 'canonicalKey', 'mediaType', 'personalRating', 'updatedAtMs']) &&
+                           isValidStructuredRating(incoming(), userId);
+          allow update: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey) &&
+                           incoming().keys().hasOnly(['userId', 'profileId', 'canonicalKey', 'mediaType', 'personalRating', 'updatedAtMs']) &&
+                           incoming().userId == existing().userId &&
+                           isValidStructuredRating(incoming(), userId);
           allow delete: if isOwner(userId) && isValidId(profileId) && isValidId(mediaKey);
         }
       }

@@ -11,8 +11,6 @@ import com.example.data.remote.TraktCustomList
 import com.example.data.remote.TraktHubManager
 import com.example.data.remote.TraktMediaItem
 import com.example.ember.EmberCard
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -344,7 +342,7 @@ class TraktListSyncRepository(
         items: List<SyncedWatchlistItemEntity>
     ) {
         val repo = firestoreRepo ?: return
-        if (Firebase.auth.currentUser == null) return
+        if (FirebaseRuntimeGuard.safeFirebaseAuth()?.currentUser == null) return
         repo.upsertCloudWatchlist(
             CloudWatchlistDoc(
                 watchlistId = entity.watchlistId,
@@ -356,11 +354,47 @@ class TraktListSyncRepository(
                 isVipList = entity.isVipList,
                 showOnHome = entity.showOnHome,
                 homeOrder = entity.homeOrder,
-                itemCount = items.size,
-                itemsJson = serializeItems(items),
+                itemCount = items.count { !it.isRemoved },
+                itemsJson = serializeItems(items.filterNot { it.isRemoved }),
                 updatedAtMs = entity.updatedAtMs
             )
         )
+        val sourceListIds = com.example.data.local.UserPreferencesDataStore.decodeIdListJson(entity.sourceListIdsJson)
+        repo.upsertProfileWatchlist(
+            profileId = entity.profileId,
+            listId = entity.watchlistId,
+            name = entity.name,
+            type = entity.source,
+            ownerEmail = entity.ownerEmail,
+            sourceListIds = sourceListIds,
+            isRailEnabled = entity.showOnHome,
+            isDeleted = entity.isDeleted,
+            updatedAtMs = entity.updatedAtMs
+        )
+        items.forEach { item ->
+            val canonicalKey = CanonicalSyncEngine.canonicalKeyFor(
+                mediaType = item.mediaType,
+                tmdbId = item.tmdbId,
+                title = item.title,
+                year = item.year
+            )
+            repo.upsertProfileWatchlistItem(
+                profileId = entity.profileId,
+                listId = entity.watchlistId,
+                item = WatchlistItemSyncRecord(
+                    itemKey = canonicalKey,
+                    canonicalKey = canonicalKey,
+                    tmdbId = item.tmdbId,
+                    imdbId = item.imdbId,
+                    mediaType = item.mediaType,
+                    title = item.title,
+                    year = item.year,
+                    addedAtMs = item.addedAtMs,
+                    updatedAtMs = item.updatedAtMs.takeIf { it > 0L } ?: item.addedAtMs,
+                    isRemoved = item.isRemoved
+                )
+            )
+        }
     }
 
     private suspend fun mapTraktItems(

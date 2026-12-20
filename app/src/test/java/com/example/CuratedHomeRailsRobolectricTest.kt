@@ -61,7 +61,7 @@ class CuratedHomeRailsRobolectricTest {
         assertEquals(11, specs.size)
         val expectedIds = listOf(
             HomeRailConfigItem.BUILTIN_SEASONAL_PICKS,
-            HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU,
+            HomeRailConfigItem.BUILTIN_FULL_CATALOG,
             HomeRailConfigItem.BUILTIN_IN_THEATERS_NOW,
             HomeRailConfigItem.BUILTIN_NEWLY_AVAILABLE,
             HomeRailConfigItem.BUILTIN_UPCOMING_TRAILERS,
@@ -134,8 +134,17 @@ class CuratedHomeRailsRobolectricTest {
             assertTrue("Expected non-empty rail for ${spec.title} (${spec.railId})", items.isNotEmpty())
         }
 
-        // Recommended for You prioritizes Trakt personal recommendations first
-        val recRail = resultsByRail[HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU].orEmpty()
+        // Recommended for You (Discover-only rail) prioritizes Trakt personal recommendations first
+        val recRail = repo.fetchCuratedHomeRail(
+            railId = HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU,
+            hideCam = true,
+            watchHistory = watchHistory,
+            traktRecommendations = listOf(traktRec),
+            traktPopularMovies = listOf(traktPopMovie),
+            traktPopularShows = listOf(traktPopShow),
+            todayIso = "2026-04-15",
+            limit = 12
+        )
         assertEquals("movie/9001", recRail.first().card.key)
 
         // Upcoming Trailers attaches YouTube trailer key to cards

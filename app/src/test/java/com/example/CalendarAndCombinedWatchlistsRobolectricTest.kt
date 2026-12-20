@@ -393,7 +393,7 @@ class CalendarAndCombinedWatchlistsRobolectricTest {
         // Home initial rail defaults to Continue Watching in Shows mode when no override is set
         val showsRails = listOf(
             "continue_watching",
-            HomeRailConfigItem.BUILTIN_TOP_10_WEEK,
+            HomeRailConfigItem.BUILTIN_TOP_RATED_TV,
             "trakt_watchlist"
         )
         assertEquals(
@@ -406,7 +406,7 @@ class CalendarAndCombinedWatchlistsRobolectricTest {
         )
         // Movies mode skips Continue Watching and selects the first eligible Home watchlist
         assertEquals(
-            HomeRailConfigItem.BUILTIN_TOP_10_WEEK,
+            HomeRailConfigItem.BUILTIN_TOP_RATED_TV,
             resolveInitialHomeRailKey(
                 railTabKeys = showsRails,
                 lastViewedRailId = "continue_watching",

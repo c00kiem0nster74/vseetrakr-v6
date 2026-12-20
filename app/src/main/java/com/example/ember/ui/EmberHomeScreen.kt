@@ -193,6 +193,7 @@ fun EmberHomeScreen(
     onOpenTitle: (EmberCard) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onSubmitSearch: (String) -> Unit = onQueryChange,
     gridState: LazyGridState = rememberLazyGridState(),
     onCardFocused: (EmberCard) -> Unit = {},
     onContinueWatchingFocused: (ContinueWatchingRailItem) -> Unit = { onCardFocused(it.card) },
@@ -234,13 +235,14 @@ fun EmberHomeScreen(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data
+            val rawSpoken = result.data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()
-                ?.trim()
-            if (!spoken.isNullOrBlank()) {
-                onQueryChange(spoken)
-                onShowMessage("Searching \"$spoken\"")
+            val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(rawSpoken)
+            if (normalized.isNotBlank()) {
+                onQueryChange(normalized)
+                onSubmitSearch(normalized)
+                onShowMessage("Searching \"$normalized\"")
             }
         }
     }
@@ -791,6 +793,7 @@ fun EmberHomeScreen(
             searchQuery = state.query,
             onSearchQueryChange = onQueryChange,
             onVoiceMessage = onShowMessage,
+            onSubmitSearch = onSubmitSearch,
             searchPlaceholder = "Search",
             searchVoicePrompt = "Say a movie or TV show title",
             onClearSearchWhenEmpty = {

@@ -44,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -131,7 +132,13 @@ fun EmberSettingsScreen(
     onOpenManageLists: () -> Unit = onOpenImportOverlay,
     onConsumeExpandHomeWatchlists: () -> Unit = {},
     onRestoreDismissedContinueWatching: () -> Unit = {},
-    onSetDefaultStartupWatchlist: (String?) -> Unit = {}
+    onSetDefaultStartupWatchlist: (String?) -> Unit = {},
+    onSetTraktSyncEnabled: (Boolean) -> Unit = {},
+    onSwitchTraktAccount: () -> Unit = onConnectTrakt,
+    onSwitchGoogleAccount: (Context) -> Unit = onSignInGoogle,
+    onAddLinkedEmail: (String) -> Unit = {},
+    onSwitchActiveEmail: (String) -> Unit = {},
+    onUnlinkEmail: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val settingsListState = rememberLazyListState()
@@ -329,8 +336,12 @@ fun EmberSettingsScreen(
                 ) {
                     AccountSyncTopicChip(
                         title = "Trakt.tv",
-                        statusText = if (state.isTraktConnected) "Connected" else "Off",
-                        isActive = state.isTraktConnected,
+                        statusText = when {
+                            !state.traktSyncEnabled -> "Off"
+                            state.isTraktConnected -> "Connected"
+                            else -> "Ready"
+                        },
+                        isActive = state.traktSyncEnabled && state.isTraktConnected,
                         expanded = expandedAccountSyncTopic == "trakt",
                         iconToken = StyleKitIconToken.LINK,
                         focusRequester = accountSyncChipFocusRequesters.getValue("trakt"),
@@ -448,14 +459,43 @@ fun EmberSettingsScreen(
                             when (activeTopic) {
                                 "trakt" -> {
                                     Text(
-                                        text = if (state.isTraktConnected) {
-                                            "Connected${state.traktUsername?.let { " as @$it" }.orEmpty()}${if (state.traktIsVip) " (VIP)" else ""}"
-                                        } else {
-                                            "Not connected to Trakt.tv"
+                                        text = when {
+                                            !state.traktSyncEnabled -> "Optional Trakt sync is OFF — Local Room + Cloud Firestore is your primary sync engine."
+                                            state.isTraktConnected -> "Connected${state.traktUsername?.let { " as @$it" }.orEmpty()}${if (state.traktIsVip) " (VIP)" else ""} (independent of Google sign-in)"
+                                            else -> "Trakt sync is enabled, not connected yet"
                                         },
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = if (state.isTraktConnected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                                        color = if (state.traktSyncEnabled && state.isTraktConnected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                                     )
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusGroup(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Enable Trakt Sync (Optional)",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Off by default. When off, vSeeTrakr skips all Trakt API calls and syncs watchlists, progress, ratings, and Continue Watching via Room + Cloud Firestore.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = state.traktSyncEnabled,
+                                            onCheckedChange = onSetTraktSyncEnabled,
+                                            modifier = Modifier
+                                                .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                                .testTag("settings_trakt_sync_enabled_switch")
+                                        )
+                                    }
 
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -570,6 +610,7 @@ fun EmberSettingsScreen(
                                         if (state.isTraktConnected) {
                                             Button(
                                                 onClick = onRefreshTrakt,
+                                                enabled = state.traktSyncEnabled,
                                                 modifier = Modifier
                                                     .heightIn(min = 48.dp)
                                                     .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
@@ -578,6 +619,18 @@ fun EmberSettingsScreen(
                                                 StyleKitIcon(StyleKitIconToken.SYNC, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(6.dp))
                                                 Text("Sync Trakt Now")
+                                            }
+                                            OutlinedButton(
+                                                onClick = onSwitchTraktAccount,
+                                                enabled = state.isTraktConfigured,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("settings_trakt_switch_button")
+                                            ) {
+                                                StyleKitIcon(StyleKitIconToken.LINK, contentDescription = null, modifier = Modifier.size(18.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Switch Trakt Account")
                                             }
                                             OutlinedButton(
                                                 onClick = onDisconnectTrakt,
@@ -609,11 +662,12 @@ fun EmberSettingsScreen(
 
                                 "google" -> {
                                     val gUser = state.googleUser
+                                    var secondEmailDraft by remember { mutableStateOf("") }
                                     Text(
                                         text = if (gUser != null) {
-                                            "Signed in as ${gUser.displayName} (${gUser.email})"
+                                            "Signed in as ${gUser.displayName} (${gUser.email}) — completely separate from Trakt.tv"
                                         } else {
-                                            "Browse offline first, or sign in with your Google account (uses built-in Firebase Sign-In — no Google Cloud OAuth setup needed) to sync watchlists, Home watchlists, and watch progress across devices."
+                                            "Browse offline first, or sign in with your Google account (completely separate from Trakt.tv) to sync watchlists, ratings, and watch progress across devices via Cloud Firestore."
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = if (gUser != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -670,7 +724,21 @@ fun EmberSettingsScreen(
                                             ) {
                                                 StyleKitIcon(StyleKitIconToken.CLOUD_DONE, contentDescription = null, modifier = Modifier.size(18.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text(if (state.isCloudSyncing) "Syncing…" else "Sync Cloud & Trakt Now")
+                                                Text(
+                                                    if (state.isCloudSyncing) "Syncing…"
+                                                    else if (state.traktSyncEnabled) "Sync Cloud & Trakt Now"
+                                                    else "Sync Cloud Now"
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = { onSwitchGoogleAccount(context) },
+                                                enabled = !state.isGoogleSigningIn,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("settings_google_switch_button")
+                                            ) {
+                                                Text("Switch Google Account")
                                             }
                                             OutlinedButton(
                                                 onClick = { onSignOutGoogle(context) },
@@ -680,6 +748,136 @@ fun EmberSettingsScreen(
                                                     .testTag("settings_google_signout_button")
                                             ) {
                                                 Text("Sign Out of Google")
+                                            }
+                                        }
+                                    }
+
+                                    // Linked Emails / Second Email Support (Watchlists scoped by activeAccountEmail)
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("settings_linked_emails_card")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = "Linked Account Emails (Second Email)",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Add a second email to separate custom watchlists cleanly without disconnecting your primary Google sign-in or Trakt.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            val activeEmail = state.activeAccountEmail.ifBlank { gUser?.email.orEmpty() }
+                                            if (activeEmail.isNotBlank()) {
+                                                Text(
+                                                    text = "Active Watchlist Email: $activeEmail",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.testTag("settings_active_email_label")
+                                                )
+                                            }
+                                            val displayEmails = remember(state.linkedEmails, gUser?.email) {
+                                                buildList {
+                                                    val primary = gUser?.email?.trim()?.lowercase().orEmpty()
+                                                    if (primary.isNotBlank()) add(primary)
+                                                    state.linkedEmails.forEach { e ->
+                                                        val clean = e.trim().lowercase()
+                                                        if (clean.isNotBlank() && clean !in this) add(clean)
+                                                    }
+                                                }
+                                            }
+                                            displayEmails.forEach { email ->
+                                                val isActive = email.equals(activeEmail, ignoreCase = true)
+                                                val isPrimary = email.equals(gUser?.email, ignoreCase = true)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .focusGroup(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = buildString {
+                                                            append(email)
+                                                            if (isPrimary) append(" • Primary")
+                                                            if (isActive) append(" • Active")
+                                                        },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                        if (!isActive) {
+                                                            OutlinedButton(
+                                                                onClick = { onSwitchActiveEmail(email) },
+                                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                                modifier = Modifier
+                                                                    .heightIn(min = 40.dp)
+                                                                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                                                    .testTag("settings_switch_email_$email")
+                                                            ) {
+                                                                Text("Switch", style = MaterialTheme.typography.labelMedium)
+                                                            }
+                                                        }
+                                                        if (!isPrimary) {
+                                                            OutlinedButton(
+                                                                onClick = { onUnlinkEmail(email) },
+                                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                                modifier = Modifier
+                                                                    .heightIn(min = 40.dp)
+                                                                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                                                    .testTag("settings_unlink_email_$email")
+                                                            ) {
+                                                                Text("Unlink", style = MaterialTheme.typography.labelMedium)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .focusGroup(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                OutlinedTextField(
+                                                    value = secondEmailDraft,
+                                                    onValueChange = { secondEmailDraft = it },
+                                                    singleLine = true,
+                                                    placeholder = { Text("Add second email (e.g. family@gmail.com)") },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("settings_second_email_input")
+                                                )
+                                                Button(
+                                                    onClick = {
+                                                        val trimmed = secondEmailDraft.trim()
+                                                        if (trimmed.contains("@") && trimmed.contains(".")) {
+                                                            onAddLinkedEmail(trimmed)
+                                                            secondEmailDraft = ""
+                                                        }
+                                                    },
+                                                    enabled = secondEmailDraft.trim().contains("@") && secondEmailDraft.trim().contains("."),
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                        .testTag("settings_add_second_email_button")
+                                                ) {
+                                                    Text("Add Email")
+                                                }
                                             }
                                         }
                                     }

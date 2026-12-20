@@ -139,8 +139,9 @@ class WatchCompletionWorker(
             }
         }
 
+        val traktEnabled = prefs.isTraktSyncEnabled()
         val traktHub = TraktHubManager(TraktAuthManager(prefs))
-        val traktOk = if (traktId > 0 || tmdbId > 0) {
+        val traktOk = if (traktEnabled && (traktId > 0 || tmdbId > 0)) {
             traktHub.sendScrobble(
                 action = "stop",
                 isTvShow = isTvShow,
@@ -170,7 +171,7 @@ class WatchCompletionWorker(
             }
         }
 
-        val uid = Firebase.auth.currentUser?.uid
+        val uid = com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(applicationContext)?.currentUser?.uid
         if (!uid.isNullOrBlank() && mediaKey.isNotBlank()) {
             val firestoreRepo = FirestoreSyncRepository(applicationContext)
             val vod = VodTitle(
@@ -349,10 +350,11 @@ class WatchProgressSyncWorker(
 
         val prefs = UserPreferencesDataStore(applicationContext)
         val db = VSeeTrakrDatabase.getInstance(applicationContext)
+        val traktEnabled = prefs.isTraktSyncEnabled()
         val traktHub = TraktHubManager(TraktAuthManager(prefs))
 
-        // 1. Trakt.tv sync (explicit scrobble pause/stop or history / full-season toggle)
-        if (traktId > 0 || tmdbId > 0) {
+        // 1. Optional Trakt.tv sync (skipped completely when traktSyncEnabled == false)
+        if (traktEnabled && (traktId > 0 || tmdbId > 0)) {
             runCatching {
                 when {
                     scrobbleAction == "pause" -> {
@@ -462,8 +464,8 @@ class WatchProgressSyncWorker(
             }
         }
 
-        // 3. Cloud Firestore (`users/{uid}/progress/{mediaKey}`) sync when signed in with Google
-        val uid = Firebase.auth.currentUser?.uid
+        // 3. Cloud Firestore (`users/{uid}/profiles/{profileId}/progress/{mediaKey}`) sync when signed in with Google
+        val uid = com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(applicationContext)?.currentUser?.uid
         if (!uid.isNullOrBlank()) {
             runCatching {
                 val firestoreRepo = FirestoreSyncRepository(applicationContext)
@@ -681,7 +683,7 @@ class CloudTraktSyncWorker(
             traktHub = traktHub,
             firestoreRepo = firestoreRepo
         )
-        if (!prefs.getTraktAccessToken().isNullOrBlank()) {
+        if (prefs.isTraktSyncEnabled() && !prefs.getTraktAccessToken().isNullOrBlank()) {
             runCatching { syncRepo.pullTraktListsIntoLocalAndCloud() }
         }
         runCatching {
@@ -853,23 +855,135 @@ class OfflineSyncWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        val uid = Firebase.auth.currentUser?.uid ?: return Result.success()
         val prefs = UserPreferencesDataStore(applicationContext)
-        val dao = VSeeTrakrDatabase.getInstance(applicationContext).dao()
-        val repo = MediaHubRepository(
-            context = applicationContext,
-            vseeBoxApi = WatchOnVseeBoxApi(),
-            tmdbApi = TmdbApi(),
-            traktHub = TraktHubManager(TraktAuthManager(prefs)),
-            firestoreRepo = FirestoreSyncRepository(applicationContext),
-            dao = dao
-        )
-        repo.flushOfflineQueue(uid)
+        val db = VSeeTrakrDatabase.getInstance(applicationContext)
+        val uid = com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(applicationContext)?.currentUser?.uid
+        val traktHub = TraktHubManager(TraktAuthManager(prefs))
+        val firestoreRepo = if (!uid.isNullOrBlank()) {
+            runCatching { FirestoreSyncRepository(applicationContext) }.getOrNull()
+        } else {
+            null
+        }
+        if (!uid.isNullOrBlank() && firestoreRepo != null) {
+            val repo = MediaHubRepository(
+                context = applicationContext,
+                vseeBoxApi = WatchOnVseeBoxApi(),
+                tmdbApi = TmdbApi(),
+                traktHub = traktHub,
+                firestoreRepo = firestoreRepo,
+                dao = db.dao()
+            )
+            runCatching { repo.flushOfflineQueue(uid) }
+        }
+
+        // Replay PendingScrobbleDao offline-first outbox (Firestore when signed in, Trakt only when traktSyncEnabled)
+        val pendingDao = db.pendingScrobbleDao()
+        val traktEnabled = prefs.isTraktSyncEnabled()
+        val ops = pendingDao.getPendingOps(limit = 100)
+        for (op in ops) {
+            val payload = runCatching { JSONObject(op.payloadJson) }.getOrNull()
+            if (payload == null) {
+                pendingDao.deleteById(op.id)
+                continue
+            }
+            val needsFirestore = op.target == com.example.data.local.PendingScrobbleEntity.TARGET_FIRESTORE ||
+                op.target == com.example.data.local.PendingScrobbleEntity.TARGET_BOTH
+            val needsTrakt = op.target == com.example.data.local.PendingScrobbleEntity.TARGET_TRAKT ||
+                op.target == com.example.data.local.PendingScrobbleEntity.TARGET_BOTH
+
+            if (needsFirestore && (uid.isNullOrBlank() || firestoreRepo == null)) continue
+            if (needsTrakt && !needsFirestore && !traktEnabled) {
+                // Keep queued until user enables Trakt or drop stale scrobble after 7 days
+                if (System.currentTimeMillis() - op.createdAtMs > 7L * 86_400_000L) {
+                    pendingDao.deleteById(op.id)
+                }
+                continue
+            }
+
+            val ok = runCatching {
+                var fsOk = true
+                if (needsFirestore && firestoreRepo != null) {
+                    fsOk = when (op.opType) {
+                        com.example.data.local.PendingScrobbleEntity.OP_RATING -> {
+                            firestoreRepo.upsertProfileRating(
+                                profileId = op.profileId,
+                                canonicalKey = op.canonicalKey,
+                                mediaType = payload.optString("mediaType", "movie"),
+                                personalRating = payload.optInt("personalRating", 0),
+                                updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis())
+                            )
+                        }
+                        com.example.data.local.PendingScrobbleEntity.OP_PROGRESS -> {
+                            firestoreRepo.upsertProfileProgress(
+                                profileId = op.profileId,
+                                canonicalKey = op.canonicalKey,
+                                tmdbId = payload.optInt("tmdbId", 0),
+                                mediaType = payload.optString("mediaType", "movie"),
+                                season = payload.optInt("season", 0),
+                                episode = payload.optInt("episode", 0),
+                                progressPct = payload.optDouble("progressPct", 0.0),
+                                isWatched = payload.optBoolean("isWatched", false),
+                                lastWatchedAtMs = payload.optLong("lastWatchedAtMs", 0L).takeIf { it > 0L },
+                                unwatchedAtMs = payload.optLong("unwatchedAtMs", 0L).takeIf { it > 0L },
+                                updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis())
+                            )
+                        }
+                        com.example.data.local.PendingScrobbleEntity.OP_WATCHLIST_ITEM -> {
+                            val listId = payload.optString("listId").trim()
+                            if (listId.isBlank()) true else firestoreRepo.upsertProfileWatchlistItem(
+                                profileId = op.profileId,
+                                listId = listId,
+                                item = com.example.data.repository.WatchlistItemSyncRecord(
+                                    itemKey = op.canonicalKey,
+                                    canonicalKey = op.canonicalKey,
+                                    tmdbId = payload.optInt("tmdbId", 0),
+                                    imdbId = payload.optString("imdbId", ""),
+                                    mediaType = payload.optString("mediaType", "movie"),
+                                    title = payload.optString("title", ""),
+                                    year = payload.optInt("year", 0),
+                                    addedAtMs = payload.optLong("addedAtMs", System.currentTimeMillis()),
+                                    updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis()),
+                                    isRemoved = payload.optBoolean("isRemoved", false)
+                                )
+                            )
+                        }
+                        else -> true
+                    }
+                }
+                var traktOk = true
+                if (needsTrakt && traktEnabled) {
+                    traktOk = when (op.opType) {
+                        com.example.data.local.PendingScrobbleEntity.OP_SCROBBLE -> {
+                            traktHub.sendScrobble(
+                                action = payload.optString("action", "pause"),
+                                isTvShow = payload.optBoolean("isTvShow", false),
+                                traktId = payload.optInt("traktId", 0),
+                                tmdbId = payload.optInt("tmdbId", 0),
+                                season = payload.optInt("season", -1).takeIf { it >= 0 },
+                                episode = payload.optInt("episode", -1).takeIf { it > 0 },
+                                progress = payload.optDouble("progress", 50.0)
+                            )
+                        }
+                        else -> true
+                    }
+                }
+                fsOk && traktOk
+            }.getOrDefault(false)
+
+            if (ok) {
+                pendingDao.deleteById(op.id)
+            } else if (op.retryCount >= 6) {
+                pendingDao.deleteById(op.id)
+            } else {
+                pendingDao.incrementRetry(op.id)
+            }
+        }
         return Result.success()
     }
 
     companion object {
         private const val PERIODIC_SYNC = "vseetrakr_offline_sync"
+        private const val ONETIME_SYNC = "vseetrakr_offline_sync_now"
 
         fun scheduleOnConnectivity(context: Context) {
             val constraints = Constraints.Builder()
@@ -881,6 +995,20 @@ class OfflineSyncWorker(
             safeWorkManager(context)?.enqueueUniquePeriodicWork(
                 PERIODIC_SYNC,
                 ExistingPeriodicWorkPolicy.KEEP,
+                req
+            )
+        }
+
+        fun enqueueNow(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = OneTimeWorkRequestBuilder<OfflineSyncWorker>()
+                .setConstraints(constraints)
+                .build()
+            safeWorkManager(context)?.enqueueUniqueWork(
+                ONETIME_SYNC,
+                ExistingWorkPolicy.REPLACE,
                 req
             )
         }

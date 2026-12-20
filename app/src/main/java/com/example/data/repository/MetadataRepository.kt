@@ -3569,6 +3569,25 @@ class MetadataRepository(
             limit = if (limit == DEFAULT_DISCOVER_LIMIT) DEFAULT_SEASONAL_LIMIT else limit,
             allowNearestHolidayFallback = true
         )
+        com.example.ember.HomeRailConfigItem.BUILTIN_FULL_CATALOG -> {
+            val shows = fetchPopularTvShows(
+                hideCam = hideCam,
+                traktPopularShows = traktPopularShows,
+                catalogFallbackCards = catalogFallbackCards,
+                limit = (limit / 2).coerceAtLeast(6)
+            )
+            val movies = fetchPopularMovies(
+                hideCam = hideCam,
+                traktPopularMovies = traktPopularMovies,
+                catalogFallbackCards = catalogFallbackCards,
+                limit = (limit / 2).coerceAtLeast(6)
+            )
+            val merged = LinkedHashMap<String, CuratedDiscoverItem>()
+            (shows + movies).forEach { item ->
+                merged.putIfAbsent(item.card.key, item.copy(categoryTag = "Full Catalog"))
+            }
+            merged.values.take(limit)
+        }
         com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU -> {
             val recommendedLimit = if (limit == DEFAULT_DISCOVER_LIMIT) RECOMMENDED_DISCOVER_LIMIT else limit.coerceIn(1, MAX_RECOMMENDED_LIMIT)
             val expandedWatched = buildSet {

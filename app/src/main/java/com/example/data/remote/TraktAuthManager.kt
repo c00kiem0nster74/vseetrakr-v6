@@ -133,6 +133,12 @@ class TraktAuthManager(
         hasClientSecret = isClientSecretConfigured()
     )
 
+    /**
+     * Returns true only when the user has explicitly opted into optional Trakt sync mode.
+     * Defaults to false so Local Room + Cloud Firestore remain the primary sync layer.
+     */
+    suspend fun isTraktSyncEnabled(): Boolean = prefs.isTraktSyncEnabled()
+
     suspend fun requestDeviceCode(): TraktDeviceCode? =
         (requestDeviceCodeResult() as? TraktDeviceCodeResult.Success)?.code
 
@@ -265,11 +271,15 @@ class TraktAuthManager(
                             val expiresIn = json.optLong("expires_in", 86400L).coerceAtLeast(60L)
                             val expiresAt = createdAt + expiresIn
 
+                            val verifiedUser = (verification as? TokenVerificationResult.Verified)?.username
                             tokenMutex.withLock {
                                 prefs.saveTraktTokens(access, refresh, expiresAt)
+                                if (!verifiedUser.isNullOrBlank()) {
+                                    prefs.saveTraktIdentity(username = verifiedUser)
+                                }
+                                prefs.setTraktSyncEnabled(true)
                             }
                             runCatching { onTokensUpdated?.invoke(access, refresh, expiresAt) }
-                            val verifiedUser = (verification as? TokenVerificationResult.Verified)?.username
                             return@withContext TraktPollResult.Success(verifiedUsername = verifiedUser)
                         }
                         400 -> Unit // Authorization still pending
@@ -354,7 +364,11 @@ class TraktAuthManager(
         }
     }
 
-    suspend fun getValidAccessToken(forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
+    suspend fun getValidAccessToken(
+        forceRefresh: Boolean = false,
+        requireSyncEnabled: Boolean = true
+    ): String? = withContext(Dispatchers.IO) {
+        if (requireSyncEnabled && !prefs.isTraktSyncEnabled()) return@withContext null
         if (!isClientConfigured()) return@withContext null
         val activeClientId = clientId
         val activeClientSecret = clientSecret
@@ -499,11 +513,15 @@ class TraktAuthManager(
                 val createdAt = json.optLong("created_at", 0L).takeIf { it > 0L } ?: nowSec
                 val expiresIn = json.optLong("expires_in", 86400L).coerceAtLeast(60L)
                 val expiresAt = createdAt + expiresIn
+                val verifiedUser = (verification as? TokenVerificationResult.Verified)?.username
                 tokenMutex.withLock {
                     prefs.saveTraktTokens(access, refresh, expiresAt)
+                    if (!verifiedUser.isNullOrBlank()) {
+                        prefs.saveTraktIdentity(username = verifiedUser)
+                    }
+                    prefs.setTraktSyncEnabled(true)
                 }
                 runCatching { onTokensUpdated?.invoke(access, refresh, expiresAt) }
-                val verifiedUser = (verification as? TokenVerificationResult.Verified)?.username
                 TraktPollResult.Success(verifiedUsername = verifiedUser)
             }
         } catch (e: Exception) {
