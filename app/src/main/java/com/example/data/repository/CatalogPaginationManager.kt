@@ -1,0 +1,387 @@
+package com.example.data.repository
+
+import com.example.ember.EmberCard
+import com.example.ember.EmberSearchResponse
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Snapshot returned by [CatalogPaginationManager] for a 40-item chunked Full Catalog feed.
+ */
+data class CatalogChunkSnapshot(
+    val feedKey: String,
+    val cards: List<EmberCard>,
+    val nextPage: Int,
+    val hasMore: Boolean,
+    val servedFromCache: Boolean = false,
+    val isStaleRevalidating: Boolean = false
+)
+
+/**
+ * High-performance Android TV Full Catalog pagination & caching engine:
+ * - **40-item chunked pagination**: fetches only enough pages to return 40 items initially and
+ *   appends 40 items per subsequent bottom-of-grid trigger.
+ * - **Stale-While-Revalidate (SWR) bounded LRU cache**: immediately returns fresh/stale cached
+ *   chunks with 0ms UI latency and revalidates stale feeds in the background on `Dispatchers.IO`.
+ * - **In-flight request deduplication**: concurrent requests for the same feed/page share a single
+ *   coroutine `Deferred`, eliminating duplicate network traffic during rapid D-pad navigation.
+ * - **Memory safety**: bounds total LRU feed entries ([maxCacheEntries]) and per-feed cards
+ *   ([maxCardsPerFeed]) to keep Android TV box memory low.
+ */
+class CatalogPaginationManager(
+    val chunkSize: Int = DEFAULT_CHUNK_SIZE,
+    val maxPagesPerFeed: Int = DEFAULT_MAX_PAGES,
+    val maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES,
+    val maxCardsPerFeed: Int = DEFAULT_MAX_CARDS_PER_FEED,
+    val freshTtlMs: Long = DEFAULT_FRESH_TTL_MS,
+    val staleTtlMs: Long = DEFAULT_STALE_TTL_MS,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
+) {
+    private data class CachedFeedState(
+        val allFetchedCards: List<EmberCard>,
+        val visibleCount: Int,
+        val nextPage: Int,
+        val remoteExhausted: Boolean,
+        val fetchedAtMs: Long
+    ) {
+        fun toSnapshot(
+            feedKey: String,
+            servedFromCache: Boolean,
+            isStaleRevalidating: Boolean
+        ): CatalogChunkSnapshot {
+            val cappedVisible = visibleCount.coerceAtMost(allFetchedCards.size)
+            val hasBufferedMore = allFetchedCards.size > cappedVisible
+            return CatalogChunkSnapshot(
+                feedKey = feedKey,
+                cards = allFetchedCards.take(cappedVisible),
+                nextPage = nextPage,
+                hasMore = hasBufferedMore || !remoteExhausted,
+                servedFromCache = servedFromCache,
+                isStaleRevalidating = isStaleRevalidating
+            )
+        }
+    }
+
+    private val cacheLock = Any()
+    private val lruCache = object : LinkedHashMap<String, CachedFeedState>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedFeedState>?): Boolean {
+            return size > maxCacheEntries
+        }
+    }
+
+    private val inFlightRequests = ConcurrentHashMap<String, Deferred<CatalogChunkSnapshot>>()
+
+    fun buildFeedKey(mediaType: String, hideCam: Boolean): String {
+        val normalizedType = if (mediaType.equals("movie", ignoreCase = true) ||
+            mediaType.equals("movies", ignoreCase = true)
+        ) "movie" else "show"
+        return "$normalizedType|hideCam=$hideCam"
+    }
+
+    fun cacheSize(): Int = synchronized(cacheLock) { lruCache.size }
+
+    fun clearCache() {
+        synchronized(cacheLock) { lruCache.clear() }
+    }
+
+    fun currentSnapshot(feedKey: String): CatalogChunkSnapshot? = synchronized(cacheLock) {
+        lruCache[feedKey]?.toSnapshot(
+            feedKey = feedKey,
+            servedFromCache = true,
+            isStaleRevalidating = false
+        )
+    }
+
+    /**
+     * Loads the initial 40-item chunk with Stale-While-Revalidate caching and in-flight deduplication.
+     */
+    suspend fun loadInitialChunk(
+        mediaType: String,
+        hideCam: Boolean,
+        cachedSeedCards: List<EmberCard> = emptyList(),
+        forceRefresh: Boolean = false,
+        revalidateScope: CoroutineScope? = null,
+        onBackgroundRevalidated: ((CatalogChunkSnapshot) -> Unit)? = null,
+        fetchPage: suspend (Int) -> EmberSearchResponse
+    ): CatalogChunkSnapshot {
+        val feedKey = buildFeedKey(mediaType, hideCam)
+        val now = clockMs()
+
+        if (!forceRefresh) {
+            val existing = synchronized(cacheLock) { lruCache[feedKey] }
+            if (existing != null && existing.allFetchedCards.isNotEmpty()) {
+                val ageMs = (now - existing.fetchedAtMs).coerceAtLeast(0L)
+                if (ageMs < freshTtlMs) {
+                    return existing.toSnapshot(
+                        feedKey = feedKey,
+                        servedFromCache = true,
+                        isStaleRevalidating = false
+                    )
+                }
+                if (ageMs < staleTtlMs) {
+                    // Stale-While-Revalidate: emit cached snapshot immediately and refresh in background
+                    revalidateScope?.launch(ioDispatcher) {
+                        runCatching {
+                            fetchFreshChunkDeduplicated(
+                                dedupKey = "revalidate|$feedKey",
+                                feedKey = feedKey,
+                                mediaType = mediaType,
+                                hideCam = hideCam,
+                                cachedSeedCards = cachedSeedCards,
+                                targetVisibleCount = existing.visibleCount.coerceAtLeast(chunkSize),
+                                fetchPage = fetchPage
+                            )
+                        }.onSuccess { fresh ->
+                            if (fresh.cards.isNotEmpty()) {
+                                onBackgroundRevalidated?.invoke(fresh)
+                            }
+                        }
+                    }
+                    return existing.toSnapshot(
+                        feedKey = feedKey,
+                        servedFromCache = true,
+                        isStaleRevalidating = true
+                    )
+                }
+            }
+        }
+
+        return fetchFreshChunkDeduplicated(
+            dedupKey = "initial|$feedKey|force=$forceRefresh",
+            feedKey = feedKey,
+            mediaType = mediaType,
+            hideCam = hideCam,
+            cachedSeedCards = cachedSeedCards,
+            targetVisibleCount = chunkSize,
+            fetchPage = fetchPage
+        )
+    }
+
+    /**
+     * Appends the next [chunkSize] (40) items to the feed, fetching additional API pages on
+     * `Dispatchers.IO` only when the local buffer doesn't already cover the next 40-item window.
+     */
+    suspend fun loadNextChunk(
+        mediaType: String,
+        hideCam: Boolean,
+        cachedSeedCards: List<EmberCard> = emptyList(),
+        fetchPage: suspend (Int) -> EmberSearchResponse
+    ): CatalogChunkSnapshot {
+        val feedKey = buildFeedKey(mediaType, hideCam)
+        val existing = synchronized(cacheLock) { lruCache[feedKey] }
+            ?: return loadInitialChunk(
+                mediaType = mediaType,
+                hideCam = hideCam,
+                cachedSeedCards = cachedSeedCards,
+                forceRefresh = false,
+                fetchPage = fetchPage
+            )
+
+        val targetVisible = (existing.visibleCount + chunkSize).coerceAtMost(maxCardsPerFeed)
+        // Fast path: if already buffered locally, expand visible slice by 40 items immediately with 0 network calls
+        if (existing.allFetchedCards.size >= targetVisible || existing.remoteExhausted) {
+            val updated = existing.copy(
+                visibleCount = targetVisible.coerceAtMost(existing.allFetchedCards.size)
+            )
+            synchronized(cacheLock) { lruCache[feedKey] = updated }
+            return updated.toSnapshot(
+                feedKey = feedKey,
+                servedFromCache = true,
+                isStaleRevalidating = false
+            )
+        }
+
+        val dedupKey = "next|$feedKey|page=${existing.nextPage}|target=$targetVisible"
+        return deduplicateInFlight(dedupKey) {
+            val mergedMap = LinkedHashMap<String, EmberCard>(existing.allFetchedCards.size + chunkSize)
+            existing.allFetchedCards.forEach { mergedMap.putIfAbsent(it.key, it) }
+
+            var page = existing.nextPage.coerceAtLeast(1)
+            var exhausted = existing.remoteExhausted
+            val isMovie = mediaType.equals("movie", ignoreCase = true) ||
+                mediaType.equals("movies", ignoreCase = true)
+
+            withContext(ioDispatcher) {
+                while (!exhausted && mergedMap.size < targetVisible && page <= maxPagesPerFeed) {
+                    val response = runCatching { fetchPage(page) }.getOrNull()
+                    if (response == null) {
+                        exhausted = true
+                        break
+                    }
+                    val filteredPage: List<EmberCard> = withContext(computeDispatcher) {
+                        response.results.filter { card: EmberCard ->
+                            val typeMatch = if (isMovie) !card.isShow else card.isShow
+                            typeMatch && (!hideCam || !card.isCamRelease)
+                        }
+                    }
+                    val beforeSize = mergedMap.size
+                    filteredPage.forEach { card ->
+                        if (mergedMap.size < maxCardsPerFeed) {
+                            mergedMap.putIfAbsent(card.key, card)
+                        }
+                    }
+                    val addedNew = mergedMap.size > beforeSize
+                    val perPage = response.per.coerceAtLeast(1)
+                    val totalPages = if (response.total > 0) {
+                        ((response.total + perPage - 1) / perPage).coerceAtLeast(1)
+                    } else {
+                        maxPagesPerFeed
+                    }
+                    val responseHasMore = if (response.total > 0) {
+                        page < totalPages
+                    } else {
+                        response.results.size >= perPage
+                    }
+                    if (!responseHasMore || response.results.isEmpty() || !addedNew || mergedMap.size >= maxCardsPerFeed) {
+                        exhausted = true
+                    } else {
+                        page += 1
+                    }
+                }
+                if (page > maxPagesPerFeed || mergedMap.size >= maxCardsPerFeed) {
+                    exhausted = true
+                }
+            }
+
+            val allCards = mergedMap.values.toList()
+            val updated = CachedFeedState(
+                allFetchedCards = allCards,
+                visibleCount = targetVisible.coerceAtMost(allCards.size),
+                nextPage = page,
+                remoteExhausted = exhausted,
+                fetchedAtMs = clockMs()
+            )
+            synchronized(cacheLock) { lruCache[feedKey] = updated }
+            updated.toSnapshot(
+                feedKey = feedKey,
+                servedFromCache = false,
+                isStaleRevalidating = false
+            )
+        }
+    }
+
+    private suspend fun fetchFreshChunkDeduplicated(
+        dedupKey: String,
+        feedKey: String,
+        mediaType: String,
+        hideCam: Boolean,
+        cachedSeedCards: List<EmberCard>,
+        targetVisibleCount: Int,
+        fetchPage: suspend (Int) -> EmberSearchResponse
+    ): CatalogChunkSnapshot = deduplicateInFlight(dedupKey) {
+        val isMovie = mediaType.equals("movie", ignoreCase = true) ||
+            mediaType.equals("movies", ignoreCase = true)
+        val mergedMap = LinkedHashMap<String, EmberCard>(targetVisibleCount + 20)
+        var page = 1
+        var exhausted = false
+
+        withContext(ioDispatcher) {
+            while (!exhausted && mergedMap.size < targetVisibleCount && page <= maxPagesPerFeed) {
+                val response = runCatching { fetchPage(page) }.getOrNull()
+                if (response == null) {
+                    exhausted = true
+                    break
+                }
+                val filteredPage: List<EmberCard> = withContext(computeDispatcher) {
+                    response.results.filter { card: EmberCard ->
+                        val typeMatch = if (isMovie) !card.isShow else card.isShow
+                        typeMatch && (!hideCam || !card.isCamRelease)
+                    }
+                }
+                val beforeSize = mergedMap.size
+                filteredPage.forEach { card ->
+                    if (mergedMap.size < maxCardsPerFeed) {
+                        mergedMap.putIfAbsent(card.key, card)
+                    }
+                }
+                val addedNew = mergedMap.size > beforeSize
+                val perPage = response.per.coerceAtLeast(1)
+                val totalPages = if (response.total > 0) {
+                    ((response.total + perPage - 1) / perPage).coerceAtLeast(1)
+                } else {
+                    maxPagesPerFeed
+                }
+                val responseHasMore = if (response.total > 0) {
+                    page < totalPages
+                } else {
+                    response.results.size >= perPage
+                }
+                if (!responseHasMore || response.results.isEmpty() || !addedNew) {
+                    exhausted = true
+                } else {
+                    page += 1
+                }
+            }
+            if (page > maxPagesPerFeed || mergedMap.size >= maxCardsPerFeed) {
+                exhausted = true
+            }
+        }
+
+        // Merge any matching cached/Room seed cards after API items so local catalog items never disappear
+        if (cachedSeedCards.isNotEmpty() && mergedMap.size < maxCardsPerFeed) {
+            withContext(computeDispatcher) {
+                cachedSeedCards.forEach { card ->
+                    val typeMatch = if (isMovie) !card.isShow else card.isShow
+                    if (typeMatch && (!hideCam || !card.isCamRelease) && mergedMap.size < maxCardsPerFeed) {
+                        mergedMap.putIfAbsent(card.key, card)
+                    }
+                }
+            }
+        }
+
+        val allCards = mergedMap.values.toList()
+        val state = CachedFeedState(
+            allFetchedCards = allCards,
+            visibleCount = targetVisibleCount.coerceAtMost(allCards.size),
+            nextPage = page,
+            remoteExhausted = exhausted,
+            fetchedAtMs = clockMs()
+        )
+        synchronized(cacheLock) { lruCache[feedKey] = state }
+        state.toSnapshot(
+            feedKey = feedKey,
+            servedFromCache = false,
+            isStaleRevalidating = false
+        )
+    }
+
+    private suspend fun deduplicateInFlight(
+        key: String,
+        block: suspend () -> CatalogChunkSnapshot
+    ): CatalogChunkSnapshot = coroutineScope {
+        inFlightRequests[key]?.let { existing ->
+            if (!existing.isCancelled) {
+                return@coroutineScope existing.await()
+            }
+        }
+        val created = async(ioDispatcher) { block() }
+        val raceWinner = inFlightRequests.putIfAbsent(key, created)
+        if (raceWinner != null && !raceWinner.isCancelled) {
+            created.cancel()
+            return@coroutineScope raceWinner.await()
+        }
+        try {
+            created.await()
+        } finally {
+            inFlightRequests.remove(key, created)
+        }
+    }
+
+    companion object {
+        const val DEFAULT_CHUNK_SIZE: Int = 40
+        const val DEFAULT_MAX_PAGES: Int = 25
+        const val DEFAULT_MAX_CACHE_ENTRIES: Int = 12
+        const val DEFAULT_MAX_CARDS_PER_FEED: Int = 600
+        const val DEFAULT_FRESH_TTL_MS: Long = 5 * 60_000L
+        const val DEFAULT_STALE_TTL_MS: Long = 30 * 60_000L
+    }
+}

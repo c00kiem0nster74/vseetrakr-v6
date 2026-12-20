@@ -120,7 +120,30 @@ data class PersonFilmographyCredit(
 }
 
 /**
- * Immutable UI model for the Cast / Crew IMDb Profile & Filmography Screen.
+ * Pure helper computing age from TMDB ISO `YYYY-MM-DD` birthday / deathday fields.
+ */
+object PersonAgeCalculator {
+    fun computeAge(
+        birthdayIso: String?,
+        deathdayIso: String? = null,
+        today: java.time.LocalDate = java.time.LocalDate.now()
+    ): Int? {
+        val birth = parseIsoDate(birthdayIso) ?: return null
+        val end = parseIsoDate(deathdayIso) ?: today
+        if (end.isBefore(birth)) return null
+        val years = java.time.Period.between(birth, end).years
+        return years.takeIf { it in 0..150 }
+    }
+
+    private fun parseIsoDate(raw: String?): java.time.LocalDate? {
+        val clean = raw?.trim()?.take(10) ?: return null
+        if (clean.length < 10) return null
+        return runCatching { java.time.LocalDate.parse(clean) }.getOrNull()
+    }
+}
+
+/**
+ * Immutable UI model for the Cast / Crew TMDB Profile & Filmography Screen (with optional IMDb external link).
  */
 data class CastCrewProfileUiModel(
     val personId: Int = 0,
@@ -131,11 +154,18 @@ data class CastCrewProfileUiModel(
     val biography: String = "",
     val birthday: String = "",
     val deathday: String = "",
+    val age: Int? = null,
+    val isDeceased: Boolean = false,
     val placeOfBirth: String = "",
     val filmography: List<PersonFilmographyCredit> = emptyList(),
     val isLoading: Boolean = false,
     val error: String? = null
-)
+) {
+    val imdbProfileUrl: String?
+        get() = imdbId.trim()
+            .takeIf { it.startsWith("nm", ignoreCase = true) && it.length >= 4 }
+            ?.let { "https://www.imdb.com/name/$it/" }
+}
 
 /**
  * Immutable UI model for the Individual Episode Detail Screen/Overlay.
@@ -4000,6 +4030,10 @@ class MetadataRepository(
             .take(60)
             .map { it.first }
 
+        val computedAge = PersonAgeCalculator.computeAge(
+            birthdayIso = detail.birthday,
+            deathdayIso = detail.deathday
+        )
         CastCrewProfileUiModel(
             personId = detail.id.takeIf { it > 0 } ?: resolvedId,
             imdbId = imdbId,
@@ -4009,6 +4043,8 @@ class MetadataRepository(
             biography = detail.biography.orEmpty().trim(),
             birthday = WatchProgressRepository.formatIsoAirDate(detail.birthday),
             deathday = WatchProgressRepository.formatIsoAirDate(detail.deathday),
+            age = computedAge,
+            isDeceased = !detail.deathday.isNullOrBlank(),
             placeOfBirth = detail.placeOfBirth.orEmpty().trim(),
             filmography = mergedFilmography,
             isLoading = false,

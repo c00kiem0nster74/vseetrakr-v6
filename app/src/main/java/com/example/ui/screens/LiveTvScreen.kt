@@ -63,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -156,10 +157,12 @@ fun LiveTvScreen(
             .testTag("live_tv_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header + Search + Voice + Refresh
+        // Header + Search + Voice + Refresh (clipped clear of persistent top-right clock pill)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(end = com.example.ember.ui.GlobalClockHeaderClearanceEnd)
+                .clipToBounds()
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -175,7 +178,9 @@ fun LiveTvScreen(
                     text = "Live TV Guide",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (isAutopilotEnabled) {
@@ -186,6 +191,7 @@ fun LiveTvScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
             }

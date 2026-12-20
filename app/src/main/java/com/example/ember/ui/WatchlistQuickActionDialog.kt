@@ -147,6 +147,7 @@ fun GlobalWatchlistQuickActionDialog(
     onOpenDetails: () -> Unit,
     onDismiss: () -> Unit,
     isInContinueWatching: Boolean = false,
+    onResumeContinueWatching: (() -> Unit)? = null,
     onRemoveFromContinueWatching: () -> Unit = {},
     watchlistCount: Int = if (isInWatchlist) 1 else 0
 ) {
@@ -246,7 +247,20 @@ fun GlobalWatchlistQuickActionDialog(
                         .testTag("global_watchlist_quick_actions_list"),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // 1st Option: Watchlist / Watchlist (N) — green text & icon when on 1+ watchlists, always opens picker
+                    if (isInContinueWatching && onResumeContinueWatching != null) {
+                        item(key = "quick_resume_continue_watching") {
+                            GlobalQuickActionRow(
+                                label = "Resume",
+                                iconToken = StyleKitIconToken.PLAY,
+                                contentTint = MaterialTheme.colorScheme.primary,
+                                showFocusHighlight = hasUserDpadInput,
+                                testTag = "quick_action_resume_continue_watching",
+                                onClick = onResumeContinueWatching
+                            )
+                        }
+                    }
+
+                    // Watchlist / Watchlist (N) — green text & icon when on 1+ watchlists, always opens picker
                     item(key = "quick_toggle_primary_watchlist") {
                         val contentTint = if (onAnyWatchlist) QuickActionWatchlistGreen else MaterialTheme.colorScheme.onSurface
                         GlobalQuickActionRow(
@@ -260,7 +274,7 @@ fun GlobalWatchlistQuickActionDialog(
                         )
                     }
 
-                    // 2nd Option: Smart Mark as Watched / Mark as Unwatched
+                    // Manual Mark as Watched / Mark as Unwatched override
                     item(key = "quick_mark_watched") {
                         GlobalQuickActionRow(
                             label = if (isWatched) "Mark as Unwatched" else "Mark as Watched",

@@ -213,7 +213,7 @@ fun ManageListsOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = GlobalClockHeaderClearanceEnd)
+                    .tvTopBarClockSafeArea()
                     .focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -232,7 +232,7 @@ fun ManageListsOverlay(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(5.dp))
-                    Text("Back", style = MaterialTheme.typography.labelMedium)
+                    Text("Back", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                 }
 
                 Column(modifier = Modifier.weight(1f)) {
@@ -240,13 +240,17 @@ fun ManageListsOverlay(
                         text = "Manage Lists",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Add new lists, import from 5 sources, export JSON/CSV via QR or device storage, or safely delete lists.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

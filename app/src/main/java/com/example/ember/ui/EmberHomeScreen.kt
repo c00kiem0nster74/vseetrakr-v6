@@ -214,7 +214,8 @@ fun EmberHomeScreen(
     onOpenTitleFromRail: ((railKey: String, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
-    onAutoRefreshLists: () -> Unit = {}
+    onAutoRefreshLists: () -> Unit = {},
+    onLoadMoreFullCatalog: () -> Unit = {}
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val hostView = LocalView.current
@@ -833,7 +834,7 @@ fun EmberHomeScreen(
                     )
                 }
             },
-            showManageLists = true,
+            showManageLists = false,
             onOpenManageLists = onOpenManageLists,
             manageListsTestTag = "home_manage_lists_button",
             onSyncNow = onSyncNow,
@@ -1043,6 +1044,23 @@ fun EmberHomeScreen(
                             )
                         }
                     }
+                    val isFullCatalogTab = currentTab.key == HomeRailConfigItem.BUILTIN_FULL_CATALOG
+                    LaunchedEffect(
+                        isFullCatalogTab,
+                        preparedTabCards.size,
+                        state.fullCatalogHasMore,
+                        state.isFullCatalogLoadingMore
+                    ) {
+                        if (!isFullCatalogTab || !state.fullCatalogHasMore || state.isFullCatalogLoadingMore) return@LaunchedEffect
+                        androidx.compose.runtime.snapshotFlow {
+                            gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        }.collect { lastVisible ->
+                            if (preparedTabCards.isNotEmpty() && lastVisible >= (preparedTabCards.size - 8).coerceAtLeast(0)) {
+                                onLoadMoreFullCatalog()
+                            }
+                        }
+                    }
+
                     LazyVerticalGrid(
                         state = gridState,
                         columns = UiScalingConfig.cappedPosterGridCells(
@@ -1131,6 +1149,43 @@ fun EmberHomeScreen(
                                         }
                                     }
                                 )
+                            }
+
+                            if (isFullCatalogTab && (state.fullCatalogHasMore || state.isFullCatalogLoadingMore)) {
+                                item(
+                                    key = "home_full_catalog_load_more_footer",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (state.isFullCatalogLoadingMore) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier
+                                                    .size(26.dp)
+                                                    .testTag("home_full_catalog_loading_more")
+                                            )
+                                        } else {
+                                            OutlinedButton(
+                                                onClick = onLoadMoreFullCatalog,
+                                                shape = RoundedCornerShape(24.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
+                                                    .testTag("home_full_catalog_load_more")
+                                            ) {
+                                                Text(
+                                                    text = "Load More (${preparedTabCards.size} loaded)",
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             if (currentTab.isSearchResults && state.hasMore) {

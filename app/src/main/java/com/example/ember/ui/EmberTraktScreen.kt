@@ -124,7 +124,7 @@ fun EmberTraktScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = GlobalClockHeaderClearanceEnd)
+                .tvTopBarClockSafeArea()
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -143,7 +143,11 @@ fun EmberTraktScreen(
                     Text(
                         text = "Trakt.tv Hub",
                         style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (state.isTraktConnected && !state.traktUsername.isNullOrBlank()) {
                         Surface(

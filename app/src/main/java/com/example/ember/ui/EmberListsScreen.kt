@@ -164,10 +164,10 @@ fun EmberListsScreen(
                 .fillMaxWidth()
                 .padding(
                     start = 16.dp,
-                    end = GlobalClockHeaderClearanceEnd,
                     top = TrakrStyle.TopBarTopPadding,
                     bottom = 2.dp
                 )
+                .tvTopBarClockSafeArea()
                 .height(TrakrStyle.TopBarHeight)
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,

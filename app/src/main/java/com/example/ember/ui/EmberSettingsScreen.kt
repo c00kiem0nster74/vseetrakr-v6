@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
@@ -192,7 +193,7 @@ fun EmberSettingsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = GlobalClockHeaderClearanceEnd),
+                        .tvTopBarClockSafeArea(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -203,7 +204,7 @@ fun EmberSettingsScreen(
                         modifier = Modifier.size(42.dp)
                     ) {
                         StyleKitEmblem(
-                            role = BrandEmblemRole.SLATE_SILVER,
+                            role = BrandEmblemRole.TRAKT_VIOLET,
                             contentDescription = "vSeeTrakr emblem",
                             shape = RoundedCornerShape(12.dp),
                             contentScale = ContentScale.Crop,
@@ -214,12 +215,18 @@ fun EmberSettingsScreen(
                         Text(
                             text = "Settings",
                             style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "vSeeTrakr v${BuildConfig.VERSION_NAME} • Home Watchlists, Cloud Sync, Trakt.tv, Importer & Autopilot",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

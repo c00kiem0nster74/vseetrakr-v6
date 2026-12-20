@@ -156,7 +156,7 @@ fun EpisodeDetailOverlay(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = GlobalClockHeaderClearanceEnd)
+                        .tvTopBarClockSafeArea()
                 ) {
                     Row(
                         modifier = Modifier
@@ -183,6 +183,8 @@ fun EpisodeDetailOverlay(
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
@@ -193,6 +195,7 @@ fun EpisodeDetailOverlay(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onBackground,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (detail.showTitle.isNotBlank()) {
@@ -201,6 +204,7 @@ fun EpisodeDetailOverlay(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }

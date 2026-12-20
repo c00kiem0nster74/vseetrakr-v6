@@ -106,16 +106,17 @@ fun EmberSharedTopBar(
             modifier = modifier
                 .fillMaxWidth()
                 .height(TrakrStyle.TopBarHeight)
-                .padding(end = GlobalClockHeaderClearanceEnd)
+                .tvTopBarClockSafeArea()
                 .focusGroup()
                 .testTag(topBarTestTag),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // [All | Shows | Movies] segmented toggle
+            // [TV Show Icon | Movie Icon] segmented toggle
             MediaTypeSegmentedPills(
                 selectedType = selectedMediaType,
                 onSelectType = onSelectMediaType,
+                iconOnly = true,
                 modifier = downModifier
             )
 

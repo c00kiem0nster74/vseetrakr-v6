@@ -27,11 +27,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.example.ui.theme.TrakrIconToken
+import com.example.ui.theme.TrakrStyle
+import com.example.ui.theme.TrakrStyleIcon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -73,6 +80,10 @@ fun ShowOverviewOverlay(
     onClose: () -> Unit,
     personalRating: Int? = null,
     onSetPersonalRating: (Int?) -> Unit = {},
+    onWatchNextHeat: (() -> Unit)? = null,
+    onWatchNextUltra: (() -> Unit)? = null,
+    heatWatchNextEnabled: Boolean = true,
+    ultraWatchNextEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     BackHandler(enabled = true, onBack = onClose)
@@ -140,7 +151,7 @@ fun ShowOverviewOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = GlobalClockHeaderClearanceEnd)
+                    .tvTopBarClockSafeArea()
                     .focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -166,13 +177,17 @@ fun ShowOverviewOverlay(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("show_overview_title")
                     )
                     Text(
                         text = "Show Overview",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -301,13 +316,81 @@ fun ShowOverviewOverlay(
                         )
                     }
 
-                    // Personal 0–4 Rating Chip (Show overview level — persisted to Firebase)
-                    PersonalRatingChip(
-                        currentScore = personalRating,
-                        title = card.title,
-                        onSelectRating = onSetPersonalRating,
-                        testTag = "show_overview_personal_rating_chip"
-                    )
+                    // Series-Level Launch Controls (Watch Next on Heat / Ultra) + Personal Rating Chip
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusGroup()
+                    ) {
+                        if (onWatchNextHeat != null) {
+                            Button(
+                                onClick = onWatchNextHeat,
+                                enabled = heatWatchNextEnabled,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                shape = TrakrStyle.PillShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 42.dp)
+                                    .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                                    .testTag("show_overview_watch_heat_vod_button")
+                            ) {
+                                TrakrStyleIcon(
+                                    token = TrakrIconToken.PLAY,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Watch Next on Heat",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        if (onWatchNextUltra != null) {
+                            Button(
+                                onClick = onWatchNextUltra,
+                                enabled = ultraWatchNextEnabled,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
+                                shape = TrakrStyle.PillShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 42.dp)
+                                    .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                                    .testTag("show_overview_watch_vod_ultra_button")
+                            ) {
+                                TrakrStyleIcon(
+                                    token = TrakrIconToken.PLAY,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Watch Next on Ultra",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        PersonalRatingChip(
+                            currentScore = personalRating,
+                            title = card.title,
+                            onSelectRating = onSetPersonalRating,
+                            testTag = "show_overview_personal_rating_chip"
+                        )
+                    }
 
                     // Full Synopsis Card
                     Surface(

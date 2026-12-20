@@ -254,7 +254,7 @@ internal fun MovieReferenceDetailLayout(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = TrakrStyle.TopBarHeight)
-                .padding(end = GlobalClockHeaderClearanceEnd)
+                .tvTopBarClockSafeArea()
                 .focusGroup()
                 .testTag("title_imdb_info_row"),
             verticalAlignment = Alignment.CenterVertically,
@@ -280,7 +280,9 @@ internal fun MovieReferenceDetailLayout(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
             if (resolvedOriginatingService.isNotBlank()) {
                 TrakrOriginatingServiceBadge(

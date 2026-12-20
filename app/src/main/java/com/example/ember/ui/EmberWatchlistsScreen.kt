@@ -536,7 +536,7 @@ fun EmberWatchlistsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(TrakrStyle.TopBarHeight)
-                .padding(end = GlobalClockHeaderClearanceEnd)
+                .tvTopBarClockSafeArea()
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -546,7 +546,9 @@ fun EmberWatchlistsScreen(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
 
             // Personal Watchlists Dropdown (grid only updates on explicit selection, never on focus)

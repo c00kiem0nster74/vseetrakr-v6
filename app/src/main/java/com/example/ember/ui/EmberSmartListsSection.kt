@@ -185,7 +185,7 @@ fun EmberSmartListsSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = GlobalClockHeaderClearanceEnd),
+                .tvTopBarClockSafeArea(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -194,12 +194,18 @@ fun EmberSmartListsSection(
                     text = "Smart Lists",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "Dynamic filter lists saved from Filters — automatically updated as your catalog refreshes.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(Modifier.width(12.dp))

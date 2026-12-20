@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.remote.QrCodeGenerator
@@ -119,7 +120,7 @@ fun WatchlistImportOverlay(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = GlobalClockHeaderClearanceEnd)
+                        .tvTopBarClockSafeArea()
                         .focusGroup(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -144,7 +145,10 @@ fun WatchlistImportOverlay(
                         Text(
                             text = "Import Watchlists (5 Sources)",
                             style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Trakt.tv, IMDb CSV, Letterboxd CSV, Watch on vSeeBox, or Custom JSON/CSV",

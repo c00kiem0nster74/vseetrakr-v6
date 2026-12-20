@@ -1438,10 +1438,21 @@ fun InlineYouTubeTrailerModal(
     onDismiss: () -> Unit,
     onOpenExternalYouTube: () -> Unit
 ) {
-    val youtubeKey = item.youtubeTrailerKey.orEmpty().trim()
-    val embedUrl = "https://www.youtube-nocookie.com/embed/$youtubeKey?autoplay=1&rel=0&playsinline=1&modestbranding=1"
+    val youtubeKey = remember(item.youtubeTrailerKey) {
+        YouTubeEmbedConfig.sanitizeVideoId(item.youtubeTrailerKey.orEmpty())
+    }
     val isInspection = LocalInspectionMode.current
     var webViewFailed by remember(youtubeKey) { mutableStateOf(false) }
+    var recoveryState by remember(youtubeKey) { mutableStateOf(YouTubeError153RecoveryState()) }
+    var externalFallbackTriggered by remember(youtubeKey) { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(recoveryState.shouldFallbackToExternal, youtubeKey) {
+        if (recoveryState.shouldFallbackToExternal && !externalFallbackTriggered && youtubeKey.isNotBlank()) {
+            externalFallbackTriggered = true
+            webViewFailed = true
+            onOpenExternalYouTube()
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1515,7 +1526,7 @@ fun InlineYouTubeTrailerModal(
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (youtubeKey.isNotBlank() && !isInspection && !webViewFailed) {
+                    if (youtubeKey.isNotBlank() && !isInspection && !webViewFailed && !recoveryState.shouldFallbackToExternal) {
                         val isRobolectric = remember {
                             android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
                         }
@@ -1527,27 +1538,30 @@ fun InlineYouTubeTrailerModal(
                                 onOpenExternalYouTube = onOpenExternalYouTube
                             )
                         } else {
-                            AndroidView(
-                                factory = { ctx ->
-                                    runCatching {
-                                        WebView(ctx).apply {
-                                            settings.javaScriptEnabled = true
-                                            settings.domStorageEnabled = true
-                                            settings.mediaPlaybackRequiresUserGesture = false
-                                            settings.cacheMode = WebSettings.LOAD_DEFAULT
-                                            webChromeClient = WebChromeClient()
-                                            webViewClient = WebViewClient()
-                                            loadUrl(embedUrl)
+                            androidx.compose.runtime.key(youtubeKey, recoveryState.attempt, recoveryState.origin) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        runCatching {
+                                            WebView(ctx).apply {
+                                                configureAndLoadYouTubeTrailerWebView(
+                                                    webView = this,
+                                                    videoId = youtubeKey,
+                                                    origin = recoveryState.origin,
+                                                    onPlaybackError = { code ->
+                                                        recoveryState = recoveryState.onPlaybackError(code)
+                                                    }
+                                                )
+                                            }
+                                        }.getOrElse {
+                                            recoveryState = recoveryState.onPlaybackError(YouTubeEmbedConfig.ERROR_PLAYER_CONFIG_153)
+                                            android.view.View(ctx)
                                         }
-                                    }.getOrElse {
-                                        webViewFailed = true
-                                        android.view.View(ctx)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .testTag("theatre_inline_trailer_webview")
-                            )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("theatre_inline_trailer_webview")
+                                )
+                            }
                         }
                     } else {
                         InlineTrailerPreviewFallback(

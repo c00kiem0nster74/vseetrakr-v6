@@ -646,10 +646,19 @@ fun EmbeddedInlineTrailerPlayer(
     onOpenExternalYouTube: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cleanKey = youtubeKey.trim()
-    val embedUrl = "https://www.youtube-nocookie.com/embed/$cleanKey?autoplay=1&rel=0&playsinline=1&modestbranding=1"
+    val cleanKey = remember(youtubeKey) { YouTubeEmbedConfig.sanitizeVideoId(youtubeKey) }
     val isInspection = LocalInspectionMode.current
     var webViewFailed by remember(cleanKey) { mutableStateOf(false) }
+    var recoveryState by remember(cleanKey) { mutableStateOf(YouTubeError153RecoveryState()) }
+    var externalFallbackTriggered by remember(cleanKey) { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(recoveryState.shouldFallbackToExternal, cleanKey) {
+        if (recoveryState.shouldFallbackToExternal && !externalFallbackTriggered && cleanKey.isNotBlank()) {
+            externalFallbackTriggered = true
+            webViewFailed = true
+            onOpenExternalYouTube(cleanKey)
+        }
+    }
 
     BackHandler(onBack = onClose)
 
@@ -694,7 +703,11 @@ fun EmbeddedInlineTrailerPlayer(
                             modifier = Modifier.testTag("inline_trailer_title")
                         )
                         Text(
-                            text = "Embedded Trailer Player • Press Back to close",
+                            text = when {
+                                recoveryState.shouldFallbackToExternal -> "Embed blocked • Opening in YouTube TV"
+                                recoveryState.hasRetried -> "Retrying trailer embed (${recoveryState.origin.host})…"
+                                else -> "Embedded Trailer Player • Press Back to close"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -754,28 +767,31 @@ fun EmbeddedInlineTrailerPlayer(
                 val isRobolectric = remember {
                     android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
                 }
-                if (cleanKey.isNotBlank() && !isInspection && !isRobolectric && !webViewFailed) {
-                    AndroidView(
-                        factory = { ctx ->
-                            runCatching {
-                                WebView(ctx).apply {
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    settings.mediaPlaybackRequiresUserGesture = false
-                                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                                    webChromeClient = WebChromeClient()
-                                    webViewClient = WebViewClient()
-                                    loadUrl(embedUrl)
+                if (cleanKey.isNotBlank() && !isInspection && !isRobolectric && !webViewFailed && !recoveryState.shouldFallbackToExternal) {
+                    androidx.compose.runtime.key(cleanKey, recoveryState.attempt, recoveryState.origin) {
+                        AndroidView(
+                            factory = { ctx ->
+                                runCatching {
+                                    WebView(ctx).apply {
+                                        configureAndLoadYouTubeTrailerWebView(
+                                            webView = this,
+                                            videoId = cleanKey,
+                                            origin = recoveryState.origin,
+                                            onPlaybackError = { code ->
+                                                recoveryState = recoveryState.onPlaybackError(code)
+                                            }
+                                        )
+                                    }
+                                }.getOrElse {
+                                    recoveryState = recoveryState.onPlaybackError(YouTubeEmbedConfig.ERROR_PLAYER_CONFIG_153)
+                                    android.view.View(ctx)
                                 }
-                            }.getOrElse {
-                                webViewFailed = true
-                                android.view.View(ctx)
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("inline_trailer_webview")
-                    )
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("inline_trailer_webview")
+                        )
+                    }
                 } else {
                     Box(
                         modifier = Modifier

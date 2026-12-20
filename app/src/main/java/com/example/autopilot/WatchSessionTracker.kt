@@ -77,7 +77,7 @@ object WatchSessionTracker {
     private const val TAG = "WatchSessionTracker"
     const val PERSIST_INTERVAL_MS: Long = 15_000L
     const val POLL_INTERVAL_MS: Long = 5_000L
-    const val MIN_PAUSE_SCROBBLE_FRACTION: Float = 0.05f
+    const val MIN_PAUSE_SCROBBLE_FRACTION: Float = 0.20f
     const val DEFAULT_EPISODE_RUNTIME_MINUTES: Int = 45
     const val DEFAULT_MOVIE_RUNTIME_MINUTES: Int = 100
     private const val LAUNCH_GRACE_WINDOW_MS: Long = 20_000L

@@ -64,6 +64,8 @@ import com.example.ember.EmberFilters
 import com.example.ember.EmberSortDirection
 import com.example.ember.EmberSortOption
 import com.example.ember.TraktFilterOptions
+import com.example.ui.StyleKitIcon
+import com.example.ui.StyleKitIconToken
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIconOnlyChip
@@ -77,7 +79,8 @@ import com.example.ui.theme.TrakrStyle
 fun MediaTypeSegmentedPills(
     selectedType: String?,
     onSelectType: (String?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconOnly: Boolean = false
 ) {
     val isMovieSelected = selectedType.equals("movie", ignoreCase = true) ||
         selectedType.equals("movies", ignoreCase = true)
@@ -98,13 +101,15 @@ fun MediaTypeSegmentedPills(
                 label = "Shows",
                 selected = !isMovieSelected,
                 onClick = { onSelectType("show") },
-                testTag = "filter_pill_shows"
+                testTag = "filter_pill_shows",
+                iconToken = if (iconOnly) StyleKitIconToken.TV_SHOW else null
             )
             BasicFilterSegmentPill(
                 label = "Movies",
                 selected = isMovieSelected,
                 onClick = { onSelectType("movie") },
-                testTag = "filter_pill_movies"
+                testTag = "filter_pill_movies",
+                iconToken = if (iconOnly) StyleKitIconToken.MOVIE else null
             )
         }
     }
@@ -691,7 +696,8 @@ private fun BasicFilterSegmentPill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    iconToken: StyleKitIconToken? = null
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -714,16 +720,28 @@ private fun BasicFilterSegmentPill(
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false
+            modifier = Modifier.padding(
+                horizontal = if (iconToken != null) 11.dp else 12.dp,
+                vertical = 3.dp
             )
+        ) {
+            if (iconToken != null) {
+                StyleKitIcon(
+                    token = iconToken,
+                    contentDescription = label,
+                    tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+            } else {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }

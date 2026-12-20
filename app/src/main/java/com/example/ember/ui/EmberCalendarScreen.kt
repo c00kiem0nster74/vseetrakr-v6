@@ -741,8 +741,9 @@ internal fun EmberCalendarSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
+                    .fillMaxWidth()
                     .height(TrakrStyle.TopBarHeight)
-                    .padding(end = GlobalClockHeaderClearanceEnd)
+                    .tvTopBarClockSafeArea()
             ) {
                 StyleKitIcon(
                     token = StyleKitIconToken.CALENDAR,
@@ -754,7 +755,11 @@ internal fun EmberCalendarSection(
                     text = "Trakt.tv Release Calendar",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             }
             TraktInlinePairingPanel(
@@ -939,7 +944,8 @@ private fun CalendarFocusedPreviewPanel(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 6.dp, top = 8.dp, bottom = 8.dp, end = GlobalClockHeaderClearanceEnd),
+                    .padding(start = 6.dp, top = 8.dp, bottom = 8.dp)
+                    .tvTopBarClockSafeArea(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -949,18 +955,22 @@ private fun CalendarFocusedPreviewPanel(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)
                 )
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Release Calendar",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Focus any episode or movie below to preview air time, originating service, and synopsis.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1078,7 +1088,7 @@ private fun CalendarFocusedPreviewPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = GlobalClockHeaderClearanceEnd),
+                        .tvTopBarClockSafeArea(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1094,8 +1104,11 @@ private fun CalendarFocusedPreviewPanel(
                         ),
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("calendar_preview_parent_title")
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("calendar_preview_parent_title")
                     )
 
                     if (formattedAirTime.isNotBlank()) {
@@ -1193,9 +1206,11 @@ private fun CalendarFocusedPreviewPanel(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .padding(end = GlobalClockHeaderClearanceEnd)
+                        .fillMaxWidth()
+                        .tvTopBarClockSafeArea()
                         .testTag("calendar_preview_headline")
                 )
 

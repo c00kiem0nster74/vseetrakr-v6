@@ -549,7 +549,7 @@ fun EmberTitleOverlay(
         }
     }
 
-    // Full-Screen Show Overview Page (opened via "Info" chip above "Trailer" on Detail-Shows)
+    // Full-Screen Show Overview Page (opened via "Info" chip on Detail-Shows; preserves series-level Heat/Ultra launch paths)
     if (showShowOverviewPage && card.isShow) {
         ShowOverviewOverlay(
             card = card,
@@ -559,7 +559,15 @@ fun EmberTitleOverlay(
             onOpenPersonProfile = onOpenPersonProfile,
             onClose = { showShowOverviewPage = false },
             personalRating = state.personalRatingFor(card),
-            onSetPersonalRating = { score -> onSetPersonalRating(card, score) }
+            onSetPersonalRating = { score -> onSetPersonalRating(card, score) },
+            onWatchNextHeat = if (canShowHeatButton) {
+                { onLaunchHeatVod(card, nextHeatEpisode?.first, nextHeatEpisode?.second) }
+            } else null,
+            onWatchNextUltra = if (canShowUltraButton) {
+                { onLaunchVodUltra(card, nextUltraEpisode?.first, nextUltraEpisode?.second) }
+            } else null,
+            heatWatchNextEnabled = heatWatchNextEnabled,
+            ultraWatchNextEnabled = ultraWatchNextEnabled
         )
     }
 
@@ -818,7 +826,7 @@ private fun TvShowReferenceDetailLayout(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = TrakrStyle.TopBarHeight)
-                .padding(end = GlobalClockHeaderClearanceEnd)
+                .tvTopBarClockSafeArea()
                 .focusGroup()
                 .testTag("show_detail_header_bar"),
             verticalAlignment = Alignment.CenterVertically,
@@ -845,7 +853,9 @@ private fun TvShowReferenceDetailLayout(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
             if (resolvedOriginatingService.isNotBlank()) {
                 TrakrOriginatingServiceBadge(
@@ -1135,190 +1145,57 @@ private fun TvShowReferenceDetailLayout(
                     }
                 }
 
-                // 3. Action Controls & Watch Progress Split Row (Cast moved to Show Overview Page)
-                val showActionShape = TrakrStyle.PillShape
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp)
-                        .onFocusChanged { if (it.hasFocus) onClearFocusedEpisode() }
-                        .testTag("title_detail_action_row"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // Left Action Pills: Mark Season ... | Watch Next on Heat | Watch Next on Ultra
-                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.focusGroup()
-                        ) {
-                            OutlinedButton(
-                                onClick = onOpenSeasonBatch,
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.surface,
-                                    contentColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                                shape = showActionShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 42.dp)
-                                    .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
-                                    .testTag("mark_season_batch_button")
-                            ) {
-                                StyleKitIcon(
-                                    token = StyleKitIconToken.CHECK,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "Mark Season ...",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Visible
-                                )
-                            }
-
-                            Button(
-                                onClick = onWatchNextHeat,
-                                enabled = canShowHeatButton && heatWatchNextEnabled,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
-                                ),
-                                shape = showActionShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 42.dp)
-                                    .focusRequester(primaryActionFocusRequester)
-                                    .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
-                                    .testTag("watch_heat_vod_button")
-                            ) {
-                                TrakrStyleIcon(
-                                    token = TrakrIconToken.PLAY,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Watch Next on Heat",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Visible
-                                )
-                            }
-
-                            Button(
-                                onClick = onWatchNextUltra,
-                                enabled = canShowUltraButton && ultraWatchNextEnabled,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
-                                ),
-                                shape = showActionShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 42.dp)
-                                    .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
-                                    .testTag("watch_vod_ultra_button")
-                            ) {
-                                TrakrStyleIcon(
-                                    token = TrakrIconToken.PLAY,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Watch Next on Ultra",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Visible
-                                )
-                            }
-                        }
-                    }
-
-                    // Right Watch Progress Card
-                    state.activeWatchSummary?.let { summary ->
-                        Box(modifier = Modifier.weight(1f)) {
-                            NaboWatchInfoPanel(
-                                summary = summary,
-                                compact = true,
-                                hideCaughtUpBadge = false
-                            )
-                        }
-                    }
-                }
             }
         }
 
-        // 4. Icon-Only Info (@info) & Trailer (@trailer) + Watchlist Bookmark + Personal Rating + Season Dropdown
+        // 3. Unified Episode Hero Bar: [Info | Trailer | Watchlist | Rating | Season | Mark Season As] left of Watch Progress Bar
+        //    (Watch Next on Heat / Ultra removed strictly from this Episode hero bar; series-level launch paths remain on Show Overview & episode rows.)
+        val showActionShape = TrakrStyle.PillShape
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { if (it.hasFocus) onClearFocusedEpisode() }
                 .testTag("show_trailer_and_seasons_row"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Left: Icon-only @info directly above icon-only @trailer centered beneath the 2:3 Poster
-            Column(
-                modifier = Modifier
-                    .width(posterColumnWidth)
-                    .focusGroup(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                TrakrIconOnlyChip(
-                    iconToken = TrakrIconToken.INFO,
-                    contentDescription = "Show Info",
-                    onClick = onOpenShowOverview,
-                    testTag = "show_overview_info_button",
-                    size = 36.dp,
-                    iconSize = 18.dp,
-                    shape = CircleShape,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                )
+            // Left horizontal control strip: Info -> Trailer -> Watchlist -> Rating -> Season Dropdown -> Mark Season As
+            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                Row(
+                    modifier = Modifier
+                        .focusGroup()
+                        .testTag("title_detail_action_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    TrakrIconOnlyChip(
+                        iconToken = TrakrIconToken.INFO,
+                        contentDescription = "Show Info",
+                        onClick = onOpenShowOverview,
+                        testTag = "show_overview_info_button",
+                        size = 38.dp,
+                        iconSize = 18.dp,
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                        modifier = Modifier.focusRequester(primaryActionFocusRequester)
+                    )
 
-                TrakrIconOnlyChip(
-                    iconToken = TrakrIconToken.TRAILER,
-                    contentDescription = "Play Trailer",
-                    onClick = onOpenTrailer,
-                    enabled = !resolvedTrailerKey.isNullOrBlank(),
-                    testTag = "watch_trailer_button",
-                    size = 36.dp,
-                    iconSize = 18.dp,
-                    shape = CircleShape,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                )
-            }
+                    TrakrIconOnlyChip(
+                        iconToken = TrakrIconToken.TRAILER,
+                        contentDescription = "Play Trailer",
+                        onClick = onOpenTrailer,
+                        enabled = !resolvedTrailerKey.isNullOrBlank(),
+                        testTag = "watch_trailer_button",
+                        size = 38.dp,
+                        iconSize = 18.dp,
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                        borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
 
-            // Right: Watchlist Bookmark Circle + Personal Rating + Season Dropdown Selector
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .focusGroup(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                     Surface(
                         onClick = onOpenWatchlistModal,
                         shape = CircleShape,
@@ -1329,7 +1206,7 @@ private fun TvShowReferenceDetailLayout(
                             else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
                         ),
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(38.dp)
                             .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
                             .testTag("consolidated_watchlist_chip")
                     ) {
@@ -1342,56 +1219,103 @@ private fun TvShowReferenceDetailLayout(
                                     "Add to Watchlist"
                                 },
                                 tint = if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                }
 
-                // Show-level Personal 0–4 Rating Chip (never shown on individual episode rows)
-                PersonalRatingChip(
-                    currentScore = personalRating,
-                    title = card.title,
-                    onSelectRating = onSetPersonalRating,
-                    compact = true,
-                    testTag = "show_detail_personal_rating_chip"
-                )
+                    // Show-level Personal 0–4 Rating Chip ("Rate" or "X/4 ★" — descriptions shown only inside picker)
+                    PersonalRatingChip(
+                        currentScore = personalRating,
+                        title = card.title,
+                        onSelectRating = onSetPersonalRating,
+                        compact = true,
+                        testTag = "show_detail_personal_rating_chip"
+                    )
 
-                // Season Dropdown Selector (replaces individual Season 1..N horizontal chips)
-                val seasonOptions = remember(state.activeSeasons, state.watchedEpisodes) {
-                    state.activeSeasons.map { season ->
-                        val label = if (season.number == 0) "Specials" else "Season ${season.number}"
-                        val watchedInSeason = season.episodes.count { (season.number to it.episode) in state.watchedEpisodes }
-                        val totalInSeason = season.episodes.size
-                        val subtitle = if (totalInSeason > 0) "$watchedInSeason / $totalInSeason watched" else null
-                        TrakrDropdownOption(
-                            id = season.number.toString(),
-                            label = label,
-                            subtitle = subtitle,
-                            count = totalInSeason.takeIf { it > 0 }
+                    // Season Dropdown Selector
+                    val seasonOptions = remember(state.activeSeasons, state.watchedEpisodes) {
+                        state.activeSeasons.map { season ->
+                            val label = if (season.number == 0) "Specials" else "Season ${season.number}"
+                            val watchedInSeason = season.episodes.count { (season.number to it.episode) in state.watchedEpisodes }
+                            val totalInSeason = season.episodes.size
+                            val subtitle = if (totalInSeason > 0) "$watchedInSeason / $totalInSeason watched" else null
+                            TrakrDropdownOption(
+                                id = season.number.toString(),
+                                label = label,
+                                subtitle = subtitle,
+                                count = totalInSeason.takeIf { it > 0 }
+                            )
+                        }
+                    }
+                    val activeSeasonLabel = activeSeason?.let { s ->
+                        if (s.number == 0) "Specials" else "Season ${s.number}"
+                    } ?: "Season 1"
+
+                    Box(modifier = Modifier.testTag("season_tabs_row")) {
+                        TrakrDropdownSelector(
+                            dialogTitle = "Select Season",
+                            selectedLabel = activeSeasonLabel,
+                            options = seasonOptions,
+                            selectedId = activeSeason?.number?.toString(),
+                            onSelect = { chosen ->
+                                chosen.id.toIntOrNull()?.let { onSelectSeason(it) }
+                            },
+                            isHighlighted = true,
+                            height = 38.dp,
+                            shape = TrakrStyle.ChipShape,
+                            triggerTestTag = "season_dropdown_trigger",
+                            dialogTestTag = "season_dropdown_dialog",
+                            optionTestTagPrefix = "season_chip",
+                            focusRequester = seasonDropdownFocusRequester
+                        )
+                    }
+
+                    // Mark Season As immediately after Season Selector
+                    OutlinedButton(
+                        onClick = onOpenSeasonBatch,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                        shape = showActionShape,
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
+                            .testTag("mark_season_batch_button")
+                    ) {
+                        StyleKitIcon(
+                            token = StyleKitIconToken.CHECK,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Mark Season As",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                val activeSeasonLabel = activeSeason?.let { s ->
-                    if (s.number == 0) "Specials" else "Season ${s.number}"
-                } ?: "Season 1"
+            }
 
-                Box(modifier = Modifier.testTag("season_tabs_row")) {
-                    TrakrDropdownSelector(
-                        dialogTitle = "Select Season",
-                        selectedLabel = activeSeasonLabel,
-                        options = seasonOptions,
-                        selectedId = activeSeason?.number?.toString(),
-                        onSelect = { chosen ->
-                            chosen.id.toIntOrNull()?.let { onSelectSeason(it) }
-                        },
-                        isHighlighted = true,
-                        height = 38.dp,
-                        shape = TrakrStyle.ChipShape,
-                        triggerTestTag = "season_dropdown_trigger",
-                        dialogTestTag = "season_dropdown_dialog",
-                        optionTestTagPrefix = "season_chip",
-                        focusRequester = seasonDropdownFocusRequester
+            // Right side: Watch Progress Bar cleanly paired beside the episode hero controls
+            state.activeWatchSummary?.let { summary ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("show_hero_watch_progress_container")
+                ) {
+                    NaboWatchInfoPanel(
+                        summary = summary,
+                        compact = true,
+                        hideCaughtUpBadge = false
                     )
                 }
             }
@@ -1572,7 +1496,7 @@ private fun TitleFrozenHeaderSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = GlobalClockHeaderClearanceEnd)
+                .tvTopBarClockSafeArea()
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1593,6 +1517,7 @@ private fun TitleFrozenHeaderSection(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )

@@ -25,8 +25,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
@@ -59,6 +62,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -404,7 +408,7 @@ fun CastCrewProfileOverlay(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(end = GlobalClockHeaderClearanceEnd)
+                        .tvTopBarClockSafeArea()
                         .focusGroup(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -426,17 +430,25 @@ fun CastCrewProfileOverlay(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val ageSummary = profile.age?.let { years ->
+                            if (profile.isDeceased) "Age $years (deceased)" else "Age $years"
+                        }
                         val subtitle = listOfNotNull(
                             profile.knownForDepartment.takeIf { it.isNotBlank() },
+                            ageSummary,
                             profile.imdbId.takeIf { it.isNotBlank() }?.let { "IMDb $it" }
                         ).joinToString(" • ")
                         if (subtitle.isNotBlank()) {
                             Text(
                                 text = subtitle,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = ProfileImdbGold
+                                color = ProfileImdbGold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -498,8 +510,9 @@ fun CastCrewProfileOverlay(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            val context = LocalContext.current
                             Text(
-                                text = "IMDb Biography & Profile",
+                                text = "Biography & Profile",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -511,6 +524,12 @@ fun CastCrewProfileOverlay(
                                 if (profile.knownForDepartment.isNotBlank()) {
                                     ProfileMetaPill("Known For: ${profile.knownForDepartment}")
                                 }
+                                profile.age?.let { years ->
+                                    val ageText = if (profile.isDeceased) "Age: $years (deceased)" else "Age: $years"
+                                    Box(modifier = Modifier.testTag("person_profile_age_pill")) {
+                                        ProfileMetaPill(ageText)
+                                    }
+                                }
                                 if (profile.birthday.isNotBlank()) {
                                     ProfileMetaPill("Born: ${profile.birthday}")
                                 }
@@ -520,8 +539,41 @@ fun CastCrewProfileOverlay(
                                 if (profile.placeOfBirth.isNotBlank()) {
                                     ProfileMetaPill(profile.placeOfBirth)
                                 }
-                                if (profile.imdbId.isNotBlank()) {
-                                    ProfileMetaPill("IMDb: ${profile.imdbId}")
+                                val imdbUrl = profile.imdbProfileUrl
+                                if (imdbUrl != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(imdbUrl)).apply {
+                                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                context.startActivity(intent)
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, ProfileImdbGold.copy(alpha = 0.78f)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 34.dp)
+                                            .tvSelectionOutline(shape = RoundedCornerShape(8.dp), focusScale = 1.0f)
+                                            .testTag("person_profile_imdb_link_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                            contentDescription = "Open on IMDb",
+                                            tint = ProfileImdbGold,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = "IMDb ${profile.imdbId}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ProfileImdbGold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                             Text(

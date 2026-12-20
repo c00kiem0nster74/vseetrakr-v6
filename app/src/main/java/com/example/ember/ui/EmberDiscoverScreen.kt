@@ -148,6 +148,7 @@ fun EmberDiscoverScreen(
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
+    onLoadMoreFullCatalog: () -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
     modifier: Modifier = Modifier
 ) {
@@ -853,6 +854,23 @@ fun EmberDiscoverScreen(
                 }
                 else -> {
                     val posterScale = LocalPosterScale.current
+                    val isFullCatalogDiscover = state.discoverCategory == DiscoverCategory.FULL_CATALOG
+                    LaunchedEffect(
+                        isFullCatalogDiscover,
+                        preparedItems.size,
+                        state.fullCatalogHasMore,
+                        state.isFullCatalogLoadingMore
+                    ) {
+                        if (!isFullCatalogDiscover || !state.fullCatalogHasMore || state.isFullCatalogLoadingMore) return@LaunchedEffect
+                        androidx.compose.runtime.snapshotFlow {
+                            gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        }.collect { lastVisible ->
+                            if (preparedItems.isNotEmpty() && lastVisible >= (preparedItems.size - 8).coerceAtLeast(0)) {
+                                onLoadMoreFullCatalog()
+                            }
+                        }
+                    }
+
                     LazyVerticalGrid(
                         state = gridState,
                         columns = UiScalingConfig.cappedPosterGridCells(
@@ -906,6 +924,43 @@ fun EmberDiscoverScreen(
                                     }
                                 }
                             )
+                        }
+
+                        if (isFullCatalogDiscover && (state.fullCatalogHasMore || state.isFullCatalogLoadingMore)) {
+                            item(
+                                key = "discover_full_catalog_load_more_footer",
+                                span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (state.isFullCatalogLoadingMore) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier
+                                                .size(26.dp)
+                                                .testTag("discover_full_catalog_loading_more")
+                                        )
+                                    } else {
+                                        androidx.compose.material3.OutlinedButton(
+                                            onClick = onLoadMoreFullCatalog,
+                                            shape = RoundedCornerShape(24.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
+                                                .testTag("discover_full_catalog_load_more")
+                                        ) {
+                                            Text(
+                                                text = "Load More (${preparedItems.size} loaded)",
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

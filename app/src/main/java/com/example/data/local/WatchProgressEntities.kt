@@ -19,7 +19,8 @@ import kotlinx.coroutines.flow.Flow
         Index(value = ["tmdbId"]),
         Index(value = ["imdbId"]),
         Index(value = ["updatedAtMs"]),
-        Index(value = ["profileId"])
+        Index(value = ["profileId"]),
+        Index(value = ["profileId", "isWatched", "progress"])
     ]
 )
 data class MovieWatchProgressEntity(
@@ -48,7 +49,8 @@ data class MovieWatchProgressEntity(
         Index(value = ["showMediaKey"]),
         Index(value = ["showMediaKey", "seasonNumber", "episodeNumber"], unique = true),
         Index(value = ["showMediaKey", "isWatched", "isAvailable", "airDate"]),
-        Index(value = ["profileId"])
+        Index(value = ["profileId"]),
+        Index(value = ["profileId", "isWatched", "progress"])
     ]
 )
 data class EpisodeWatchProgressEntity(
@@ -111,7 +113,8 @@ data class OmdbCacheEntity(
         Index(value = ["showOnHome", "homeOrder"]),
         Index(value = ["traktListId"]),
         Index(value = ["profileId"]),
-        Index(value = ["ownerEmail"])
+        Index(value = ["ownerEmail"]),
+        Index(value = ["profileId", "ownerEmail", "isDeleted"])
     ]
 )
 data class SyncedWatchlistEntity(

@@ -200,7 +200,7 @@ data class ContinueWatchingRailItem(
  */
 object ContinueWatchingSorter {
     const val MOVIE_MAX_IN_PROGRESS_FRACTION: Float = 0.96f
-    const val MIN_PARTIAL_PROGRESS_FRACTION: Float = 0.05f
+    const val MIN_PARTIAL_PROGRESS_FRACTION: Float = 0.20f
     const val EMPTY_STATE_MESSAGE: String = "Nothing Available to Continue Right Now."
 
     fun isMovieEligible(progress: Float, isWatched: Boolean): Boolean =

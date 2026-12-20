@@ -74,6 +74,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -801,6 +802,13 @@ fun EmberAppRoot(
                 viewModel.toggleCardWatchedFromQuickMenu(selectedCard)
                 viewModel.restoreFocusAfterLongPress()
             },
+            onResumeContinueWatching = if (isInContinueWatching) {
+                {
+                    globalQuickActionCard = null
+                    viewModel.resumeContinueWatchingCard(selectedCard)
+                    viewModel.restoreFocusAfterLongPress()
+                }
+            } else null,
             onRemoveFromContinueWatching = {
                 globalQuickActionCard = null
                 viewModel.removeFromContinueWatching(selectedCard)
@@ -922,7 +930,8 @@ private fun EmberScreenHost(
                 viewModel.openTitleFromList(card = card, listKey = railKey)
             },
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
-            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") }
+            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
+            onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog
         )
         EmberScreen.Lists, EmberScreen.Trakt, EmberScreen.Watchlists -> EmberListsScreen(
             state = state,
@@ -1051,6 +1060,7 @@ private fun EmberScreenHost(
             },
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("discover") },
+            onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
             gridState = discoverGridState
         )
         EmberScreen.Live -> if (state.isLiveTvEnabled) {
@@ -1201,7 +1211,7 @@ internal fun EmberSidebar(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Brand Mark: Crisp monochrome emblem on collapsed 56.dp rail; glossy slate & silver when expanded
+        // Top Brand Mark: Purple-and-silver metallic tracker emblem across collapsed and expanded sidebar states
         Surface(
             color = Color.Transparent,
             shape = RoundedCornerShape(10.dp),
@@ -1210,7 +1220,7 @@ internal fun EmberSidebar(
                 .testTag("sidebar_brand_emblem")
         ) {
             StyleKitEmblem(
-                role = if (isExpanded) BrandEmblemRole.SLATE_SILVER else BrandEmblemRole.COLLAPSED_RAIL_MONOCHROME,
+                role = BrandEmblemRole.TRAKT_VIOLET,
                 contentDescription = "vSeeTrakr",
                 shape = RoundedCornerShape(10.dp),
                 contentScale = ContentScale.Crop,
@@ -1638,7 +1648,16 @@ val GlobalClockOverlayEndPadding = 20.dp
 val GlobalClockPillHeight = 38.dp
 val GlobalClockPillHorizontalPadding = 14.dp
 val GlobalClockPillVerticalPadding = 7.dp
-val GlobalClockHeaderClearanceEnd = 196.dp
+val GlobalClockHeaderClearanceEnd = 204.dp
+
+/**
+ * Global top-bar overflow guard enforcing reserved right-side clearance for the persistent
+ * upper-right Date • Time clock pill and clipping any single-line overflow cleanly.
+ */
+fun Modifier.tvTopBarClockSafeArea(): Modifier =
+    this
+        .padding(end = GlobalClockHeaderClearanceEnd)
+        .clipToBounds()
 
 @Composable
 fun NaboClockDateOverlay(

@@ -162,6 +162,8 @@ data class EmberUiState(
     val currentPage: Int = 1,
     val hasMore: Boolean = false,
     val isCatalogLoading: Boolean = false,
+    val fullCatalogHasMore: Boolean = false,
+    val isFullCatalogLoadingMore: Boolean = false,
     val catalogError: String? = null,
 
     // Full-screen Title Overlay
@@ -591,6 +593,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         watchlistDao = db.syncedWatchlistDao(),
         metadataRepo = metadataRepo
     )
+    private val fullCatalogPaginator = com.example.data.repository.CatalogPaginationManager()
     private val appUpdateManager: com.example.updater.AppUpdateManager
         get() = com.example.updater.AppUpdateManager.from(getApplication())
 
@@ -2628,12 +2631,26 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun onAppResumedFromExternalPlayer() {
         WatchSessionTracker.finalizeIfReturnedToApp(appContext.packageName)
         val activeCard = _uiState.value.activeCard ?: return
-        if (!activeCard.isShow) return
         viewModelScope.launch {
+            val mediaKey = activeCard.toProgressMediaKey()
+            if (!activeCard.isShow) {
+                val movieRow = runCatching { db.watchProgressDao().getMovieProgress(mediaKey) }.getOrNull()
+                if (movieRow != null) {
+                    _uiState.update { state ->
+                        if (state.activeCard?.key == activeCard.key) {
+                            state.copy(
+                                isMovieWatchedOnTrakt = state.isMovieWatchedOnTrakt || movieRow.isWatched,
+                                movieProgressMap = state.movieProgressMap + (mediaKey to movieRow.progress.coerceIn(0f, 1f))
+                            )
+                        } else state
+                    }
+                }
+                return@launch
+            }
             val localWatched = EmberWatchedStore.loadLocal(appContext, activeCard.key).keys
             val roomWatched = runCatching {
                 db.watchProgressDao()
-                    .getShowEpisodes(activeCard.toProgressMediaKey())
+                    .getShowEpisodes(mediaKey)
                     .filter { it.isWatched }
                     .map { it.seasonNumber to it.episodeNumber }
                     .toSet()
@@ -2647,6 +2664,20 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     } else state
                 }
             }
+        }
+    }
+
+    /**
+     * Manual Resume override for any Continue Watching movie or show (launches preferred VOD player
+     * directly so users can always recover from partial or missed playback detections).
+     */
+    fun resumeContinueWatchingCard(card: EmberCard) {
+        val state = _uiState.value
+        val preferUltra = state.isVodUltraInstalled && !state.isHeatVodInstalled
+        if (preferUltra) {
+            quickLaunchOnVodUltra(card)
+        } else {
+            quickLaunchOnHeatVod(card)
         }
     }
 
@@ -4822,7 +4853,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     .forEach { (showKey, eps) ->
                         if (collected.containsKey(showKey)) return@forEach
                         val hasActivity = eps.any {
-                            it.isWatched || it.progress > ContinueWatchingSorter.MIN_PARTIAL_PROGRESS_FRACTION
+                            it.isWatched || it.progress >= ContinueWatchingSorter.MIN_PARTIAL_PROGRESS_FRACTION
                         }
                         if (!hasActivity) return@forEach
                         val airedUnwatched = eps
@@ -5633,7 +5664,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 if (railId == HomeRailConfigItem.BUILTIN_FULL_CATALOG) {
                     val fullCatalogCards = fetchFullCatalogCards(
                         mediaType = _uiState.value.activeMediaTypeKey,
-                        hideCam = hideCam
+                        hideCam = hideCam,
+                        forceRefresh = forceRefresh
                     )
                     if (fullCatalogCards.isNotEmpty()) {
                         builtinRailCardsFlow.update { it + (railId to fullCatalogCards) }
@@ -8632,37 +8664,29 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Shared paginated Full Catalog provider powering BOTH Home (`BUILTIN_FULL_CATALOG`) and
-     * Discover (`DiscoverCategory.FULL_CATALOG`). Paginates beyond page 3 up to
-     * [FullCatalogPaginationEngine.DEFAULT_MAX_PAGES], merges cached/Room VOD catalog items,
-     * and respects [hideCam] and active [mediaType].
+     * Discover (`DiscoverCategory.FULL_CATALOG`). Loads 40-item chunks via [CatalogPaginationManager]
+     * with stale-while-revalidate bounded LRU caching, in-flight request deduplication, and
+     * off-main-thread IO/Default dispatchers.
      */
     private suspend fun fetchFullCatalogCards(
         mediaType: String,
-        hideCam: Boolean
+        hideCam: Boolean,
+        forceRefresh: Boolean = false
     ): List<EmberCard> {
         val isMovieCatalog = mediaType.equals("movie", ignoreCase = true) ||
             mediaType.equals("movies", ignoreCase = true)
         val queryMediaType = if (isMovieCatalog) "movie" else "show"
-        val catalogPool = buildList {
-            addAll(vseeCatalogCardsFlow.value)
-            addAll(_uiState.value.cards)
-            _uiState.value.homeWatchlistRails.forEach { rail ->
-                rail.items.forEach { card ->
-                    if (card.availableOnVseeBox) add(card)
-                }
-            }
-            _uiState.value.selectedUnifiedWatchlistCards.forEach { card ->
-                if (card.availableOnVseeBox) add(card)
-            }
-        }
-            .filter { card -> if (isMovieCatalog) !card.isShow else card.isShow }
-            .distinctBy { it.key }
+        val catalogPool = buildFullCatalogSeedPool(isMovieCatalog)
 
-        val pagination = FullCatalogPaginationEngine.fetchAndMergeFullCatalog(
+        val snapshot = fullCatalogPaginator.loadInitialChunk(
             mediaType = queryMediaType,
             hideCam = hideCam,
-            cachedCatalogCards = catalogPool,
-            maxPages = FullCatalogPaginationEngine.DEFAULT_MAX_PAGES
+            cachedSeedCards = catalogPool,
+            forceRefresh = forceRefresh,
+            revalidateScope = viewModelScope,
+            onBackgroundRevalidated = { refreshed ->
+                applyFullCatalogChunkSnapshot(refreshed)
+            }
         ) { pageNum ->
             api.search(
                 query = "",
@@ -8674,13 +8698,105 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
 
-        if (pagination.fetchedCards.isNotEmpty()) {
+        _uiState.update {
+            it.copy(
+                fullCatalogHasMore = snapshot.hasMore,
+                isFullCatalogLoadingMore = false
+            )
+        }
+        if (snapshot.cards.isNotEmpty()) {
             vseeCatalogCardsFlow.update { cur ->
-                (pagination.fetchedCards + cur).distinctBy { it.key }
+                (snapshot.cards + cur).distinctBy { it.key }.take(com.example.data.repository.CatalogPaginationManager.DEFAULT_MAX_CARDS_PER_FEED)
             }
         }
-        return pagination.mergedCards
+        return snapshot.cards
     }
+
+    /**
+     * Appends the next 40 items to the Full Catalog grid on Home (`BUILTIN_FULL_CATALOG`) and
+     * Discover (`DiscoverCategory.FULL_CATALOG`) when D-pad/scroll reaches near the bottom.
+     */
+    fun loadMoreFullCatalog() {
+        val state = _uiState.value
+        if (state.isFullCatalogLoadingMore || !state.fullCatalogHasMore) return
+        val queryMediaType = state.activeMediaTypeKey
+        val isMovieCatalog = queryMediaType == "movie"
+        val hideCam = state.filters.hideCam
+        _uiState.update { it.copy(isFullCatalogLoadingMore = true) }
+        viewModelScope.launch {
+            try {
+                val catalogPool = buildFullCatalogSeedPool(isMovieCatalog)
+                val nextSnapshot = fullCatalogPaginator.loadNextChunk(
+                    mediaType = queryMediaType,
+                    hideCam = hideCam,
+                    cachedSeedCards = catalogPool
+                ) { pageNum ->
+                    api.search(
+                        query = "",
+                        filters = EmberFilters(
+                            type = queryMediaType,
+                            hideCam = hideCam
+                        ),
+                        page = pageNum
+                    )
+                }
+                applyFullCatalogChunkSnapshot(nextSnapshot)
+            } finally {
+                _uiState.update { it.copy(isFullCatalogLoadingMore = false) }
+            }
+        }
+    }
+
+    private fun buildFullCatalogSeedPool(isMovieCatalog: Boolean): List<EmberCard> = buildList {
+        addAll(vseeCatalogCardsFlow.value)
+        addAll(_uiState.value.cards)
+        _uiState.value.homeWatchlistRails.forEach { rail ->
+            rail.items.forEach { card ->
+                if (card.availableOnVseeBox) add(card)
+            }
+        }
+        _uiState.value.selectedUnifiedWatchlistCards.forEach { card ->
+            if (card.availableOnVseeBox) add(card)
+        }
+    }
+        .filter { card -> if (isMovieCatalog) !card.isShow else card.isShow }
+        .distinctBy { it.key }
+
+    private fun applyFullCatalogChunkSnapshot(snapshot: com.example.data.repository.CatalogChunkSnapshot) {
+        if (snapshot.cards.isNotEmpty()) {
+            builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to snapshot.cards) }
+            vseeCatalogCardsFlow.update { cur ->
+                (snapshot.cards + cur).distinctBy { it.key }.take(com.example.data.repository.CatalogPaginationManager.DEFAULT_MAX_CARDS_PER_FEED)
+            }
+            backfillMissingPosters(snapshot.cards)
+        }
+        _uiState.update { state ->
+            val updatedDiscoverItems = if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && snapshot.cards.isNotEmpty()) {
+                snapshot.cards.map { card -> card.toFullCatalogDiscoverItem() }
+            } else {
+                state.discoverItems
+            }
+            state.copy(
+                discoverItems = updatedDiscoverItems,
+                fullCatalogHasMore = snapshot.hasMore,
+                isFullCatalogLoadingMore = false
+            )
+        }
+    }
+
+    private fun EmberCard.toFullCatalogDiscoverItem(): CuratedDiscoverItem = CuratedDiscoverItem(
+        card = this,
+        releaseDate = releaseDate.orEmpty(),
+        expectedReleaseLabel = WatchProgressRepository.formatIsoAirDate(releaseDate),
+        imdbId = imdbId.orEmpty(),
+        imdbRating = imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
+        youtubeTrailerKey = trailerKey,
+        networks = networks,
+        categoryTag = DiscoverCategory.FULL_CATALOG.label,
+        isCam = isCamRelease,
+        sourceReason = "Heat & Ultra Full Catalog",
+        runtimeMinutes = runtime ?: 0
+    )
 
     fun updateDiscoverFilters(transform: (EmberFilters) -> EmberFilters) {
         val currentState = _uiState.value
