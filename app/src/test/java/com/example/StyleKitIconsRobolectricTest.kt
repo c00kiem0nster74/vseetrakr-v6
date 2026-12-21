@@ -102,15 +102,15 @@ class StyleKitIconsRobolectricTest {
             StyleKitIcons.resolveEmblem(context, BrandEmblemRole.SLATE_SILVER)
         )
         assertEquals(
-            ResolvedBrandEmblem.Drawable(R.drawable.img_emblem_trakt_violet),
+            ResolvedBrandEmblem.Drawable(R.drawable.img_emblem_slate_silver),
             StyleKitIcons.resolveEmblem(context, BrandEmblemRole.TRAKT_VIOLET)
         )
         assertEquals(
-            ResolvedBrandEmblem.Drawable(R.drawable.img_emblem_monochrome),
+            ResolvedBrandEmblem.Drawable(R.drawable.img_emblem_slate_silver),
             StyleKitIcons.resolveEmblem(context, BrandEmblemRole.COLLAPSED_RAIL_MONOCHROME)
         )
         assertEquals(
-            ResolvedBrandEmblem.Drawable(R.drawable.img_app_icon_fg),
+            ResolvedBrandEmblem.Drawable(R.drawable.img_emblem_slate_silver),
             StyleKitIcons.resolveEmblem(context, BrandEmblemRole.LAUNCHER_FOREGROUND)
         )
         assertEquals(

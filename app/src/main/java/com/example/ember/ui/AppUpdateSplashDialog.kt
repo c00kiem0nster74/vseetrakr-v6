@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.remote.GitHubReleaseInfo
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -226,8 +227,7 @@ fun AppUpdateSplashDialog(
         confirmButton = {
             LaunchedEffect(isBusy, downloadedApkPath) {
                 if (!isBusy) {
-                    withFrameNanos { }
-                    runCatching { primaryActionFocusRequester.requestFocus() }
+                    primaryActionFocusRequester.safeRequestFocusAfterFrame()
                 }
             }
             if (!downloadedApkPath.isNullOrBlank() && !isDownloading) {

@@ -74,6 +74,8 @@ import coil.compose.AsyncImage
 import com.example.data.repository.EpisodeCastMember
 import com.example.data.repository.EpisodeDetailUiModel
 import com.example.data.repository.UserReviewItem
+import com.example.ui.components.TvBackButton
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import kotlinx.coroutines.launch
 
@@ -111,7 +113,12 @@ fun EpisodeDetailOverlay(
     LaunchedEffect(detail.episodeCode, detail.seasonNumber, detail.episodeNumber) {
         showInlineTrailer = false
         listState.scrollToItem(0)
-        runCatching { infoChipFocusRequester.requestFocus() }
+        infoChipFocusRequester.safeRequestFocusAfterFrame()
+    }
+    LaunchedEffect(showInlineTrailer) {
+        if (!showInlineTrailer) {
+            infoChipFocusRequester.safeRequestFocusAfterFrame()
+        }
     }
 
     // Main-First Cast sorted strictly by billing order ascending (0..N); crew completely excluded
@@ -165,15 +172,11 @@ fun EpisodeDetailOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        IconButton(
+                        TvBackButton(
                             onClick = onClose,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                .testTag("episode_detail_back_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to show")
-                        }
+                            contentDescription = "Back to show",
+                            testTag = "episode_detail_back_button"
+                        )
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(8.dp)
@@ -620,49 +623,49 @@ fun EpisodeDetailOverlay(
                 }
             }
 
-            // Section 3: Air & Watch Dates / Broadcast Details
+            // Section 3: Air & Watch Dates / Broadcast Details (using shared CompactWatchProgressCard)
             item(key = "section_dates") {
+                val safeFraction = if (detail.isWatched) 1f else detail.progressFraction.coerceIn(0f, 1f)
+                val safePercent = if (detail.isWatched) 100 else detail.percentComplete.coerceIn(0, 100)
+                val elapsedMinutes = if (detail.runtimeMinutes > 0) {
+                    (detail.runtimeMinutes * safeFraction).toInt().coerceIn(0, detail.runtimeMinutes)
+                } else {
+                    0
+                }
+                val elapsedLabel = formatMinutesAsHhMm(elapsedMinutes)
+                val totalLabel = formatMinutesAsHhMm(detail.runtimeMinutes)
                 EpisodeSectionCard(
                     title = "Air & Watch Dates",
                     icon = Icons.Default.CalendarMonth,
                     modifier = Modifier.testTag("episode_watch_progress_card")
                 ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (detail.originalAirDate.isNotBlank()) {
-                            EpisodeInfoPill("Original Air Date: ${detail.originalAirDate}")
-                        }
-                        if (detail.runtimeMinutes > 0) {
-                            EpisodeInfoPill("Runtime: ${detail.runtimeMinutes} min")
-                        }
-                        if (detail.lastWatchedDate.isNotBlank()) {
-                            EpisodeInfoPill("Last Watched: ${detail.lastWatchedDate}")
-                        } else if (!detail.isWatched) {
-                            EpisodeInfoPill("Last Watched: Never")
-                        }
-                        if (detail.director.isNotBlank()) {
-                            EpisodeInfoPill("Directed by: ${detail.director}")
-                        }
-                        if (detail.writer.isNotBlank()) {
-                            EpisodeInfoPill("Written by: ${detail.writer}")
+                    CompactWatchProgressCard(
+                        progressPercent = safePercent,
+                        progressFraction = safeFraction,
+                        elapsedLabel = elapsedLabel,
+                        totalRuntimeLabel = totalLabel,
+                        originalAirText = detail.originalAirDate.ifBlank { "—" },
+                        lastWatchedText = detail.lastWatchedDate.ifBlank { "Never" },
+                        isShow = false,
+                        progressLabelTestTag = "episode_watch_progress_label",
+                        elapsedTestTag = "episode_watch_elapsed_time",
+                        totalTestTag = "episode_watch_total_time"
+                    )
+                    val extraPills = buildList {
+                        if (detail.runtimeMinutes > 0) add("Runtime: ${detail.runtimeMinutes} min")
+                        if (detail.director.isNotBlank()) add("Directed by: ${detail.director}")
+                        if (detail.writer.isNotBlank()) add("Written by: ${detail.writer}")
+                    }
+                    if (extraPills.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            extraPills.forEach { pill ->
+                                EpisodeInfoPill(pill)
+                            }
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "Completion: ${detail.percentComplete}%",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    LinearProgressIndicator(
-                        progress = { detail.progressFraction.coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                    )
                 }
             }
 

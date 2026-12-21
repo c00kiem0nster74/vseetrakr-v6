@@ -68,11 +68,15 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -101,6 +105,7 @@ import com.example.data.repository.CuratedDiscoverItem
 import com.example.data.repository.TheatreAvailabilityStatus
 import com.example.ember.EmberCard
 import com.example.ember.EmberUiState
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 
@@ -230,7 +235,7 @@ fun EmberTheatreGuideScreen(
 
         if (showSearchBar) {
             LaunchedEffect(Unit) {
-                runCatching { searchFocusRequester.requestFocus() }
+                searchFocusRequester.safeRequestFocusAfterFrame()
             }
             OutlinedTextField(
                 value = state.discoverQuery,
@@ -372,9 +377,7 @@ fun EmberTheatreGuideScreen(
                             val resolvedKey = cardKeys[resolvedIdx]
                             onItemFocused(filteredItems[resolvedIdx])
                             runCatching { theatreGridState.scrollToItem(resolvedIdx) }
-                            kotlinx.coroutines.yield()
-                            androidx.compose.runtime.withFrameNanos { }
-                            runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
+                            cardFocusRequesters[resolvedKey].safeRequestFocusAfterFrame()
                         }
                         onConsumeReturnTarget()
                     }
@@ -1454,125 +1457,149 @@ fun InlineYouTubeTrailerModal(
         }
     }
 
+    var activeWebView by remember { mutableStateOf<WebView?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, activeWebView) {
+        val observer = LifecycleEventObserver { _, event ->
+            val wv = activeWebView ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> runCatching {
+                    wv.onResume()
+                    wv.resumeTimers()
+                }
+                Lifecycle.Event.ON_PAUSE -> runCatching {
+                    wv.onPause()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         BackHandler(onBack = onDismiss)
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = Color(0xFF0A0D14),
-            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.22f)),
+        // Unclipped opaque container so hardware WebView video surfaces render cleanly on Android 14 TV.
+        Column(
             modifier = Modifier
-                .fillMaxWidth(0.84f)
-                .fillMaxHeight(0.82f)
+                .fillMaxWidth(0.86f)
+                .fillMaxHeight(0.84f)
+                .background(Color.Black)
                 .testTag("theatre_inline_trailer_modal")
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${item.card.title} — Official Trailer",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("theatre_inline_trailer_title")
-                        )
-                        Text(
-                            text = "YouTube Inline Player • Press Back to close",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF94A3B8)
-                        )
+            // Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0A0D14))
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${item.card.title} — Official Trailer",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("theatre_inline_trailer_title")
+                    )
+                    Text(
+                        text = "YouTube Inline Player • Press Back to close",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF94A3B8)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onOpenExternalYouTube,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                            .testTag("theatre_inline_trailer_external_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open in YouTube TV", color = Color.White)
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onOpenExternalYouTube,
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                .testTag("theatre_inline_trailer_external_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Open in YouTube TV", color = Color.White)
-                        }
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier
-                                .tvSelectionOutline(shape = CircleShape)
-                                .testTag("theatre_inline_trailer_close_button")
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close trailer", tint = Color.White)
-                        }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .tvSelectionOutline(shape = CircleShape)
+                            .testTag("theatre_inline_trailer_close_button")
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close trailer", tint = Color.White)
                     }
                 }
+            }
 
-                // Inline YouTube Player Viewport
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (youtubeKey.isNotBlank() && !isInspection && !webViewFailed && !recoveryState.shouldFallbackToExternal) {
-                        val isRobolectric = remember {
-                            android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-                        }
-                        if (isRobolectric) {
-                            InlineTrailerPreviewFallback(
-                                title = item.card.title,
-                                youtubeKey = youtubeKey,
-                                backdropUrl = item.backdropUrl.ifBlank { item.card.posterAt(500).orEmpty() },
-                                onOpenExternalYouTube = onOpenExternalYouTube
-                            )
-                        } else {
-                            androidx.compose.runtime.key(youtubeKey, recoveryState.attempt, recoveryState.origin) {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        runCatching {
-                                            WebView(ctx).apply {
-                                                configureAndLoadYouTubeTrailerWebView(
-                                                    webView = this,
-                                                    videoId = youtubeKey,
-                                                    origin = recoveryState.origin,
-                                                    onPlaybackError = { code ->
-                                                        recoveryState = recoveryState.onPlaybackError(code)
-                                                    }
-                                                )
-                                            }
-                                        }.getOrElse {
-                                            recoveryState = recoveryState.onPlaybackError(YouTubeEmbedConfig.ERROR_PLAYER_CONFIG_153)
-                                            android.view.View(ctx)
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("theatre_inline_trailer_webview")
-                                )
-                            }
-                        }
-                    } else {
+            // Inline YouTube Player Viewport (unclipped over opaque black backing)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                if (youtubeKey.isNotBlank() && !isInspection && !webViewFailed && !recoveryState.shouldFallbackToExternal) {
+                    val isRobolectric = remember {
+                        android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+                    }
+                    if (isRobolectric) {
                         InlineTrailerPreviewFallback(
                             title = item.card.title,
                             youtubeKey = youtubeKey,
-                            backdropUrl = item.backdropUrl.ifBlank { item.card.posterAt(500).orEmpty() },
+                            backdropUrl = "",
                             onOpenExternalYouTube = onOpenExternalYouTube
                         )
+                    } else {
+                        androidx.compose.runtime.key(youtubeKey, recoveryState.attempt, recoveryState.origin) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    runCatching {
+                                        WebView(ctx).apply {
+                                            activeWebView = this
+                                            configureAndLoadYouTubeTrailerWebView(
+                                                webView = this,
+                                                videoId = youtubeKey,
+                                                origin = recoveryState.origin,
+                                                onPlaybackError = { code ->
+                                                    recoveryState = recoveryState.onPlaybackError(code)
+                                                }
+                                            )
+                                        }
+                                    }.getOrElse {
+                                        recoveryState = recoveryState.onPlaybackError(YouTubeEmbedConfig.ERROR_PLAYER_CONFIG_153)
+                                        android.view.View(ctx)
+                                    }
+                                },
+                                onRelease = { view ->
+                                    if (view is WebView) {
+                                        if (activeWebView === view) activeWebView = null
+                                        releaseYouTubeTrailerWebView(view)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("theatre_inline_trailer_webview")
+                            )
+                        }
                     }
+                } else {
+                    InlineTrailerPreviewFallback(
+                        title = item.card.title,
+                        youtubeKey = youtubeKey,
+                        backdropUrl = "",
+                        onOpenExternalYouTube = onOpenExternalYouTube
+                    )
                 }
-                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }

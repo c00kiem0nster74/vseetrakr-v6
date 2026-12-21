@@ -79,6 +79,8 @@ import com.example.ui.BrandEmblemRole
 import com.example.ui.StyleKitEmblem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
+import com.example.ui.components.safeRequestFocus
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import kotlin.math.abs
@@ -165,7 +167,7 @@ fun EmberSettingsScreen(
     LaunchedEffect(Unit) {
         onRefreshStatus()
         if (!state.expandHomeWatchlistsOnSettingsOpen) {
-            runCatching { checkUpdatesFocusRequester.requestFocus() }
+            checkUpdatesFocusRequester.safeRequestFocusAfterFrame()
         }
     }
     LaunchedEffect(state.expandHomeWatchlistsOnSettingsOpen) {
@@ -204,7 +206,7 @@ fun EmberSettingsScreen(
                         modifier = Modifier.size(42.dp)
                     ) {
                         StyleKitEmblem(
-                            role = BrandEmblemRole.TRAKT_VIOLET,
+                            role = BrandEmblemRole.SLATE_SILVER,
                             contentDescription = "vSeeTrakr emblem",
                             shape = RoundedCornerShape(12.dp),
                             contentScale = ContentScale.Crop,
@@ -445,7 +447,7 @@ fun EmberSettingsScreen(
                                     onClick = {
                                         val previousTopic = activeTopic
                                         expandedAccountSyncTopic = null
-                                        runCatching { accountSyncChipFocusRequesters[previousTopic]?.requestFocus() }
+                                        accountSyncChipFocusRequesters[previousTopic].safeRequestFocus()
                                     },
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier

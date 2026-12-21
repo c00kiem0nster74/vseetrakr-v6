@@ -62,6 +62,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.remote.QrCodeGenerator
 import com.example.data.repository.WatchlistImportSource
 import com.example.ember.EmberUiState
+import com.example.ui.components.TvBackButton
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -86,7 +88,7 @@ fun WatchlistImportOverlay(
 
     val backFocusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        runCatching { backFocusRequester.requestFocus() }
+        backFocusRequester.safeRequestFocusAfterFrame()
     }
 
     LaunchedEffect(state.importPreview) {
@@ -125,16 +127,12 @@ fun WatchlistImportOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    IconButton(
+                    TvBackButton(
                         onClick = onClose,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .focusRequester(backFocusRequester)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                            .testTag("import_back_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close importer")
-                    }
+                        contentDescription = "Close importer",
+                        testTag = "import_back_button",
+                        focusRequester = backFocusRequester
+                    )
                     Icon(
                         imageVector = Icons.Default.UploadFile,
                         contentDescription = null,

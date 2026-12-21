@@ -101,6 +101,7 @@ import com.example.ember.TraktFilterOptions
 import com.example.ember.WatchedFilterMode
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIcons
@@ -496,14 +497,7 @@ fun TraktFiltersDrawerOverlay(
                             LaunchedEffect(visible, hasRequestedInitialFocus) {
                                 if (visible && !hasRequestedInitialFocus) {
                                     hasRequestedInitialFocus = true
-                                    val focused = runCatching {
-                                        firstRowFocusRequester.requestFocus()
-                                        true
-                                    }.getOrDefault(false)
-                                    if (!focused) {
-                                        kotlinx.coroutines.yield()
-                                        runCatching { firstRowFocusRequester.requestFocus() }
-                                    }
+                                    firstRowFocusRequester.safeRequestFocusAfterFrame()
                                 }
                             }
                             val selectedWatched = filters.effectiveWatchedFilter
@@ -1604,7 +1598,7 @@ internal fun StreamingServicesPopupDialog(
 
     LaunchedEffect(searchEditing) {
         if (searchEditing) {
-            runCatching { searchInputRequester.requestFocus() }
+            searchInputRequester.safeRequestFocusAfterFrame()
             keyboardController?.show()
         }
     }

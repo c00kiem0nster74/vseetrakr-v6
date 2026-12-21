@@ -78,6 +78,8 @@ import com.example.ember.SmartFilterList
 import com.example.ember.TraktUpNextCard
 import com.example.model.CalendarEntry
 import com.example.ui.components.TvSelectableChip
+import com.example.ui.components.safeRequestFocus
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 
 /**
@@ -479,17 +481,7 @@ internal fun EmberHomeRailsManagerSection(
             }
         }
         // Let layout finish positioning the moved/updated rows before requesting focus
-        withFrameNanos { }
-        val focused = runCatching {
-            controlRequesters[targetKey]?.let {
-                it.requestFocus()
-                true
-            } ?: false
-        }.getOrDefault(false)
-        if (!focused) {
-            withFrameNanos { }
-            runCatching { controlRequesters[targetKey]?.requestFocus() }
-        }
+        controlRequesters[targetKey].safeRequestFocusAfterFrame(retryNextFrame = true)
         pendingFocusKey = null
         pendingScrollRailId = null
         pendingScrollToTop = false
@@ -504,14 +496,10 @@ internal fun EmberHomeRailsManagerSection(
             }
             val primaryRequester = controlRequesters[targetKey]
             val resolvedKey = if (primaryRequester != null) targetKey else (fallbackKey ?: targetKey)
-            val focused = runCatching {
-                controlRequesters[resolvedKey]?.requestFocus()
-                true
-            }.getOrDefault(false)
+            val focused = controlRequesters[resolvedKey].safeRequestFocus()
             if (!focused) {
                 runCatching { listState.scrollToItem((listIndex - 1).coerceAtLeast(0)) }
-                withFrameNanos { }
-                runCatching { controlRequesters[resolvedKey]?.requestFocus() }
+                controlRequesters[resolvedKey].safeRequestFocusAfterFrame(retryNextFrame = true)
             }
         }
     }

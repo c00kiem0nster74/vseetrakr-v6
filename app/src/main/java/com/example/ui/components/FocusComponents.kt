@@ -4,15 +4,23 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +37,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusState
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -38,6 +50,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -282,4 +295,155 @@ fun TvSelectableChip(
         }
     }
 }
+
+/**
+ * Safely requests focus on a [FocusRequester] without ever throwing
+ * `IllegalStateException: FocusRequester is not initialized`.
+ */
+fun FocusRequester?.safeRequestFocus(): Boolean {
+    if (this == null) return false
+    return runCatching {
+        requestFocus()
+        true
+    }.getOrDefault(false)
+}
+
+/**
+ * Defers focus restoration by a Compose frame (`withFrameNanos`) so newly composed or
+ * restored targets after dialog/overlay dismissal are attached before requesting focus,
+ * optionally retrying once on the following frame.
+ */
+suspend fun FocusRequester?.safeRequestFocusAfterFrame(retryNextFrame: Boolean = true): Boolean {
+    if (this == null) return false
+    withFrameNanos { }
+    if (safeRequestFocus()) return true
+    if (!retryNextFrame) return false
+    withFrameNanos { }
+    return safeRequestFocus()
+}
+
+/**
+ * Lifecycle-aware wrapper around [FocusRequester] that tracks whether it is currently
+ * attached to a mounted composable node. Used with [safeDirectionalFocus] so Compose
+ * `focusProperties` D-pad links never reference a detached or uninitialized requester.
+ */
+class AttachedFocusRequester(
+    val requester: FocusRequester = FocusRequester()
+) {
+    @Volatile
+    var isAttached: Boolean = false
+        internal set
+
+    fun safeTargetOrDefault(): FocusRequester =
+        if (isAttached) requester else FocusRequester.Default
+
+    fun safeRequestFocus(): Boolean =
+        if (isAttached) requester.safeRequestFocus() else false
+
+    suspend fun safeRequestFocusAfterFrame(retryNextFrame: Boolean = true): Boolean {
+        withFrameNanos { }
+        if (isAttached && requester.safeRequestFocus()) return true
+        if (!retryNextFrame) return false
+        withFrameNanos { }
+        return isAttached && requester.safeRequestFocus()
+    }
+}
+
+@Composable
+fun rememberAttachedFocusRequester(vararg keys: Any?): AttachedFocusRequester =
+    remember(*keys) { AttachedFocusRequester() }
+
+fun Modifier.attachSafeFocusRequester(holder: AttachedFocusRequester): Modifier = composed {
+    DisposableEffect(holder) {
+        holder.isAttached = true
+        onDispose {
+            holder.isAttached = false
+        }
+    }
+    this.focusRequester(holder.requester)
+}
+
+/**
+ * Safely attaches directional D-pad focus links inside `focusProperties`, resolving to
+ * [FocusRequester.Default] if a target is null or not yet attached so key events never
+ * crash with `IllegalStateException: FocusRequester is not initialized`.
+ */
+fun Modifier.safeDirectionalFocus(
+    upTarget: (() -> FocusRequester?)? = null,
+    downTarget: (() -> FocusRequester?)? = null,
+    leftTarget: (() -> FocusRequester?)? = null,
+    rightTarget: (() -> FocusRequester?)? = null
+): Modifier = this.focusProperties {
+    upTarget?.let { resolver ->
+        up = runCatching { resolver() }.getOrNull() ?: FocusRequester.Default
+    }
+    downTarget?.let { resolver ->
+        down = runCatching { resolver() }.getOrNull() ?: FocusRequester.Default
+    }
+    leftTarget?.let { resolver ->
+        left = runCatching { resolver() }.getOrNull() ?: FocusRequester.Default
+    }
+    rightTarget?.let { resolver ->
+        right = runCatching { resolver() }.getOrNull() ?: FocusRequester.Default
+    }
+}
+
+/**
+ * Circular upper-left back arrow button sized cleanly (`34.dp`) inside a padded outer container
+ * (`start = 5.dp, top = 4.dp, bottom = 4.dp, end = 2.dp`) so its bright-green circular focus
+ * ring renders completely unbroken with zero clipping on the left, top, or bottom edges.
+ */
+@Composable
+fun TvBackButton(
+    onClick: () -> Unit,
+    contentDescription: String = "Back",
+    testTag: String = "title_back_button",
+    focusRequester: FocusRequester? = null,
+    onFocusChanged: ((FocusState) -> Unit)? = null,
+    tint: Color = MaterialTheme.colorScheme.onBackground,
+    buttonSize: Dp = 34.dp,
+    iconSize: Dp = 19.dp,
+    outerPadding: PaddingValues = PaddingValues(start = 5.dp, top = 4.dp, bottom = 4.dp, end = 2.dp),
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .padding(outerPadding)
+            .testTag("${testTag}_container")
+    ) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Surface(
+                onClick = onClick,
+                interactionSource = interactionSource,
+                shape = CircleShape,
+                color = if (isFocused) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f) else Color.Transparent,
+                contentColor = tint,
+                modifier = Modifier
+                    .size(buttonSize)
+                    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                    .then(if (onFocusChanged != null) Modifier.onFocusChanged(onFocusChanged) else Modifier)
+                    .tvFocusBorderOverlay(
+                        focused = isFocused,
+                        shape = CircleShape,
+                        focusedStrokeWidth = 2.5.dp,
+                        focusScale = 1.0f
+                    )
+                    .testTag(testTag)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = contentDescription,
+                        tint = tint,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+            }
+        }
+    }
+}
+
 

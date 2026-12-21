@@ -107,6 +107,10 @@ import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
+import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.rememberAttachedFocusRequester
+import com.example.ui.components.safeDirectionalFocus
 import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrStyle
@@ -169,8 +173,8 @@ fun EmberDiscoverScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val hostView = LocalView.current
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
-    val filterButtonFocusRequester = remember { FocusRequester() }
-    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val filterButtonFocusRequester = rememberAttachedFocusRequester()
+    val cardFocusRequesters = remember { mutableMapOf<String, AttachedFocusRequester>() }
     var lastOpenedCardIndex by remember { mutableStateOf(-1) }
     var wasFiltersDrawerOpen by remember { mutableStateOf(state.showTraktFiltersDrawer) }
     val activeDiscoverReturnTarget = remember(pendingReturnTarget) {
@@ -298,9 +302,7 @@ fun EmberDiscoverScreen(
     // Restore focus cleanly when closing the Filters Drawer without losing scroll or selection
     LaunchedEffect(state.showTraktFiltersDrawer) {
         if (wasFiltersDrawerOpen && !state.showTraktFiltersDrawer) {
-            yield()
-            withFrameNanos { }
-            runCatching { filterButtonFocusRequester.requestFocus() }
+            filterButtonFocusRequester.safeRequestFocusAfterFrame()
         }
         wasFiltersDrawerOpen = state.showTraktFiltersDrawer
     }
@@ -361,23 +363,12 @@ fun EmberDiscoverScreen(
             val resolvedKey = cardKeys[resolvedIdx]
             onItemFocused(filteredItems[resolvedIdx])
             runCatching { gridState.scrollToItem(resolvedIdx) }
-            yield()
-            withFrameNanos { }
-            val focused = runCatching {
-                cardFocusRequesters[resolvedKey]?.let {
-                    it.requestFocus()
-                    true
-                } ?: false
-            }.getOrDefault(false)
+            val focused = cardFocusRequesters[resolvedKey]?.safeRequestFocusAfterFrame(retryNextFrame = true) == true
             if (!focused) {
-                yield()
-                withFrameNanos { }
-                runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
+                filterButtonFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
         } else {
-            yield()
-            withFrameNanos { }
-            runCatching { filterButtonFocusRequester.requestFocus() }
+            filterButtonFocusRequester.safeRequestFocusAfterFrame()
         }
         onConsumeReturnTarget()
     }
@@ -406,11 +397,17 @@ fun EmberDiscoverScreen(
         val activeCategoryLabel = remember(state.discoverCategory, activeMediaType) {
             state.discoverCategory.displayLabelForMediaType(activeMediaType).ifBlank { "Discover" }
         }
-        val gridEntryFocusRequester = remember(focusedItem?.card?.key, filteredItems.firstOrNull()?.card?.key) {
-            val targetKey = focusedItem?.card?.key ?: filteredItems.firstOrNull()?.card?.key
-            if (targetKey != null) cardFocusRequesters[targetKey] else null
+        val targetGridCardKey = focusedItem?.card?.key ?: filteredItems.firstOrNull()?.card?.key
+        val resolveTopBarDownTarget: () -> FocusRequester? = {
+            if (isTheatreGuideMode) {
+                null
+            } else {
+                targetGridCardKey
+                    ?.let { cardFocusRequesters[it] }
+                    ?.takeIf { it.isAttached }
+                    ?.requester
+            }
         }
-        val topBarDownTarget = if (!isTheatreGuideMode) gridEntryFocusRequester else null
         EmberSharedTopBar(
             selectedMediaType = selectedMediaPillType,
             onSelectMediaType = { chosen ->
@@ -461,13 +458,7 @@ fun EmberDiscoverScreen(
                     optionTestTagPrefix = "discover_category_dropdown_option",
                     modifier = Modifier
                         .widthIn(min = 128.dp, max = 200.dp)
-                        .then(
-                            if (topBarDownTarget != null) {
-                                Modifier.focusProperties { down = topBarDownTarget }
-                            } else {
-                                Modifier
-                            }
-                        )
+                        .safeDirectionalFocus(downTarget = resolveTopBarDownTarget)
                 )
             },
             showManageLists = false,
@@ -482,8 +473,8 @@ fun EmberDiscoverScreen(
             isRefreshing = state.isDiscoverLoading,
             refreshTestTag = "discover_refresh_button",
             refreshContentDescription = "Refresh",
-            filterButtonFocusRequester = filterButtonFocusRequester,
-            downFocusRequester = topBarDownTarget
+            filterButtonAttachedRequester = filterButtonFocusRequester,
+            resolveDownFocusRequester = resolveTopBarDownTarget
         )
 
         if (isAdvancedFiltersExpanded && !isTheatreGuideMode) {
@@ -520,7 +511,9 @@ fun EmberDiscoverScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                         modifier = Modifier
                             .height(34.dp)
-                            .focusProperties { up = filterButtonFocusRequester }
+                            .safeDirectionalFocus(
+                                upTarget = { filterButtonFocusRequester.takeIf { it.isAttached }?.requester }
+                            )
                             .tvFocusBorderOverlay(focused = resetFocused, shape = resetShape, focusScale = 1.0f)
                             .testTag("discover_reset_filters_button")
                     ) {
@@ -890,14 +883,14 @@ fun EmberDiscoverScreen(
                             val item = prepared.item
                             val mediaKey = prepared.mediaKey
                             val cardRequester = remember(item.card.key) {
-                                cardFocusRequesters.getOrPut(item.card.key) { FocusRequester() }
+                                cardFocusRequesters.getOrPut(item.card.key) { AttachedFocusRequester() }
                             }
                             val milestoneLabel = item.milestoneBadgeLabel
                                 ?: state.episodeMilestonesByShowKey[mediaKey]?.primaryLabel
 
                             EmberPosterCard(
                                 card = item.card,
-                                modifier = Modifier.focusRequester(cardRequester),
+                                modifier = Modifier.attachSafeFocusRequester(cardRequester),
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                 isWatched = mediaKey in watchedKeys || item.card.key in watchedKeys,

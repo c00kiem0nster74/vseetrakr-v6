@@ -106,6 +106,7 @@ import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
 import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import kotlinx.coroutines.delay
 
@@ -523,8 +524,7 @@ fun TrakrCollapsibleSearchControl(
     // Only request text-field focus & show keyboard when explicitly opened via user click.
     LaunchedEffect(keyboardLaunchToken) {
         if (keyboardLaunchToken > 0 && isExpanded) {
-            delay(40)
-            runCatching { inputFocusRequester.requestFocus() }
+            inputFocusRequester.safeRequestFocusAfterFrame()
             showTvKeyboardExplicitly()
         }
     }
@@ -825,11 +825,10 @@ fun TrakrDropdownSelector(
             options.associate { it.id to FocusRequester() }
         }
         LaunchedEffect(expanded) {
-            delay(30)
             val targetId = selectedId?.takeIf { id -> options.any { it.id == id } }
                 ?: options.firstOrNull()?.id
             if (targetId != null) {
-                runCatching { optionFocusRequesters[targetId]?.requestFocus() }
+                optionFocusRequesters[targetId].safeRequestFocusAfterFrame()
             }
         }
 

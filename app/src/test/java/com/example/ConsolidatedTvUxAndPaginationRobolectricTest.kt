@@ -43,6 +43,7 @@ import com.example.ember.ui.YouTubeError153RecoveryState
 import com.example.ui.BrandEmblemRole
 import com.example.ui.ResolvedBrandEmblem
 import com.example.ui.StyleKitIcons
+import com.example.ui.components.safeRequestFocus
 import com.example.ui.theme.VSeeTrakrTheme
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -74,10 +75,10 @@ class ConsolidatedTvUxAndPaginationRobolectricTest {
             GlobalClockHeaderClearanceEnd >= 200.dp
         )
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val resolvedEmblem = StyleKitIcons.resolveEmblem(context, BrandEmblemRole.TRAKT_VIOLET)
+        val resolvedEmblem = StyleKitIcons.resolveEmblem(context, BrandEmblemRole.SLATE_SILVER)
         assertEquals(
-            "Purple-and-silver metallic sidebar emblem must resolve to img_emblem_trakt_violet",
-            ResolvedBrandEmblem.Drawable(R.drawable.img_emblem_trakt_violet),
+            "Brand sidebar emblem must resolve to img_emblem_slate_silver",
+            ResolvedBrandEmblem.Drawable(R.drawable.img_emblem_slate_silver),
             resolvedEmblem
         )
 
@@ -464,4 +465,114 @@ class ConsolidatedTvUxAndPaginationRobolectricTest {
             db.close()
         }
     }
+
+    @Test
+    fun tvBackButtonProvidesOuterPaddingClearanceAndCompactProgressCardRendersMetadataAndTimestamps() {
+        val showCard = EmberCard(
+            key = "show/95396",
+            type = "show",
+            title = "Severance",
+            year = 2022,
+            runtime = 55,
+            trailerKey = "xEQP4VVuyrY"
+        )
+        val detail = EmberTitleDetail(
+            card = showCard,
+            overview = "Mark leads a team of office workers whose memories have been surgically divided.",
+            trailer = "xEQP4VVuyrY"
+        )
+        val season1 = EmberSeason(
+            number = 1,
+            sources = listOf("heat", "vod_ultra"),
+            episodes = listOf(
+                EmberEpisode(episode = 1, title = "Good News About Hell", heatId = "h1"),
+                EmberEpisode(episode = 2, title = "Half Loop", heatId = "h2")
+            )
+        )
+        val uiState = EmberUiState(
+            activeCard = showCard,
+            activeDetail = detail,
+            activeSeasons = listOf(season1),
+            selectedSeasonNumber = 1,
+            activeWatchSummary = WatchProgressSummary(
+                mediaKey = "show/95396",
+                isShow = true,
+                percentComplete = 50,
+                progressFraction = 0.5f,
+                watchedCount = 1,
+                totalAiredCount = 2,
+                unwatchedAiredCount = 1,
+                currentEpisode = "S01E02",
+                currentSeasonNumber = 1,
+                currentEpisodeNumber = 2,
+                originalAirDate = "Feb 18, 2022",
+                lastWatchedDate = "Today",
+                isCaughtUp = false
+            ),
+            isHeatVodInstalled = true,
+            isVodUltraInstalled = true
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme {
+                EmberTitleOverlay(
+                    state = uiState,
+                    onClose = {},
+                    onRetry = {},
+                    onSelectSeason = {},
+                    onLaunchHeatVod = { _, _, _ -> },
+                    onSearchHeatVod = {},
+                    onLaunchVodUltra = { _, _, _ -> },
+                    onPlayTrailer = {},
+                    onToggleMovieWatched = {},
+                    onToggleEpisodeWatched = { _, _, _ -> },
+                    onToggleTraktWatchlist = {},
+                    onToggleSeasonWatched = { _, _ -> },
+                    onToggleAllSeasonsWatched = {}
+                )
+            }
+        }
+
+        // Back button renders inside padded outer container for unbroken circular focus ring clearance
+        composeRule.onNodeWithTag("title_back_button_container").assertIsDisplayed()
+        composeRule.onNodeWithTag("title_back_button").assertIsDisplayed()
+
+        // Standardized compact progress card renders top metadata row + right show cluster + timestamps
+        composeRule.onNodeWithTag("show_hero_watch_progress_container").assertIsDisplayed()
+        composeRule.onNodeWithTag("watch_progress_original_air").assertTextContains("Feb 18, 2022", substring = true)
+        composeRule.onNodeWithTag("watch_progress_last_watched").assertTextContains("Today", substring = true)
+        composeRule.onNodeWithTag("watch_progress_next_ep").assertTextContains("Next Ep: S01 : E02", substring = true)
+        composeRule.onNodeWithTag("watch_progress_unwatched_pill").assertTextContains("1 unwatched", substring = true)
+        composeRule.onNodeWithTag("movie_watch_elapsed_time").assertIsDisplayed()
+        composeRule.onNodeWithTag("movie_watch_total_time").assertIsDisplayed()
+
+        // Compact episode rows render compact Heat and Ultra chips
+        composeRule.onNodeWithTag("episode_row_1_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("ep_heat_vod_1_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("ep_vod_ultra_1_1").assertIsDisplayed()
+    }
+
+    @Test
+    fun trailerEmbedHtmlUsesFullViewportOpaqueBlackAndSafeFocusGuardsNeverThrow() {
+        val html = YouTubeEmbedConfig.buildEmbedHtml("xEQP4VVuyrY", YouTubeEmbedOrigin.YOUTUBE_NOCOOKIE)
+        assertTrue("Trailer HTML must force 100% width for Android 14 TV WebView", html.contains("width: '100%'"))
+        assertTrue("Trailer HTML must force 100% height for Android 14 TV WebView", html.contains("height: '100%'"))
+        assertTrue("Trailer HTML must grant encrypted-media/autoplay permissions", html.contains("autoplay; encrypted-media; fullscreen"))
+        assertTrue("Trailer HTML must include opaque black background", html.contains("#000000"))
+
+        // Detached / uninitialized FocusRequesters must never throw IllegalStateException
+        val detachedRequester = androidx.compose.ui.focus.FocusRequester()
+        assertFalse(
+            "safeRequestFocus must safely return false on an unattached FocusRequester",
+            detachedRequester.safeRequestFocus()
+        )
+        val attachedHolder = com.example.ui.components.AttachedFocusRequester()
+        assertEquals(
+            "Detached AttachedFocusRequester must resolve to FocusRequester.Default",
+            androidx.compose.ui.focus.FocusRequester.Default,
+            attachedHolder.safeTargetOrDefault()
+        )
+        assertFalse(attachedHolder.safeRequestFocus())
+    }
 }
+

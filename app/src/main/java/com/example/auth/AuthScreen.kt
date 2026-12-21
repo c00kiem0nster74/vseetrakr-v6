@@ -58,6 +58,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.tvSelectionOutline
 import androidx.credentials.CredentialManager
 import com.example.R
@@ -78,10 +79,7 @@ fun AuthScreen(
             credentialManager = credentialManager,
             onAuthSuccess = onAuthSuccess,
             onUnauthenticated = {
-                try {
-                    primaryFocusRequester.requestFocus()
-                } catch (_: Exception) {
-                }
+                primaryFocusRequester.safeRequestFocus()
             },
             scope = scope
         )
@@ -192,7 +190,7 @@ fun AuthScreen(
 private fun BrandAndFeaturesHeader(centered: Boolean) {
     Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start) {
         Image(
-            painter = painterResource(id = R.drawable.img_app_icon_fg),
+            painter = painterResource(id = R.drawable.img_emblem_slate_silver),
             contentDescription = stringResource(R.string.app_name),
             modifier = Modifier
                 .size(68.dp)

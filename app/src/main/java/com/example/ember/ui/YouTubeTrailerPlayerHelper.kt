@@ -1,8 +1,12 @@
 package com.example.ember.ui
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -38,7 +42,7 @@ enum class YouTubeEmbedOrigin(
  * Pure deterministic recovery state machine for YouTube Error 153 and embed-blocked playback.
  * Attempt 0 uses `youtube-nocookie.com` with valid origin + Referer.
  * On Error 153 or any embed-blocked playback failure, retries ONCE using `youtube.com`.
- * On a second failure, signals clean fallback to the external YouTube TV / YouTube app intent.
+ * On a second failure, signals clean fallback to the next trailer key (if any) or external YouTube TV intent.
  */
 data class YouTubeError153RecoveryState(
     val attempt: Int = 0,
@@ -97,8 +101,9 @@ object YouTubeEmbedConfig {
 
     /**
      * Builds a self-contained HTML wrapper that loads the YouTube IFrame Player API with valid
-     * `strict-origin-when-cross-origin` referrer policy and explicit `origin` matching `baseUrl`,
-     * reporting Error 153 / 150 / 101 / etc. directly to Android via `VSeeTrakrYouTubeBridge`.
+     * `strict-origin-when-cross-origin` referrer policy, opaque black background, explicit 100%
+     * viewport sizing (preventing zero-height audio-only frames on Android 14 TV WebView),
+     * iframe media permissions, and a playback watchdog that triggers fallback if frames fail.
      */
     fun buildEmbedHtml(videoId: String, origin: YouTubeEmbedOrigin): String {
         val safeId = sanitizeVideoId(videoId)
@@ -108,10 +113,10 @@ object YouTubeEmbedConfig {
             <html>
             <head>
               <meta charset="utf-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
               <meta name="referrer" content="strict-origin-when-cross-origin" />
               <style>
-                html, body, #player {
+                html, body {
                   margin: 0;
                   padding: 0;
                   width: 100%;
@@ -119,10 +124,19 @@ object YouTubeEmbedConfig {
                   background-color: #000000;
                   overflow: hidden;
                 }
+                #player {
+                  position: fixed;
+                  inset: 0;
+                  width: 100vw;
+                  height: 100vh;
+                  background-color: #000000;
+                }
                 iframe {
+                  display: block;
                   width: 100%;
                   height: 100%;
                   border: 0;
+                  background-color: #000000;
                 }
               </style>
             </head>
@@ -130,6 +144,7 @@ object YouTubeEmbedConfig {
               <div id="player"></div>
               <script>
                 var _reportedError = false;
+                var _playbackActive = false;
                 function reportEmbedError(code) {
                   if (_reportedError) return;
                   _reportedError = true;
@@ -139,6 +154,21 @@ object YouTubeEmbedConfig {
                     }
                   } catch (e) {}
                 }
+                function reportPlaybackStarted() {
+                  if (_playbackActive) return;
+                  _playbackActive = true;
+                  try {
+                    if (window.VSeeTrakrYouTubeBridge && window.VSeeTrakrYouTubeBridge.onPlaybackStarted) {
+                      window.VSeeTrakrYouTubeBridge.onPlaybackStarted();
+                    }
+                  } catch (e) {}
+                }
+                var _watchdog = setTimeout(function() {
+                  if (!_playbackActive && !_reportedError) {
+                    reportEmbedError(153);
+                  }
+                }, 9000);
+
                 var tag = document.createElement('script');
                 tag.src = 'https://www.youtube.com/iframe_api';
                 tag.onerror = function() { reportEmbedError(153); };
@@ -149,11 +179,14 @@ object YouTubeEmbedConfig {
                 function onYouTubeIframeAPIReady() {
                   try {
                     player = new YT.Player('player', {
+                      width: '100%',
+                      height: '100%',
                       host: '$originBase',
                       videoId: '$safeId',
                       playerVars: {
                         autoplay: 1,
                         playsinline: 1,
+                        fs: 1,
                         rel: 0,
                         modestbranding: 1,
                         enablejsapi: 1,
@@ -162,14 +195,31 @@ object YouTubeEmbedConfig {
                       },
                       events: {
                         onReady: function(event) {
-                          try { event.target.playVideo(); } catch (e) {}
+                          try {
+                            var iframe = event.target.getIframe && event.target.getIframe();
+                            if (iframe) {
+                              iframe.setAttribute('allow', 'autoplay; encrypted-media; fullscreen; picture-in-picture');
+                              iframe.style.width = '100%';
+                              iframe.style.height = '100%';
+                            }
+                            event.target.playVideo();
+                          } catch (e) {}
+                        },
+                        onStateChange: function(event) {
+                          var st = event && typeof event.data === 'number' ? event.data : -1;
+                          if (st === 1 || st === 3 || st === 5) {
+                            clearTimeout(_watchdog);
+                            reportPlaybackStarted();
+                          }
                         },
                         onError: function(event) {
+                          clearTimeout(_watchdog);
                           reportEmbedError(event && event.data ? event.data : 153);
                         }
                       }
                     });
                   } catch (e) {
+                    clearTimeout(_watchdog);
                     reportEmbedError(153);
                   }
                 }
@@ -182,24 +232,33 @@ object YouTubeEmbedConfig {
 
 private class YouTubePlayerJsBridge(
     private val mainHandler: Handler,
-    private val onError: (Int) -> Unit
+    private val onError: (Int) -> Unit,
+    private val onStarted: () -> Unit = {}
 ) {
     @JavascriptInterface
     fun onPlayerError(code: Int) {
         mainHandler.post { onError(code) }
     }
+
+    @JavascriptInterface
+    fun onPlaybackStarted() {
+        mainHandler.post { onStarted() }
+    }
 }
 
 /**
- * Configures an Android TV WebView for compliant YouTube IFrame trailer playback with valid
- * origin/Referer headers and automatic JS + WebView error hooks for Error 153 recovery.
+ * Configures an Android TV WebView for hardware-accelerated YouTube IFrame trailer playback
+ * with opaque black backing, full MATCH_PARENT layout params, custom video chrome client
+ * (suppressing broken gray default video posters and handling fullscreen surface requests),
+ * and valid origin/Referer headers for Error 153 recovery.
  */
 @SuppressLint("SetJavaScriptEnabled")
 fun configureAndLoadYouTubeTrailerWebView(
     webView: WebView,
     videoId: String,
     origin: YouTubeEmbedOrigin,
-    onPlaybackError: (Int) -> Unit
+    onPlaybackError: (Int) -> Unit,
+    onPlaybackStarted: () -> Unit = {}
 ) {
     val safeId = YouTubeEmbedConfig.sanitizeVideoId(videoId)
     if (safeId.isBlank()) {
@@ -207,10 +266,24 @@ fun configureAndLoadYouTubeTrailerWebView(
         return
     }
     val mainHandler = Handler(Looper.getMainLooper())
+    webView.layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT
+    )
+    webView.setBackgroundColor(AndroidColor.BLACK)
+    webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+    webView.isFocusable = true
+    webView.isFocusableInTouchMode = true
+    webView.isVerticalScrollBarEnabled = false
+    webView.isHorizontalScrollBarEnabled = false
+
     webView.settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
         mediaPlaybackRequiresUserGesture = false
+        useWideViewPort = true
+        loadWithOverviewMode = true
+        allowContentAccess = true
         cacheMode = WebSettings.LOAD_DEFAULT
         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         javaScriptCanOpenWindowsAutomatically = false
@@ -221,10 +294,46 @@ fun configureAndLoadYouTubeTrailerWebView(
     }
     webView.removeJavascriptInterface("VSeeTrakrYouTubeBridge")
     webView.addJavascriptInterface(
-        YouTubePlayerJsBridge(mainHandler = mainHandler, onError = onPlaybackError),
+        YouTubePlayerJsBridge(
+            mainHandler = mainHandler,
+            onError = onPlaybackError,
+            onStarted = onPlaybackStarted
+        ),
         "VSeeTrakrYouTubeBridge"
     )
-    webView.webChromeClient = WebChromeClient()
+    webView.webChromeClient = object : WebChromeClient() {
+        private var customView: View? = null
+        private var customViewCallback: CustomViewCallback? = null
+
+        override fun getDefaultVideoPoster(): Bitmap {
+            return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(AndroidColor.BLACK)
+            }
+        }
+
+        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+            customView?.let { webView.removeView(it) }
+            customView = view
+            customViewCallback = callback
+            if (view != null) {
+                view.setBackgroundColor(AndroidColor.BLACK)
+                webView.addView(
+                    view,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+            }
+        }
+
+        override fun onHideCustomView() {
+            customView?.let { webView.removeView(it) }
+            customView = null
+            customViewCallback?.onCustomViewHidden()
+            customViewCallback = null
+        }
+    }
     webView.webViewClient = object : WebViewClient() {
         override fun onReceivedError(
             view: WebView?,
@@ -253,6 +362,28 @@ fun configureAndLoadYouTubeTrailerWebView(
             }
         }
     }
+    webView.onResume()
+    webView.resumeTimers()
     val html = YouTubeEmbedConfig.buildEmbedHtml(safeId, origin)
     webView.loadDataWithBaseURL(origin.baseUrl, html, "text/html", "UTF-8", null)
+}
+
+/**
+ * Cleanly stops playback and releases Chromium hardware video decoders when a trailer modal
+ * closes or switches titles so re-entering trailers across Movies & TV never stalls into an
+ * audio-only black screen on Android 14 TV hardware (e.g., vSeeBox V6 Plus).
+ */
+fun releaseYouTubeTrailerWebView(webView: WebView) {
+    runCatching {
+        webView.onPause()
+        webView.stopLoading()
+        webView.removeJavascriptInterface("VSeeTrakrYouTubeBridge")
+        webView.webChromeClient = WebChromeClient()
+        webView.webViewClient = WebViewClient()
+        webView.loadUrl("about:blank")
+        webView.clearHistory()
+        webView.removeAllViews()
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.destroy()
+    }
 }

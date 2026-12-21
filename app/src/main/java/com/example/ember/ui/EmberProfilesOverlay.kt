@@ -82,6 +82,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.UserProfileEntity
 import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 
 /**
@@ -290,7 +291,7 @@ fun WhosWatchingOverlay(
                         val isInitialFocusTarget = profile.id == focusTargetProfileId
                         if (isInitialFocusTarget) {
                             LaunchedEffect(profile.id) {
-                                runCatching { initialProfileFocusRequester.requestFocus() }
+                                initialProfileFocusRequester.safeRequestFocusAfterFrame()
                             }
                         }
                         WhosWatchingProfileAvatarItem(

@@ -61,6 +61,8 @@ import com.example.data.repository.EpisodeCastMember
 import com.example.ember.EmberCard
 import com.example.ember.EmberTitleDetail
 import com.example.ember.EmberUiState
+import com.example.ui.components.TvBackButton
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import java.util.Locale
 
@@ -90,8 +92,7 @@ fun ShowOverviewOverlay(
 
     val backFocusRequester = remember(card.key) { FocusRequester() }
     LaunchedEffect(card.key) {
-        withFrameNanos { }
-        runCatching { backFocusRequester.requestFocus() }
+        backFocusRequester.safeRequestFocusAfterFrame()
     }
 
     val header = state.activeImdbHeaderBar
@@ -156,20 +157,12 @@ fun ShowOverviewOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                IconButton(
+                TvBackButton(
                     onClick = onClose,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .focusRequester(backFocusRequester)
-                        .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
-                        .testTag("show_overview_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back to show details",
-                        tint = MaterialTheme.colorScheme.onBackground
-                    )
-                }
+                    contentDescription = "Back to show details",
+                    testTag = "show_overview_back_button",
+                    focusRequester = backFocusRequester
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = card.title,

@@ -74,6 +74,8 @@ import com.example.data.repository.WatchlistNameSanitizer
 import com.example.ember.EmberCard
 import com.example.ember.EmberUiState
 import com.example.ember.UnifiedWatchlistSummary
+import com.example.ui.components.TvBackButton
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 
 private val WatchlistGreenCheck = Color(0xFF22C55E)
@@ -369,7 +371,12 @@ fun CastCrewProfileOverlay(
 
     LaunchedEffect(profile.personId, profile.name) {
         listState.scrollToItem(0)
-        runCatching { backFocusRequester.requestFocus() }
+        backFocusRequester.safeRequestFocusAfterFrame()
+    }
+    LaunchedEffect(watchlistModalCard) {
+        if (watchlistModalCard == null) {
+            backFocusRequester.safeRequestFocusAfterFrame()
+        }
     }
 
     val filteredFilmography = remember(profile.filmography, filmographyFilter) {
@@ -413,16 +420,12 @@ fun CastCrewProfileOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    IconButton(
+                    TvBackButton(
                         onClick = onClose,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .focusRequester(backFocusRequester)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                            .testTag("person_profile_back_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
+                        contentDescription = "Back",
+                        testTag = "person_profile_back_button",
+                        focusRequester = backFocusRequester
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = profile.name.ifBlank { "Cast / Crew Profile" },

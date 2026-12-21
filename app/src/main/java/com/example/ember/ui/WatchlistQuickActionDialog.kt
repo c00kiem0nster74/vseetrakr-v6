@@ -60,6 +60,8 @@ import com.example.ui.StyleKitEmblem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.safeRequestFocus
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIcons
 import com.example.ui.theme.TrakrStyle
@@ -159,8 +161,7 @@ fun GlobalWatchlistQuickActionDialog(
     val watchlistLabel = if (onAnyWatchlist) "Watchlist ($effectiveWatchlistCount)" else "Watchlist"
 
     LaunchedEffect(card.key) {
-        delay(20)
-        runCatching { neutralFocusRequester.requestFocus() }
+        neutralFocusRequester.safeRequestFocusAfterFrame()
     }
 
     AlertDialog(
@@ -216,7 +217,7 @@ fun GlobalWatchlistQuickActionDialog(
                             when (ev.key) {
                                 Key.DirectionDown, Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight -> {
                                     hasUserDpadInput = true
-                                    runCatching { firstOptionFocusRequester.requestFocus() }
+                                    firstOptionFocusRequester.safeRequestFocus()
                                     true
                                 }
                                 Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {

@@ -97,6 +97,8 @@ import com.example.ember.StreamingServiceCatalog
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
+import com.example.ui.components.TvBackButton
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
@@ -309,6 +311,26 @@ fun EmberTitleOverlay(
 
     val isShowWithEpisodes = card.isShow && state.activeSeasons.isNotEmpty()
 
+    // Track overlay/dialog dismissals so focus is cleanly restored one frame later without crashing
+    var wasSubOverlayOpen by remember(card.key) { mutableStateOf(false) }
+    val anySubOverlayOpen = showInlineTrailer || showShowOverviewPage || showWatchlistModal || showSeasonBatchDialog
+    LaunchedEffect(anySubOverlayOpen) {
+        if (wasSubOverlayOpen && !anySubOverlayOpen) {
+            val restored = if (isShowWithEpisodes) {
+                infoActionFocusRequester.safeRequestFocusAfterFrame() ||
+                    seasonDropdownFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false) ||
+                    backFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
+            } else {
+                infoActionFocusRequester.safeRequestFocusAfterFrame() ||
+                    backFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
+            }
+            if (!restored) {
+                backFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
+            }
+        }
+        wasSubOverlayOpen = anySubOverlayOpen
+    }
+
     // Always reset scroll position to the very top whenever EmberTitleOverlay opens for a title
     LaunchedEffect(card.key) {
         focusedEpisodePair = null
@@ -321,10 +343,9 @@ fun EmberTitleOverlay(
             episodeListState.scrollToItem(0)
         } else {
             movieScrollState.scrollTo(0)
-            withFrameNanos { }
-            val focusedInfo = runCatching { infoActionFocusRequester.requestFocus() }.isSuccess
+            val focusedInfo = infoActionFocusRequester.safeRequestFocusAfterFrame()
             if (!focusedInfo) {
-                runCatching { backFocusRequester.requestFocus() }
+                backFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
         }
     }
@@ -339,10 +360,9 @@ fun EmberTitleOverlay(
                 onSelectSeason(targetSeason)
             }
             withFrameNanos { }
-            withFrameNanos { }
-            val focusedSeason = runCatching { seasonDropdownFocusRequester.requestFocus() }.isSuccess
+            val focusedSeason = seasonDropdownFocusRequester.safeRequestFocusAfterFrame()
             if (!focusedSeason) {
-                runCatching { backFocusRequester.requestFocus() }
+                backFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
         }
     }
@@ -351,16 +371,14 @@ fun EmberTitleOverlay(
         if (isShowWithEpisodes) {
             episodeListState.scrollToItem(0)
         } else if (!state.isDetailLoading) {
-            withFrameNanos { }
-            runCatching { infoActionFocusRequester.requestFocus() }
+            infoActionFocusRequester.safeRequestFocusAfterFrame()
         }
     }
     LaunchedEffect(card.key, state.isDetailLoading) {
         if (!state.isDetailLoading && !isShowWithEpisodes) {
-            withFrameNanos { }
-            val focusedInfo = runCatching { infoActionFocusRequester.requestFocus() }.isSuccess
+            val focusedInfo = infoActionFocusRequester.safeRequestFocusAfterFrame()
             if (!focusedInfo) {
-                runCatching { backFocusRequester.requestFocus() }
+                backFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
         }
     }
@@ -572,13 +590,15 @@ fun EmberTitleOverlay(
     }
 
     // Internal Trailer Player Modal Overlay (shared across TV Show Detail & Movie Detail)
+    // Uses a strictly opaque black backing beneath the player (no semi-transparent scrim or Surface clip)
+    // so hardware-accelerated WebView video frames composite reliably on Android 14 TV boxes.
     if (showInlineTrailer && !resolvedTrailerKey.isNullOrBlank()) {
         BackHandler(enabled = true) { showInlineTrailer = false }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.88f))
-                .padding(horizontal = 48.dp, vertical = 32.dp)
+                .background(Color.Black)
+                .padding(horizontal = 36.dp, vertical = 20.dp)
                 .testTag("show_trailer_player_overlay"),
             contentAlignment = Alignment.Center
         ) {
@@ -705,6 +725,7 @@ fun EmberTitleOverlay(
  * 3. Aligned Trailer pill (below poster) + Watchlist Bookmark circle + Season 1..N tabs strip
  * 4. Full-width vertical scrollable Episode Cards LazyColumn
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TvShowReferenceDetailLayout(
     card: EmberCard,
@@ -807,7 +828,7 @@ private fun TvShowReferenceDetailLayout(
             ).ifBlank { card.originatingService() }
     }
 
-    val posterColumnWidth = 104.dp
+    val posterColumnWidth = 128.dp
 
     Column(
         modifier = Modifier
@@ -816,10 +837,10 @@ private fun TvShowReferenceDetailLayout(
                 start = 20.dp,
                 end = 20.dp,
                 top = TrakrStyle.TopBarTopPadding,
-                bottom = 10.dp
+                bottom = 8.dp
             )
             .testTag("tv_show_detail_layout"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // 1. Top Header Bar aligned inline with GlobalClockOverlay: Back Arrow + Show Title + Inline Metadata Pills
         Row(
@@ -832,21 +853,13 @@ private fun TvShowReferenceDetailLayout(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            IconButton(
+            TvBackButton(
                 onClick = onClose,
-                modifier = Modifier
-                    .size(38.dp)
-                    .focusRequester(backFocusRequester)
-                    .onFocusChanged { if (it.isFocused) onClearFocusedEpisode() }
-                    .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
-                    .testTag("title_back_button")
-            ) {
-                StyleKitIcon(
-                    token = StyleKitIconToken.BACK,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onBackground
-                )
-            }
+                contentDescription = "Back",
+                testTag = "title_back_button",
+                focusRequester = backFocusRequester,
+                onFocusChanged = { if (it.isFocused) onClearFocusedEpisode() }
+            )
             Text(
                 text = card.title,
                 style = MaterialTheme.typography.titleLarge,
@@ -1048,7 +1061,19 @@ private fun TvShowReferenceDetailLayout(
             )
         }
 
-        // 2. Left 2:3 Poster Column + Right Info, Main Cast, Action Controls & Watch Progress Split Row
+        // 2. Episode Hero Bar aligned with Movie Hero Bar structure:
+        //    Left 2:3 Poster + Right Column (Genre/Episode title -> Synopsis -> Compact Watch Progress Card -> Action Chips Row)
+        val showEpisodeUnitRuntime = remember(header?.runtimeMinutes, card.runtime, state.activeEpisodeProgressMap) {
+            val fromEntities = state.activeEpisodeProgressMap.values
+                .mapNotNull { it.runtimeMinutes.takeIf { m -> m > 0 } }
+                .takeIf { it.isNotEmpty() }
+                ?.average()?.toInt()
+            fromEntities
+                ?: header?.runtimeMinutes?.takeIf { it > 0 }
+                ?: card.runtime?.takeIf { it > 0 }
+                ?: 45
+        }
+        val showActionShape = TrakrStyle.PillShape
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1084,18 +1109,18 @@ private fun TvShowReferenceDetailLayout(
                 }
             }
 
-            // Right Column: Genres / Episode Title, Synopsis (reacts to focused episode), Main Cast, Action Pills + Watch Progress Split Row
+            // Right Column: Genre line & Synopsis -> Full-Width Compact Watch Progress Card -> Action Chips Row
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 if (focusedEpisode != null) {
                     val (_, ep) = focusedEpisode
                     val epOverview = focusedEpisodeEntity?.overview?.takeIf { it.isNotBlank() }
                         ?: focusedEpisodeSnapshot?.overview?.takeIf { it.isNotBlank() }
-                        ?: "Select Info below the poster to view the full show overview and cast."
+                        ?: "Select Info below to view the full show overview and cast."
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("focused_episode_header_panel")
@@ -1113,7 +1138,7 @@ private fun TvShowReferenceDetailLayout(
                             text = epOverview,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 3,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("title_overview_text")
                         )
@@ -1138,190 +1163,188 @@ private fun TvShowReferenceDetailLayout(
                             text = synopsis,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("title_overview_text")
                         )
                     }
                 }
 
-            }
-        }
-
-        // 3. Unified Episode Hero Bar: [Info | Trailer | Watchlist | Rating | Season | Mark Season As] left of Watch Progress Bar
-        //    (Watch Next on Heat / Ultra removed strictly from this Episode hero bar; series-level launch paths remain on Show Overview & episode rows.)
-        val showActionShape = TrakrStyle.PillShape
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { if (it.hasFocus) onClearFocusedEpisode() }
-                .testTag("show_trailer_and_seasons_row"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Left horizontal control strip: Info -> Trailer -> Watchlist -> Rating -> Season Dropdown -> Mark Season As
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                Row(
-                    modifier = Modifier
-                        .focusGroup()
-                        .testTag("title_detail_action_row"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    TrakrIconOnlyChip(
-                        iconToken = TrakrIconToken.INFO,
-                        contentDescription = "Show Info",
-                        onClick = onOpenShowOverview,
-                        testTag = "show_overview_info_button",
-                        size = 38.dp,
-                        iconSize = 18.dp,
-                        shape = CircleShape,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                        modifier = Modifier.focusRequester(primaryActionFocusRequester)
-                    )
-
-                    TrakrIconOnlyChip(
-                        iconToken = TrakrIconToken.TRAILER,
-                        contentDescription = "Play Trailer",
-                        onClick = onOpenTrailer,
-                        enabled = !resolvedTrailerKey.isNullOrBlank(),
-                        testTag = "watch_trailer_button",
-                        size = 38.dp,
-                        iconSize = 18.dp,
-                        shape = CircleShape,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                    )
-
-                    Surface(
-                        onClick = onOpenWatchlistModal,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.78f)
-                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                        ),
+                // Compact Watch Progress Card spanning across the right column (aligned with Movie hero bar)
+                state.activeWatchSummary?.let { summary ->
+                    Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
-                            .testTag("consolidated_watchlist_chip")
+                            .fillMaxWidth()
+                            .testTag("show_hero_watch_progress_container")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            TrakrStyleIcon(
-                                token = if (containingWatchlistCount > 0) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
-                                contentDescription = if (containingWatchlistCount > 0) {
-                                    "In Watchlist ($containingWatchlistCount)"
-                                } else {
-                                    "Add to Watchlist"
-                                },
-                                tint = if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-
-                    // Show-level Personal 0–4 Rating Chip ("Rate" or "X/4 ★" — descriptions shown only inside picker)
-                    PersonalRatingChip(
-                        currentScore = personalRating,
-                        title = card.title,
-                        onSelectRating = onSetPersonalRating,
-                        compact = true,
-                        testTag = "show_detail_personal_rating_chip"
-                    )
-
-                    // Season Dropdown Selector
-                    val seasonOptions = remember(state.activeSeasons, state.watchedEpisodes) {
-                        state.activeSeasons.map { season ->
-                            val label = if (season.number == 0) "Specials" else "Season ${season.number}"
-                            val watchedInSeason = season.episodes.count { (season.number to it.episode) in state.watchedEpisodes }
-                            val totalInSeason = season.episodes.size
-                            val subtitle = if (totalInSeason > 0) "$watchedInSeason / $totalInSeason watched" else null
-                            TrakrDropdownOption(
-                                id = season.number.toString(),
-                                label = label,
-                                subtitle = subtitle,
-                                count = totalInSeason.takeIf { it > 0 }
-                            )
-                        }
-                    }
-                    val activeSeasonLabel = activeSeason?.let { s ->
-                        if (s.number == 0) "Specials" else "Season ${s.number}"
-                    } ?: "Season 1"
-
-                    Box(modifier = Modifier.testTag("season_tabs_row")) {
-                        TrakrDropdownSelector(
-                            dialogTitle = "Select Season",
-                            selectedLabel = activeSeasonLabel,
-                            options = seasonOptions,
-                            selectedId = activeSeason?.number?.toString(),
-                            onSelect = { chosen ->
-                                chosen.id.toIntOrNull()?.let { onSelectSeason(it) }
-                            },
-                            isHighlighted = true,
-                            height = 38.dp,
-                            shape = TrakrStyle.ChipShape,
-                            triggerTestTag = "season_dropdown_trigger",
-                            dialogTestTag = "season_dropdown_dialog",
-                            optionTestTagPrefix = "season_chip",
-                            focusRequester = seasonDropdownFocusRequester
-                        )
-                    }
-
-                    // Mark Season As immediately after Season Selector
-                    OutlinedButton(
-                        onClick = onOpenSeasonBatch,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                        shape = showActionShape,
-                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
-                        modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
-                            .testTag("mark_season_batch_button")
-                    ) {
-                        StyleKitIcon(
-                            token = StyleKitIconToken.CHECK,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "Mark Season As",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                        NaboWatchInfoPanel(
+                            summary = summary,
+                            compact = true,
+                            hideCaughtUpBadge = false,
+                            runtimeMinutesPerUnit = showEpisodeUnitRuntime
                         )
                     }
                 }
-            }
 
-            // Right side: Watch Progress Bar cleanly paired beside the episode hero controls
-            state.activeWatchSummary?.let { summary ->
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("show_hero_watch_progress_container")
-                ) {
-                    NaboWatchInfoPanel(
-                        summary = summary,
-                        compact = true,
-                        hideCaughtUpBadge = false
-                    )
+                // Action Chips Row directly below Compact Watch Progress Card:
+                // [Info | Trailer | Watchlist | Rate | Season Dropdown | Mark Season As]
+                // (No Watch Next on Heat / Ultra in the episode hero bar; series-level launch paths remain on Show Overview & episode rows.)
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { if (it.hasFocus) onClearFocusedEpisode() }
+                            .focusGroup()
+                            .testTag("show_trailer_and_seasons_row"),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.testTag("title_detail_action_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            TrakrIconOnlyChip(
+                                iconToken = TrakrIconToken.INFO,
+                                contentDescription = "Show Info",
+                                onClick = onOpenShowOverview,
+                                testTag = "show_overview_info_button",
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                                shape = CircleShape,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                modifier = Modifier.focusRequester(primaryActionFocusRequester)
+                            )
+
+                            TrakrIconOnlyChip(
+                                iconToken = TrakrIconToken.TRAILER,
+                                contentDescription = "Play Trailer",
+                                onClick = onOpenTrailer,
+                                enabled = !resolvedTrailerKey.isNullOrBlank(),
+                                testTag = "watch_trailer_button",
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                                shape = CircleShape,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                contentColor = MaterialTheme.colorScheme.primary,
+                                borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                            )
+
+                            Surface(
+                                onClick = onOpenWatchlistModal,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.78f)
+                                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                ),
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
+                                    .testTag("consolidated_watchlist_chip")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    TrakrStyleIcon(
+                                        token = if (containingWatchlistCount > 0) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
+                                        contentDescription = if (containingWatchlistCount > 0) {
+                                            "In Watchlist ($containingWatchlistCount)"
+                                        } else {
+                                            "Add to Watchlist"
+                                        },
+                                        tint = if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            // Show-level Personal 0–4 Rating Chip ("Rate" or "X/4 ★")
+                            PersonalRatingChip(
+                                currentScore = personalRating,
+                                title = card.title,
+                                onSelectRating = onSetPersonalRating,
+                                compact = true,
+                                testTag = "show_detail_personal_rating_chip"
+                            )
+
+                            // Season Dropdown Selector
+                            val seasonOptions = remember(state.activeSeasons, state.watchedEpisodes) {
+                                state.activeSeasons.map { season ->
+                                    val label = if (season.number == 0) "Specials" else "Season ${season.number}"
+                                    val watchedInSeason = season.episodes.count { (season.number to it.episode) in state.watchedEpisodes }
+                                    val totalInSeason = season.episodes.size
+                                    val subtitle = if (totalInSeason > 0) "$watchedInSeason / $totalInSeason watched" else null
+                                    TrakrDropdownOption(
+                                        id = season.number.toString(),
+                                        label = label,
+                                        subtitle = subtitle,
+                                        count = totalInSeason.takeIf { it > 0 }
+                                    )
+                                }
+                            }
+                            val activeSeasonLabel = activeSeason?.let { s ->
+                                if (s.number == 0) "Specials" else "Season ${s.number}"
+                            } ?: "Season 1"
+
+                            Box(modifier = Modifier.testTag("season_tabs_row")) {
+                                TrakrDropdownSelector(
+                                    dialogTitle = "Select Season",
+                                    selectedLabel = activeSeasonLabel,
+                                    options = seasonOptions,
+                                    selectedId = activeSeason?.number?.toString(),
+                                    onSelect = { chosen ->
+                                        chosen.id.toIntOrNull()?.let { onSelectSeason(it) }
+                                    },
+                                    isHighlighted = true,
+                                    height = 36.dp,
+                                    shape = TrakrStyle.ChipShape,
+                                    triggerTestTag = "season_dropdown_trigger",
+                                    dialogTestTag = "season_dropdown_dialog",
+                                    optionTestTagPrefix = "season_chip",
+                                    focusRequester = seasonDropdownFocusRequester
+                                )
+                            }
+
+                            // Mark Season As immediately after Season Selector
+                            OutlinedButton(
+                                onClick = onOpenSeasonBatch,
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                                shape = showActionShape,
+                                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
+                                    .testTag("mark_season_batch_button")
+                            ) {
+                                StyleKitIcon(
+                                    token = StyleKitIconToken.CHECK,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Mark Season As",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        // 5. Vertical Scrollable Episode Cards List (100% of active season episodes always rendered)
+        // 5. Vertical Scrollable Episode Cards List (compact spacing so more episodes fit on screen)
         if (activeSeason != null) {
             val seasonHasUltra = canShowUltraButton && EmberAvailability.episodeAvailableOnVodUltra(detail, activeSeason)
             LazyColumn(
@@ -1331,8 +1354,8 @@ private fun TvShowReferenceDetailLayout(
                     .fillMaxWidth()
                     .heightIn(min = 160.dp)
                     .testTag("episodes_lazy_list"),
-                contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 items(
                     items = activeSeason.episodes,
@@ -1501,16 +1524,12 @@ private fun TitleFrozenHeaderSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            IconButton(
+            TvBackButton(
                 onClick = onClose,
-                modifier = Modifier
-                    .size(48.dp)
-                    .focusRequester(backFocusRequester)
-                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                    .testTag("title_back_button")
-            ) {
-                StyleKitIcon(StyleKitIconToken.BACK, contentDescription = "Back")
-            }
+                contentDescription = "Back",
+                testTag = "title_back_button",
+                focusRequester = backFocusRequester
+            )
             Text(
                 text = card.title,
                 style = MaterialTheme.typography.headlineSmall,
@@ -2430,103 +2449,233 @@ private fun FocusedEpisodeHeaderPanel(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Standardized compact watch progress card shared across Movies, Episodes, and Show hero blocks:
+ * - Top metadata row: `Watch Progress • X%` (with optional `(A/T available)`), `Original Air`,
+ *   `Last Watched`, and on show/series contexts a right-hand cluster with `Next Ep: Sxx : Exx`
+ *   plus a compact amber `N unwatched` pill.
+ * - Bottom row: slim horizontal progress bar flanked by elapsed & total runtime timestamps.
+ */
 @Composable
-private fun NaboWatchInfoPanel(
-    summary: WatchProgressSummary,
-    compact: Boolean = false,
-    hideCaughtUpBadge: Boolean = false
+internal fun CompactWatchProgressCard(
+    progressPercent: Int,
+    progressFraction: Float,
+    elapsedLabel: String,
+    totalRuntimeLabel: String,
+    originalAirText: String,
+    lastWatchedText: String,
+    isShow: Boolean = false,
+    watchedCount: Int = 0,
+    totalAiredCount: Int = 0,
+    unwatchedAiredCount: Int = 0,
+    nextEpisodeLabel: String? = null,
+    isCaughtUp: Boolean = false,
+    hideCaughtUpBadge: Boolean = false,
+    progressLabelTestTag: String = "watch_progress_label",
+    elapsedTestTag: String = "movie_watch_elapsed_time",
+    totalTestTag: String = "movie_watch_total_time",
+    modifier: Modifier = Modifier
 ) {
+    val safePercent = progressPercent.coerceIn(0, 100)
+    val safeFraction = progressFraction.coerceIn(0f, 1f)
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.86f),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-        modifier = Modifier
+        color = ShowCardSurface,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, ShowVioletAccent.copy(alpha = 0.36f)),
+        modifier = modifier
             .fillMaxWidth()
             .testTag("nabo_watch_info_panel")
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = if (compact) 8.dp else 11.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (summary.isShow) {
-                        "Watch Progress • ${summary.percentComplete}% (${summary.watchedCount}/${summary.totalAiredCount} available)"
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val progressHeading = if (isShow && totalAiredCount > 0) {
+                        "Watch Progress • $safePercent% ($watchedCount/$totalAiredCount available)"
                     } else {
-                        "Watch Progress • ${summary.percentComplete}%"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (summary.isShow && summary.unwatchedAiredCount > 0) {
-                    Surface(
-                        color = TitleImdbGold,
-                        shape = RoundedCornerShape(6.dp)
-                    ) {
-                        Text(
-                            text = "${summary.unwatchedAiredCount} unwatched",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF1F1300),
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
+                        "Watch Progress • $safePercent%"
                     }
-                } else if ((summary.isCaughtUp || (summary.isShow && summary.totalAiredCount > 0 && summary.unwatchedAiredCount == 0)) && !hideCaughtUpBadge) {
                     Text(
-                        text = if (summary.isShow) "Caught Up" else "Watched",
+                        text = progressHeading,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = TitleWatchlistGreen,
+                        color = ShowVioletAccent,
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag(progressLabelTestTag)
                     )
+                    if (originalAirText.isNotBlank()) {
+                        Text(
+                            text = "Original Air: $originalAirText",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF9CA3AF),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("watch_progress_original_air")
+                        )
+                    }
+                    Text(
+                        text = "Last Watched: ${lastWatchedText.ifBlank { "Never" }}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF9CA3AF),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("watch_progress_last_watched")
+                    )
+                }
+
+                if (isShow) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.testTag("watch_progress_show_cluster")
+                    ) {
+                        if (!nextEpisodeLabel.isNullOrBlank()) {
+                            Text(
+                                text = nextEpisodeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFE5E7EB),
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("watch_progress_next_ep")
+                            )
+                        }
+                        if (unwatchedAiredCount > 0) {
+                            Surface(
+                                color = TitleImdbGold,
+                                shape = RoundedCornerShape(5.dp),
+                                modifier = Modifier
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("watch_progress_unwatched_pill")
+                            ) {
+                                Text(
+                                    text = "$unwatchedAiredCount unwatched",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1F1300),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                                )
+                            }
+                        } else if ((isCaughtUp || (totalAiredCount > 0 && unwatchedAiredCount == 0)) && !hideCaughtUpBadge) {
+                            Text(
+                                text = "Caught Up",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TitleWatchlistGreen,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("watch_progress_caught_up")
+                            )
+                        }
+                    }
                 }
             }
-            LinearProgressIndicator(
-                progress = { summary.progressFraction.coerceIn(0f, 1f) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp))
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (summary.isShow && summary.currentEpisode.isNotBlank()) {
-                    val epPrefix = if (summary.isCaughtUp) "Last Ep" else "Next Ep"
-                    Text(
-                        text = "$epPrefix: ${summary.currentEpisode}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                if (summary.originalAirDate.isNotBlank()) {
-                    Text(
-                        text = "Original Air: ${summary.originalAirDate}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
                 Text(
-                    text = "Last Watched: ${summary.lastWatchedDate.ifBlank { "Never" }}",
+                    text = elapsedLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = Color(0xFFD1D5DB),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.testTag(elapsedTestTag)
+                )
+                LinearProgressIndicator(
+                    progress = { safeFraction },
+                    color = ShowVioletAccent,
+                    trackColor = ShowPillSurface,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .testTag("watch_progress_bar")
+                )
+                Text(
+                    text = totalRuntimeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFD1D5DB),
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.testTag(totalTestTag)
                 )
             }
         }
     }
+}
+
+private fun formatWatchSummaryEpisodeCode(summary: WatchProgressSummary): String? {
+    if (!summary.isShow) return null
+    val formattedCode = when {
+        summary.currentSeasonNumber > 0 && summary.currentEpisodeNumber > 0 ->
+            EpisodeCodeFormatter.format(summary.currentSeasonNumber, summary.currentEpisodeNumber)
+        summary.currentEpisode.isNotBlank() -> {
+            val match = Regex("S(\\d+)\\s*[:\\s-]*E(\\d+)", RegexOption.IGNORE_CASE).find(summary.currentEpisode)
+            if (match != null) {
+                val s = match.groupValues[1].toIntOrNull()
+                val e = match.groupValues[2].toIntOrNull()
+                if (s != null && e != null) EpisodeCodeFormatter.format(s, e) else summary.currentEpisode
+            } else {
+                summary.currentEpisode
+            }
+        }
+        else -> null
+    } ?: return null
+    val prefix = if (summary.isCaughtUp) "Last Ep" else "Next Ep"
+    return "$prefix: $formattedCode"
+}
+
+@Composable
+private fun NaboWatchInfoPanel(
+    summary: WatchProgressSummary,
+    compact: Boolean = false,
+    hideCaughtUpBadge: Boolean = false,
+    runtimeMinutesPerUnit: Int = 0
+) {
+    val totalMinutes = remember(summary.isShow, summary.totalAiredCount, runtimeMinutesPerUnit) {
+        val unitMin = runtimeMinutesPerUnit.coerceAtLeast(0)
+        if (unitMin <= 0) 0
+        else if (summary.isShow) unitMin * summary.totalAiredCount.coerceAtLeast(1)
+        else unitMin
+    }
+    val elapsedMinutes = remember(totalMinutes, summary.progressFraction) {
+        if (totalMinutes <= 0) 0
+        else (totalMinutes * summary.progressFraction.coerceIn(0f, 1f)).toInt().coerceIn(0, totalMinutes)
+    }
+    CompactWatchProgressCard(
+        progressPercent = summary.percentComplete,
+        progressFraction = summary.progressFraction,
+        elapsedLabel = formatMinutesAsHhMm(elapsedMinutes),
+        totalRuntimeLabel = formatMinutesAsHhMm(totalMinutes),
+        originalAirText = summary.originalAirDate,
+        lastWatchedText = summary.lastWatchedDate.ifBlank { "Never" },
+        isShow = summary.isShow,
+        watchedCount = summary.watchedCount,
+        totalAiredCount = summary.totalAiredCount,
+        unwatchedAiredCount = summary.unwatchedAiredCount,
+        nextEpisodeLabel = formatWatchSummaryEpisodeCode(summary),
+        isCaughtUp = summary.isCaughtUp,
+        hideCaughtUpBadge = hideCaughtUpBadge
+    )
 }
 
 @Composable
@@ -2606,35 +2755,35 @@ private fun EmberEpisodeRow(
     val epBtnShape = TrakrStyle.PillShape
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
         modifier = Modifier
             .fillMaxWidth()
-            .requiredHeightIn(min = 64.dp)
+            .requiredHeightIn(min = 46.dp)
             .onFocusChanged { if (it.hasFocus) onFocused() }
             .testTag("episode_row_${seasonNumber}_${episode.episode}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 12.dp, vertical = 5.dp)
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Left Side: S01 : E04 (violet) + bold Episode Title, Air Date • Runtime on second line
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Text(
                         text = epCode,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -2642,7 +2791,7 @@ private fun EmberEpisodeRow(
                     )
                     Text(
                         text = episode.title.ifBlank { "Episode ${episode.episode}" },
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -2661,81 +2810,85 @@ private fun EmberEpisodeRow(
                 }
             }
 
-            // Right Side: 3 individually D-pad-focusable controls with exact-shape focus outlines:
+            // Right Side: 3 compact individually D-pad-focusable controls closely matching green Watched pill height:
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                // 1. ▶ Heat (violet pill button)
-                Button(
+                // 1. ▶ Heat (compact violet pill matching Watched badge height)
+                Surface(
                     onClick = onLaunchHeatVod,
                     enabled = canLaunchHeatVod,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                    ),
                     shape = epBtnShape,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    color = if (canLaunchHeatVod) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = if (canLaunchHeatVod) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                     modifier = Modifier
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 28.dp)
                         .onFocusChanged { if (it.isFocused) onFocused() }
                         .tvSelectionOutline(shape = epBtnShape, focusScale = 1.0f)
                         .testTag("ep_heat_vod_${seasonNumber}_${episode.episode}")
                 ) {
-                    TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "Heat",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(12.dp))
+                        Text(
+                            text = "Heat",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
 
-                // 2. ▶ Ultra (secondary pill button)
-                Button(
+                // 2. ▶ Ultra (compact secondary pill matching Watched badge height)
+                Surface(
                     onClick = onLaunchVodUltra,
                     enabled = canLaunchVodUltra,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        contentColor = MaterialTheme.colorScheme.onSecondary,
-                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                    ),
                     shape = epBtnShape,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    color = if (canLaunchVodUltra) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    contentColor = if (canLaunchVodUltra) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                     modifier = Modifier
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 28.dp)
                         .onFocusChanged { if (it.isFocused) onFocused() }
                         .tvSelectionOutline(shape = epBtnShape, focusScale = 1.0f)
                         .testTag("ep_vod_ultra_${seasonNumber}_${episode.episode}")
                 ) {
-                    TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "Ultra",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(12.dp))
+                        Text(
+                            text = "Ultra",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
 
-                // 3. Circular Watched Toggle button
-                IconButton(
+                // 3. Compact Circular Watched Toggle button
+                Surface(
                     onClick = onToggleWatched,
+                    shape = CircleShape,
+                    color = Color.Transparent,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(30.dp)
                         .onFocusChanged { if (it.isFocused) onFocused() }
                         .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
                         .testTag("ep_watched_toggle_${seasonNumber}_${episode.episode}")
                 ) {
-                    TrakrStyleIcon(
-                        token = if (isWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
-                        contentDescription = if (isWatched) "Mark $epCode unwatched" else "Mark $epCode watched",
-                        tint = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        TrakrStyleIcon(
+                            token = if (isWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
+                            contentDescription = if (isWatched) "Mark $epCode unwatched" else "Mark $epCode watched",
+                            tint = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

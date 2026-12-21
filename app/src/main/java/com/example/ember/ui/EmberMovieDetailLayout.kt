@@ -77,6 +77,7 @@ import com.example.ember.EmberCard
 import com.example.ember.EmberTitleDetail
 import com.example.ember.EmberUiState
 import com.example.ember.StreamingServiceCatalog
+import com.example.ui.components.TvBackButton
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIconOnlyChip
@@ -260,20 +261,12 @@ internal fun MovieReferenceDetailLayout(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            IconButton(
+            TvBackButton(
                 onClick = onClose,
-                modifier = Modifier
-                    .size(38.dp)
-                    .focusRequester(backFocusRequester)
-                    .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
-                    .testTag("title_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onBackground
-                )
-            }
+                contentDescription = "Back",
+                testTag = "title_back_button",
+                focusRequester = backFocusRequester
+            )
             Text(
                 text = card.title,
                 style = MaterialTheme.typography.titleLarge,
@@ -788,69 +781,18 @@ private fun MovieWatchProgressCard(
     originalAirText: String,
     lastWatchedText: String
 ) {
-    Surface(
-        color = ShowCardSurface,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, ShowVioletAccent.copy(alpha = 0.38f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("nabo_watch_info_panel")
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = "Watch Progress • $progressPercent%",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = ShowVioletAccent,
-                modifier = Modifier.testTag("movie_watch_progress_label")
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = elapsedLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFD1D5DB),
-                    modifier = Modifier.testTag("movie_watch_elapsed_time")
-                )
-                LinearProgressIndicator(
-                    progress = { progressFraction.coerceIn(0f, 1f) },
-                    color = ShowVioletAccent,
-                    trackColor = ShowPillSurface,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                )
-                Text(
-                    text = totalRuntimeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFD1D5DB),
-                    modifier = Modifier.testTag("movie_watch_total_time")
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Original Air: $originalAirText",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF9CA3AF)
-                )
-                Text(
-                    text = "Last Watched: $lastWatchedText",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF9CA3AF)
-                )
-            }
-        }
-    }
+    CompactWatchProgressCard(
+        progressPercent = progressPercent,
+        progressFraction = progressFraction,
+        elapsedLabel = elapsedLabel,
+        totalRuntimeLabel = totalRuntimeLabel,
+        originalAirText = originalAirText,
+        lastWatchedText = lastWatchedText,
+        isShow = false,
+        progressLabelTestTag = "movie_watch_progress_label",
+        elapsedTestTag = "movie_watch_elapsed_time",
+        totalTestTag = "movie_watch_total_time"
+    )
 }
 
 @Composable

@@ -207,14 +207,14 @@ enum class BrandEmblemRole(
     val fallbackMonogram: String,
     val fallbackAccentHex: Long
 ) {
-    /** Glossy slate & silver V emblem for expanded sidebar, Settings header, About, and dialogs. */
+    /** Glossy slate & silver V emblem for sidebar, Settings header, About, launcher, and dialogs. */
     SLATE_SILVER("slate_silver", R.drawable.img_emblem_slate_silver, "V", 0xFF94A3B8),
-    /** Trakt violet (`#8B5CF6`) V emblem for Trakt integration headers and brand accents. */
-    TRAKT_VIOLET("trakt_violet", R.drawable.img_emblem_trakt_violet, "V", 0xFF8B5CF6),
-    /** Crisp monochrome V emblem specifically tailored for the collapsed 56.dp navigation rail. */
-    COLLAPSED_RAIL_MONOCHROME("collapsed_rail_monochrome", R.drawable.img_emblem_monochrome, "V", 0xFFE2E8F0),
-    /** Adaptive launcher foreground artwork. */
-    LAUNCHER_FOREGROUND("launcher_foreground", R.drawable.img_app_icon_fg, "V", 0xFF8B5CF6),
+    /** Brand V emblem unified to img_emblem_slate_silver across sidebar and integration headers. */
+    TRAKT_VIOLET("trakt_violet", R.drawable.img_emblem_slate_silver, "V", 0xFF94A3B8),
+    /** Collapsed navigation rail V emblem unified to img_emblem_slate_silver. */
+    COLLAPSED_RAIL_MONOCHROME("collapsed_rail_monochrome", R.drawable.img_emblem_slate_silver, "V", 0xFFE2E8F0),
+    /** Adaptive launcher foreground artwork unified to img_emblem_slate_silver. */
+    LAUNCHER_FOREGROUND("launcher_foreground", R.drawable.img_emblem_slate_silver, "V", 0xFF94A3B8),
     /** TMDB attribution vector logo. */
     TMDB_LOGO("tmdb_logo", R.drawable.ic_tmdb_logo, "TMDB", 0xFF01B4E4)
 }

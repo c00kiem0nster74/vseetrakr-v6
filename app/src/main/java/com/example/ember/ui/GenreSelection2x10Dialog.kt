@@ -54,6 +54,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.ember.EmberFilters
 import com.example.ember.TraktGenreGridSpec
 import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrStyle
 import java.util.Locale
@@ -74,7 +75,7 @@ fun GenreSelection2x10Dialog(
 ) {
     val firstFocusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
-        runCatching { firstFocusRequester.requestFocus() }
+        firstFocusRequester.safeRequestFocusAfterFrame()
     }
 
     Dialog(

@@ -39,10 +39,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -633,8 +638,16 @@ fun TvParentalDescriptorsStrip(
 
 /**
  * Embedded inline Compose YouTube trailer player rendered directly inside the detail screen
- * (EmberTitleOverlay or EpisodeDetailOverlay). Uses Android WebView on real Android TV devices
- * and a clean preview surface fallback in Robolectric/preview inspection modes.
+ * (EmberTitleOverlay or EpisodeDetailOverlay).
+ *
+ * Android 14 TV Compositing Guarantee (vSeeBox V6 Plus):
+ * - No `Surface`, rounded `.clip()`, non-1f `alpha`, or offscreen `graphicsLayer` wraps the
+ *   `AndroidView(WebView)`, preventing GPU compositing black-screen bugs where audio plays
+ *   without video.
+ * - Opaque `Color.Black` backing sits strictly beneath the WebView; no backdrop/poster overlay
+ *   or crossfade is drawn while the WebView is active.
+ * - Releases Chromium hardware decoders deterministically via `onRelease` and `LifecycleEventObserver`.
+ * - Falls back cleanly to any alternate [fallbackTrailerKeys] before launching external YouTube TV.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -644,214 +657,240 @@ fun EmbeddedInlineTrailerPlayer(
     backdropUrl: String? = null,
     onClose: () -> Unit,
     onOpenExternalYouTube: (String) -> Unit,
+    fallbackTrailerKeys: List<String> = emptyList(),
     modifier: Modifier = Modifier
 ) {
-    val cleanKey = remember(youtubeKey) { YouTubeEmbedConfig.sanitizeVideoId(youtubeKey) }
+    val candidateKeys = remember(youtubeKey, fallbackTrailerKeys) {
+        (listOf(youtubeKey) + fallbackTrailerKeys)
+            .map { YouTubeEmbedConfig.sanitizeVideoId(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+    var activeKeyIndex by remember(candidateKeys) { mutableIntStateOf(0) }
+    val cleanKey = candidateKeys.getOrNull(activeKeyIndex).orEmpty()
+
     val isInspection = LocalInspectionMode.current
     var webViewFailed by remember(cleanKey) { mutableStateOf(false) }
     var recoveryState by remember(cleanKey) { mutableStateOf(YouTubeError153RecoveryState()) }
-    var externalFallbackTriggered by remember(cleanKey) { mutableStateOf(false) }
+    var externalFallbackTriggered by remember(candidateKeys) { mutableStateOf(false) }
+    var activeWebView by remember { mutableStateOf<WebView?>(null) }
 
-    androidx.compose.runtime.LaunchedEffect(recoveryState.shouldFallbackToExternal, cleanKey) {
-        if (recoveryState.shouldFallbackToExternal && !externalFallbackTriggered && cleanKey.isNotBlank()) {
-            externalFallbackTriggered = true
-            webViewFailed = true
-            onOpenExternalYouTube(cleanKey)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, activeWebView) {
+        val observer = LifecycleEventObserver { _, event ->
+            val wv = activeWebView ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> runCatching {
+                    wv.onResume()
+                    wv.resumeTimers()
+                }
+                Lifecycle.Event.ON_PAUSE -> runCatching {
+                    wv.onPause()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(recoveryState.shouldFallbackToExternal, cleanKey, activeKeyIndex) {
+        if (recoveryState.shouldFallbackToExternal) {
+            if (activeKeyIndex + 1 < candidateKeys.size) {
+                activeKeyIndex += 1
+            } else if (!externalFallbackTriggered && cleanKey.isNotBlank()) {
+                externalFallbackTriggered = true
+                webViewFailed = true
+                onOpenExternalYouTube(cleanKey)
+            }
         }
     }
 
     BackHandler(onBack = onClose)
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)),
+    // Unclipped opaque container so hardware WebView video surfaces composite directly on Android 14 TV.
+    Column(
         modifier = modifier
             .fillMaxWidth()
+            .background(Color.Black)
             .testTag("embedded_inline_trailer_player")
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayCircleOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
+                Icon(
+                    imageVector = Icons.Default.PlayCircleOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column {
+                    Text(
+                        text = "$title — Official Trailer",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("inline_trailer_title")
                     )
-                    Column {
-                        Text(
-                            text = "$title — Official Trailer",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("inline_trailer_title")
-                        )
-                        Text(
-                            text = when {
-                                recoveryState.shouldFallbackToExternal -> "Embed blocked • Opening in YouTube TV"
-                                recoveryState.hasRetried -> "Retrying trailer embed (${recoveryState.origin.host})…"
-                                else -> "Embedded Trailer Player • Press Back to close"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val externalShape = RoundedCornerShape(10.dp)
-                    OutlinedButton(
-                        onClick = { onOpenExternalYouTube(cleanKey) },
-                        shape = externalShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .heightIn(min = 40.dp)
-                            .tvSelectionOutline(shape = externalShape, focusScale = 1.0f)
-                            .testTag("inline_trailer_external_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "YouTube TV",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
-                            .testTag("inline_trailer_close_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close trailer player",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
+                    Text(
+                        text = when {
+                            recoveryState.shouldFallbackToExternal -> "Embed blocked • Opening in YouTube TV"
+                            recoveryState.hasRetried -> "Retrying trailer embed (${recoveryState.origin.host})…"
+                            else -> "Embedded Trailer Player • Press Back to close"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .heightIn(max = 320.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                val isRobolectric = remember {
-                    android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val externalShape = RoundedCornerShape(10.dp)
+                OutlinedButton(
+                    onClick = { onOpenExternalYouTube(cleanKey) },
+                    shape = externalShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .tvSelectionOutline(shape = externalShape, focusScale = 1.0f)
+                        .testTag("inline_trailer_external_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "YouTube TV",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
-                if (cleanKey.isNotBlank() && !isInspection && !isRobolectric && !webViewFailed && !recoveryState.shouldFallbackToExternal) {
-                    androidx.compose.runtime.key(cleanKey, recoveryState.attempt, recoveryState.origin) {
-                        AndroidView(
-                            factory = { ctx ->
-                                runCatching {
-                                    WebView(ctx).apply {
-                                        configureAndLoadYouTubeTrailerWebView(
-                                            webView = this,
-                                            videoId = cleanKey,
-                                            origin = recoveryState.origin,
-                                            onPlaybackError = { code ->
-                                                recoveryState = recoveryState.onPlaybackError(code)
-                                            }
-                                        )
-                                    }
-                                }.getOrElse {
-                                    recoveryState = recoveryState.onPlaybackError(YouTubeEmbedConfig.ERROR_PLAYER_CONFIG_153)
-                                    android.view.View(ctx)
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("inline_trailer_webview")
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .testTag("inline_trailer_surface"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (!backdropUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = backdropUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                            )
-                        }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(56.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Playing trailer",
-                                        tint = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.size(32.dp)
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
+                        .testTag("inline_trailer_close_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close trailer player",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        // Video Viewport: strictly unclipped (NO .clip(), NO Surface, NO backdrop overlay over WebView)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .heightIn(max = 360.dp)
+                .background(Color.Black)
+                .testTag("inline_trailer_video_viewport"),
+            contentAlignment = Alignment.Center
+        ) {
+            val isRobolectric = remember {
+                android.os.Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+            }
+            if (cleanKey.isNotBlank() && !isInspection && !isRobolectric && !webViewFailed && !recoveryState.shouldFallbackToExternal) {
+                androidx.compose.runtime.key(cleanKey, recoveryState.attempt, recoveryState.origin) {
+                    AndroidView(
+                        factory = { ctx ->
+                            runCatching {
+                                WebView(ctx).apply {
+                                    activeWebView = this
+                                    configureAndLoadYouTubeTrailerWebView(
+                                        webView = this,
+                                        videoId = cleanKey,
+                                        origin = recoveryState.origin,
+                                        onPlaybackError = { code ->
+                                            recoveryState = recoveryState.onPlaybackError(code)
+                                        }
                                     )
                                 }
+                            }.getOrElse {
+                                recoveryState = recoveryState.onPlaybackError(YouTubeEmbedConfig.ERROR_PLAYER_CONFIG_153)
+                                android.view.View(ctx)
                             }
-                            Text(
-                                text = "Playing Trailer: $title",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            if (cleanKey.isNotBlank()) {
-                                Text(
-                                    text = "youtube.com/watch?v=$cleanKey",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        onRelease = { view ->
+                            if (view is WebView) {
+                                if (activeWebView === view) activeWebView = null
+                                releaseYouTubeTrailerWebView(view)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("inline_trailer_webview")
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                        .testTag("inline_trailer_surface"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Playing trailer",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(32.dp)
                                 )
                             }
-                            val ytShape = RoundedCornerShape(18.dp)
-                            Button(
-                                onClick = { onOpenExternalYouTube(cleanKey) },
-                                shape = ytShape,
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.tvSelectionOutline(shape = ytShape, focusScale = 1.0f)
-                            ) {
-                                Text("Open Fullscreen in YouTube TV", maxLines = 1, softWrap = false)
-                            }
+                        }
+                        Text(
+                            text = "Playing Trailer: $title",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        if (cleanKey.isNotBlank()) {
+                            Text(
+                                text = "youtube.com/watch?v=$cleanKey",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val ytShape = RoundedCornerShape(18.dp)
+                        Button(
+                            onClick = { onOpenExternalYouTube(cleanKey) },
+                            shape = ytShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.tvSelectionOutline(shape = ytShape, focusScale = 1.0f)
+                        ) {
+                            Text("Open Fullscreen in YouTube TV", maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -859,4 +898,5 @@ fun EmbeddedInlineTrailerPlayer(
         }
     }
 }
+
 

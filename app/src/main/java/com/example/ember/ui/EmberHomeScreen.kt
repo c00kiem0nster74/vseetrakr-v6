@@ -132,6 +132,8 @@ import com.example.ember.HomeRailConfigItem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
+import com.example.ui.components.safeRequestFocus
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import kotlinx.coroutines.yield
@@ -555,8 +557,7 @@ fun EmberHomeScreen(
                 runCatching { railStripListState.scrollToItem(targetIdx) }
             }
             if (!hasManualRailChoiceForType) {
-                yield()
-                runCatching { watchlistDropdownFocusRequester.requestFocus() }
+                watchlistDropdownFocusRequester.safeRequestFocusAfterFrame()
             }
         }
     }
@@ -601,23 +602,12 @@ fun EmberHomeScreen(
                 onCardFocused(tab.cards[resolvedIdx])
             }
             runCatching { gridState.scrollToItem(resolvedIdx) }
-            yield()
-            withFrameNanos { }
-            val focused = runCatching {
-                cardFocusRequesters[resolvedKey]?.let {
-                    it.requestFocus()
-                    true
-                } ?: false
-            }.getOrDefault(false)
+            val focused = cardFocusRequesters[resolvedKey].safeRequestFocusAfterFrame(retryNextFrame = true)
             if (!focused) {
-                yield()
-                withFrameNanos { }
-                runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
+                watchlistDropdownFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
         } else {
-            yield()
-            withFrameNanos { }
-            runCatching { watchlistDropdownFocusRequester.requestFocus() }
+            watchlistDropdownFocusRequester.safeRequestFocusAfterFrame()
         }
         onConsumeReturnTarget()
     }
@@ -1298,8 +1288,7 @@ internal fun PosterQuickActionsDialog(
     var hasUserDpadInput by remember(card.key) { mutableStateOf(false) }
 
     LaunchedEffect(card.key) {
-        kotlinx.coroutines.delay(20)
-        runCatching { neutralFocusRequester.requestFocus() }
+        neutralFocusRequester.safeRequestFocusAfterFrame()
     }
 
     AlertDialog(
@@ -1348,7 +1337,7 @@ internal fun PosterQuickActionsDialog(
                             when (ev.key) {
                                 Key.DirectionDown, Key.DirectionUp, Key.DirectionLeft, Key.DirectionRight -> {
                                     hasUserDpadInput = true
-                                    runCatching { firstOptionFocusRequester.requestFocus() }
+                                    firstOptionFocusRequester.safeRequestFocus()
                                     true
                                 }
                                 Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> true

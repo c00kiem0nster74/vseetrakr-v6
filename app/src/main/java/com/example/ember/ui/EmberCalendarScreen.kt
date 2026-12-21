@@ -111,6 +111,8 @@ import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
 import com.example.ui.components.TvSelectableChip
+import com.example.ui.components.safeRequestFocus
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrDropdownOption
@@ -708,18 +710,15 @@ internal fun EmberCalendarSection(
             var focused = false
             repeat(6) {
                 if (!focused) {
-                    val req = entryFocusRequesters[resolvedId]
-                    if (req != null) {
-                        focused = runCatching { req.requestFocus(); true }.getOrDefault(false)
-                    }
+                    focused = entryFocusRequesters[resolvedId].safeRequestFocus()
                     if (!focused) delay(30)
                 }
             }
             if (!focused) {
-                runCatching { todayButtonFocusRequester.requestFocus() }
+                todayButtonFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
         } else {
-            runCatching { todayButtonFocusRequester.requestFocus() }
+            todayButtonFocusRequester.safeRequestFocusAfterFrame()
         }
         onConsumeReturnTarget()
     }

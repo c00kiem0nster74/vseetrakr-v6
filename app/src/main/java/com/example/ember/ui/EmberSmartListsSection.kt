@@ -57,6 +57,7 @@ import com.example.ember.EmberCardFilterEngine
 import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.SmartFilterList
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import kotlinx.coroutines.yield
 
@@ -153,23 +154,12 @@ fun EmberSmartListsSection(
         if (resolvedIdx >= 0) {
             val resolvedKey = cardKeys[resolvedIdx]
             runCatching { gridState.scrollToItem(resolvedIdx) }
-            yield()
-            withFrameNanos { }
-            val focused = runCatching {
-                cardFocusRequesters[resolvedKey]?.let {
-                    it.requestFocus()
-                    true
-                } ?: false
-            }.getOrDefault(false)
+            val focused = cardFocusRequesters[resolvedKey].safeRequestFocusAfterFrame(retryNextFrame = true)
             if (!focused) {
-                yield()
-                withFrameNanos { }
-                runCatching { cardFocusRequesters[resolvedKey]?.requestFocus() }
+                fallbackControlFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
         } else {
-            yield()
-            withFrameNanos { }
-            runCatching { fallbackControlFocusRequester.requestFocus() }
+            fallbackControlFocusRequester.safeRequestFocusAfterFrame()
         }
         onConsumeReturnTarget()
     }

@@ -38,6 +38,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ember.EmberFilters
 import com.example.ember.EmberSortOption
+import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.safeDirectionalFocus
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.theme.TrakrCollapsibleSearchControl
 import com.example.ui.theme.TrakrIconOnlyChip
@@ -91,12 +94,16 @@ fun EmberSharedTopBar(
     refreshTestTag: String = "ember_refresh_button",
     refreshContentDescription: String = "Refresh",
     filterButtonFocusRequester: FocusRequester? = null,
-    downFocusRequester: FocusRequester? = null
+    filterButtonAttachedRequester: AttachedFocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
+    resolveDownFocusRequester: (() -> FocusRequester?)? = null
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
     val pillShape = TrakrStyle.PillShape
-    val downModifier = if (downFocusRequester != null) {
-        Modifier.focusProperties { down = downFocusRequester }
+    val downModifier = if (resolveDownFocusRequester != null || downFocusRequester != null) {
+        Modifier.safeDirectionalFocus(
+            downTarget = { resolveDownFocusRequester?.invoke() ?: downFocusRequester }
+        )
     } else {
         Modifier
     }
@@ -180,10 +187,10 @@ fun EmberSharedTopBar(
             }
 
             // Icon-only @filter chip with active numeric badge (no "Filters" text label)
-            val filterFocusMod = if (filterButtonFocusRequester != null) {
-                Modifier.focusRequester(filterButtonFocusRequester)
-            } else {
-                Modifier
+            val filterFocusMod = when {
+                filterButtonAttachedRequester != null -> Modifier.attachSafeFocusRequester(filterButtonAttachedRequester)
+                filterButtonFocusRequester != null -> Modifier.focusRequester(filterButtonFocusRequester)
+                else -> Modifier
             }
             if (onOpenTraktFilters != null) {
                 TrakrIconOnlyChip(

@@ -118,6 +118,7 @@ import com.example.ui.StyleKitEmblem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.screens.LiveTvScreen
@@ -1211,7 +1212,7 @@ internal fun EmberSidebar(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top Brand Mark: Purple-and-silver metallic tracker emblem across collapsed and expanded sidebar states
+        // Top Brand Mark: Slate & silver metallic tracker emblem across sidebar states
         Surface(
             color = Color.Transparent,
             shape = RoundedCornerShape(10.dp),
@@ -1220,7 +1221,7 @@ internal fun EmberSidebar(
                 .testTag("sidebar_brand_emblem")
         ) {
             StyleKitEmblem(
-                role = BrandEmblemRole.TRAKT_VIOLET,
+                role = BrandEmblemRole.SLATE_SILVER,
                 contentDescription = "vSeeTrakr",
                 shape = RoundedCornerShape(10.dp),
                 contentScale = ContentScale.Crop,
@@ -1652,12 +1653,13 @@ val GlobalClockHeaderClearanceEnd = 204.dp
 
 /**
  * Global top-bar overflow guard enforcing reserved right-side clearance for the persistent
- * upper-right Date • Time clock pill and clipping any single-line overflow cleanly.
+ * upper-right Date • Time clock pill while preserving outer padding for unclipped focus rings.
  */
 fun Modifier.tvTopBarClockSafeArea(): Modifier =
     this
         .padding(end = GlobalClockHeaderClearanceEnd)
         .clipToBounds()
+        .padding(start = 3.dp, top = 3.dp, bottom = 3.dp)
 
 @Composable
 fun NaboClockDateOverlay(
@@ -2010,8 +2012,7 @@ fun HomeExitConfirmationDialog(
     val btnShape = TrakrStyle.ChipShape
 
     LaunchedEffect(Unit) {
-        delay(30)
-        runCatching { noFocusRequester.requestFocus() }
+        noFocusRequester.safeRequestFocusAfterFrame()
     }
 
     AlertDialog(
