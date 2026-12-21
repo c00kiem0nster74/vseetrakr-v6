@@ -160,7 +160,8 @@ data class FocusedMediaHeroUiModel(
     },
     val focusKey: String = cardKey,
     val originatingService: String = "",
-    val showStatus: String = ""
+    val showStatus: String = "",
+    val expectedReturnDateIso: String = ""
 )
 
 /**

@@ -108,6 +108,7 @@ fun EmberSharedTopBar(
         Modifier
     }
 
+    UnscaledChipScope {
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Row(
             modifier = modifier
@@ -256,5 +257,6 @@ fun EmberSharedTopBar(
                 modifier = downModifier
             )
         }
+    }
     }
 }

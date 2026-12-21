@@ -171,6 +171,56 @@ object EpisodeMilestoneTagger {
 }
 
 /**
+ * Formats returning TV show status labels for hero bars:
+ * - Returns null for Ended / Canceled shows (handled separately by [EpisodeMilestoneTagger.resolveShowEndedOrCanceledBadge]).
+ * - When a returning show has an upcoming future expected return ISO date (e.g. `next_episode_to_air.air_date`
+ *   or future season `air_date`), returns `"Returns MMM d, yyyy"`.
+ * - When no expected return date is available, returns `"Returning"`.
+ */
+object ShowStatusFormatter {
+    fun isEndedOrCanceled(showStatus: String?): Boolean =
+        EpisodeMilestoneTagger.resolveShowEndedOrCanceledBadge(showStatus) != null
+
+    fun isReturningShow(showStatus: String?): Boolean {
+        val normalized = showStatus?.trim()?.lowercase(Locale.US).orEmpty()
+        if (normalized.isBlank()) return false
+        if (isEndedOrCanceled(normalized)) return false
+        return normalized.contains("returning") ||
+            normalized.contains("in production") ||
+            normalized.contains("planned") ||
+            normalized.contains("continuing") ||
+            normalized.contains("pilot")
+    }
+
+    fun formatIsoDateShort(rawIso: String?): String {
+        val clean = rawIso?.trim()?.take(10).orEmpty()
+        if (clean.length != 10) return ""
+        return runCatching {
+            val parsed = java.time.LocalDate.parse(clean)
+            parsed.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US))
+        }.getOrDefault("")
+    }
+
+    fun resolveReturningStatusLabel(
+        showStatus: String?,
+        expectedReturnDateIso: String? = null,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): String? {
+        if (isEndedOrCanceled(showStatus)) return null
+        val cleanReturnIso = expectedReturnDateIso?.trim()?.take(10).orEmpty()
+        val hasValidFutureReturnDate = cleanReturnIso.length == 10 &&
+            cleanReturnIso >= todayIso.take(10) &&
+            formatIsoDateShort(cleanReturnIso).isNotBlank()
+        if (!isReturningShow(showStatus) && !hasValidFutureReturnDate) return null
+        return if (hasValidFutureReturnDate) {
+            "Returns ${formatIsoDateShort(cleanReturnIso)}"
+        } else {
+            "Returning"
+        }
+    }
+}
+
+/**
  * Date-aware Seasonal Picks holiday windows plus year-round browsing metadata.
  * - Easter: Mar 1 – May 1
  * - USA Patriotic: May 30 – Jul 15
@@ -320,7 +370,7 @@ enum class DiscoverCategory(val key: String, val label: String) {
     FULL_CATALOG("full_catalog", "Full Catalog"),
     RECOMMENDED_FOR_YOU("recommended_for_you", "Recommended"),
     NEWLY_AVAILABLE("newly_available", "Newly Available"),
-    POPULAR("popular", "Popular"),
+    POPULAR("popular", "Popular Now"),
     COMING_SOON("coming_soon", "Coming Soon"),
     IN_THEATRES_NOW("in_theatres_now", "In Theatres Now"),
     SEASONAL_PICKS("seasonal_picks", "Seasonal Picks"),
@@ -330,13 +380,12 @@ enum class DiscoverCategory(val key: String, val label: String) {
         get() = this == SEASONAL_PICKS || this == HALLMARK
 
     fun displayLabel(isShow: Boolean): String = when (this) {
-        POPULAR -> if (isShow) "Popular TV Shows" else "Popular Movies"
+        POPULAR -> "Popular Now"
         else -> label
     }
 
-    fun displayLabelForMediaType(mediaType: String): String = when {
-        this == POPULAR && (mediaType.equals("movie", ignoreCase = true) || mediaType.equals("movies", ignoreCase = true)) -> "Popular Movies"
-        this == POPULAR -> "Popular TV Shows"
+    fun displayLabelForMediaType(mediaType: String): String = when (this) {
+        POPULAR -> "Popular Now"
         else -> label
     }
 

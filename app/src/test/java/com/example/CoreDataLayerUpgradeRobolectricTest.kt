@@ -690,6 +690,9 @@ class CoreDataLayerUpgradeRobolectricTest {
             voteCountGte: Int?,
             sortBy: String,
             region: String?,
+            watchRegion: String?,
+            withWatchMonetizationTypes: String?,
+            withReleaseType: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {
@@ -711,6 +714,7 @@ class CoreDataLayerUpgradeRobolectricTest {
             withGenres: String?,
             withKeywords: String?,
             withNetworks: String?,
+            withCompanies: String?,
             firstAirDateGte: String?,
             firstAirDateLte: String?,
             airDateGte: String?,
@@ -718,10 +722,12 @@ class CoreDataLayerUpgradeRobolectricTest {
             voteAverageGte: Double?,
             voteCountGte: Int?,
             sortBy: String,
+            watchRegion: String?,
+            withWatchMonetizationTypes: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto = TmdbSearchResponseDto(
-            results = if (withNetworks != null) {
+            results = if (withNetworks != null || withCompanies != null) {
                 listOf(
                     TmdbSearchItemDto(id = 610, name = "Hallmark Series", firstAirDate = "2024-11-01", posterPath = "/hm_tv.jpg", backdropPath = "/hm_tv_bg.jpg", voteAverage = 7.9, voteCount = 110)
                 )

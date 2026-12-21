@@ -388,6 +388,9 @@ interface TmdbV3Service {
         @Query("vote_count.gte") voteCountGte: Int? = null,
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("region") region: String? = "US",
+        @Query("watch_region") watchRegion: String? = null,
+        @Query("with_watch_monetization_types") withWatchMonetizationTypes: String? = null,
+        @Query("with_release_type") withReleaseType: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
     ): TmdbSearchResponseDto = TmdbSearchResponseDto()
@@ -413,6 +416,7 @@ interface TmdbV3Service {
         @Query("with_genres") withGenres: String? = null,
         @Query("with_keywords") withKeywords: String? = null,
         @Query("with_networks") withNetworks: String? = null,
+        @Query("with_companies") withCompanies: String? = null,
         @Query("first_air_date.gte") firstAirDateGte: String? = null,
         @Query("first_air_date.lte") firstAirDateLte: String? = null,
         @Query("air_date.gte") airDateGte: String? = null,
@@ -420,6 +424,8 @@ interface TmdbV3Service {
         @Query("vote_average.gte") voteAverageGte: Double? = null,
         @Query("vote_count.gte") voteCountGte: Int? = null,
         @Query("sort_by") sortBy: String = "popularity.desc",
+        @Query("watch_region") watchRegion: String? = null,
+        @Query("with_watch_monetization_types") withWatchMonetizationTypes: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
     ): TmdbSearchResponseDto = TmdbSearchResponseDto()

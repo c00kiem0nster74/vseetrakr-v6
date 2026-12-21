@@ -601,40 +601,42 @@ private fun TheatreSegmentPill(
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
     }
 
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = bgColor,
-        border = BorderStroke(if (isFocused || selected) 1.5.dp else 1.dp, borderColor),
-        modifier = Modifier
-            .heightIn(min = 42.dp)
-            .tvFocusBorderOverlay(focused = isFocused, selected = selected, shape = RoundedCornerShape(999.dp))
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+    UnscaledChipScope {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = bgColor,
+            border = BorderStroke(if (isFocused || selected) 1.5.dp else 1.dp, borderColor),
+            modifier = Modifier
+                .heightIn(min = 42.dp)
+                .tvFocusBorderOverlay(focused = isFocused, selected = selected, shape = RoundedCornerShape(999.dp))
+                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                .testTag(testTag)
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
-            if (count > 0) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (selected) accentColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerHighest
-                ) {
-                    Text(
-                        text = count.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                    )
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+                if (count > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (selected) accentColor.copy(alpha = 0.35f) else MaterialTheme.colorScheme.surfaceContainerHighest
+                    ) {
+                        Text(
+                            text = count.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
                 }
             }
         }
@@ -651,41 +653,43 @@ private fun TheatreQuickActionButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(
-            width = if (isFocused || active) 1.5.dp else 1.dp,
-            color = when {
-                isFocused -> Color.White
-                active -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-            }
-        ),
-        modifier = Modifier
-            .heightIn(min = 42.dp)
-            .tvFocusBorderOverlay(focused = isFocused, selected = active, shape = RoundedCornerShape(999.dp))
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+    UnscaledChipScope {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(
+                width = if (isFocused || active) 1.5.dp else 1.dp,
+                color = when {
+                    isFocused -> Color.White
+                    active -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                }
+            ),
+            modifier = Modifier
+                .heightIn(min = 42.dp)
+                .tvFocusBorderOverlay(focused = isFocused, selected = active, shape = RoundedCornerShape(999.dp))
+                .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+                .testTag(testTag)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
@@ -747,16 +751,17 @@ private fun TheatreGuideHeroPanel(
                     .fillMaxSize()
                     .padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                // Poster thumbnail
+                // Poster thumbnail (exact 128dp x 192dp hero parity)
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = Color(0xFF1A1F2E),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier
-                        .width(122.dp)
-                        .aspectRatio(2f / 3f)
+                        .width(UiScalingConfig.HERO_POSTER_WIDTH_DP)
+                        .height(UiScalingConfig.HERO_POSTER_HEIGHT_DP)
+                        .testTag("theatre_hero_poster")
                 ) {
                     val posterUrl = item.card.posterAt(342)
                     if (!posterUrl.isNullOrBlank()) {
@@ -778,11 +783,14 @@ private fun TheatreGuideHeroPanel(
                     }
                 }
 
-                // Nabo Theatrical Metadata Column
+                // Nabo Theatrical Metadata Column (flush bottom-edge action row with 192dp poster)
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = UiScalingConfig.HERO_POSTER_HEIGHT_DP),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     // Row 1: Title + Availability Status + Prominent CAM Badge
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1053,15 +1061,16 @@ private fun TheatreGuideHeroPanel(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(2.dp))
+                    }
 
-                    // Row 5: Full Functionality Actions (Inline Trailer, Trakt Watchlist, Release Reminder, Details)
+                    // Row 5: Full Functionality Actions flush with 192dp poster bottom edge & exempt from global scaling
                     val actionBtnShape = RoundedCornerShape(12.dp)
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.focusGroup()
-                    ) {
+                    UnscaledChipScope {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.focusGroup()
+                        ) {
                         Button(
                             onClick = onPlayTrailer,
                             shape = actionBtnShape,
@@ -1168,6 +1177,7 @@ private fun TheatreGuideHeroPanel(
                                 softWrap = false
                             )
                         }
+                    }
                     }
                 }
             }

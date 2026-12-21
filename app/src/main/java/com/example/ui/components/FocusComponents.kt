@@ -253,43 +253,45 @@ fun TvSelectableChip(
         else -> unselectedBorderColor
     }
 
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Surface(
-            onClick = onClick,
-            enabled = enabled,
-            interactionSource = interactionSource,
-            shape = shape,
-            color = containerColor,
-            contentColor = contentColor,
-            border = BorderStroke(1.dp, borderColor),
-            modifier = modifier
-                .defaultMinSize(minHeight = minHeight)
-                .tvFocusBorderOverlay(
-                    focused = isFocused,
-                    selected = selected,
-                    shape = shape,
-                    focusScale = 1.0f
-                )
-        ) {
-            Row(
-                modifier = Modifier.padding(contentPadding),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+    com.example.ember.ui.UnscaledChipScope {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Surface(
+                onClick = onClick,
+                enabled = enabled,
+                interactionSource = interactionSource,
+                shape = shape,
+                color = containerColor,
+                contentColor = contentColor,
+                border = BorderStroke(1.dp, borderColor),
+                modifier = modifier
+                    .defaultMinSize(minHeight = minHeight)
+                    .tvFocusBorderOverlay(
+                        focused = isFocused,
+                        selected = selected,
+                        shape = shape,
+                        focusScale = 1.0f
+                    )
             ) {
-                if (leadingIcon != null) {
-                    leadingIcon()
-                }
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.SemiBold,
-                    color = contentColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (trailingContent != null) {
-                    trailingContent()
+                Row(
+                    modifier = Modifier.padding(contentPadding),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (leadingIcon != null) {
+                        leadingIcon()
+                    }
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected || isFocused) FontWeight.Bold else FontWeight.SemiBold,
+                        color = contentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (trailingContent != null) {
+                        trailingContent()
+                    }
                 }
             }
         }

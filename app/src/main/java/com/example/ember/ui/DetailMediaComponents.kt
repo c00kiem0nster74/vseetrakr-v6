@@ -155,37 +155,39 @@ fun RottenTomatoesBadge(
         TomatometerTier.ROTTEN -> RtRottenSplatGreen.copy(alpha = 0.55f)
     }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, accentBorder),
-        modifier = modifier
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Rotten Tomatoes ${tier.accessibilityLabel} $displayText"
-            }
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = if (compact) 6.dp else 8.dp,
-                vertical = if (compact) 2.dp else 3.dp
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+    UnscaledChipScope {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(6.dp),
+            border = BorderStroke(1.dp, accentBorder),
+            modifier = modifier
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Rotten Tomatoes ${tier.accessibilityLabel} $displayText"
+                }
+                .testTag(testTag)
         ) {
-            TomatometerIcon(
-                tier = tier,
-                size = iconSize,
-                modifier = Modifier.testTag("${testTag}_icon_${tier.name.lowercase(Locale.US)}")
-            )
-            Text(
-                text = displayText,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false
-            )
+            Row(
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 6.dp else 8.dp,
+                    vertical = if (compact) 2.dp else 3.dp
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                TomatometerIcon(
+                    tier = tier,
+                    size = iconSize,
+                    modifier = Modifier.testTag("${testTag}_icon_${tier.name.lowercase(Locale.US)}")
+                )
+                Text(
+                    text = displayText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }
@@ -341,43 +343,45 @@ fun MetacriticBadge(
     val tileTextColor = if (scoreNum != null && scoreNum in 40..60) Color(0xFF111827) else Color.White
     val logoSize = if (compact) 16.dp else 18.dp
 
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, tileBg.copy(alpha = 0.65f)),
-        modifier = modifier
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Metacritic $displayNumber"
-            }
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = if (compact) 5.dp else 6.dp,
-                vertical = if (compact) 2.dp else 3.dp
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+    UnscaledChipScope {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(6.dp),
+            border = BorderStroke(1.dp, tileBg.copy(alpha = 0.65f)),
+            modifier = modifier
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Metacritic $displayNumber"
+                }
+                .testTag(testTag)
         ) {
-            MetacriticLogoIcon(
-                size = logoSize,
-                modifier = Modifier.testTag("${testTag}_logo")
-            )
-            Surface(
-                color = tileBg,
-                shape = RoundedCornerShape(4.dp)
+            Row(
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 5.dp else 6.dp,
+                    vertical = if (compact) 2.dp else 3.dp
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = displayNumber,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = if (compact) 10.sp else 11.sp
-                    ),
-                    fontWeight = FontWeight.ExtraBold,
-                    color = tileTextColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                MetacriticLogoIcon(
+                    size = logoSize,
+                    modifier = Modifier.testTag("${testTag}_logo")
                 )
+                Surface(
+                    color = tileBg,
+                    shape = RoundedCornerShape(4.dp)
+                ) {
+                    Text(
+                        text = displayNumber,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = if (compact) 10.sp else 11.sp
+                        ),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = tileTextColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
             }
         }
     }
@@ -610,27 +614,29 @@ fun TvParentalDescriptorsStrip(
     modifier: Modifier = Modifier
 ) {
     if (descriptors.isEmpty()) return
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = modifier.testTag("tv_parental_descriptors_row")
-    ) {
-        descriptors.forEach { descriptor ->
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                modifier = Modifier.testTag("tv_descriptor_badge_${descriptor.code}")
-            ) {
-                Text(
-                    text = descriptor.code,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                )
+    UnscaledChipScope {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = modifier.testTag("tv_parental_descriptors_row")
+        ) {
+            descriptors.forEach { descriptor ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    modifier = Modifier.testTag("tv_descriptor_badge_${descriptor.code}")
+                ) {
+                    Text(
+                        text = descriptor.code,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
     }

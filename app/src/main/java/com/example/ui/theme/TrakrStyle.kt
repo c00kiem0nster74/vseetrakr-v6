@@ -129,10 +129,10 @@ object TrakrStyle {
     val CompactChipHeight: Dp = 32.dp
     /** Standard horizontal page inset for top-level TV screens. */
     val ScreenHorizontalPadding: Dp = 14.dp
-    /** Fixed hero height on Home & Discover so layout never shifts when synopsis lines vary. */
-    val HeroBannerFixedHeight: Dp = 158.dp
-    /** Fixed hero height on Calendar screen so plot length never shifts control bar or grid. */
-    val CalendarHeroFixedHeight: Dp = 148.dp
+    /** Fixed hero height on Home & Discover (`192.dp` 2:3 poster + `6.dp` vertical padding). */
+    val HeroBannerFixedHeight: Dp = 204.dp
+    /** Fixed hero height on Calendar screen (`192.dp` 2:3 poster + `6.dp` vertical padding). */
+    val CalendarHeroFixedHeight: Dp = 204.dp
     /** Fixed control strip height on Calendar screen so vertical grid anchors never jump. */
     val CalendarControlStripFixedHeight: Dp = 46.dp
 
@@ -266,76 +266,78 @@ fun TrakrIconOnlyChip(
     val effectiveShape = if (badgeCount > 0 && shape == CircleShape) TrakrStyle.PillShape else shape
     val disabledAlpha = if (enabled) 1f else 0.45f
 
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Surface(
-            onClick = onClick,
-            enabled = enabled,
-            interactionSource = interaction,
-            shape = effectiveShape,
-            color = containerColor.copy(alpha = containerColor.alpha * disabledAlpha),
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (focused) Color.Transparent else borderColor.copy(alpha = borderColor.alpha * disabledAlpha)
-            ),
-            modifier = modifier
-                .then(
-                    if (badgeCount > 0) {
-                        Modifier
-                            .height(size)
-                            .widthIn(min = size)
-                    } else {
-                        Modifier.size(size)
-                    }
-                )
-                .tvFocusBorderOverlay(focused = focused, shape = effectiveShape, focusScale = 1.0f)
-                .semantics { this.contentDescription = contentDescription }
-                .then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .padding(horizontal = if (badgeCount > 0) 9.dp else 0.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+    com.example.ember.ui.UnscaledChipScope {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Surface(
+                onClick = onClick,
+                enabled = enabled,
+                interactionSource = interaction,
+                shape = effectiveShape,
+                color = containerColor.copy(alpha = containerColor.alpha * disabledAlpha),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (focused) Color.Transparent else borderColor.copy(alpha = borderColor.alpha * disabledAlpha)
+                ),
+                modifier = modifier
+                    .then(
+                        if (badgeCount > 0) {
+                            Modifier
+                                .height(size)
+                                .widthIn(min = size)
+                        } else {
+                            Modifier.size(size)
+                        }
+                    )
+                    .tvFocusBorderOverlay(focused = focused, shape = effectiveShape, focusScale = 1.0f)
+                    .semantics { this.contentDescription = contentDescription }
+                    .then(if (testTag.isNotBlank()) Modifier.testTag(testTag) else Modifier)
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        strokeWidth = 1.8.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(iconSize - 2.dp)
-                    )
-                } else if (iconToken != null) {
-                    TrakrStyleIcon(
-                        token = iconToken,
-                        contentDescription = null,
-                        tint = contentColor.copy(alpha = disabledAlpha),
-                        modifier = Modifier.size(iconSize)
-                    )
-                } else {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = contentColor.copy(alpha = disabledAlpha),
-                        modifier = Modifier.size(iconSize)
-                    )
-                }
-                if (badgeCount > 0) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = CircleShape,
-                        modifier = Modifier.then(
-                            if (!badgeTestTag.isNullOrBlank()) Modifier.testTag(badgeTestTag) else Modifier
+                Row(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(horizontal = if (badgeCount > 0) 9.dp else 0.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            strokeWidth = 1.8.dp,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(iconSize - 2.dp)
                         )
-                    ) {
-                        Text(
-                            text = badgeCount.toString(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    } else if (iconToken != null) {
+                        TrakrStyleIcon(
+                            token = iconToken,
+                            contentDescription = null,
+                            tint = contentColor.copy(alpha = disabledAlpha),
+                            modifier = Modifier.size(iconSize)
                         )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = contentColor.copy(alpha = disabledAlpha),
+                            modifier = Modifier.size(iconSize)
+                        )
+                    }
+                    if (badgeCount > 0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = CircleShape,
+                            modifier = Modifier.then(
+                                if (!badgeTestTag.isNullOrBlank()) Modifier.testTag(badgeTestTag) else Modifier
+                            )
+                        ) {
+                            Text(
+                                text = badgeCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -764,58 +766,60 @@ fun TrakrDropdownSelector(
     val triggerInteraction = remember { MutableInteractionSource() }
     val triggerFocused by triggerInteraction.collectIsFocusedAsState()
 
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Surface(
-            onClick = { if (options.isNotEmpty()) expanded = true },
-            interactionSource = triggerInteraction,
-            shape = shape,
-            color = if (isHighlighted) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            border = BorderStroke(
-                width = 1.dp,
-                color = when {
-                    triggerFocused -> Color.Transparent
-                    isHighlighted -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.outline
-                }
-            ),
-            modifier = modifier
-                .height(height)
-                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                .tvFocusBorderOverlay(focused = triggerFocused, shape = shape, focusScale = 1.0f)
-                .testTag(triggerTestTag)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+    com.example.ember.ui.UnscaledChipScope {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Surface(
+                onClick = { if (options.isNotEmpty()) expanded = true },
+                interactionSource = triggerInteraction,
+                shape = shape,
+                color = if (isHighlighted) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = when {
+                        triggerFocused -> Color.Transparent
+                        isHighlighted -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outline
+                    }
+                ),
+                modifier = modifier
+                    .height(height)
+                    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                    .tvFocusBorderOverlay(focused = triggerFocused, shape = shape, focusScale = 1.0f)
+                    .testTag(triggerTestTag)
             ) {
-                if (leadingIcon != null) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (leadingIcon != null) {
+                        Icon(
+                            imageVector = leadingIcon,
+                            contentDescription = null,
+                            tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    Text(
+                        text = selectedLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Icon(
-                        imageVector = leadingIcon,
-                        contentDescription = null,
-                        tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(15.dp)
+                        imageVector = TrakrIcons.Dropdown,
+                        contentDescription = "Open $dialogTitle",
+                        tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
-                Text(
-                    text = selectedLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Icon(
-                    imageVector = TrakrIcons.Dropdown,
-                    contentDescription = "Open $dialogTitle",
-                    tint = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
             }
         }
     }
@@ -976,32 +980,34 @@ fun TrakrOriginatingServiceBadge(
 ) {
     val clean = serviceName.trim()
     if (clean.isEmpty()) return
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-        shape = TrakrStyle.BadgeShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)),
-        modifier = modifier.testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+    com.example.ember.ui.UnscaledChipScope {
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+            shape = TrakrStyle.BadgeShape,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)),
+            modifier = modifier.testTag(testTag)
         ) {
-            Icon(
-                imageVector = TrakrIcons.Service,
-                contentDescription = "Originating service",
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.size(12.dp)
-            )
-            Text(
-                text = clean,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = TrakrIcons.Service,
+                    contentDescription = "Originating service",
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = clean,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

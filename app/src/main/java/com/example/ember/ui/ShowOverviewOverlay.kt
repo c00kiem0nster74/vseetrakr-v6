@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -185,7 +187,7 @@ fun ShowOverviewOverlay(
                 }
             }
 
-            // Hero Info Row: Poster + Metadata, Ratings, Genres, and Full Synopsis
+            // Hero Info Row: Poster (exact 128dp x 192dp parity) + Metadata, Ratings, Genres, and Action Chips flush with poster bottom
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
@@ -193,9 +195,9 @@ fun ShowOverviewOverlay(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(142.dp)
-                        .aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(14.dp))
+                        .width(UiScalingConfig.HERO_POSTER_WIDTH_DP)
+                        .height(UiScalingConfig.HERO_POSTER_HEIGHT_DP)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surface)
                         .testTag("show_overview_poster"),
                     contentAlignment = Alignment.Center
@@ -219,197 +221,248 @@ fun ShowOverviewOverlay(
                 }
 
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = UiScalingConfig.HERO_POSTER_HEIGHT_DP),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Metadata & Visual Rating Badges
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (!yearText.isNullOrBlank()) {
-                            ShowOverviewMetaPill(text = yearText)
-                        }
-                        if (!ratedText.isNullOrBlank()) {
-                            ShowOverviewMetaPill(text = ratedText)
-                        }
-                        if (tvDescriptors.isNotEmpty()) {
-                            TvParentalDescriptorsStrip(descriptors = tvDescriptors)
-                        }
-                        if (seasonCount > 0) {
-                            ShowOverviewMetaPill(text = "$seasonCount ${if (seasonCount == 1) "Season" else "Seasons"}")
-                        }
-                        if (episodeCount > 0) {
-                            ShowOverviewMetaPill(text = "$episodeCount Episodes")
-                        }
-                        if (!runtimeText.isNullOrBlank()) {
-                            ShowOverviewMetaPill(text = runtimeText)
-                        }
-                        if (!imdbScoreText.isNullOrBlank()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, TitleImdbGold.copy(alpha = 0.55f)),
-                                modifier = Modifier.testTag("show_overview_rating_imdb")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Metadata & Visual Rating Badges (exempt from global scaling)
+                        UnscaledChipScope {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Star,
-                                        contentDescription = "IMDb rating",
-                                        tint = TitleImdbGold,
-                                        modifier = Modifier.size(14.dp)
+                                if (!yearText.isNullOrBlank()) {
+                                    ShowOverviewMetaPill(text = yearText)
+                                }
+                                if (!ratedText.isNullOrBlank()) {
+                                    ShowOverviewMetaPill(text = ratedText)
+                                }
+                                if (tvDescriptors.isNotEmpty()) {
+                                    TvParentalDescriptorsStrip(descriptors = tvDescriptors)
+                                }
+                                if (seasonCount > 0) {
+                                    ShowOverviewMetaPill(text = "$seasonCount ${if (seasonCount == 1) "Season" else "Seasons"}")
+                                }
+                                if (episodeCount > 0) {
+                                    ShowOverviewMetaPill(text = "$episodeCount Episodes")
+                                }
+                                if (!runtimeText.isNullOrBlank()) {
+                                    ShowOverviewMetaPill(text = runtimeText)
+                                }
+                                val endedOrCanceledBadge = remember(header?.showStatus) {
+                                    com.example.data.repository.EpisodeMilestoneTagger
+                                        .resolveShowEndedOrCanceledBadge(header?.showStatus)
+                                }
+                                val returningStatusLabel = remember(header?.showStatus, header?.expectedReturnDateIso, endedOrCanceledBadge) {
+                                    if (endedOrCanceledBadge == null) {
+                                        com.example.data.repository.ShowStatusFormatter.resolveReturningStatusLabel(
+                                            showStatus = header?.showStatus,
+                                            expectedReturnDateIso = header?.expectedReturnDateIso
+                                        )
+                                    } else null
+                                }
+                                val overviewShowStatus = endedOrCanceledBadge ?: returningStatusLabel
+                                if (!overviewShowStatus.isNullOrBlank()) {
+                                    val isCanceled = overviewShowStatus == "CANCELED"
+                                    val isReturning = endedOrCanceledBadge == null
+                                    val statusColor = when {
+                                        isCanceled -> MaterialTheme.colorScheme.error
+                                        isReturning -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Surface(
+                                        color = statusColor.copy(alpha = 0.22f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.72f)),
+                                        modifier = Modifier
+                                            .semantics(mergeDescendants = true) {}
+                                            .testTag(
+                                                if (isReturning) "show_overview_returning_status_badge" else "show_overview_status_badge"
+                                            )
+                                    ) {
+                                        Text(
+                                            text = overviewShowStatus,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isCanceled) androidx.compose.ui.graphics.Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                if (!imdbScoreText.isNullOrBlank()) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, TitleImdbGold.copy(alpha = 0.55f)),
+                                        modifier = Modifier.testTag("show_overview_rating_imdb")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Star,
+                                                contentDescription = "IMDb rating",
+                                                tint = TitleImdbGold,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
+                                            Text(
+                                                text = "IMDb $imdbScoreText$votesSuffix",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                                if (!rtText.isNullOrBlank()) {
+                                    RottenTomatoesBadge(
+                                        scoreText = rtText,
+                                        testTag = "show_overview_rating_rt"
                                     )
-                                    val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
+                                }
+                                if (!metascoreText.isNullOrBlank()) {
+                                    MetacriticBadge(
+                                        scoreText = metascoreText,
+                                        testTag = "show_overview_rating_metacritic"
+                                    )
+                                }
+                            }
+                        }
+
+                        // Genres & Networks
+                        if (card.genres.isNotEmpty()) {
+                            Text(
+                                text = card.genres.joinToString(" • "),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("show_overview_genres")
+                            )
+                        }
+                        val networks = card.networks.filter { it.isNotBlank() }.distinct()
+                        if (networks.isNotEmpty()) {
+                            Text(
+                                text = "Network: ${networks.joinToString(" • ")}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("show_overview_networks")
+                            )
+                        }
+                    }
+
+                    // Series-Level Launch Controls (Watch Next on Heat / Ultra) + Personal Rating Chip
+                    UnscaledChipScope {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusGroup()
+                        ) {
+                            if (onWatchNextHeat != null) {
+                                Button(
+                                    onClick = onWatchNextHeat,
+                                    enabled = heatWatchNextEnabled,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    shape = TrakrStyle.PillShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP)
+                                        .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                                        .testTag("show_overview_watch_heat_vod_button")
+                                ) {
+                                    TrakrStyleIcon(
+                                        token = TrakrIconToken.PLAY,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "IMDb $imdbScoreText$votesSuffix",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        text = "Watch Next on Heat",
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                 }
                             }
-                        }
-                        if (!rtText.isNullOrBlank()) {
-                            RottenTomatoesBadge(
-                                scoreText = rtText,
-                                testTag = "show_overview_rating_rt"
-                            )
-                        }
-                        if (!metascoreText.isNullOrBlank()) {
-                            MetacriticBadge(
-                                scoreText = metascoreText,
-                                testTag = "show_overview_rating_metacritic"
-                            )
-                        }
-                    }
-
-                    // Genres & Networks
-                    if (card.genres.isNotEmpty()) {
-                        Text(
-                            text = card.genres.joinToString(" • "),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.testTag("show_overview_genres")
-                        )
-                    }
-                    val networks = card.networks.filter { it.isNotBlank() }.distinct()
-                    if (networks.isNotEmpty()) {
-                        Text(
-                            text = "Network: ${networks.joinToString(" • ")}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("show_overview_networks")
-                        )
-                    }
-
-                    // Series-Level Launch Controls (Watch Next on Heat / Ultra) + Personal Rating Chip
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusGroup()
-                    ) {
-                        if (onWatchNextHeat != null) {
-                            Button(
-                                onClick = onWatchNextHeat,
-                                enabled = heatWatchNextEnabled,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ),
-                                shape = TrakrStyle.PillShape,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 42.dp)
-                                    .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
-                                    .testTag("show_overview_watch_heat_vod_button")
-                            ) {
-                                TrakrStyleIcon(
-                                    token = TrakrIconToken.PLAY,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "Watch Next on Heat",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                            if (onWatchNextUltra != null) {
+                                Button(
+                                    onClick = onWatchNextUltra,
+                                    enabled = ultraWatchNextEnabled,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.secondary,
+                                        contentColor = MaterialTheme.colorScheme.onSecondary
+                                    ),
+                                    shape = TrakrStyle.PillShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP)
+                                        .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                                        .testTag("show_overview_watch_vod_ultra_button")
+                                ) {
+                                    TrakrStyleIcon(
+                                        token = TrakrIconToken.PLAY,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Watch Next on Ultra",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
+                            PersonalRatingChip(
+                                currentScore = personalRating,
+                                title = card.title,
+                                onSelectRating = onSetPersonalRating,
+                                compact = true,
+                                testTag = "show_overview_personal_rating_chip"
+                            )
                         }
-                        if (onWatchNextUltra != null) {
-                            Button(
-                                onClick = onWatchNextUltra,
-                                enabled = ultraWatchNextEnabled,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary
-                                ),
-                                shape = TrakrStyle.PillShape,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 42.dp)
-                                    .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
-                                    .testTag("show_overview_watch_vod_ultra_button")
-                            ) {
-                                TrakrStyleIcon(
-                                    token = TrakrIconToken.PLAY,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "Watch Next on Ultra",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                        PersonalRatingChip(
-                            currentScore = personalRating,
-                            title = card.title,
-                            onSelectRating = onSetPersonalRating,
-                            testTag = "show_overview_personal_rating_chip"
-                        )
                     }
+                }
+            }
 
-                    // Full Synopsis Card
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Synopsis",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = fullSynopsis,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("show_overview_synopsis")
-                            )
-                        }
-                    }
+            // Full Synopsis Card (below hero bar so hero action chips align flush with 192dp poster bottom)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Synopsis",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = fullSynopsis,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("show_overview_synopsis")
+                    )
                 }
             }
 

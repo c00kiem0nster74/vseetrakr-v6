@@ -85,6 +85,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -682,11 +683,9 @@ internal fun EmberCalendarSection(
     val todayButtonFocusRequester = remember { FocusRequester() }
     val activeCalendarReturnTarget = pendingReturnTarget?.takeIf { it.screen == EmberScreen.Calendar }
 
-    // Automatically refresh the visible week when Calendar appears or week changes (cached/debounced in ViewModel)
-    LaunchedEffect(weekMonday, state.isTraktConnected) {
-        if (state.isTraktConnected) {
-            onAutoRefreshCalendar(weekMonday.toString())
-        }
+    // Automatically refresh the visible TMDB-backed week when Calendar appears or week changes (cached/debounced in ViewModel)
+    LaunchedEffect(weekMonday) {
+        onAutoRefreshCalendar(weekMonday.toString())
     }
 
     // Hydrate Main Cast + episode overview lazily when focused entry changes
@@ -735,41 +734,6 @@ internal fun EmberCalendarSection(
             .testTag("ember_calendar_section"),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        if (!state.isTraktConnected) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(TrakrStyle.TopBarHeight)
-                    .tvTopBarClockSafeArea()
-            ) {
-                StyleKitIcon(
-                    token = StyleKitIconToken.CALENDAR,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
-                )
-                Text(
-                    text = "Trakt.tv Release Calendar",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-            }
-            TraktInlinePairingPanel(
-                state = state,
-                onConnectTrakt = onConnectTrakt,
-                onCancelPairing = onCancelPairing,
-                onOpenSettings = onOpenSettings
-            )
-            return@Column
-        }
-
         val calendarFilterResetKey = remember(
             weekMonday,
             mediaType,
@@ -1026,7 +990,7 @@ private fun CalendarFocusedPreviewPanel(
             episodeSnapshot?.overview?.takeIf { it.isNotBlank() }
                 ?: entry.overview.takeIf { it.isNotBlank() }
                 ?: previewSnapshot?.overview?.takeIf { it.isNotBlank() }
-                ?: "Synced from your Trakt.tv schedule. Press OK on any calendar entry to open full details."
+                ?: "Synced from TMDB release calendar. Press OK on any calendar entry to open full details."
         }
 
         // Originating streaming service / broadcast network (Disney+, CBS, Hulu, Hallmark, etc.)
@@ -1049,11 +1013,11 @@ private fun CalendarFocusedPreviewPanel(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Compact 2:3 Poster Thumbnail sized neatly within the fixed hero height
+            // Exact 128dp x 192dp (2:3) Hero Poster parity (exempt from global poster scaling)
             Box(
                 modifier = Modifier
-                    .width(84.dp)
-                    .aspectRatio(2f / 3f)
+                    .width(UiScalingConfig.HERO_POSTER_WIDTH_DP)
+                    .height(UiScalingConfig.HERO_POSTER_HEIGHT_DP)
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surface)
                     .testTag("calendar_preview_poster"),
@@ -1071,7 +1035,7 @@ private fun CalendarFocusedPreviewPanel(
                         token = if (entry.mediaType == MediaType.SHOW) StyleKitIconToken.TV_SHOW else StyleKitIconToken.MOVIE,
                         contentDescription = entry.title,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(34.dp)
                     )
                 }
             }
@@ -1147,51 +1111,66 @@ private fun CalendarFocusedPreviewPanel(
                             milestoneTag.contains("SERIES FINALE", ignoreCase = true) -> Color(0xFFDC2626)
                             else -> Color(0xFFD97706)
                         }
-                        Surface(
-                            color = milestoneColor.copy(alpha = 0.24f),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(0.8.dp, milestoneColor.copy(alpha = 0.78f)),
-                            modifier = Modifier.testTag("calendar_preview_milestone_badge")
-                        ) {
-                            Text(
-                                text = milestoneTag,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.6.sp
-                                ),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                        UnscaledChipScope {
+                            Surface(
+                                color = milestoneColor.copy(alpha = 0.24f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.8.dp, milestoneColor.copy(alpha = 0.78f)),
+                                modifier = Modifier.testTag("calendar_preview_milestone_badge")
+                            ) {
+                                Text(
+                                    text = milestoneTag,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        letterSpacing = 0.6.sp
+                                    ),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
 
-                    if (endedOrCanceledBadge != null) {
-                        val statusColor = if (endedOrCanceledBadge == "CANCELED") {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                    val returningStatusLabel = remember(entry.mediaType, entry.showStatus, previewSnapshot?.showStatus) {
+                        if (entry.mediaType == MediaType.SHOW && endedOrCanceledBadge == null) {
+                            val rawStatus = previewSnapshot?.showStatus?.takeIf { it.isNotBlank() } ?: entry.showStatus
+                            com.example.data.repository.ShowStatusFormatter.resolveReturningStatusLabel(rawStatus)
+                        } else null
+                    }
+                    val activeStatusBadge = endedOrCanceledBadge ?: returningStatusLabel
+                    if (activeStatusBadge != null) {
+                        val isCanceled = activeStatusBadge == "CANCELED"
+                        val isReturning = endedOrCanceledBadge == null
+                        val statusColor = when {
+                            isCanceled -> MaterialTheme.colorScheme.error
+                            isReturning -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         }
-                        Surface(
-                            color = statusColor.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(0.8.dp, statusColor.copy(alpha = 0.72f)),
-                            modifier = Modifier.testTag("calendar_preview_show_status_badge")
-                        ) {
-                            Text(
-                                text = endedOrCanceledBadge,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.6.sp
-                                ),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (endedOrCanceledBadge == "CANCELED") Color(0xFFFCA5A5) else Color.White,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                        UnscaledChipScope {
+                            Surface(
+                                color = statusColor.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.8.dp, statusColor.copy(alpha = 0.72f)),
+                                modifier = Modifier
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("calendar_preview_show_status_badge")
+                            ) {
+                                Text(
+                                    text = activeStatusBadge,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        letterSpacing = 0.6.sp
+                                    ),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isCanceled) Color(0xFFFCA5A5) else Color.White,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1311,7 +1290,8 @@ private fun CalendarControlStrip(
         )
     }
 
-    // Locked fixed height, flush borderless transparent strip against the dark canvas background
+    // Locked fixed height, flush borderless transparent strip against the dark canvas background (exempt from global scaling)
+    UnscaledChipScope {
     Surface(
         color = Color.Transparent,
         shape = TrakrStyle.CardShape,
@@ -1508,6 +1488,7 @@ private fun CalendarControlStrip(
                 )
             }
         }
+    }
     }
 }
 

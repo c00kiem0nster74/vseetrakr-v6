@@ -629,6 +629,9 @@ class BackendAutopilotDiscoverRobolectricTest {
             voteCountGte: Int?,
             sortBy: String,
             region: String?,
+            watchRegion: String?,
+            withWatchMonetizationTypes: String?,
+            withReleaseType: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {
@@ -645,7 +648,7 @@ class BackendAutopilotDiscoverRobolectricTest {
                     TmdbSearchItemDto(id = 830, title = "Future Blockbuster", releaseDate = "2026-10-15", posterPath = "/cs1.jpg", voteAverage = 8.0, voteCount = 50),
                     TmdbSearchItemDto(id = 831, title = "Too Far Away", releaseDate = "2027-04-01", posterPath = "/cs2.jpg", voteAverage = 8.0, voteCount = 50)
                 )
-                primaryReleaseDateGte == "2026-06-01" -> listOf(
+                primaryReleaseDateGte == "2026-06-01" || withWatchMonetizationTypes != null -> listOf(
                     TmdbSearchItemDto(id = 840, title = "Brand New Release", releaseDate = "2026-06-10", posterPath = "/new1.jpg", voteAverage = 7.5, voteCount = 60),
                     TmdbSearchItemDto(id = 841, title = "Stale Old Release", releaseDate = "2026-05-01", posterPath = "/old1.jpg", voteAverage = 7.5, voteCount = 60)
                 )
@@ -668,6 +671,7 @@ class BackendAutopilotDiscoverRobolectricTest {
             withGenres: String?,
             withKeywords: String?,
             withNetworks: String?,
+            withCompanies: String?,
             firstAirDateGte: String?,
             firstAirDateLte: String?,
             airDateGte: String?,
@@ -675,12 +679,14 @@ class BackendAutopilotDiscoverRobolectricTest {
             voteAverageGte: Double?,
             voteCountGte: Int?,
             sortBy: String,
+            watchRegion: String?,
+            withWatchMonetizationTypes: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {
             if (withNetworks != null) lastDiscoverTvNetworks = withNetworks
             val items = when {
-                withNetworks != null -> listOf(
+                withNetworks != null || withCompanies != null -> listOf(
                     TmdbSearchItemDto(id = 710, name = "When Calls the Heart", firstAirDate = "2014-01-11", posterPath = "/hm_tv.jpg", voteAverage = 8.0, voteCount = 300)
                 )
                 firstAirDateGte == "2026-06-16" -> listOf(

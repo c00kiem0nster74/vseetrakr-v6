@@ -226,6 +226,7 @@ fun EmberAppRoot(
     }
 
     CompositionLocalProvider(
+        LocalBaseFontScale provides baseDensity.fontScale,
         LocalPosterScale provides state.posterScale,
         LocalAppFontScale provides state.fontScale,
         LocalDensity provides scaledDensity

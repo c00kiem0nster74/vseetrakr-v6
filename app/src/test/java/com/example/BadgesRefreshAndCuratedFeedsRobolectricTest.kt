@@ -656,6 +656,9 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
             voteCountGte: Int?,
             sortBy: String,
             region: String?,
+            watchRegion: String?,
+            withWatchMonetizationTypes: String?,
+            withReleaseType: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto = when {
@@ -677,6 +680,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
             withGenres: String?,
             withKeywords: String?,
             withNetworks: String?,
+            withCompanies: String?,
             firstAirDateGte: String?,
             firstAirDateLte: String?,
             airDateGte: String?,
@@ -684,6 +688,8 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
             voteAverageGte: Double?,
             voteCountGte: Int?,
             sortBy: String,
+            watchRegion: String?,
+            withWatchMonetizationTypes: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto = when {

@@ -82,55 +82,57 @@ fun PersonalRatingChip(
         null -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-        Surface(
-            onClick = { showPicker = true },
-            interactionSource = chipInteraction,
-            shape = pillShape,
-            color = if (activeLevel != null) {
-                accentColor.copy(alpha = 0.20f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-            border = BorderStroke(
-                width = 1.dp,
-                color = when {
-                    chipFocused -> Color.Transparent
-                    activeLevel != null -> accentColor.copy(alpha = 0.80f)
-                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                }
-            ),
-            modifier = modifier
-                .heightIn(min = if (compact) 38.dp else 46.dp)
-                .tvFocusBorderOverlay(focused = chipFocused, shape = pillShape, focusScale = 1.0f)
-                .testTag(testTag)
-        ) {
-            Row(
-                modifier = Modifier.padding(
-                    horizontal = if (compact) 11.dp else 14.dp,
-                    vertical = if (compact) 7.dp else 10.dp
+    UnscaledChipScope {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Surface(
+                onClick = { showPicker = true },
+                interactionSource = chipInteraction,
+                shape = pillShape,
+                color = if (activeLevel != null) {
+                    accentColor.copy(alpha = 0.20f)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = when {
+                        chipFocused -> Color.Transparent
+                        activeLevel != null -> accentColor.copy(alpha = 0.80f)
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    }
                 ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = modifier
+                    .heightIn(min = if (compact) UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP else 44.dp)
+                    .tvFocusBorderOverlay(focused = chipFocused, shape = pillShape, focusScale = 1.0f)
+                    .testTag(testTag)
             ) {
-                Icon(
-                    imageVector = if (activeLevel != null) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    contentDescription = "Personal rating",
-                    tint = if (activeLevel != null) accentColor else TitleImdbGold,
-                    modifier = Modifier.size(if (compact) 15.dp else 17.dp)
-                )
-                Text(
-                    text = if (activeLevel != null) {
-                        "${activeLevel.score}/4 ★"
-                    } else {
-                        "Rate"
-                    },
-                    style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                Row(
+                    modifier = Modifier.padding(
+                        horizontal = if (compact) 10.dp else 14.dp,
+                        vertical = if (compact) 6.dp else 10.dp
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (activeLevel != null) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        contentDescription = "Personal rating",
+                        tint = if (activeLevel != null) accentColor else TitleImdbGold,
+                        modifier = Modifier.size(if (compact) 15.dp else 17.dp)
+                    )
+                    Text(
+                        text = if (activeLevel != null) {
+                            "${activeLevel.score}/4 ★"
+                        } else {
+                            "Rate"
+                        },
+                        style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
     }

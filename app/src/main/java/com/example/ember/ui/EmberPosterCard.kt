@@ -300,91 +300,96 @@ fun EmberPosterCard(
                     }
                 }
                 if (card.isCamRelease || !milestoneBadgeText.isNullOrBlank() || (!badgeText.isNullOrBlank() && landscapeMode) || statusTag != null) {
-                    Column(
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(if (compact) 4.dp else 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                            .padding(if (compact) 4.dp else 6.dp)
                     ) {
-                        if (card.isCamRelease) {
-                            Surface(
-                                color = Color(0xFFDC2626),
-                                shape = RoundedCornerShape(4.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier.testTag("cam_badge_${card.key}")
+                        UnscaledChipScope {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Text(
-                                    text = "CAM",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = if (compact) 8.sp else 9.5.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                        if (!milestoneBadgeText.isNullOrBlank()) {
-                            val milestoneBg = when {
-                                milestoneBadgeText.contains("SERIES PREMIERE", ignoreCase = true) -> Color(0xFF059669)
-                                milestoneBadgeText.contains("SEASON PREMIERE", ignoreCase = true) -> Color(0xFF0284C7)
-                                milestoneBadgeText.contains("SERIES FINALE", ignoreCase = true) -> Color(0xFFDC2626)
-                                milestoneBadgeText.contains("SEASON FINALE", ignoreCase = true) -> Color(0xFFD97706)
-                                else -> MaterialTheme.colorScheme.tertiary
-                            }
-                            Surface(
-                                color = milestoneBg.copy(alpha = 0.95f),
-                                shape = RoundedCornerShape(4.dp),
-                                modifier = Modifier.testTag("milestone_badge_${card.key}")
-                            ) {
-                                Text(
-                                    text = milestoneBadgeText,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = if (compact) 7.sp else 9.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                )
-                            }
-                        } else if (!badgeText.isNullOrBlank() && landscapeMode) {
-                            Surface(
-                                color = Color(0xCC0E1014),
-                                shape = RoundedCornerShape(5.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
-                            ) {
-                                Text(
-                                    text = badgeText,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        } else if (statusTag != null) {
-                            Surface(
-                                color = Color(0xFFD97706).copy(alpha = 0.92f),
-                                shape = RoundedCornerShape(4.dp),
-                                modifier = Modifier.testTag("status_badge_${card.key}")
-                            ) {
-                                Text(
-                                    text = statusTag,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = if (compact) 7.sp else 8.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                                )
+                                if (card.isCamRelease) {
+                                    Surface(
+                                        color = Color(0xFFDC2626),
+                                        shape = RoundedCornerShape(4.dp),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier.testTag("cam_badge_${card.key}")
+                                    ) {
+                                        Text(
+                                            text = "CAM",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = if (compact) 8.sp else 9.5.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            ),
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                                if (!milestoneBadgeText.isNullOrBlank()) {
+                                    val milestoneBg = when {
+                                        milestoneBadgeText.contains("SERIES PREMIERE", ignoreCase = true) -> Color(0xFF059669)
+                                        milestoneBadgeText.contains("SEASON PREMIERE", ignoreCase = true) -> Color(0xFF0284C7)
+                                        milestoneBadgeText.contains("SERIES FINALE", ignoreCase = true) -> Color(0xFFDC2626)
+                                        milestoneBadgeText.contains("SEASON FINALE", ignoreCase = true) -> Color(0xFFD97706)
+                                        else -> MaterialTheme.colorScheme.tertiary
+                                    }
+                                    Surface(
+                                        color = milestoneBg.copy(alpha = 0.95f),
+                                        shape = RoundedCornerShape(4.dp),
+                                        modifier = Modifier.testTag("milestone_badge_${card.key}")
+                                    ) {
+                                        Text(
+                                            text = milestoneBadgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = if (compact) 7.sp else 9.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                } else if (!badgeText.isNullOrBlank() && landscapeMode) {
+                                    Surface(
+                                        color = Color(0xCC0E1014),
+                                        shape = RoundedCornerShape(5.dp),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                } else if (statusTag != null) {
+                                    Surface(
+                                        color = Color(0xFFD97706).copy(alpha = 0.92f),
+                                        shape = RoundedCornerShape(4.dp),
+                                        modifier = Modifier.testTag("status_badge_${card.key}")
+                                    ) {
+                                        Text(
+                                            text = statusTag,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = if (compact) 7.sp else 8.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -393,62 +398,67 @@ fun EmberPosterCard(
                 // Element 2: Top-Right Watchlist Icon Badge (icon only, no count) + Watched Checkmark / Unwatched Aired Pill
                 val showUnwatchedPill = !isWatched && card.isShow && unwatchedCount > 0
                 if (isInWatchlist || isWatched || showUnwatchedPill) {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(if (compact) 4.dp else 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(if (compact) 4.dp else 6.dp)
                     ) {
-                        if (isInWatchlist) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
-                                shape = RoundedCornerShape(6.dp),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier.testTag("watchlist_badge_${card.key}")
+                        UnscaledChipScope {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                TrakrStyleIcon(
-                                    token = TrakrIconToken.WATCHLIST_FILLED,
-                                    contentDescription = "In Watchlist",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier
-                                        .padding(if (compact) 2.5.dp else 4.dp)
-                                        .size(if (compact) 10.dp else 14.dp)
-                                )
-                            }
-                        }
-                        if (isWatched) {
-                            Surface(
-                                color = WatchedBadgeEmerald.copy(alpha = 0.94f),
-                                shape = RoundedCornerShape(6.dp),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier.testTag("watched_badge_${card.key}")
-                            ) {
-                                TrakrStyleIcon(
-                                    token = TrakrIconToken.WATCHED,
-                                    contentDescription = "Watched",
-                                    tint = Color.White,
-                                    modifier = Modifier
-                                        .padding(if (compact) 2.5.dp else 4.dp)
-                                        .size(if (compact) 10.dp else 14.dp)
-                                )
-                            }
-                        } else if (showUnwatchedPill) {
-                            Surface(
-                                color = UnwatchedBadgeGold,
-                                shape = RoundedCornerShape(6.dp),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier.testTag("unwatched_badge_${card.key}")
-                            ) {
-                                Text(
-                                    text = if (unwatchedCount > 99) "99+" else unwatchedCount.toString(),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = if (compact) 8.5.sp else 10.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    color = UnwatchedBadgeInk,
-                                    modifier = Modifier.padding(horizontal = if (compact) 5.dp else 7.dp, vertical = 1.dp)
-                                )
+                                if (isInWatchlist) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier.testTag("watchlist_badge_${card.key}")
+                                    ) {
+                                        TrakrStyleIcon(
+                                            token = TrakrIconToken.WATCHLIST_FILLED,
+                                            contentDescription = "In Watchlist",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier
+                                                .padding(if (compact) 2.5.dp else 4.dp)
+                                                .size(if (compact) 10.dp else 14.dp)
+                                        )
+                                    }
+                                }
+                                if (isWatched) {
+                                    Surface(
+                                        color = WatchedBadgeEmerald.copy(alpha = 0.94f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier.testTag("watched_badge_${card.key}")
+                                    ) {
+                                        TrakrStyleIcon(
+                                            token = TrakrIconToken.WATCHED,
+                                            contentDescription = "Watched",
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .padding(if (compact) 2.5.dp else 4.dp)
+                                                .size(if (compact) 10.dp else 14.dp)
+                                        )
+                                    }
+                                } else if (showUnwatchedPill) {
+                                    Surface(
+                                        color = UnwatchedBadgeGold,
+                                        shape = RoundedCornerShape(6.dp),
+                                        shadowElevation = 2.dp,
+                                        modifier = Modifier.testTag("unwatched_badge_${card.key}")
+                                    ) {
+                                        Text(
+                                            text = if (unwatchedCount > 99) "99+" else unwatchedCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = if (compact) 8.5.sp else 10.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            ),
+                                            color = UnwatchedBadgeInk,
+                                            modifier = Modifier.padding(horizontal = if (compact) 5.dp else 7.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

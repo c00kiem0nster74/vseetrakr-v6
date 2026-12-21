@@ -3720,11 +3720,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 calendarWeekStartIso = normalizedMonday,
-                isCalendarLoading = !silent && cached == null && it.isTraktConnected,
+                isCalendarLoading = !silent && cached == null,
                 traktCalendar = cached ?: it.traktCalendar
             )
         }
-        if (!_uiState.value.isTraktConnected) return
         if (useCacheWithoutFetch) return
 
         calendarLoadJob?.cancel()
@@ -3735,13 +3734,97 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
             var succeeded = false
             try {
-                val raw = runCatching {
+                val snap = _uiState.value
+                val trackedTvIds = buildSet {
+                    snap.selectedUnifiedWatchlistCards.filter { it.isShow && it.tmdbId > 0 }.forEach { add(it.tmdbId) }
+                    snap.homeWatchlistRails.forEach { rail ->
+                        rail.items.filter { it.isShow && it.tmdbId > 0 }.forEach { add(it.tmdbId) }
+                    }
+                    snap.continueWatchingItems.filter { it.card.isShow && it.card.tmdbId > 0 }.forEach { add(it.card.tmdbId) }
+                    snap.vseeLists.forEach { list ->
+                        list.items.forEach { key ->
+                            if (key.startsWith("show/", true) || key.startsWith("tv_", true) || key.startsWith("show_", true)) {
+                                key.substringAfter("/").substringAfter("_").toIntOrNull()?.takeIf { it > 0 }?.let { add(it) }
+                            }
+                        }
+                    }
+                    snap.showWatchedMap.keys.forEach { key ->
+                        key.removePrefix("tv_").removePrefix("show/").removePrefix("show_").toIntOrNull()?.takeIf { it > 0 }?.let { add(it) }
+                    }
+                }
+
+                // 1. Primary TMDB-backed Calendar (no Trakt account required)
+                val tmdbResult = runCatching {
                     withContext(Dispatchers.IO) {
-                        traktHub.fetchCalendarWeek(weekStartIso = normalizedMonday, includeMovies = true)
+                        metadataRepo.fetchTmdbCalendarWeek(
+                            weekStartIso = normalizedMonday,
+                            includeMovies = true,
+                            trackedShowTmdbIds = trackedTvIds
+                        )
                     }
                 }.getOrNull()
-                if (raw != null) {
-                    val hydrated = withContext(Dispatchers.IO) { hydrateCalendarEntries(raw) }
+
+                if (tmdbResult != null && tmdbResult.serviceInfoByKey.isNotEmpty()) {
+                    var changed = false
+                    tmdbResult.serviceInfoByKey.forEach { (k, incoming) ->
+                        val prev = serviceEnrichmentCache[k]
+                        val merged = if (prev == null) incoming else prev.mergedWith(incoming)
+                        if (merged != prev) {
+                            serviceEnrichmentCache[k] = merged
+                            changed = true
+                        }
+                    }
+                    if (changed) {
+                        val svcSnap = serviceEnrichmentCache.toMap()
+                        _uiState.update { cur ->
+                            if (cur.serviceEnrichmentByKey == svcSnap) cur
+                            else cur.copy(serviceEnrichmentByKey = svcSnap)
+                        }
+                    }
+                }
+
+                // 2. Optional Trakt Calendar merge when explicitly connected & enabled
+                val traktRaw = if (snap.isTraktConnected && snap.traktSyncEnabled) {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            traktHub.fetchCalendarWeek(weekStartIso = normalizedMonday, includeMovies = true)
+                        }
+                    }.getOrNull().orEmpty()
+                } else {
+                    emptyList()
+                }
+
+                val mergedRaw = LinkedHashMap<String, CalendarEntry>()
+                // Prefer TMDB-backed entries first, then overlay any additional Trakt entries (deduped by canonical key + S/E + airDate)
+                fun canonicalCalendarKey(e: CalendarEntry): String {
+                    val base = if (e.tmdbId > 0) "${e.mediaType.name}_${e.tmdbId}" else e.mediaKey
+                    return if (e.mediaType == MediaType.SHOW && e.seasonNumber != null && e.episodeNumber != null) {
+                        "${base}_s${e.seasonNumber}_e${e.episodeNumber}"
+                    } else {
+                        "${base}_${e.airDate.take(10)}"
+                    }
+                }
+                tmdbResult?.entries.orEmpty().forEach { entry ->
+                    mergedRaw.putIfAbsent(canonicalCalendarKey(entry), entry)
+                }
+                traktRaw.forEach { entry ->
+                    val k = canonicalCalendarKey(entry)
+                    val existing = mergedRaw[k]
+                    if (existing == null) {
+                        mergedRaw[k] = entry
+                    } else {
+                        mergedRaw[k] = existing.copy(
+                            traktId = if (existing.traktId > 0) existing.traktId else entry.traktId,
+                            airTimeLabel = existing.airTimeLabel.ifBlank { entry.airTimeLabel },
+                            isTracked = existing.isTracked || entry.isTracked,
+                            isWatched = existing.isWatched || entry.isWatched
+                        )
+                    }
+                }
+
+                val combinedList = mergedRaw.values.toList()
+                if (combinedList.isNotEmpty() || tmdbResult != null) {
+                    val hydrated = withContext(Dispatchers.IO) { hydrateCalendarEntries(combinedList) }
                     calendarWeekCache[normalizedMonday] = hydrated
                     succeeded = true
                     _uiState.update { state ->
@@ -3783,12 +3866,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     if (hasHeat) add("Heat VOD")
                     if (hasUltra) add("VOD Ultra")
                 }
-                val (tmdbPoster, tmdbBackdrop) = runCatching {
-                    api.fetchTmdbArtwork(isShow = isShow, tmdbId = entry.tmdbId)
-                }.getOrDefault(null to null)
+                val (tmdbPoster, tmdbBackdrop) = if (entry.posterUrl.isNullOrBlank() || entry.backdropUrl.isNullOrBlank()) {
+                    runCatching {
+                        api.fetchTmdbArtwork(isShow = isShow, tmdbId = entry.tmdbId)
+                    }.getOrDefault(null to null)
+                } else {
+                    entry.posterUrl to entry.backdropUrl
+                }
                 val cachedPoster = detail?.card?.posterAt(342)
-                    ?: tmdbPoster
                     ?: entry.posterUrl
+                    ?: tmdbPoster
                     ?: runCatching {
                         metadataRepo.resolveAndCachePoster(
                             tmdbId = entry.tmdbId,
@@ -3801,7 +3888,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val isWatched = if (isShow && entry.seasonNumber != null && entry.episodeNumber != null) {
                     val k1 = "${entry.mediaKey}_s${entry.seasonNumber}_e${entry.episodeNumber}"
                     val k2 = if (entry.tmdbId > 0) "tv_${entry.tmdbId}_s${entry.seasonNumber}_e${entry.episodeNumber}" else ""
-                    entry.isWatched || k1 in watchedEps || (k2.isNotEmpty() && k2 in watchedEps)
+                    val k3 = if (entry.tmdbId > 0) "show_${entry.tmdbId}_s${entry.seasonNumber}_e${entry.episodeNumber}" else ""
+                    entry.isWatched || k1 in watchedEps || (k2.isNotEmpty() && k2 in watchedEps) || (k3.isNotEmpty() && k3 in watchedEps)
                 } else {
                     val movieKey = if (entry.tmdbId > 0) "movie_${entry.tmdbId}" else entry.mediaKey
                     entry.isWatched ||
@@ -3809,9 +3897,20 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         watchedMoviesMap[movieKey] == true
                 }
                 val isCam = entry.isCam || detail?.isCamRelease == true
+                val detailServices = detail?.services.orEmpty() + detail?.card?.services.orEmpty()
+                if (entry.tmdbId > 0 && (detailServices.isNotEmpty() || entry.network.isNotBlank())) {
+                    recordServiceEnrichment(
+                        mediaKey = entry.mediaKey,
+                        tmdbId = entry.tmdbId,
+                        isShow = isShow,
+                        originatingService = entry.network,
+                        usStreamingServices = detailServices,
+                        publishToState = false
+                    )
+                }
                 entry.copy(
                     posterUrl = cachedPoster,
-                    backdropUrl = tmdbBackdrop ?: entry.backdropUrl,
+                    backdropUrl = entry.backdropUrl ?: tmdbBackdrop,
                     vodApps = if (apps.isNotEmpty()) apps else entry.vodApps,
                     hasHeatVod = hasHeat || entry.resolvedHasHeatVod,
                     hasVodUltra = hasUltra || entry.resolvedHasVodUltra,
@@ -6414,7 +6513,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     focusMode = FocusedMediaFocusMode.SPECIFIC_EPISODE,
                     focusKey = focusKey,
                     originatingService = originatingService,
-                    showStatus = enrichment?.showStatus.orEmpty()
+                    showStatus = enrichment?.showStatus.orEmpty(),
+                    expectedReturnDateIso = enrichment?.expectedReturnDateIso.orEmpty()
                 )
             } else {
                 // Top-Level TV Show in focus (Watchlists, Search, Trending/Catalog rails):
@@ -6451,7 +6551,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     focusMode = FocusedMediaFocusMode.TOP_LEVEL_SHOW,
                     focusKey = focusKey,
                     originatingService = originatingService,
-                    showStatus = enrichment?.showStatus.orEmpty()
+                    showStatus = enrichment?.showStatus.orEmpty(),
+                    expectedReturnDateIso = enrichment?.expectedReturnDateIso.orEmpty()
                 )
             }
         } else {
@@ -9216,7 +9317,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             focusMode = if (card.isShow) FocusedMediaFocusMode.TOP_LEVEL_SHOW else FocusedMediaFocusMode.MOVIE,
             focusKey = focusKey,
             originatingService = cachedEnrichment?.originatingService.orEmpty(),
-            showStatus = cachedEnrichment?.showStatus.orEmpty()
+            showStatus = cachedEnrichment?.showStatus.orEmpty(),
+            expectedReturnDateIso = cachedEnrichment?.expectedReturnDateIso.orEmpty()
         )
 
         _uiState.update {
@@ -9409,12 +9511,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val targetsByKey = LinkedHashMap<String, ServiceHydrationTarget>()
 
         fun considerCalendarEntry(entry: CalendarEntry) {
-            if (entry.tmdbId <= 0 || entry.network.isNotBlank()) return
+            if (entry.tmdbId <= 0) return
             val isShow = entry.mediaType == MediaType.SHOW
             val dedupeKey = if (isShow) "tv_${entry.tmdbId}" else "movie_${entry.tmdbId}"
             val mediaKey = if (isShow) "show/${entry.tmdbId}" else "movie/${entry.tmdbId}"
             if (dedupeKey in attemptedServiceHydrationKeys) return
-            if (serviceEnrichmentCache[dedupeKey] != null || serviceEnrichmentCache[mediaKey] != null) return
+            val existing = serviceEnrichmentCache[dedupeKey] ?: serviceEnrichmentCache[mediaKey]
+            if (existing != null && existing.usStreamingServices.isNotEmpty()) return
             targetsByKey.putIfAbsent(
                 dedupeKey,
                 ServiceHydrationTarget(

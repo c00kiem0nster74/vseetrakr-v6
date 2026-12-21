@@ -1,7 +1,11 @@
 package com.example.ember.ui
 
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -16,6 +20,9 @@ import kotlin.math.roundToInt
  * - Maximum visible grid columns are strictly capped at `MAX_GRID_COLUMNS = 10`.
  * - Expanded sidebar width is reduced by 10% (`192.dp -> 172.8.dp`) while sidebar font sizes expand by +60%.
  * - User-adjustable `posterScale` (`0.75f..1.40f`, step `0.05f`) and `fontScale` (`0.80f..1.50f`, step `0.05f`).
+ * - Hero bar posters (`HERO_POSTER_WIDTH_DP x HERO_POSTER_HEIGHT_DP` = `128.dp x 192.dp`) and all
+ *   chips, pills, status badges, and launch chips (`UnscaledChipScope`) are strictly exempt from
+ *   global poster & text scaling.
  */
 object UiScalingConfig {
     const val POSTER_SCALE_MIN = 0.75f
@@ -27,6 +34,13 @@ object UiScalingConfig {
     const val FONT_SCALE_MAX = 1.50f
     const val FONT_SCALE_STEP = 0.05f
     const val FONT_SCALE_DEFAULT = 1.00f
+
+    /** Canonical hero bar 2:3 poster dimensions matching TV Show Details at 100% scale. */
+    val HERO_POSTER_WIDTH_DP: Dp = 128.dp
+    val HERO_POSTER_HEIGHT_DP: Dp = 192.dp
+
+    /** Canonical compact action chip height matching TV Show Details. */
+    val HERO_ACTION_CHIP_HEIGHT_DP: Dp = 36.dp
 
     /** +40% global boost to default base poster size across grids and horizontal rails. */
     const val BASE_POSTER_MULTIPLIER = 1.40f
@@ -164,3 +178,32 @@ class CappedAdaptiveGridCells(
 
 val LocalPosterScale = staticCompositionLocalOf { UiScalingConfig.POSTER_SCALE_DEFAULT }
 val LocalAppFontScale = staticCompositionLocalOf { UiScalingConfig.FONT_SCALE_DEFAULT }
+
+/**
+ * Stores the unscaled platform `LocalDensity.fontScale` captured before applying the user's
+ * global Text Size multiplier in `EmberAppRoot`, allowing [UnscaledChipScope] to exempt
+ * chips, pills, badges, and launch buttons from global poster and text scaling.
+ */
+val LocalBaseFontScale = staticCompositionLocalOf { 1.0f }
+
+/**
+ * Scopes chips, pills, status badges, and launch buttons (`Heat` / `Ultra`) so they remain
+ * strictly exempt from user-configured global Poster Size and Text Size scaling.
+ */
+@Composable
+fun UnscaledChipScope(content: @Composable () -> Unit) {
+    val currentDensity = LocalDensity.current
+    val baseFontScale = LocalBaseFontScale.current
+    val unscaledDensity = remember(currentDensity.density, baseFontScale) {
+        Density(
+            density = currentDensity.density,
+            fontScale = baseFontScale
+        )
+    }
+    CompositionLocalProvider(
+        LocalDensity provides unscaledDensity,
+        LocalPosterScale provides UiScalingConfig.POSTER_SCALE_DEFAULT,
+        LocalAppFontScale provides UiScalingConfig.FONT_SCALE_DEFAULT,
+        content = content
+    )
+}

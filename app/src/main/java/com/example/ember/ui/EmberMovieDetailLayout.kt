@@ -132,6 +132,7 @@ internal fun MovieReferenceDetailLayout(
     val header = state.activeImdbHeaderBar
     val summary = state.activeWatchSummary
     var selectedReviewForDialog by remember(card.key) { mutableStateOf<UserReviewItem?>(null) }
+    var showMovieInfoDialog by remember(card.key) { mutableStateOf(false) }
 
     val yearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
     val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
@@ -284,113 +285,120 @@ internal fun MovieReferenceDetailLayout(
                 )
             }
 
-            var addedMeta = false
-            yearText?.let {
-                MetaBadge(text = it, testTag = "header_meta_year")
-                addedMeta = true
-            }
-            ratedText?.let {
-                if (addedMeta) HeaderPipeDivider()
-                MetaBadge(text = it, testTag = "header_meta_mpaa")
-                addedMeta = true
-                ratingReasonCompact?.let { reason ->
-                    HeaderPipeDivider()
-                    Surface(
-                        color = ShowPillSurface,
-                        shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                        modifier = Modifier
-                            .semantics(mergeDescendants = true) {}
-                            .testTag("header_meta_rating_reason")
-                    ) {
-                        Text(
-                            text = reason,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFFD1D5DB),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+            UnscaledChipScope {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    var addedMeta = false
+                    yearText?.let {
+                        MetaBadge(text = it, testTag = "header_meta_year")
+                        addedMeta = true
+                    }
+                    ratedText?.let {
+                        if (addedMeta) HeaderPipeDivider()
+                        MetaBadge(text = it, testTag = "header_meta_mpaa")
+                        addedMeta = true
+                        ratingReasonCompact?.let { reason ->
+                            HeaderPipeDivider()
+                            Surface(
+                                color = ShowPillSurface,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("header_meta_rating_reason")
+                            ) {
+                                Text(
+                                    text = reason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFFD1D5DB),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    runtimeText?.let {
+                        if (addedMeta) HeaderPipeDivider()
+                        MetaBadge(text = it, testTag = "header_meta_runtime")
+                        addedMeta = true
+                    }
+                    if (!resolutionText.isNullOrBlank()) {
+                        if (addedMeta) HeaderPipeDivider()
+                        Surface(
+                            color = ShowVioletAccent.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .semantics(mergeDescendants = true) {}
+                                .testTag("header_meta_resolution")
+                        ) {
+                            Text(
+                                text = resolutionText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFD8B4FE),
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        addedMeta = true
+                    }
+                    if (!imdbScoreText.isNullOrBlank()) {
+                        if (addedMeta) HeaderPipeDivider()
+                        Surface(
+                            color = ShowPillSurface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier
+                                .semantics(mergeDescendants = true) {}
+                                .testTag("header_rating_imdb")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = "IMDb rating",
+                                    tint = TitleImdbGold,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
+                                Text(
+                                    text = "IMDb $imdbScoreText$votesSuffix",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        addedMeta = true
+                    }
+                    if (!rtText.isNullOrBlank()) {
+                        if (addedMeta) HeaderPipeDivider()
+                        RottenTomatoesBadge(
+                            scoreText = rtText,
+                            compact = true,
+                            testTag = "header_rating_rt"
+                        )
+                        addedMeta = true
+                    }
+                    if (!metascoreText.isNullOrBlank()) {
+                        if (addedMeta) HeaderPipeDivider()
+                        MetacriticBadge(
+                            scoreText = metascoreText,
+                            compact = true,
+                            testTag = "header_rating_metascore"
                         )
                     }
                 }
-            }
-            runtimeText?.let {
-                if (addedMeta) HeaderPipeDivider()
-                MetaBadge(text = it, testTag = "header_meta_runtime")
-                addedMeta = true
-            }
-            if (!resolutionText.isNullOrBlank()) {
-                if (addedMeta) HeaderPipeDivider()
-                Surface(
-                    color = ShowVioletAccent.copy(alpha = 0.28f),
-                    shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier
-                        .semantics(mergeDescendants = true) {}
-                        .testTag("header_meta_resolution")
-                ) {
-                    Text(
-                        text = resolutionText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFD8B4FE),
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-                addedMeta = true
-            }
-            if (!imdbScoreText.isNullOrBlank()) {
-                if (addedMeta) HeaderPipeDivider()
-                Surface(
-                    color = ShowPillSurface,
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                    modifier = Modifier
-                        .semantics(mergeDescendants = true) {}
-                        .testTag("header_rating_imdb")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = "IMDb rating",
-                            tint = TitleImdbGold,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
-                        Text(
-                            text = "IMDb $imdbScoreText$votesSuffix",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-                addedMeta = true
-            }
-            if (!rtText.isNullOrBlank()) {
-                if (addedMeta) HeaderPipeDivider()
-                RottenTomatoesBadge(
-                    scoreText = rtText,
-                    compact = true,
-                    testTag = "header_rating_rt"
-                )
-                addedMeta = true
-            }
-            if (!metascoreText.isNullOrBlank()) {
-                if (addedMeta) HeaderPipeDivider()
-                MetacriticBadge(
-                    scoreText = metascoreText,
-                    compact = true,
-                    testTag = "header_rating_metascore"
-                )
             }
         }
 
@@ -421,19 +429,20 @@ internal fun MovieReferenceDetailLayout(
             }
         }
 
-        // 2. Left 2:3 Poster + Right Primary Info, Watch Progress Card & Action Pills Row
+        // 2. Left 2:3 Poster (exact 128dp x 192dp parity with TV Show Details) + Right Primary Info,
+        //    Watch Progress Card anchored immediately above compact 36dp Action Pills Row flush with poster bottom
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("title_frozen_header"),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // Left Column: Vertical 2:3 Movie Poster Artwork Card
+            // Left Column: Exact 128dp x 192dp (2:3) Movie Poster Artwork Card
             Box(
                 modifier = Modifier
-                    .width(152.dp)
-                    .aspectRatio(2f / 3f)
+                    .width(UiScalingConfig.HERO_POSTER_WIDTH_DP)
+                    .height(UiScalingConfig.HERO_POSTER_HEIGHT_DP)
                     .clip(RoundedCornerShape(12.dp))
                     .background(ShowCardSurface)
                     .testTag("movie_detail_poster"),
@@ -452,252 +461,278 @@ internal fun MovieReferenceDetailLayout(
                         imageVector = Icons.Default.Movie,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(36.dp)
                     )
                 }
             }
 
-            // Right Column: Genres, Synopsis, Watch Progress Card, Action Pills Row
+            // Right Column: Top (Genres, Synopsis, optional CAM) + Bottom (Watch Progress Card directly above Action Pills Row)
+            // heightIn(min = 192.dp) + SpaceBetween keeps bottom edge of action chips flush with 192dp poster bottom edge.
             Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = UiScalingConfig.HERO_POSTER_HEIGHT_DP),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                if (card.genres.isNotEmpty()) {
-                    Text(
-                        text = card.genres.joinToString(" • "),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ShowVioletAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("movie_detail_genres")
-                    )
-                }
-
-                val synopsis = detail?.overview?.takeIf { it.isNotBlank() }
-                    ?: detail?.blurb?.takeIf { it.isNotBlank() }
-                if (!synopsis.isNullOrBlank()) {
-                    Text(
-                        text = synopsis,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFD1D5DB),
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("title_overview_text")
-                    )
-                }
-
-                // Inert red CAM badge positioned between description and action chips when CAM release
-                if (isCamRelease) {
-                    InertCamBadgeChip()
-                }
-
-                // Movie Watch Progress Card (00:00 — progress track — 01:37)
-                MovieWatchProgressCard(
-                    progressPercent = progressPercent,
-                    progressFraction = progressFraction,
-                    elapsedLabel = elapsedLabel,
-                    totalRuntimeLabel = totalRuntimeLabel,
-                    originalAirText = originalAirText,
-                    lastWatchedText = lastWatchedText
-                )
-
-                // Action Pills Row directly beneath Watch Progress Card
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                FlowRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusGroup()
-                        .testTag("title_detail_action_row"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    // 1. Icon-only Trailer chip (@trailer, no text label)
-                    TrakrIconOnlyChip(
-                        iconToken = TrakrIconToken.TRAILER,
-                        contentDescription = "Play Trailer",
-                        onClick = onOpenTrailer,
-                        enabled = !resolvedTrailerKey.isNullOrBlank(),
-                        testTag = "watch_trailer_button",
-                        size = 46.dp,
-                        iconSize = 22.dp,
-                        shape = CircleShape,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.primary,
-                        borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-                    )
-
-                    // 2. Circular Watchlist Bookmark button (opens multi-watchlist selector modal)
-                    Surface(
-                        onClick = onOpenWatchlistModal,
-                        shape = CircleShape,
-                        color = ShowCardSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (containingWatchlistCount > 0) TitleWatchlistGreen.copy(alpha = 0.8f)
-                            else Color.White.copy(alpha = 0.18f)
-                        ),
-                        modifier = Modifier
-                            .size(46.dp)
-                            .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
-                            .testTag("consolidated_watchlist_chip")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            TrakrStyleIcon(
-                                token = if (containingWatchlistCount > 0) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
-                                contentDescription = if (containingWatchlistCount > 0) {
-                                    "In Watchlist ($containingWatchlistCount)"
-                                } else {
-                                    "Add to Watchlist"
-                                },
-                                tint = if (containingWatchlistCount > 0) TitleWatchlistGreen else Color.White,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                    }
-
-                    // 3. Watch on Heat primary violet pill
-                    val actionPillShape = TrakrStyle.PillShape
-                    Button(
-                        onClick = onLaunchHeatVod,
-                        enabled = canShowHeatButton,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                        ),
-                        shape = actionPillShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-                        modifier = Modifier
-                            .heightIn(min = 46.dp)
-                            .focusRequester(primaryActionFocusRequester)
-                            .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
-                            .testTag("watch_heat_vod_button")
-                    ) {
-                        TrakrStyleIcon(
-                            token = TrakrIconToken.PLAY,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (card.genres.isNotEmpty()) {
                         Text(
-                            text = "Watch on Heat",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-
-                    // 4. Watch on Ultra secondary silver pill
-                    Button(
-                        onClick = onLaunchVodUltra,
-                        enabled = canShowUltraButton,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
-                        ),
-                        shape = actionPillShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-                        modifier = Modifier
-                            .heightIn(min = 46.dp)
-                            .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
-                            .testTag("watch_vod_ultra_button")
-                    ) {
-                        TrakrStyleIcon(
-                            token = TrakrIconToken.PLAY,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = "Watch on Ultra",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-
-                    // 5. Mark Watched pill button
-                    OutlinedButton(
-                        onClick = onToggleMovieWatched,
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isMovieWatched) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface,
-                            contentColor = if (isMovieWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isMovieWatched) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f)
-                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                        ),
-                        shape = actionPillShape,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 46.dp)
-                            .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
-                            .testTag("movie_watched_toggle_button")
-                    ) {
-                        TrakrStyleIcon(
-                            token = if (isMovieWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
-                            contentDescription = null,
-                            tint = if (isMovieWatched) TitleWatchlistGreen else Color(0xFFC4B5FD),
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (isMovieWatched) "Watched" else "Mark Watched",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = card.genres.joinToString(" • "),
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
+                            color = ShowVioletAccent,
                             maxLines = 1,
-                            softWrap = false
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("movie_detail_genres")
                         )
                     }
 
-                    // 6. Conditional compact Remove from Continue Watching pill when active
-                    if (isInContinueWatching) {
-                        OutlinedButton(
-                            onClick = onRemoveFromContinueWatching,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = ShowCardSurface,
-                                contentColor = TitleRtCoral
-                            ),
-                            border = BorderStroke(1.dp, TitleRtCoral.copy(alpha = 0.55f)),
-                            shape = actionPillShape,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .heightIn(min = 46.dp)
-                                .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
-                                .testTag("title_remove_continue_watching_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.RemoveCircleOutline,
-                                contentDescription = "Remove from Continue Watching",
-                                tint = TitleRtCoral,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = "Remove",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                    val synopsis = detail?.overview?.takeIf { it.isNotBlank() }
+                        ?: detail?.blurb?.takeIf { it.isNotBlank() }
+                    if (!synopsis.isNullOrBlank()) {
+                        Text(
+                            text = synopsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFD1D5DB),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("title_overview_text")
+                        )
                     }
 
-                    // 7. Personal 0–4 Rating Chip (Movie overview/detail level — persisted to Firebase)
-                    PersonalRatingChip(
-                        currentScore = personalRating,
-                        title = card.title,
-                        onSelectRating = onSetPersonalRating,
-                        testTag = "movie_personal_rating_chip"
-                    )
+                    // Inert red CAM badge positioned between description and progress/action chips when CAM release
+                    if (isCamRelease) {
+                        InertCamBadgeChip()
+                    }
                 }
+
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    // Movie Watch Progress Card (00:00 — progress track — 01:37) anchored directly above action chips
+                    MovieWatchProgressCard(
+                        progressPercent = progressPercent,
+                        progressFraction = progressFraction,
+                        elapsedLabel = elapsedLabel,
+                        totalRuntimeLabel = totalRuntimeLabel,
+                        originalAirText = originalAirText,
+                        lastWatchedText = lastWatchedText
+                    )
+
+                    // Action Pills Row flush with 192dp poster bottom, matching TV Show Details 36dp sizing & UnscaledChipScope.
+                    // Strict order: Info, Trailer, Watchlist, Rate, Mark as Watched, Watch on Heat, Watch on Ultra (+ Remove)
+                    val actionPillShape = TrakrStyle.PillShape
+                    val chipHeight = UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP
+                    UnscaledChipScope {
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusGroup()
+                                    .testTag("title_detail_action_row"),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                // 1. Info pill (opens full Movie Overview/Info modal matching Show Details)
+                                TrakrIconOnlyChip(
+                                    iconToken = TrakrIconToken.INFO,
+                                    contentDescription = "Movie Info",
+                                    onClick = { showMovieInfoDialog = true },
+                                    testTag = "movie_overview_info_button",
+                                    size = chipHeight,
+                                    iconSize = 18.dp,
+                                    shape = CircleShape,
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                                    modifier = Modifier.focusRequester(primaryActionFocusRequester)
+                                )
+
+                                // 2. Trailer pill (icon-only @trailer matching Show Details)
+                                TrakrIconOnlyChip(
+                                    iconToken = TrakrIconToken.TRAILER,
+                                    contentDescription = "Play Trailer",
+                                    onClick = onOpenTrailer,
+                                    enabled = !resolvedTrailerKey.isNullOrBlank(),
+                                    testTag = "watch_trailer_button",
+                                    size = chipHeight,
+                                    iconSize = 18.dp,
+                                    shape = CircleShape,
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                    borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                                )
+
+                                // 3. Watchlist bookmark pill (matching Show Details)
+                                Surface(
+                                    onClick = onOpenWatchlistModal,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.78f)
+                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                    ),
+                                    modifier = Modifier
+                                        .size(chipHeight)
+                                        .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
+                                        .testTag("consolidated_watchlist_chip")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        TrakrStyleIcon(
+                                            token = if (containingWatchlistCount > 0) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
+                                            contentDescription = if (containingWatchlistCount > 0) {
+                                                "In Watchlist ($containingWatchlistCount)"
+                                            } else {
+                                                "Add to Watchlist"
+                                            },
+                                            tint = if (containingWatchlistCount > 0) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+
+                                // 4. Rate pill (Personal 0–4 Rating Chip, compact 36dp matching Show Details)
+                                PersonalRatingChip(
+                                    currentScore = personalRating,
+                                    title = card.title,
+                                    onSelectRating = onSetPersonalRating,
+                                    compact = true,
+                                    testTag = "movie_personal_rating_chip"
+                                )
+
+                                // 5. Mark as Watched pill
+                                OutlinedButton(
+                                    onClick = onToggleMovieWatched,
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (isMovieWatched) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface,
+                                        contentColor = if (isMovieWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isMovieWatched) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f)
+                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                    ),
+                                    shape = actionPillShape,
+                                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(chipHeight)
+                                        .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
+                                        .testTag("movie_watched_toggle_button")
+                                ) {
+                                    TrakrStyleIcon(
+                                        token = if (isMovieWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
+                                        contentDescription = null,
+                                        tint = if (isMovieWatched) TitleWatchlistGreen else Color(0xFFC4B5FD),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isMovieWatched) "Watched" else "Mark as Watched",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+
+                                // 6. Watch on Heat primary violet pill
+                                Button(
+                                    onClick = onLaunchHeatVod,
+                                    enabled = canShowHeatButton,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                    ),
+                                    shape = actionPillShape,
+                                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(chipHeight)
+                                        .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
+                                        .testTag("watch_heat_vod_button")
+                                ) {
+                                    TrakrStyleIcon(
+                                        token = TrakrIconToken.PLAY,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Watch on Heat",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+
+                                // 7. Watch on Ultra secondary silver pill
+                                Button(
+                                    onClick = onLaunchVodUltra,
+                                    enabled = canShowUltraButton,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.secondary,
+                                        contentColor = MaterialTheme.colorScheme.onSecondary,
+                                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
+                                    ),
+                                    shape = actionPillShape,
+                                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(chipHeight)
+                                        .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
+                                        .testTag("watch_vod_ultra_button")
+                                ) {
+                                    TrakrStyleIcon(
+                                        token = TrakrIconToken.PLAY,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Watch on Ultra",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+
+                                // 8. Conditional compact Remove from Continue Watching pill when active
+                                if (isInContinueWatching) {
+                                    OutlinedButton(
+                                        onClick = onRemoveFromContinueWatching,
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = ShowCardSurface,
+                                            contentColor = TitleRtCoral
+                                        ),
+                                        border = BorderStroke(1.dp, TitleRtCoral.copy(alpha = 0.55f)),
+                                        shape = actionPillShape,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .height(chipHeight)
+                                            .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
+                                            .testTag("title_remove_continue_watching_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.RemoveCircleOutline,
+                                            contentDescription = "Remove from Continue Watching",
+                                            tint = TitleRtCoral,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "Remove",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -760,6 +795,29 @@ internal fun MovieReferenceDetailLayout(
                 }
             }
         }
+    }
+
+    // Full-Text D-Pad Scrollable Movie Info / Overview Dialog (opened from the Info pill)
+    if (showMovieInfoDialog) {
+        MovieOverviewDialog(
+            title = card.title,
+            yearText = yearText,
+            ratedText = ratedText,
+            advisoryReason = MpaaAdvisoryFormatter.formatReason(ratedText.orEmpty(), header?.mpaaReason),
+            runtimeText = runtimeText,
+            releaseDateText = originalAirText,
+            originatingService = resolvedOriginatingService,
+            imdbScoreText = imdbScoreText,
+            imdbVotesText = imdbVotesText,
+            rtText = rtText,
+            metascoreText = metascoreText,
+            genres = card.genres,
+            synopsis = detail?.overview?.takeIf { it.isNotBlank() }
+                ?: detail?.blurb?.takeIf { it.isNotBlank() }
+                ?: "No movie overview available yet.",
+            castNames = orderedMainCast.take(8).map { it.name },
+            onDismiss = { showMovieInfoDialog = false }
+        )
     }
 
     // Full-Text D-Pad Scrollable Review Reader Dialog
@@ -1052,6 +1110,134 @@ internal fun MovieReviewReaderDialog(
                     .heightIn(min = 48.dp)
                     .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
                     .testTag("movie_review_reader_close_button")
+            ) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun MovieOverviewDialog(
+    title: String,
+    yearText: String?,
+    ratedText: String?,
+    advisoryReason: String,
+    runtimeText: String?,
+    releaseDateText: String,
+    originatingService: String,
+    imdbScoreText: String?,
+    imdbVotesText: String?,
+    rtText: String?,
+    metascoreText: String?,
+    genres: List<String>,
+    synopsis: String,
+    castNames: List<String>,
+    onDismiss: () -> Unit
+) {
+    val bodyScroll = rememberScrollState()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ShowCardSurface,
+        shape = TrakrStyle.DialogShape,
+        modifier = Modifier.testTag("movie_overview_dialog"),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("movie_overview_title")
+                )
+                Text(
+                    text = "Movie Overview",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ShowVioletAccent
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(bodyScroll),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                UnscaledChipScope {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (originatingService.isNotBlank()) {
+                            TrakrOriginatingServiceBadge(
+                                serviceName = originatingService,
+                                testTag = "movie_overview_originating_service"
+                            )
+                        }
+                        yearText?.let { MetaBadge(text = it) }
+                        ratedText?.let { MetaBadge(text = it) }
+                        runtimeText?.let { MetaBadge(text = it) }
+                        if (!imdbScoreText.isNullOrBlank()) {
+                            val votes = imdbVotesText?.let { " ($it)" }.orEmpty()
+                            MetaBadge(text = "IMDb $imdbScoreText$votes")
+                        }
+                        if (!rtText.isNullOrBlank()) {
+                            RottenTomatoesBadge(scoreText = rtText, compact = true)
+                        }
+                        if (!metascoreText.isNullOrBlank()) {
+                            MetacriticBadge(scoreText = metascoreText, compact = true)
+                        }
+                    }
+                }
+                if (releaseDateText.isNotBlank() && releaseDateText != "—") {
+                    Text(
+                        text = "Release Date: $releaseDateText",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF9CA3AF)
+                    )
+                }
+                if (advisoryReason.isNotBlank()) {
+                    Text(
+                        text = advisoryReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFD1D5DB)
+                    )
+                }
+                if (genres.isNotEmpty()) {
+                    Text(
+                        text = genres.joinToString(" • "),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ShowVioletAccent
+                    )
+                }
+                Text(
+                    text = synopsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFE5E7EB),
+                    modifier = Modifier.testTag("movie_overview_synopsis")
+                )
+                if (castNames.isNotEmpty()) {
+                    Text(
+                        text = "Starring: ${castNames.joinToString(", ")}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF9CA3AF)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                    .testTag("movie_overview_close_button")
             ) {
                 Text("Close")
             }

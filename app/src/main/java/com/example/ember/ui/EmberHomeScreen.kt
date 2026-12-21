@@ -102,6 +102,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -1550,17 +1551,18 @@ internal fun NaboFocusedHeroBanner(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: Crisp 2:3 poster thumbnail
+            // Left: Crisp 2:3 poster thumbnail matching TV Show Detail parity (128dp x 192dp at 100% scale)
             val posterUrl = remember(hero.posterUrl) {
                 EmberCard.resolvePosterUrl(hero.posterUrl, width = 342)
             }
             var posterError by remember(posterUrl) { mutableStateOf(false) }
             Box(
                 modifier = Modifier
-                    .fillMaxHeight()
-                    .aspectRatio(2f / 3f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surface),
+                    .width(UiScalingConfig.HERO_POSTER_WIDTH_DP)
+                    .height(UiScalingConfig.HERO_POSTER_HEIGHT_DP)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .testTag("home_hero_poster"),
                 contentAlignment = Alignment.Center
             ) {
                 if (!posterUrl.isNullOrBlank() && !posterError) {
@@ -1591,7 +1593,7 @@ internal fun NaboFocusedHeroBanner(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight(),
+                    .heightIn(min = UiScalingConfig.HERO_POSTER_HEIGHT_DP),
                 verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
             ) {
                 Row(
@@ -1619,21 +1621,23 @@ internal fun NaboFocusedHeroBanner(
                         )
                     }
                     if (hero.contentRating.isNotBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                            modifier = Modifier.testTag("hero_content_rating")
-                        ) {
-                            Text(
-                                text = hero.contentRating,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                        UnscaledChipScope {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(4.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                                modifier = Modifier.testTag("hero_content_rating")
+                            ) {
+                                Text(
+                                    text = hero.contentRating,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                     if (hero.originatingService.isNotBlank()) {
@@ -1642,35 +1646,50 @@ internal fun NaboFocusedHeroBanner(
                             testTag = "hero_originating_service_badge"
                         )
                     }
-                    val showStatusBadge = remember(hero.isShow, hero.showStatus) {
+                    val endedOrCanceledBadge = remember(hero.isShow, hero.showStatus) {
                         if (hero.isShow) {
                             com.example.data.repository.EpisodeMilestoneTagger
                                 .resolveShowEndedOrCanceledBadge(hero.showStatus)
                         } else null
                     }
-                    if (showStatusBadge != null) {
-                        val badgeColor = if (showStatusBadge == "CANCELED") {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                        Surface(
-                            color = badgeColor.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(4.dp),
-                            border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.72f)),
-                            modifier = Modifier.testTag("hero_show_status_badge")
-                        ) {
-                            Text(
-                                text = showStatusBadge,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    letterSpacing = 0.5.sp
-                                ),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (showStatusBadge == "CANCELED") Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    val returningStatusBadge = remember(hero.isShow, hero.showStatus, hero.expectedReturnDateIso, endedOrCanceledBadge) {
+                        if (hero.isShow && endedOrCanceledBadge == null) {
+                            com.example.data.repository.ShowStatusFormatter.resolveReturningStatusLabel(
+                                showStatus = hero.showStatus,
+                                expectedReturnDateIso = hero.expectedReturnDateIso
                             )
+                        } else null
+                    }
+                    val showStatusBadge = endedOrCanceledBadge ?: returningStatusBadge
+                    if (showStatusBadge != null) {
+                        val isCanceled = showStatusBadge == "CANCELED"
+                        val isReturning = endedOrCanceledBadge == null
+                        val badgeColor = when {
+                            isCanceled -> MaterialTheme.colorScheme.error
+                            isReturning -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        UnscaledChipScope {
+                            Surface(
+                                color = badgeColor.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(4.dp),
+                                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.72f)),
+                                modifier = Modifier
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("hero_show_status_badge")
+                            ) {
+                                Text(
+                                    text = showStatusBadge,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        letterSpacing = 0.5.sp
+                                    ),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (isCanceled) Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                     if (hero.imdbRating.isNotBlank()) {

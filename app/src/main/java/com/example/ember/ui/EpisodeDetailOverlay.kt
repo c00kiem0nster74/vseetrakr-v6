@@ -265,15 +265,16 @@ fun EpisodeDetailOverlay(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(270.dp)
-                                .aspectRatio(16f / 9f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surface),
+                                .width(UiScalingConfig.HERO_POSTER_WIDTH_DP)
+                                .height(UiScalingConfig.HERO_POSTER_HEIGHT_DP)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .testTag("episode_detail_poster"),
                             contentAlignment = Alignment.Center
                         ) {
                             if (!detail.stillUrl.isNullOrBlank()) {
@@ -288,42 +289,49 @@ fun EpisodeDetailOverlay(
                                     imageVector = Icons.Default.Tv,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(40.dp)
                                 )
                             }
                             if (detail.isWatched) {
-                                Surface(
-                                    color = Color(0xFF10B981).copy(alpha = 0.92f),
-                                    shape = RoundedCornerShape(8.dp),
+                                Box(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
-                                        .padding(10.dp)
+                                        .padding(6.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = "Watched",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Text(
-                                            text = "Watched",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White
-                                        )
+                                    UnscaledChipScope {
+                                        Surface(
+                                            color = Color(0xFF10B981).copy(alpha = 0.92f),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CheckCircle,
+                                                    contentDescription = "Watched",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                                Text(
+                                                    text = "Watched",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
                         Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = UiScalingConfig.HERO_POSTER_HEIGHT_DP),
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 text = detail.overview.ifBlank {
@@ -331,13 +339,15 @@ fun EpisodeDetailOverlay(
                                     else "No episode overview available."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis
                             )
 
-                            // Detail Action Row: [ Info ] FIRST (default D-pad focus anchor),
-                            // followed by Watch on Heat VOD / VOD Ultra, Previous/Next Episode, Watched, Trailer
+                            // Detail Action Row flush with bottom edge of 192dp hero poster, exempt from global scaling
+                            UnscaledChipScope {
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier
                                     .focusGroup()
@@ -480,6 +490,7 @@ fun EpisodeDetailOverlay(
                                         Text(if (showInlineTrailer) "Hide Trailer" else "Trailer")
                                     }
                                 }
+                            }
                             }
 
                             if (showInlineTrailer && detail.trailerKey.isNotBlank()) {
