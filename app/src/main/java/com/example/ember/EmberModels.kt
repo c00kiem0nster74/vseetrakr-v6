@@ -161,7 +161,8 @@ data class FocusedMediaHeroUiModel(
     val focusKey: String = cardKey,
     val originatingService: String = "",
     val showStatus: String = "",
-    val expectedReturnDateIso: String = ""
+    val expectedReturnDateIso: String = "",
+    val genres: List<String> = emptyList()
 )
 
 /**
@@ -336,7 +337,7 @@ data class HomeRailConfigItem(
             ),
             CuratedHomeRailSpec(
                 railId = BUILTIN_IN_THEATERS_NOW,
-                title = "In Theaters Now",
+                title = "In Theatres Now",
                 sourceLabel = "CURATED • TMDB",
                 defaultOrder = 3,
                 mediaTypeHint = "movie",
@@ -363,7 +364,7 @@ data class HomeRailConfigItem(
             ),
             CuratedHomeRailSpec(
                 railId = BUILTIN_UPCOMING_MOVIES,
-                title = "Upcoming Movies",
+                title = "Coming Soon",
                 sourceLabel = "CURATED • TMDB",
                 defaultOrder = 6,
                 mediaTypeHint = "movie",
@@ -372,7 +373,7 @@ data class HomeRailConfigItem(
             ),
             CuratedHomeRailSpec(
                 railId = BUILTIN_UPCOMING_TV_SHOWS,
-                title = "Upcoming TV Shows",
+                title = "Coming Soon",
                 sourceLabel = "CURATED • TMDB",
                 defaultOrder = 7,
                 mediaTypeHint = "show",
@@ -381,7 +382,7 @@ data class HomeRailConfigItem(
             ),
             CuratedHomeRailSpec(
                 railId = BUILTIN_POPULAR_MOVIES,
-                title = "Popular Movies",
+                title = "Popular Now",
                 sourceLabel = "CURATED • TMDB",
                 defaultOrder = 8,
                 mediaTypeHint = "movie",
@@ -390,7 +391,7 @@ data class HomeRailConfigItem(
             ),
             CuratedHomeRailSpec(
                 railId = BUILTIN_POPULAR_TV,
-                title = "Popular TV",
+                title = "Popular Now",
                 sourceLabel = "CURATED • TMDB",
                 defaultOrder = 9,
                 mediaTypeHint = "show",

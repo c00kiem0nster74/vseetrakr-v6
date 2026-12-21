@@ -259,7 +259,8 @@ data class HeroMetadataEnrichment(
     val originatingService: String = "",
     val usStreamingServices: List<String> = emptyList(),
     val showStatus: String = "",
-    val expectedReturnDateIso: String = ""
+    val expectedReturnDateIso: String = "",
+    val genres: List<String> = emptyList()
 )
 
 data class TmdbCalendarWeekResult(
@@ -1574,7 +1575,8 @@ class MetadataRepository(
                 originatingService = originating,
                 usStreamingServices = combinedUs,
                 showStatus = tv.status?.trim().orEmpty(),
-                expectedReturnDateIso = resolveExpectedReturnDateIso(tv)
+                expectedReturnDateIso = resolveExpectedReturnDateIso(tv),
+                genres = tv.genres.map { it.name.trim() }.filter { it.isNotBlank() }
             )
         } else {
             val movie = runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull() ?: return@withContext null
@@ -1615,7 +1617,8 @@ class MetadataRepository(
                 posterUrl = fullPoster,
                 backdropUrl = fullBackdrop,
                 originatingService = originating,
-                usStreamingServices = usProviders
+                usStreamingServices = usProviders,
+                genres = movie.genres.map { it.name.trim() }.filter { it.isNotBlank() }
             )
         }
     }
@@ -3323,7 +3326,7 @@ class MetadataRepository(
                         val item = mapTmdbSearchItemToCurated(
                             dto = dto,
                             isShow = false,
-                            categoryTag = "Upcoming Movies",
+                            categoryTag = "Coming Soon",
                             sourceReason = "Releases ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
                         )
                         if (CamVideoDetector.shouldInclude(item.isCam, hideCam) &&
@@ -3353,7 +3356,7 @@ class MetadataRepository(
                         val item = mapTmdbSearchItemToCurated(
                             dto = dto,
                             isShow = false,
-                            categoryTag = "Upcoming Movies",
+                            categoryTag = "Coming Soon",
                             sourceReason = "Releases ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
                         )
                         if (CamVideoDetector.shouldInclude(item.isCam, hideCam) &&
@@ -3420,7 +3423,7 @@ class MetadataRepository(
                     val item = mapTmdbSearchItemToCurated(
                         dto = dto,
                         isShow = true,
-                        categoryTag = "Upcoming TV Shows",
+                        categoryTag = "Coming Soon",
                         sourceReason = "Premieres ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
                     )
                     if (CamVideoDetector.shouldInclude(item.isCam, hideCam) &&
@@ -3444,7 +3447,7 @@ class MetadataRepository(
                             val item = mapTmdbSearchItemToCurated(
                                 dto = dto,
                                 isShow = true,
-                                categoryTag = "Upcoming TV Shows",
+                                categoryTag = "Coming Soon",
                                 sourceReason = "Premieres ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
                             )
                             if (CamVideoDetector.shouldInclude(item.isCam, hideCam) &&
@@ -3506,7 +3509,7 @@ class MetadataRepository(
                 val item = mapTmdbSearchItemToCurated(
                     dto = dto,
                     isShow = false,
-                    categoryTag = "Popular Movies",
+                    categoryTag = "Popular Now",
                     sourceReason = "Popular on TMDB"
                 )
                 if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
@@ -3523,7 +3526,7 @@ class MetadataRepository(
                         card = card,
                         imdbId = card.imdbId.orEmpty(),
                         imdbRating = formatRatingOneDecimal(card.imdb),
-                        categoryTag = "Popular Movies",
+                        categoryTag = "Popular Now",
                         isCam = card.isCamRelease,
                         sourceReason = "Popular on Trakt"
                     )
@@ -3536,7 +3539,7 @@ class MetadataRepository(
                 catalogCards = catalogFallbackCards,
                 mediaType = "movie",
                 hideCam = hideCam,
-                categoryTag = "Popular Movies",
+                categoryTag = "Popular Now",
                 sourceReason = "Popular on vSeeBox",
                 limit = capped
             ).forEach { collected.putIfAbsent(it.card.key, it) }
@@ -3579,7 +3582,7 @@ class MetadataRepository(
                 val item = mapTmdbSearchItemToCurated(
                     dto = dto,
                     isShow = true,
-                    categoryTag = "Popular TV",
+                    categoryTag = "Popular Now",
                     sourceReason = "Popular on TMDB"
                 )
                 if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
@@ -3596,7 +3599,7 @@ class MetadataRepository(
                         card = card,
                         imdbId = card.imdbId.orEmpty(),
                         imdbRating = formatRatingOneDecimal(card.imdb),
-                        categoryTag = "Popular TV",
+                        categoryTag = "Popular Now",
                         isCam = card.isCamRelease,
                         sourceReason = "Popular on Trakt"
                     )
@@ -3609,7 +3612,7 @@ class MetadataRepository(
                 catalogCards = catalogFallbackCards,
                 mediaType = "show",
                 hideCam = hideCam,
-                categoryTag = "Popular TV",
+                categoryTag = "Popular Now",
                 sourceReason = "Popular on vSeeBox",
                 limit = capped
             ).forEach { collected.putIfAbsent(it.card.key, it) }
@@ -4071,12 +4074,21 @@ class MetadataRepository(
         weekStartIso: String,
         includeMovies: Boolean = true,
         trackedShowTmdbIds: Set<Int> = emptySet(),
-        limit: Int = 40
+        limit: Int = 48
     ): TmdbCalendarWeekResult = withContext(Dispatchers.IO) {
-        if (!isTmdbConfigured()) return@withContext TmdbCalendarWeekResult()
         val mondayIso = WatchProgressRepository.normalizeValidIsoDate(weekStartIso)
             ?: WatchProgressRepository.todayIsoDate()
         val sundayIso = addDaysIso(mondayIso, 6)
+        val todayIso = WatchProgressRepository.todayIsoDate()
+        if (!isTmdbConfigured()) {
+            return@withContext TmdbCalendarWeekResult(
+                entries = ResilientCuratedFallbackCatalog.calendarWeekFallback(
+                    weekStartIso = mondayIso,
+                    includeMovies = includeMovies,
+                    todayIso = todayIso
+                )
+            )
+        }
         val trackedKey = trackedShowTmdbIds.sorted().take(12).joinToString(",")
         val cacheKey = "$mondayIso|$includeMovies|$trackedKey|$limit"
         val now = nowProvider()
@@ -4086,10 +4098,9 @@ class MetadataRepository(
             }
         }
 
-        val todayIso = WatchProgressRepository.todayIsoDate()
         val entriesById = LinkedHashMap<String, com.example.model.CalendarEntry>()
         val serviceInfoMap = ConcurrentHashMap<String, com.example.ember.CachedCardServiceInfo>()
-        val sem = Semaphore(5)
+        val sem = Semaphore(6)
 
         // 1. TV Episodes airing in [mondayIso..sundayIso]
         val discoveredTv = runCatching {
@@ -4101,17 +4112,55 @@ class MetadataRepository(
             )
         }.getOrNull()?.results.orEmpty()
 
+        val onTheAirTv = runCatching {
+            tmdbService.getOnTheAirTv(page = 1)
+        }.getOrNull()?.results.orEmpty()
+
+        val discoveredTvById = discoveredTv.filter { it.id > 0 }.associateBy { it.id }
         val candidateTvIds = LinkedHashSet<Int>().apply {
             trackedShowTmdbIds.filter { it > 0 }.take(12).forEach { add(it) }
             discoveredTv.mapNotNull { it.id.takeIf { id -> id > 0 } }.take(24).forEach { add(it) }
+            onTheAirTv.mapNotNull { it.id.takeIf { id -> id > 0 } }.take(16).forEach { add(it) }
         }
 
         val tvEntries = coroutineScope {
             candidateTvIds.map { tvId ->
                 async {
                     sem.withPermit {
-                        val tv = runCatching { tmdbService.getTvDetails(tvId) }.getOrNull()
-                            ?: return@withPermit emptyList<com.example.model.CalendarEntry>()
+                        val tv = runCatching {
+                            tmdbService.getTvDetails(
+                                tvId = tvId,
+                                appendToResponse = "external_ids,watch/providers"
+                            )
+                        }.getOrNull()
+
+                        if (tv == null) {
+                            val fallbackDto = discoveredTvById[tvId] ?: return@withPermit emptyList<com.example.model.CalendarEntry>()
+                            val fallbackTitle = fallbackDto.name?.ifBlank { null } ?: fallbackDto.title?.ifBlank { null }
+                                ?: return@withPermit emptyList()
+                            val airIso = WatchProgressRepository.normalizeValidIsoDate(fallbackDto.firstAirDate)
+                                ?.takeIf { it in mondayIso..sundayIso } ?: mondayIso
+                            return@withPermit listOf(
+                                com.example.model.CalendarEntry(
+                                    id = "tmdb_tv_${tvId}_schedule_$airIso",
+                                    mediaKey = "show/$tvId",
+                                    title = fallbackTitle,
+                                    mediaType = com.example.model.MediaType.SHOW,
+                                    tmdbId = tvId,
+                                    traktId = 0,
+                                    overview = fallbackDto.overview.orEmpty(),
+                                    airDate = airIso,
+                                    firstAiredIso = "${airIso}T00:00:00Z",
+                                    posterUrl = resolvePosterWithFallback(fallbackDto.posterPath, fallbackDto.backdropPath),
+                                    backdropUrl = resolveBackdropWithFallback(fallbackDto.backdropPath, fallbackDto.posterPath),
+                                    tmdbRating = fallbackDto.voteAverage ?: 0.0,
+                                    isReleased = airIso <= todayIso,
+                                    isTracked = tvId in trackedShowTmdbIds,
+                                    isWatched = false
+                                )
+                            )
+                        }
+
                         val showTitle = tv.name.ifBlank { return@withPermit emptyList() }
                         val imdbId = tv.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }.orEmpty()
                         val networkNames = tv.networks.map { it.name }.filter { it.isNotBlank() }
@@ -4131,7 +4180,8 @@ class MetadataRepository(
                         val primaryNetwork = originating.ifBlank { networkNames.firstOrNull().orEmpty() }
                         val posterUrl = resolvePosterWithFallback(tv.posterPath, tv.backdropPath)
                         val backdropUrl = resolveBackdropWithFallback(tv.backdropPath, tv.posterPath)
-                        val lastMainSeason = tv.seasons.filter { it.seasonNumber > 0 }.maxOfOrNull { it.seasonNumber } ?: 0
+                        val mainSeasons = tv.seasons.filter { it.seasonNumber > 0 }
+                        val lastMainSeason = mainSeasons.maxOfOrNull { it.seasonNumber } ?: 0
                         val seasonEpCounts = tv.seasons.associate { it.seasonNumber to it.episodeCount }
 
                         val matchedEpisodes = mutableListOf<com.example.data.remote.TmdbEpisodeDto>()
@@ -4143,20 +4193,41 @@ class MetadataRepository(
                                 }
                             }
                         }
-                        if (matchedEpisodes.isEmpty() && lastMainSeason > 0) {
-                            val seasonDto = runCatching {
-                                tmdbService.getSeasonDetails(tvId, lastMainSeason)
-                            }.getOrNull()
-                            seasonDto?.episodes.orEmpty().forEach { ep ->
-                                val epAir = WatchProgressRepository.normalizeValidIsoDate(ep.airDate)
-                                if (epAir != null && epAir in mondayIso..sundayIso && ep.episodeNumber > 0) {
-                                    matchedEpisodes += ep
+
+                        // Prioritized multi-season scan so shows with an announced future season (e.g., S5 with 0 eps)
+                        // still resolve episodes from the currently airing active season (e.g., S4).
+                        if (matchedEpisodes.isEmpty()) {
+                            val candidateSeasons = LinkedHashSet<Int>().apply {
+                                tv.nextEpisodeToAir?.seasonNumber?.takeIf { it > 0 }?.let { add(it) }
+                                tv.lastEpisodeToAir?.seasonNumber?.takeIf { it > 0 }?.let { add(it) }
+                                mainSeasons
+                                    .filter { season ->
+                                        val sAir = WatchProgressRepository.normalizeValidIsoDate(season.airDate)
+                                        (sAir == null || sAir <= sundayIso) && season.episodeCount > 0
+                                    }
+                                    .sortedByDescending { it.seasonNumber }
+                                    .forEach { add(it.seasonNumber) }
+                                if (lastMainSeason > 0) add(lastMainSeason)
+                            }.take(2)
+
+                            for (seasonNum in candidateSeasons) {
+                                val seasonDto = runCatching {
+                                    tmdbService.getSeasonDetails(tvId, seasonNum)
+                                }.getOrNull()
+                                seasonDto?.episodes.orEmpty().forEach { ep ->
+                                    val epAir = WatchProgressRepository.normalizeValidIsoDate(ep.airDate)
+                                    if (epAir != null && epAir in mondayIso..sundayIso && ep.episodeNumber > 0) {
+                                        if (matchedEpisodes.none { it.seasonNumber == ep.seasonNumber && it.episodeNumber == ep.episodeNumber }) {
+                                            matchedEpisodes += ep
+                                        }
+                                    }
                                 }
+                                if (matchedEpisodes.isNotEmpty()) break
                             }
                         }
 
                         val isTracked = tvId in trackedShowTmdbIds
-                        matchedEpisodes.map { ep ->
+                        val built = matchedEpisodes.map { ep ->
                             val epAir = WatchProgressRepository.normalizeValidIsoDate(ep.airDate) ?: mondayIso
                             val totalInSeason = seasonEpCounts[ep.seasonNumber] ?: 0
                             val flags = EpisodeMilestoneTagger.computeFlags(
@@ -4204,6 +4275,44 @@ class MetadataRepository(
                                 showStatus = tv.status?.trim().orEmpty()
                             )
                         }
+
+                        if (built.isNotEmpty()) {
+                            built
+                        } else if (tvId in discoveredTvById) {
+                            // TMDB discover/tv explicitly matched this show for [mondayIso..sundayIso]
+                            val hintEp = tv.nextEpisodeToAir ?: tv.lastEpisodeToAir
+                            val fallbackAir = WatchProgressRepository.normalizeValidIsoDate(tv.firstAirDate)
+                                ?.takeIf { it in mondayIso..sundayIso }
+                                ?: mondayIso
+                            listOf(
+                                com.example.model.CalendarEntry(
+                                    id = "tmdb_tv_${tvId}_discover_$fallbackAir",
+                                    mediaKey = "show/$tvId",
+                                    title = showTitle,
+                                    mediaType = com.example.model.MediaType.SHOW,
+                                    tmdbId = tvId,
+                                    traktId = 0,
+                                    imdbId = imdbId,
+                                    seasonNumber = hintEp?.seasonNumber?.takeIf { it > 0 },
+                                    episodeNumber = hintEp?.episodeNumber?.takeIf { it > 0 },
+                                    episodeTitle = hintEp?.name.orEmpty(),
+                                    overview = tv.overview,
+                                    airDate = fallbackAir,
+                                    firstAiredIso = "${fallbackAir}T00:00:00Z",
+                                    network = primaryNetwork,
+                                    posterUrl = posterUrl,
+                                    backdropUrl = backdropUrl,
+                                    runtimeMinutes = tv.episodeRunTime.firstOrNull { it > 0 } ?: 0,
+                                    tmdbRating = tv.voteAverage ?: 0.0,
+                                    isReleased = fallbackAir <= todayIso,
+                                    isTracked = isTracked,
+                                    isWatched = false,
+                                    showStatus = tv.status?.trim().orEmpty()
+                                )
+                            )
+                        } else {
+                            emptyList()
+                        }
                     }
                 }
             }.awaitAll().flatten()
@@ -4212,7 +4321,7 @@ class MetadataRepository(
 
         // 2. Movie releases in [mondayIso..sundayIso]
         if (includeMovies) {
-            val discoverMovies = runCatching {
+            val discoverMoviesUs = runCatching {
                 tmdbService.discoverMovies(
                     sortBy = "popularity.desc",
                     primaryReleaseDateGte = mondayIso,
@@ -4227,11 +4336,33 @@ class MetadataRepository(
                 val rel = WatchProgressRepository.normalizeValidIsoDate(dto.releaseDate)
                 rel != null && rel in mondayIso..sundayIso
             }
+            val nowPlayingMovies = runCatching {
+                tmdbService.getNowPlayingMovies(region = "US", page = 1)
+            }.getOrNull()?.results.orEmpty().filter { dto ->
+                val rel = WatchProgressRepository.normalizeValidIsoDate(dto.releaseDate)
+                rel != null && rel in mondayIso..sundayIso
+            }
 
-            val movieDtos = (discoverMovies + upcomingMovies)
+            var movieDtos = (discoverMoviesUs + upcomingMovies + nowPlayingMovies)
                 .filter { it.id > 0 }
                 .distinctBy { it.id }
                 .take(18)
+
+            // Secondary global pass if US regional release window returned no movies
+            if (movieDtos.isEmpty()) {
+                movieDtos = runCatching {
+                    tmdbService.discoverMovies(
+                        sortBy = "popularity.desc",
+                        primaryReleaseDateGte = mondayIso,
+                        primaryReleaseDateLte = sundayIso,
+                        region = null,
+                        page = 1
+                    )
+                }.getOrNull()?.results.orEmpty()
+                    .filter { it.id > 0 }
+                    .distinctBy { it.id }
+                    .take(18)
+            }
 
             val movieEntries = coroutineScope {
                 movieDtos.map { dto ->
@@ -4240,7 +4371,12 @@ class MetadataRepository(
                             val relIso = WatchProgressRepository.normalizeValidIsoDate(dto.releaseDate)
                                 ?: return@withPermit null
                             if (relIso !in mondayIso..sundayIso) return@withPermit null
-                            val mv = runCatching { tmdbService.getMovieDetails(dto.id) }.getOrNull()
+                            val mv = runCatching {
+                                tmdbService.getMovieDetails(
+                                    movieId = dto.id,
+                                    appendToResponse = "external_ids,watch/providers"
+                                )
+                            }.getOrNull()
                             val imdbId = mv?.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }
                                 ?: mv?.imdbId?.takeIf { it.startsWith("tt", true) }
                                 ?: ""
@@ -4286,6 +4422,24 @@ class MetadataRepository(
                 }.awaitAll().filterNotNull()
             }
             movieEntries.forEach { entriesById.putIfAbsent(it.id, it) }
+        }
+
+        // 3. Resilient fallback safety net: guarantee neither Shows nor Movies calendar renders completely blank
+        val hasTv = entriesById.values.any { it.mediaType == com.example.model.MediaType.SHOW }
+        val hasMovies = entriesById.values.any { it.mediaType == com.example.model.MediaType.MOVIE }
+        if (!hasTv || (includeMovies && !hasMovies)) {
+            val fallbackEntries = ResilientCuratedFallbackCatalog.calendarWeekFallback(
+                weekStartIso = mondayIso,
+                includeMovies = includeMovies,
+                todayIso = todayIso
+            )
+            fallbackEntries.forEach { entry ->
+                val needEntry = (entry.mediaType == com.example.model.MediaType.SHOW && !hasTv) ||
+                    (entry.mediaType == com.example.model.MediaType.MOVIE && includeMovies && !hasMovies)
+                if (needEntry) {
+                    entriesById.putIfAbsent(entry.id, entry)
+                }
+            }
         }
 
         val sortedEntries = entriesById.values

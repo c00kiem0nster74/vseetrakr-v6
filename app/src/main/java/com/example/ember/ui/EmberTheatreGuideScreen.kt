@@ -876,11 +876,25 @@ private fun TheatreGuideHeroPanel(
                         }
                     }
 
-                    // Row 2: Theatrical Release Date, MPAA, Runtime, IMDb + Votes, Rotten Tomatoes %, Metascore
+                    // Row 2: Genres, Theatrical Release Date, MPAA, Runtime, IMDb + Votes, Rotten Tomatoes %, Metascore
                     LazyRow(
+                        modifier = Modifier.padding(top = 2.dp, bottom = 3.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (item.card.genres.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = item.card.genres.take(3).joinToString(" • "),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("theatre_hero_genres")
+                                )
+                            }
+                        }
                         if (releaseLabel.isNotBlank()) {
                             item {
                                 Surface(
@@ -1146,32 +1160,6 @@ private fun TheatreGuideHeroPanel(
                             Text(
                                 text = if (isReminderSet) "Reminder Set" else "Release Reminder",
                                 color = if (isReminderSet) TheatreOnlyAmber else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = onOpenDetails,
-                            shape = actionBtnShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .heightIn(min = 42.dp)
-                                .tvSelectionOutline(shape = actionBtnShape, focusScale = 1.0f)
-                                .testTag("discover_open_details_button")
-                        ) {
-                            Icon(
-                                Icons.Default.Info,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                "Details",
-                                color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false

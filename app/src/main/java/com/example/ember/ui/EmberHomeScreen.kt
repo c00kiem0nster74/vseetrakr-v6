@@ -18,6 +18,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -738,7 +740,8 @@ fun EmberHomeScreen(
                 progressFraction = fraction,
                 posterUrl = card.posterAt(342),
                 focusMode = focusMode,
-                originatingService = card.originatingService()
+                originatingService = card.originatingService(),
+                genres = card.genres
             )
         }
     }
@@ -1454,6 +1457,7 @@ private fun QuickActionMenuRow(
  * air date / last watched / episode progress summary over a darkened backdrop scrim.
  * Pressing OK when [onClick] is provided opens EmberTitleOverlay for that title.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NaboFocusedHeroBanner(
     hero: FocusedMediaHeroUiModel?,
@@ -1544,12 +1548,14 @@ internal fun NaboFocusedHeroBanner(
                 )
         )
 
+        val isMovieHero = !hero.isShow || hero.focusMode == FocusedMediaFocusMode.MOVIE
+
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = if (isMovieHero) Alignment.Top else Alignment.CenterVertically
         ) {
             // Left: Crisp 2:3 poster thumbnail matching TV Show Detail parity (128dp x 192dp at 100% scale)
             val posterUrl = remember(hero.posterUrl) {
@@ -1589,18 +1595,19 @@ internal fun NaboFocusedHeroBanner(
                 }
             }
 
-            // Center: Title, Year span, maturity rating badge, star rating, episode header, and multi-line synopsis
+            // Center: For Movies, title sits flush with poster top edge followed by full metadata details
+            // before description; for TV Shows, preserves existing vertical-center layout.
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = UiScalingConfig.HERO_POSTER_HEIGHT_DP),
-                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
+                verticalArrangement = if (isMovieHero) {
+                    Arrangement.Top
+                } else {
+                    Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
+                }
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                if (isMovieHero) {
                     Text(
                         text = hero.title,
                         style = MaterialTheme.typography.headlineLarge,
@@ -1608,110 +1615,236 @@ internal fun NaboFocusedHeroBanner(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .weight(1f, fill = false)
+                            .fillMaxWidth()
                             .testTag("hero_title")
                     )
-                    if (hero.yearDisplay.isNotBlank()) {
-                        Text(
-                            text = hero.yearDisplay,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            modifier = Modifier.testTag("hero_year")
-                        )
-                    }
-                    if (hero.contentRating.isNotBlank()) {
+
+                    val hasMovieMeta = hero.genres.isNotEmpty() ||
+                        hero.yearDisplay.isNotBlank() ||
+                        hero.contentRating.isNotBlank() ||
+                        hero.runtimeDisplay.isNotBlank() ||
+                        hero.originatingService.isNotBlank() ||
+                        hero.imdbRating.isNotBlank()
+                    if (hasMovieMeta) {
                         UnscaledChipScope {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(4.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                                modifier = Modifier.testTag("hero_content_rating")
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 5.dp, bottom = 7.dp)
+                                    .testTag("hero_movie_metadata_row"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                if (hero.genres.isNotEmpty()) {
+                                    Text(
+                                        text = hero.genres.take(3).joinToString(" • "),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("hero_genres")
+                                    )
+                                }
+                                if (hero.yearDisplay.isNotBlank()) {
+                                    Text(
+                                        text = hero.yearDisplay,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("hero_year")
+                                    )
+                                }
+                                if (hero.contentRating.isNotBlank()) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(4.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("hero_content_rating")
+                                    ) {
+                                        Text(
+                                            text = hero.contentRating,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (hero.runtimeDisplay.isNotBlank()) {
+                                    Text(
+                                        text = hero.runtimeDisplay,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("hero_movie_runtime")
+                                    )
+                                }
+                                if (hero.originatingService.isNotBlank()) {
+                                    Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                                        TrakrOriginatingServiceBadge(
+                                            serviceName = hero.originatingService,
+                                            testTag = "hero_originating_service_badge"
+                                        )
+                                    }
+                                }
+                                if (hero.imdbRating.isNotBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("hero_imdb_rating")
+                                    ) {
+                                        StyleKitIcon(
+                                            token = StyleKitIconToken.STAR,
+                                            contentDescription = "IMDb rating",
+                                            tint = HeroImdbGold,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = hero.imdbRating,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(6.dp))
+                    }
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = hero.title,
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("hero_title")
+                        )
+                        if (hero.yearDisplay.isNotBlank()) {
+                            Text(
+                                text = hero.yearDisplay,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.testTag("hero_year")
+                            )
+                        }
+                        if (hero.contentRating.isNotBlank()) {
+                            UnscaledChipScope {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(4.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                                    modifier = Modifier.testTag("hero_content_rating")
+                                ) {
+                                    Text(
+                                        text = hero.contentRating,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (hero.originatingService.isNotBlank()) {
+                            TrakrOriginatingServiceBadge(
+                                serviceName = hero.originatingService,
+                                testTag = "hero_originating_service_badge"
+                            )
+                        }
+                        val endedOrCanceledBadge = remember(hero.isShow, hero.showStatus) {
+                            if (hero.isShow) {
+                                com.example.data.repository.EpisodeMilestoneTagger
+                                    .resolveShowEndedOrCanceledBadge(hero.showStatus)
+                            } else null
+                        }
+                        val returningStatusBadge = remember(hero.isShow, hero.showStatus, hero.expectedReturnDateIso, endedOrCanceledBadge) {
+                            if (hero.isShow && endedOrCanceledBadge == null) {
+                                com.example.data.repository.ShowStatusFormatter.resolveReturningStatusLabel(
+                                    showStatus = hero.showStatus,
+                                    expectedReturnDateIso = hero.expectedReturnDateIso
+                                )
+                            } else null
+                        }
+                        val showStatusBadge = endedOrCanceledBadge ?: returningStatusBadge
+                        if (showStatusBadge != null) {
+                            val isCanceled = showStatusBadge == "CANCELED"
+                            val isReturning = endedOrCanceledBadge == null
+                            val badgeColor = when {
+                                isCanceled -> MaterialTheme.colorScheme.error
+                                isReturning -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            UnscaledChipScope {
+                                Surface(
+                                    color = badgeColor.copy(alpha = 0.22f),
+                                    shape = RoundedCornerShape(4.dp),
+                                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.72f)),
+                                    modifier = Modifier
+                                        .semantics(mergeDescendants = true) {}
+                                        .testTag("hero_show_status_badge")
+                                ) {
+                                    Text(
+                                        text = showStatusBadge,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            letterSpacing = 0.5.sp
+                                        ),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isCanceled) Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (hero.imdbRating.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.testTag("hero_imdb_rating")
+                            ) {
+                                StyleKitIcon(
+                                    token = StyleKitIconToken.STAR,
+                                    contentDescription = "IMDb rating",
+                                    tint = HeroImdbGold,
+                                    modifier = Modifier.size(15.dp)
+                                )
                                 Text(
-                                    text = hero.contentRating,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = hero.imdbRating,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    softWrap = false
                                 )
                             }
-                        }
-                    }
-                    if (hero.originatingService.isNotBlank()) {
-                        TrakrOriginatingServiceBadge(
-                            serviceName = hero.originatingService,
-                            testTag = "hero_originating_service_badge"
-                        )
-                    }
-                    val endedOrCanceledBadge = remember(hero.isShow, hero.showStatus) {
-                        if (hero.isShow) {
-                            com.example.data.repository.EpisodeMilestoneTagger
-                                .resolveShowEndedOrCanceledBadge(hero.showStatus)
-                        } else null
-                    }
-                    val returningStatusBadge = remember(hero.isShow, hero.showStatus, hero.expectedReturnDateIso, endedOrCanceledBadge) {
-                        if (hero.isShow && endedOrCanceledBadge == null) {
-                            com.example.data.repository.ShowStatusFormatter.resolveReturningStatusLabel(
-                                showStatus = hero.showStatus,
-                                expectedReturnDateIso = hero.expectedReturnDateIso
-                            )
-                        } else null
-                    }
-                    val showStatusBadge = endedOrCanceledBadge ?: returningStatusBadge
-                    if (showStatusBadge != null) {
-                        val isCanceled = showStatusBadge == "CANCELED"
-                        val isReturning = endedOrCanceledBadge == null
-                        val badgeColor = when {
-                            isCanceled -> MaterialTheme.colorScheme.error
-                            isReturning -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                        UnscaledChipScope {
-                            Surface(
-                                color = badgeColor.copy(alpha = 0.22f),
-                                shape = RoundedCornerShape(4.dp),
-                                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.72f)),
-                                modifier = Modifier
-                                    .semantics(mergeDescendants = true) {}
-                                    .testTag("hero_show_status_badge")
-                            ) {
-                                Text(
-                                    text = showStatusBadge,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        letterSpacing = 0.5.sp
-                                    ),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isCanceled) Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (hero.imdbRating.isNotBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier.testTag("hero_imdb_rating")
-                        ) {
-                            StyleKitIcon(
-                                token = StyleKitIconToken.STAR,
-                                contentDescription = "IMDb rating",
-                                tint = HeroImdbGold,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = hero.imdbRating,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
                         }
                     }
                 }
@@ -1763,7 +1896,7 @@ internal fun NaboFocusedHeroBanner(
                     text = descText,
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (showEpisodeHeader) 3 else 4,
+                    maxLines = if (showEpisodeHeader || isMovieHero) 3 else 4,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("hero_description")
                 )

@@ -251,7 +251,7 @@ internal fun MovieReferenceDetailLayout(
             .testTag("movie_detail_layout"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Top Header Bar aligned inline with GlobalClockOverlay
+        // 1. Clean Top Back Bar aligned inline with GlobalClockOverlay
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -260,7 +260,7 @@ internal fun MovieReferenceDetailLayout(
                 .focusGroup()
                 .testTag("title_imdb_info_row"),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             TvBackButton(
                 onClick = onClose,
@@ -268,138 +268,6 @@ internal fun MovieReferenceDetailLayout(
                 testTag = "title_back_button",
                 focusRequester = backFocusRequester
             )
-            Text(
-                text = card.title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            if (resolvedOriginatingService.isNotBlank()) {
-                TrakrOriginatingServiceBadge(
-                    serviceName = resolvedOriginatingService,
-                    testTag = "movie_detail_originating_service"
-                )
-            }
-
-            UnscaledChipScope {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    var addedMeta = false
-                    yearText?.let {
-                        MetaBadge(text = it, testTag = "header_meta_year")
-                        addedMeta = true
-                    }
-                    ratedText?.let {
-                        if (addedMeta) HeaderPipeDivider()
-                        MetaBadge(text = it, testTag = "header_meta_mpaa")
-                        addedMeta = true
-                        ratingReasonCompact?.let { reason ->
-                            HeaderPipeDivider()
-                            Surface(
-                                color = ShowPillSurface,
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                                modifier = Modifier
-                                    .semantics(mergeDescendants = true) {}
-                                    .testTag("header_meta_rating_reason")
-                            ) {
-                                Text(
-                                    text = reason,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color(0xFFD1D5DB),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    }
-                    runtimeText?.let {
-                        if (addedMeta) HeaderPipeDivider()
-                        MetaBadge(text = it, testTag = "header_meta_runtime")
-                        addedMeta = true
-                    }
-                    if (!resolutionText.isNullOrBlank()) {
-                        if (addedMeta) HeaderPipeDivider()
-                        Surface(
-                            color = ShowVioletAccent.copy(alpha = 0.28f),
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier
-                                .semantics(mergeDescendants = true) {}
-                                .testTag("header_meta_resolution")
-                        ) {
-                            Text(
-                                text = resolutionText,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFD8B4FE),
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                        addedMeta = true
-                    }
-                    if (!imdbScoreText.isNullOrBlank()) {
-                        if (addedMeta) HeaderPipeDivider()
-                        Surface(
-                            color = ShowPillSurface,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                            modifier = Modifier
-                                .semantics(mergeDescendants = true) {}
-                                .testTag("header_rating_imdb")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = "IMDb rating",
-                                    tint = TitleImdbGold,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
-                                Text(
-                                    text = "IMDb $imdbScoreText$votesSuffix",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                        addedMeta = true
-                    }
-                    if (!rtText.isNullOrBlank()) {
-                        if (addedMeta) HeaderPipeDivider()
-                        RottenTomatoesBadge(
-                            scoreText = rtText,
-                            compact = true,
-                            testTag = "header_rating_rt"
-                        )
-                        addedMeta = true
-                    }
-                    if (!metascoreText.isNullOrBlank()) {
-                        if (addedMeta) HeaderPipeDivider()
-                        MetacriticBadge(
-                            scoreText = metascoreText,
-                            compact = true,
-                            testTag = "header_rating_metascore"
-                        )
-                    }
-                }
-            }
         }
 
         if (state.isDetailLoading) {
@@ -429,8 +297,9 @@ internal fun MovieReferenceDetailLayout(
             }
         }
 
-        // 2. Left 2:3 Poster (exact 128dp x 192dp parity with TV Show Details) + Right Primary Info,
-        //    Watch Progress Card anchored immediately above compact 36dp Action Pills Row flush with poster bottom
+        // 2. Left 2:3 Poster (exact 128dp x 192dp parity with TV Show Details) + Right Hero Column:
+        //    Movie Title flush with poster top edge -> Inline Genre + Metadata Pills Row -> Synopsis ->
+        //    Watch Progress Card directly above compact 36dp Action Pills Row flush with poster bottom
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -466,7 +335,7 @@ internal fun MovieReferenceDetailLayout(
                 }
             }
 
-            // Right Column: Top (Genres, Synopsis, optional CAM) + Bottom (Watch Progress Card directly above Action Pills Row)
+            // Right Column: Title flush with poster top -> Inline Genre + Metadata Pills -> Synopsis -> Progress & Actions flush with bottom
             // heightIn(min = 192.dp) + SpaceBetween keeps bottom edge of action chips flush with 192dp poster bottom edge.
             Column(
                 modifier = Modifier
@@ -475,16 +344,187 @@ internal fun MovieReferenceDetailLayout(
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (card.genres.isNotEmpty()) {
-                        Text(
-                            text = card.genres.joinToString(" • "),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ShowVioletAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("movie_detail_genres")
-                        )
+                    Text(
+                        text = card.title,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("movie_detail_title")
+                    )
+
+                    // Inline Genre + Streaming Service, Year, MPAA, Runtime, Resolution & Ratings Row
+                    val hasInlineMetadata = card.genres.isNotEmpty() ||
+                        resolvedOriginatingService.isNotBlank() ||
+                        yearText != null ||
+                        ratedText != null ||
+                        runtimeText != null ||
+                        !resolutionText.isNullOrBlank() ||
+                        !imdbScoreText.isNullOrBlank() ||
+                        !rtText.isNullOrBlank() ||
+                        !metascoreText.isNullOrBlank()
+                    if (hasInlineMetadata) {
+                        UnscaledChipScope {
+                            FlowRow(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp, bottom = 4.dp)
+                                    .testTag("movie_detail_inline_metadata_row"),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                var addedMeta = false
+                                if (card.genres.isNotEmpty()) {
+                                    Text(
+                                        text = card.genres.joinToString(" • "),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ShowVioletAccent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("movie_detail_genres")
+                                    )
+                                    addedMeta = true
+                                }
+                                if (resolvedOriginatingService.isNotBlank()) {
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        TrakrOriginatingServiceBadge(
+                                            serviceName = resolvedOriginatingService,
+                                            testTag = "movie_detail_originating_service"
+                                        )
+                                    }
+                                    addedMeta = true
+                                }
+                                yearText?.let {
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        MetaBadge(text = it, testTag = "header_meta_year")
+                                    }
+                                    addedMeta = true
+                                }
+                                ratedText?.let {
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        MetaBadge(text = it, testTag = "header_meta_mpaa")
+                                    }
+                                    addedMeta = true
+                                    ratingReasonCompact?.let { reason ->
+                                        Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                        Surface(
+                                            color = ShowPillSurface,
+                                            shape = RoundedCornerShape(6.dp),
+                                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                                            modifier = Modifier
+                                                .align(Alignment.CenterVertically)
+                                                .semantics(mergeDescendants = true) {}
+                                                .testTag("header_meta_rating_reason")
+                                        ) {
+                                            Text(
+                                                text = reason,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color(0xFFD1D5DB),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                runtimeText?.let {
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        MetaBadge(text = it, testTag = "header_meta_runtime")
+                                    }
+                                    addedMeta = true
+                                }
+                                if (!resolutionText.isNullOrBlank()) {
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Surface(
+                                        color = ShowVioletAccent.copy(alpha = 0.28f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .semantics(mergeDescendants = true) {}
+                                            .testTag("header_meta_resolution")
+                                    ) {
+                                        Text(
+                                            text = resolutionText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFD8B4FE),
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    addedMeta = true
+                                }
+                                if (!imdbScoreText.isNullOrBlank()) {
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Surface(
+                                        color = ShowPillSurface,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .semantics(mergeDescendants = true) {}
+                                            .testTag("header_rating_imdb")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Star,
+                                                contentDescription = "IMDb rating",
+                                                tint = TitleImdbGold,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
+                                            Text(
+                                                text = "IMDb $imdbScoreText$votesSuffix",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                    addedMeta = true
+                                }
+                                if (!rtText.isNullOrBlank()) {
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        RottenTomatoesBadge(
+                                            scoreText = rtText,
+                                            compact = true,
+                                            testTag = "header_rating_rt"
+                                        )
+                                    }
+                                    addedMeta = true
+                                }
+                                if (!metascoreText.isNullOrBlank()) {
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        MetacriticBadge(
+                                            scoreText = metascoreText,
+                                            compact = true,
+                                            testTag = "header_rating_metascore"
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     val synopsis = detail?.overview?.takeIf { it.isNotBlank() }

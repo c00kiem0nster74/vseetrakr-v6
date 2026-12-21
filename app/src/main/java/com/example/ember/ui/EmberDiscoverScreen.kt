@@ -342,7 +342,8 @@ fun EmberDiscoverScreen(
                     originatingService = StreamingServiceCatalog.resolveOriginatingService(
                         services = card.services,
                         networks = item.networks + card.networks
-                    )
+                    ),
+                    genres = card.genres
                 )
             }
         }
@@ -628,15 +629,17 @@ fun EmberDiscoverScreen(
                         }
                     }
 
-                    // Icon-only @info chip (no text label)
-                    TrakrIconOnlyChip(
-                        iconToken = TrakrIconToken.INFO,
-                        contentDescription = "Info",
-                        onClick = { onOpenTitle(item.card) },
-                        size = TrakrStyle.CompactChipHeight,
-                        iconSize = 15.dp,
-                        testTag = "discover_open_details_button"
-                    )
+                    // Icon-only @info chip on Shows feed only (omitted on Movie Feed)
+                    if (activeMediaType != "movie" && item.card.isShow) {
+                        TrakrIconOnlyChip(
+                            iconToken = TrakrIconToken.INFO,
+                            contentDescription = "Info",
+                            onClick = { onOpenTitle(item.card) },
+                            size = TrakrStyle.CompactChipHeight,
+                            iconSize = 15.dp,
+                            testTag = "discover_open_details_button"
+                        )
+                    }
 
                     // Icon-only @trailer chip (no text label)
                     if (showTrailerBtn) {

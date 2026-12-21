@@ -122,6 +122,12 @@ data class TmdbWatchProvidersWrapperDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class TmdbGenreDto(
+    @param:Json(name = "id") val id: Int = 0,
+    @param:Json(name = "name") val name: String = ""
+)
+
+@JsonClass(generateAdapter = true)
 data class TmdbMovieDetailDto(
     @param:Json(name = "id") val id: Int = 0,
     @param:Json(name = "title") val title: String = "",
@@ -133,6 +139,7 @@ data class TmdbMovieDetailDto(
     @param:Json(name = "imdb_id") val imdbId: String? = null,
     @param:Json(name = "poster_path") val posterPath: String? = null,
     @param:Json(name = "backdrop_path") val backdropPath: String? = null,
+    @param:Json(name = "genres") val genres: List<TmdbGenreDto> = emptyList(),
     @param:Json(name = "external_ids") val externalIds: TmdbExternalIdsDto? = null,
     @param:Json(name = "release_dates") val releaseDates: TmdbReleaseDatesWrapperDto? = null,
     @param:Json(name = "reviews") val reviews: TmdbReviewsResponseDto? = null,
@@ -155,6 +162,7 @@ data class TmdbTvDetailDto(
     @param:Json(name = "vote_count") val voteCount: Int? = null,
     @param:Json(name = "poster_path") val posterPath: String? = null,
     @param:Json(name = "backdrop_path") val backdropPath: String? = null,
+    @param:Json(name = "genres") val genres: List<TmdbGenreDto> = emptyList(),
     @param:Json(name = "last_episode_to_air") val lastEpisodeToAir: TmdbEpisodeDto? = null,
     @param:Json(name = "next_episode_to_air") val nextEpisodeToAir: TmdbEpisodeDto? = null,
     @param:Json(name = "seasons") val seasons: List<TmdbSeasonBriefDto> = emptyList(),

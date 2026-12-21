@@ -1345,9 +1345,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             if (!force) {
                 delay(AutoRefreshThrottle.DEBOUNCE_MS)
             }
-            if (!_uiState.value.isTraktConnected) return@launch
-            val hasCached = calendarWeekCache.containsKey(normalizedMonday)
+            val cachedForWeek = calendarWeekCache[normalizedMonday]
+            val hasCached = !cachedForWeek.isNullOrEmpty()
             if (!force && hasCached && !autoRefreshThrottle.shouldRefresh(cacheKey)) {
+                if (_uiState.value.traktCalendar.isEmpty()) {
+                    _uiState.update { it.copy(calendarWeekStartIso = normalizedMonday, traktCalendar = cachedForWeek.orEmpty()) }
+                }
                 return@launch
             }
             if (_uiState.value.isCalendarLoading) return@launch
@@ -3823,10 +3826,21 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val combinedList = mergedRaw.values.toList()
-                if (combinedList.isNotEmpty() || tmdbResult != null) {
-                    val hydrated = withContext(Dispatchers.IO) { hydrateCalendarEntries(combinedList) }
-                    calendarWeekCache[normalizedMonday] = hydrated
-                    succeeded = true
+                val effectiveList = when {
+                    combinedList.isNotEmpty() -> combinedList
+                    !calendarWeekCache[normalizedMonday].isNullOrEmpty() -> calendarWeekCache[normalizedMonday].orEmpty()
+                    else -> com.example.data.repository.ResilientCuratedFallbackCatalog.calendarWeekFallback(
+                        weekStartIso = normalizedMonday,
+                        includeMovies = true,
+                        todayIso = WatchProgressRepository.todayIsoDate()
+                    )
+                }
+                if (effectiveList.isNotEmpty()) {
+                    val hydrated = withContext(Dispatchers.IO) { hydrateCalendarEntries(effectiveList) }
+                    if (hydrated.isNotEmpty()) {
+                        calendarWeekCache[normalizedMonday] = hydrated
+                    }
+                    succeeded = combinedList.isNotEmpty()
                     _uiState.update { state ->
                         if (state.calendarWeekStartIso == normalizedMonday) {
                             state.copy(
@@ -3853,6 +3867,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val watchedEps = state.watchedEpisodeKeys
         val watchedMoviesMap = state.movieWatchedMap
+        val allWatchlistKeys = state.allWatchlistMediaKeys()
         raw.map { entry ->
             async {
                 val isShow = entry.mediaType == MediaType.SHOW
@@ -3892,10 +3907,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     entry.isWatched || k1 in watchedEps || (k2.isNotEmpty() && k2 in watchedEps) || (k3.isNotEmpty() && k3 in watchedEps)
                 } else {
                     val movieKey = if (entry.tmdbId > 0) "movie_${entry.tmdbId}" else entry.mediaKey
+                    val altKey = if (entry.tmdbId > 0) "movie/${entry.tmdbId}" else entry.mediaKey
                     entry.isWatched ||
                         (entry.tmdbId > 0 && entry.tmdbId in watchedMovieTmdbIds) ||
-                        watchedMoviesMap[movieKey] == true
+                        watchedMoviesMap[movieKey] == true ||
+                        watchedMoviesMap[altKey] == true
                 }
+                val isInLocalWatchlist = entry.isTracked ||
+                    com.example.ember.ui.CalendarWeekEngine.isEntryOnAnyWatchlist(
+                        entry = entry,
+                        watchlistMediaKeys = allWatchlistKeys,
+                        watchlistMembershipByKey = state.watchlistMembershipByKey,
+                        vseeLists = state.vseeLists
+                    )
                 val isCam = entry.isCam || detail?.isCamRelease == true
                 val detailServices = detail?.services.orEmpty() + detail?.card?.services.orEmpty()
                 if (entry.tmdbId > 0 && (detailServices.isNotEmpty() || entry.network.isNotBlank())) {
@@ -3915,6 +3939,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     hasHeatVod = hasHeat || entry.resolvedHasHeatVod,
                     hasVodUltra = hasUltra || entry.resolvedHasVodUltra,
                     imdbRating = detail?.card?.imdb ?: entry.imdbRating,
+                    isTracked = isInLocalWatchlist,
                     isWatched = isWatched,
                     isCam = isCam
                 )
@@ -6514,7 +6539,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     focusKey = focusKey,
                     originatingService = originatingService,
                     showStatus = enrichment?.showStatus.orEmpty(),
-                    expectedReturnDateIso = enrichment?.expectedReturnDateIso.orEmpty()
+                    expectedReturnDateIso = enrichment?.expectedReturnDateIso.orEmpty(),
+                    genres = enrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres
                 )
             } else {
                 // Top-Level TV Show in focus (Watchlists, Search, Trending/Catalog rails):
@@ -6552,7 +6578,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     focusKey = focusKey,
                     originatingService = originatingService,
                     showStatus = enrichment?.showStatus.orEmpty(),
-                    expectedReturnDateIso = enrichment?.expectedReturnDateIso.orEmpty()
+                    expectedReturnDateIso = enrichment?.expectedReturnDateIso.orEmpty(),
+                    genres = enrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres
                 )
             }
         } else {
@@ -6590,7 +6617,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 isLoadingDetails = isLoadingDetails,
                 focusMode = FocusedMediaFocusMode.MOVIE,
                 focusKey = focusKey,
-                originatingService = originatingService
+                originatingService = originatingService,
+                genres = enrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres
             )
         }
     }
@@ -9318,7 +9346,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             focusKey = focusKey,
             originatingService = cachedEnrichment?.originatingService.orEmpty(),
             showStatus = cachedEnrichment?.showStatus.orEmpty(),
-            expectedReturnDateIso = cachedEnrichment?.expectedReturnDateIso.orEmpty()
+            expectedReturnDateIso = cachedEnrichment?.expectedReturnDateIso.orEmpty(),
+            genres = cachedEnrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres
         )
 
         _uiState.update {

@@ -417,10 +417,10 @@ object ResilientCuratedFallbackCatalog {
         val f4 = NewlyAvailableValidator.addDaysIso(todayIso, 65)
         val year = f1.take(4).toIntOrNull() ?: 2026
         return listOf(
-            curatedMovie(575265, "Mission: Impossible – The Final Reckoning", year, 8.0, listOf("Action", "Thriller"), "Upcoming Movies", "Releases ${WatchProgressRepository.formatIsoAirDate(f1)}", releaseDate = f1, trailerKey = "NOhDyUmT9z0", runtime = 152, overview = "Ethan Hunt confronts the culmination of every mission he has undertaken."),
-            curatedMovie(986056, "Thunderbolts*", year, 7.6, listOf("Action", "Sci-Fi"), "Upcoming Movies", "Releases ${WatchProgressRepository.formatIsoAirDate(f2)}", releaseDate = f2, trailerKey = "v-94Snw-H4o", runtime = 126, overview = "An unlikely squad of antiheroes faces a mission no one else will accept."),
-            curatedMovie(617126, "The Fantastic Four: First Steps", year, 7.9, listOf("Sci-Fi", "Action", "Adventure"), "Upcoming Movies", "Releases ${WatchProgressRepository.formatIsoAirDate(f3)}", releaseDate = f3, runtime = 130, overview = "Marvel's First Family defends a retro-futuristic world against a cosmic threat."),
-            curatedMovie(1061474, "Superman", year, 8.0, listOf("Action", "Adventure", "Sci-Fi"), "Upcoming Movies", "Releases ${WatchProgressRepository.formatIsoAirDate(f4)}", releaseDate = f4, runtime = 135, overview = "Clark Kent reconciles his Kryptonian heritage with his human upbringing as Metropolis's beacon of hope.")
+            curatedMovie(575265, "Mission: Impossible – The Final Reckoning", year, 8.0, listOf("Action", "Thriller"), "Coming Soon", "Releases ${WatchProgressRepository.formatIsoAirDate(f1)}", releaseDate = f1, trailerKey = "NOhDyUmT9z0", runtime = 152, overview = "Ethan Hunt confronts the culmination of every mission he has undertaken."),
+            curatedMovie(986056, "Thunderbolts*", year, 7.6, listOf("Action", "Sci-Fi"), "Coming Soon", "Releases ${WatchProgressRepository.formatIsoAirDate(f2)}", releaseDate = f2, trailerKey = "v-94Snw-H4o", runtime = 126, overview = "An unlikely squad of antiheroes faces a mission no one else will accept."),
+            curatedMovie(617126, "The Fantastic Four: First Steps", year, 7.9, listOf("Sci-Fi", "Action", "Adventure"), "Coming Soon", "Releases ${WatchProgressRepository.formatIsoAirDate(f3)}", releaseDate = f3, runtime = 130, overview = "Marvel's First Family defends a retro-futuristic world against a cosmic threat."),
+            curatedMovie(1061474, "Superman", year, 8.0, listOf("Action", "Adventure", "Sci-Fi"), "Coming Soon", "Releases ${WatchProgressRepository.formatIsoAirDate(f4)}", releaseDate = f4, runtime = 135, overview = "Clark Kent reconciles his Kryptonian heritage with his human upbringing as Metropolis's beacon of hope.")
         )
     }
 
@@ -431,25 +431,25 @@ object ResilientCuratedFallbackCatalog {
         val f4 = NewlyAvailableValidator.addDaysIso(todayIso, 58)
         val year = f1.take(4).toIntOrNull() ?: 2026
         return listOf(
-            curatedShow(157239, "Alien: Earth", year, 8.1, listOf("Sci-Fi", "Horror"), "Upcoming TV Shows", "Premieres ${WatchProgressRepository.formatIsoAirDate(f1)}", releaseDate = f1, runtime = 55, overview = "A crash-landed vessel brings a terrifying extraterrestrial discovery to Earth."),
-            curatedShow(224372, "A Knight of the Seven Kingdoms", year, 8.2, listOf("Drama", "Fantasy"), "Upcoming TV Shows", "Premieres ${WatchProgressRepository.formatIsoAirDate(f2)}", releaseDate = f2, runtime = 52, overview = "The adventures of Ser Duncan the Tall and his young squire Egg across Westeros."),
-            curatedShow(202555, "Daredevil: Born Again", year, 8.3, listOf("Action", "Crime", "Drama"), "Upcoming TV Shows", "Premieres ${WatchProgressRepository.formatIsoAirDate(f3)}", releaseDate = f3, runtime = 50, overview = "Matt Murdock fights for justice in Hell's Kitchen while Wilson Fisk pursues political power in New York."),
-            curatedShow(108978, "Reacher", year, 8.1, listOf("Action", "Crime", "Thriller"), "Upcoming TV Shows", "Premieres ${WatchProgressRepository.formatIsoAirDate(f4)}", releaseDate = f4, runtime = 49, overview = "Veteran military police investigator Jack Reacher enters a sprawling new conspiracy.")
+            curatedShow(157239, "Alien: Earth", year, 8.1, listOf("Sci-Fi", "Horror"), "Coming Soon", "Premieres ${WatchProgressRepository.formatIsoAirDate(f1)}", releaseDate = f1, runtime = 55, overview = "A crash-landed vessel brings a terrifying extraterrestrial discovery to Earth."),
+            curatedShow(224372, "A Knight of the Seven Kingdoms", year, 8.2, listOf("Drama", "Fantasy"), "Coming Soon", "Premieres ${WatchProgressRepository.formatIsoAirDate(f2)}", releaseDate = f2, runtime = 52, overview = "The adventures of Ser Duncan the Tall and his young squire Egg across Westeros."),
+            curatedShow(202555, "Daredevil: Born Again", year, 8.3, listOf("Action", "Crime", "Drama"), "Coming Soon", "Premieres ${WatchProgressRepository.formatIsoAirDate(f3)}", releaseDate = f3, runtime = 50, overview = "Matt Murdock fights for justice in Hell's Kitchen while Wilson Fisk pursues political power in New York."),
+            curatedShow(108978, "Reacher", year, 8.1, listOf("Action", "Crime", "Thriller"), "Coming Soon", "Premieres ${WatchProgressRepository.formatIsoAirDate(f4)}", releaseDate = f4, runtime = 49, overview = "Veteran military police investigator Jack Reacher enters a sprawling new conspiracy.")
         )
     }
 
     fun popularMovies(): List<CuratedDiscoverItem> = listOf(
-        curatedMovie(693134, "Dune: Part Two", 2024, 8.5, listOf("Sci-Fi", "Adventure"), "Popular Movies", "Popular on vSeeTrakr", runtime = 166, overview = "Paul Atreides unites with the Fremen on Arrakis."),
-        curatedMovie(533535, "Deadpool & Wolverine", 2024, 7.6, listOf("Action", "Comedy", "Sci-Fi"), "Popular Movies", "Popular on vSeeTrakr", runtime = 128, overview = "Deadpool teams up with Wolverine to save his universe."),
-        curatedMovie(1022789, "Inside Out 2", 2024, 7.6, listOf("Animation", "Family", "Comedy"), "Popular Movies", "Popular on vSeeTrakr", runtime = 96, overview = "Riley enters her teenage years as brand-new emotions arrive at Headquarters."),
-        curatedMovie(361743, "Top Gun: Maverick", 2022, 8.2, listOf("Action", "Drama"), "Popular Movies", "Popular on vSeeTrakr", runtime = 131, overview = "Maverick returns to train a new class of elite Navy fighter pilots.")
+        curatedMovie(693134, "Dune: Part Two", 2024, 8.5, listOf("Sci-Fi", "Adventure"), "Popular Now", "Popular on vSeeTrakr", runtime = 166, overview = "Paul Atreides unites with the Fremen on Arrakis."),
+        curatedMovie(533535, "Deadpool & Wolverine", 2024, 7.6, listOf("Action", "Comedy", "Sci-Fi"), "Popular Now", "Popular on vSeeTrakr", runtime = 128, overview = "Deadpool teams up with Wolverine to save his universe."),
+        curatedMovie(1022789, "Inside Out 2", 2024, 7.6, listOf("Animation", "Family", "Comedy"), "Popular Now", "Popular on vSeeTrakr", runtime = 96, overview = "Riley enters her teenage years as brand-new emotions arrive at Headquarters."),
+        curatedMovie(361743, "Top Gun: Maverick", 2022, 8.2, listOf("Action", "Drama"), "Popular Now", "Popular on vSeeTrakr", runtime = 131, overview = "Maverick returns to train a new class of elite Navy fighter pilots.")
     )
 
     fun popularTvShows(): List<CuratedDiscoverItem> = listOf(
-        curatedShow(126308, "Shōgun", 2024, 8.6, listOf("Drama", "Action"), "Popular TV", "Popular on vSeeTrakr", runtime = 58, overview = "In 1600s Japan, Lord Yoshii Toranaga fights for survival as an English navigator arrives."),
-        curatedShow(106379, "Fallout", 2024, 8.4, listOf("Sci-Fi", "Action", "Adventure"), "Popular TV", "Popular on vSeeTrakr", runtime = 56, overview = "In a post-apocalyptic Los Angeles, a Vault dweller ventures into the wasteland."),
-        curatedShow(94997, "House of the Dragon", 2022, 8.4, listOf("Drama", "Fantasy", "Action"), "Popular TV", "Popular on vSeeTrakr", runtime = 62, overview = "The internal succession war within House Targaryen at the height of its power."),
-        curatedShow(95396, "Severance", 2022, 8.7, listOf("Drama", "Mystery", "Sci-Fi"), "Popular TV", "Popular on vSeeTrakr", runtime = 50, overview = "Lumon Industries employees undergo a procedure separating work and home memories.")
+        curatedShow(126308, "Shōgun", 2024, 8.6, listOf("Drama", "Action"), "Popular Now", "Popular on vSeeTrakr", runtime = 58, overview = "In 1600s Japan, Lord Yoshii Toranaga fights for survival as an English navigator arrives."),
+        curatedShow(106379, "Fallout", 2024, 8.4, listOf("Sci-Fi", "Action", "Adventure"), "Popular Now", "Popular on vSeeTrakr", runtime = 56, overview = "In a post-apocalyptic Los Angeles, a Vault dweller ventures into the wasteland."),
+        curatedShow(94997, "House of the Dragon", 2022, 8.4, listOf("Drama", "Fantasy", "Action"), "Popular Now", "Popular on vSeeTrakr", runtime = 62, overview = "The internal succession war within House Targaryen at the height of its power."),
+        curatedShow(95396, "Severance", 2022, 8.7, listOf("Drama", "Mystery", "Sci-Fi"), "Popular Now", "Popular on vSeeTrakr", runtime = 50, overview = "Lumon Industries employees undergo a procedure separating work and home memories.")
     )
 
     fun topRatedMovies(): List<CuratedDiscoverItem> = listOf(
@@ -574,7 +574,7 @@ object ResilientCuratedFallbackCatalog {
             quality = "4K",
             isCam = false,
             availableOnVseeBox = true,
-            catalogStatus = if (categoryTag.startsWith("Upcoming")) "Coming Soon" else null,
+            catalogStatus = if (categoryTag == "Coming Soon" || categoryTag.startsWith("Upcoming")) "Coming Soon" else null,
             releaseDate = releaseDate,
             trailerKey = trailerKey,
             addedAt = addedAt
@@ -623,7 +623,7 @@ object ResilientCuratedFallbackCatalog {
             quality = "4K",
             isCam = false,
             availableOnVseeBox = true,
-            catalogStatus = if (categoryTag.startsWith("Upcoming")) "Coming Soon" else null,
+            catalogStatus = if (categoryTag == "Coming Soon" || categoryTag.startsWith("Upcoming")) "Coming Soon" else null,
             releaseDate = releaseDate,
             trailerKey = trailerKey,
             addedAt = addedAt,
@@ -643,5 +643,94 @@ object ResilientCuratedFallbackCatalog {
             sourceReason = sourceReason,
             runtimeMinutes = runtime
         )
+    }
+
+    /**
+     * Resilient fallback schedule for the 7-day Monday–Sunday calendar week when TMDB is
+     * unconfigured, offline, or returns an empty bucket. Guarantees non-empty, canonical
+     * TV Show and Movie entries across `[weekStartIso .. +6 days]`.
+     */
+    fun calendarWeekFallback(
+        weekStartIso: String,
+        includeMovies: Boolean = true,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): List<com.example.model.CalendarEntry> {
+        val mondayIso = NewlyAvailableValidator.normalizeIsoDate(weekStartIso)
+            ?: NewlyAvailableValidator.normalizeIsoDate(todayIso)
+            ?: "2026-06-01"
+        val cleanToday = NewlyAvailableValidator.normalizeIsoDate(todayIso) ?: mondayIso
+
+        val showSeeds = (popularTvShows() + upcomingTvShows(cleanToday))
+            .distinctBy { it.card.tmdbId }
+            .take(7)
+        val fallbackNetworks = listOf("FX", "Prime Video", "HBO", "Apple TV+", "Netflix", "Disney+", "Hulu")
+        val tvEntries = showSeeds.mapIndexed { idx, item ->
+            val airIso = NewlyAvailableValidator.addDaysIso(mondayIso, idx % 7)
+            val tmdbId = item.card.tmdbId
+            val seasonNum = 1 + (idx % 2)
+            val epNum = 1 + idx
+            val isPrem = epNum == 1
+            com.example.model.CalendarEntry(
+                id = "fallback_tv_${tmdbId}_s${seasonNum}_e${epNum}_$airIso",
+                mediaKey = "show/$tmdbId",
+                title = item.card.title,
+                mediaType = com.example.model.MediaType.SHOW,
+                tmdbId = tmdbId,
+                traktId = 0,
+                imdbId = item.imdbId,
+                seasonNumber = seasonNum,
+                episodeNumber = epNum,
+                episodeTitle = if (isPrem) "Season Premiere" else "Episode $epNum",
+                overview = item.overview,
+                airDate = airIso,
+                firstAiredIso = "${airIso}T20:00:00Z",
+                airTimeLabel = "8:00 PM",
+                network = item.networks.firstOrNull().orEmpty().ifBlank { fallbackNetworks[idx % fallbackNetworks.size] },
+                posterUrl = item.card.posterAt(342),
+                runtimeMinutes = item.runtimeMinutes.takeIf { it > 0 } ?: 52,
+                tmdbRating = item.card.imdb ?: 8.0,
+                imdbRating = item.card.imdb ?: 8.0,
+                isReleased = airIso <= cleanToday,
+                isTracked = false,
+                isWatched = false,
+                episodeType = if (isPrem) "season_premiere" else "standard",
+                isPremiere = isPrem,
+                isFinale = false,
+                showStatus = "Returning Series"
+            )
+        }
+
+        if (!includeMovies) return tvEntries
+
+        val movieSeeds = (popularMovies() + upcomingMovies(cleanToday))
+            .distinctBy { it.card.tmdbId }
+            .take(5)
+        val movieDayOffsets = listOf(1, 3, 4, 4, 5)
+        val movieEntries = movieSeeds.mapIndexed { idx, item ->
+            val airIso = NewlyAvailableValidator.addDaysIso(mondayIso, movieDayOffsets[idx % movieDayOffsets.size])
+            val tmdbId = item.card.tmdbId
+            com.example.model.CalendarEntry(
+                id = "fallback_movie_${tmdbId}_$airIso",
+                mediaKey = "movie/$tmdbId",
+                title = item.card.title,
+                mediaType = com.example.model.MediaType.MOVIE,
+                tmdbId = tmdbId,
+                traktId = 0,
+                imdbId = item.imdbId,
+                overview = item.overview,
+                airDate = airIso,
+                firstAiredIso = "${airIso}T00:00:00Z",
+                airTimeLabel = "",
+                network = item.networks.firstOrNull().orEmpty(),
+                posterUrl = item.card.posterAt(342),
+                runtimeMinutes = item.runtimeMinutes.takeIf { it > 0 } ?: 124,
+                tmdbRating = item.card.imdb ?: 7.8,
+                imdbRating = item.card.imdb ?: 7.8,
+                isReleased = airIso <= cleanToday,
+                isTracked = false,
+                isWatched = false
+            )
+        }
+        return (tvEntries + movieEntries).sortedBy { it.airDate }
     }
 }
