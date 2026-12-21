@@ -4085,7 +4085,8 @@ class MetadataRepository(
                 entries = ResilientCuratedFallbackCatalog.calendarWeekFallback(
                     weekStartIso = mondayIso,
                     includeMovies = includeMovies,
-                    todayIso = todayIso
+                    todayIso = todayIso,
+                    fallbackReason = "tmdb_api_key_unconfigured"
                 )
             )
         }
@@ -4431,7 +4432,8 @@ class MetadataRepository(
             val fallbackEntries = ResilientCuratedFallbackCatalog.calendarWeekFallback(
                 weekStartIso = mondayIso,
                 includeMovies = includeMovies,
-                todayIso = todayIso
+                todayIso = todayIso,
+                fallbackReason = "tmdb_calendar_empty_bucket(hasTv=$hasTv,hasMovies=$hasMovies)"
             )
             fallbackEntries.forEach { entry ->
                 val needEntry = (entry.mediaType == com.example.model.MediaType.SHOW && !hasTv) ||

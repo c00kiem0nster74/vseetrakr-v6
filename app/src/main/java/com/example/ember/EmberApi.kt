@@ -119,8 +119,13 @@ class EmberApi(
     suspend fun fetchTmdbArtwork(isShow: Boolean, tmdbId: Int): Pair<String?, String?> = withContext(Dispatchers.IO) {
         if (tmdbId <= 0) return@withContext (null to null)
         val key = BuildConfig.TMDB_API_KEY.trim()
-        if (key.isBlank() || key.startsWith("MY_")) return@withContext (null to null)
         val path = if (isShow) "tv/$tmdbId" else "movie/$tmdbId"
+        if (key.isBlank() || key.startsWith("MY_")) {
+            com.example.data.remote.TmdbDebugLogger.logWarn(
+                "TMDB API key not configured for GET https://api.themoviedb.org/3/$path"
+            )
+            return@withContext (null to null)
+        }
         val isJwt = key.startsWith("eyJ")
         val url = if (isJwt) {
             "https://api.themoviedb.org/3/$path"
@@ -130,10 +135,26 @@ class EmberApi(
         val req = Request.Builder().url(url).get().apply {
             if (isJwt) header("Authorization", "Bearer $key")
         }.build()
+        val redactedUrl = com.example.data.remote.TmdbDebugLogger.redactUrl(req.url)
+        val startNs = System.nanoTime()
         runCatching {
             http.newCall(req).execute().use { res ->
+                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                val bodyText = res.body?.string()
+                com.example.data.remote.TmdbDebugLogger.logHttpResponse(
+                    method = req.method,
+                    redactedUrl = redactedUrl,
+                    statusCode = res.code,
+                    elapsedMs = elapsedMs,
+                    bodyPreview = bodyText
+                )
                 if (!res.isSuccessful) return@use (null to null)
-                val obj = JSONObject(res.body?.string() ?: "{}")
+                val obj = try {
+                    JSONObject(bodyText ?: "{}")
+                } catch (e: org.json.JSONException) {
+                    com.example.data.remote.TmdbDebugLogger.logParseException("EmberApi.fetchTmdbArtwork($path)", e)
+                    return@use (null to null)
+                }
                 val posterPath = obj.optString("poster_path")
                 val backdropPath = obj.optString("backdrop_path")
                 val poster = if (posterPath.isNotBlank() && posterPath != "null") {
@@ -144,6 +165,14 @@ class EmberApi(
                 } else null
                 poster to backdrop
             }
+        }.onFailure { err ->
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+            com.example.data.remote.TmdbDebugLogger.logHttpFailure(
+                method = req.method,
+                redactedUrl = redactedUrl,
+                elapsedMs = elapsedMs,
+                throwable = err
+            )
         }.getOrDefault(null to null)
     }
 

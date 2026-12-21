@@ -61,7 +61,8 @@ data class DiagnosticSnapshot(
     val system: SystemDiagnosticDetails,
     val syncState: SyncStateDiagnostics,
     val lastCrashSummary: String?,
-    val crashLogs: List<CrashLogEntry>
+    val crashLogs: List<CrashLogEntry>,
+    val debugLogs: List<String> = emptyList()
 )
 
 data class DiagnosticExportResult(
@@ -166,7 +167,8 @@ class DiagnosticLogExporter(
             system = system,
             syncState = syncState,
             lastCrashSummary = lastCrash,
-            crashLogs = crashes
+            crashLogs = crashes,
+            debugLogs = DebugLogBuffer.snapshot()
         )
     }
 
@@ -251,6 +253,11 @@ class DiagnosticLogExporter(
                     appendLine()
                 }
             }
+            if (snapshot.debugLogs.isNotEmpty()) {
+                appendLine()
+                appendLine("[Debug Logs (${snapshot.debugLogs.size})]")
+                snapshot.debugLogs.forEach { line -> appendLine(line) }
+            }
         }
     )
 
@@ -306,6 +313,7 @@ class DiagnosticLogExporter(
             )
             snapshot.lastCrashSummary?.let { put("lastCrashSummary", redactSensitiveData(it)) }
             put("crashLogs", crashesArr)
+            put("debugLogs", JSONArray(snapshot.debugLogs.map(::redactSensitiveData)))
         }
         return redactSensitiveData(root.toString(2))
     }
@@ -366,7 +374,7 @@ class DiagnosticLogExporter(
                 .replace(Regex("ya29\\.[A-Za-z0-9_\\-.]+"), "ya29.[REDACTED]")
                 .replace(Regex("AIza[0-9A-Za-z_\\-]{20,}"), "AIza[REDACTED]")
                 .replace(
-                    Regex("(?i)(access_token|refresh_token|client_secret|id_token|api_key|password)\\s*[:=]\\s*\"?[^\\s\",}]+\"?"),
+                    Regex("(?i)(access_token|refresh_token|client_secret|id_token|api_key|password)\\s*[:=]\\s*\"?[^\\s\",}&]+\"?"),
                     "$1=[REDACTED]"
                 )
     }

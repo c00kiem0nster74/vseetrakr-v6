@@ -585,6 +585,10 @@ object MetadataApiFactory {
                         .build()
                     builder.url(newUrl)
                 }
+            } else {
+                TmdbDebugLogger.logWarn(
+                    "TMDB API key not configured for ${original.method} ${TmdbDebugLogger.redactUrl(original.url)}"
+                )
             }
             chain.proceed(builder.build())
         }
@@ -592,11 +596,12 @@ object MetadataApiFactory {
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .addInterceptor(authInterceptor)
+            .addInterceptor(TmdbDebugHttpInterceptor())
             .build()
         return Retrofit.Builder()
             .baseUrl(baseUrl)
             .client(okHttp)
-            .addConverterFactory(MoshiConverterFactory.create(createMoshi()))
+            .addConverterFactory(TmdbDebugMoshiConverterFactory(MoshiConverterFactory.create(createMoshi())))
             .build()
             .create(TmdbV3Service::class.java)
     }

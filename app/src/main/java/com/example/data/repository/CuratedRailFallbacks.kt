@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.remote.TmdbDebugLogger
 import com.example.ember.EmberCard
 import com.example.ember.HomeRailConfigItem
 import java.text.SimpleDateFormat
@@ -126,11 +127,12 @@ object ResilientCuratedFallbackCatalog {
         hideCam: Boolean,
         categoryTag: String,
         sourceReason: String,
-        limit: Int
+        limit: Int,
+        fallbackReason: String = "live_tmdb_empty_using_local_catalog"
     ): List<CuratedDiscoverItem> {
         val includeTv = mediaType == null || mediaType.equals("show", true) || mediaType.equals("tv", true)
         val includeMovies = mediaType == null || mediaType.equals("movie", true)
-        return catalogCards
+        val result = catalogCards
             .asSequence()
             .filter { card ->
                 val matchesType = (card.isShow && includeTv) || (!card.isShow && includeMovies)
@@ -153,6 +155,14 @@ object ResilientCuratedFallbackCatalog {
                 )
             }
             .toList()
+        if (result.isNotEmpty()) {
+            TmdbDebugLogger.logFallbackToCuratedCatalog(
+                caller = "fromCatalogCards($categoryTag, mediaType=${mediaType ?: "any"})",
+                reason = fallbackReason,
+                itemCount = result.size
+            )
+        }
+        return result
     }
 
     fun forRail(
@@ -161,12 +171,13 @@ object ResilientCuratedFallbackCatalog {
         hideCam: Boolean = true,
         todayIso: String = WatchProgressRepository.todayIsoDate(),
         holiday: SeasonalHoliday? = null,
-        limit: Int = 20
+        limit: Int = 20,
+        fallbackReason: String = "live_tmdb_empty_or_unavailable"
     ): List<CuratedDiscoverItem> {
         val raw = when (railId) {
             HomeRailConfigItem.BUILTIN_SEASONAL_PICKS -> seasonalPicks(todayIso, holiday)
             HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU -> recommendedForYou()
-            HomeRailConfigItem.BUILTIN_IN_THEATERS_NOW -> theatreGuide(todayIso)
+            HomeRailConfigItem.BUILTIN_IN_THEATERS_NOW -> theatreGuideInternal(todayIso)
             HomeRailConfigItem.BUILTIN_NEWLY_AVAILABLE -> newlyAvailable(todayIso)
             HomeRailConfigItem.BUILTIN_UPCOMING_TRAILERS -> upcomingTrailers(todayIso)
             HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES -> upcomingMovies(todayIso)
@@ -178,7 +189,13 @@ object ResilientCuratedFallbackCatalog {
             HomeRailConfigItem.BUILTIN_HALLMARK -> hallmarkCatalog()
             else -> recommendedForYou()
         }
-        return filterAndCap(raw, mediaType, hideCam, limit)
+        val result = filterAndCap(raw, mediaType, hideCam, limit)
+        TmdbDebugLogger.logFallbackToCuratedCatalog(
+            caller = "forRail($railId, mediaType=${mediaType ?: "any"})",
+            reason = fallbackReason,
+            itemCount = result.size
+        )
+        return result
     }
 
     fun forDiscoverCategory(
@@ -186,33 +203,55 @@ object ResilientCuratedFallbackCatalog {
         mediaType: String? = null,
         hideCam: Boolean = true,
         todayIso: String = WatchProgressRepository.todayIsoDate(),
-        limit: Int = 20
-    ): List<CuratedDiscoverItem> = when (category) {
-        DiscoverCategory.FULL_CATALOG ->
-            filterAndCap(
-                (newlyAvailable(todayIso) + popularMovies() + popularTvShows() + recommendedForYou() + seasonalPicks(todayIso, null))
-                    .distinctBy { it.card.key },
-                mediaType,
-                hideCam,
-                limit.coerceAtLeast(40)
-            )
-        DiscoverCategory.RECOMMENDED_FOR_YOU ->
-            filterAndCap(recommendedForYou(), mediaType, hideCam, limit)
-        DiscoverCategory.NEWLY_AVAILABLE ->
-            filterAndCap(newlyAvailable(todayIso), mediaType, hideCam, limit)
-        DiscoverCategory.POPULAR ->
-            filterAndCap(popularMovies() + popularTvShows(), mediaType, hideCam, limit)
-        DiscoverCategory.COMING_SOON ->
-            filterAndCap(upcomingMovies(todayIso) + upcomingTvShows(todayIso), mediaType, hideCam, limit)
-        DiscoverCategory.IN_THEATRES_NOW ->
-            filterAndCap(theatreGuide(todayIso), "movie", hideCam, limit)
-        DiscoverCategory.SEASONAL_PICKS ->
-            filterAndCap(seasonalPicks(todayIso, null), mediaType, hideCam, limit)
-        DiscoverCategory.HALLMARK ->
-            filterAndCap(hallmarkCatalog(), mediaType, hideCam, limit)
+        limit: Int = 20,
+        fallbackReason: String = "live_tmdb_empty_or_unavailable"
+    ): List<CuratedDiscoverItem> {
+        val result = when (category) {
+            DiscoverCategory.FULL_CATALOG ->
+                filterAndCap(
+                    (newlyAvailable(todayIso) + popularMovies() + popularTvShows() + recommendedForYou() + seasonalPicks(todayIso, null))
+                        .distinctBy { it.card.key },
+                    mediaType,
+                    hideCam,
+                    limit.coerceAtLeast(40)
+                )
+            DiscoverCategory.RECOMMENDED_FOR_YOU ->
+                filterAndCap(recommendedForYou(), mediaType, hideCam, limit)
+            DiscoverCategory.NEWLY_AVAILABLE ->
+                filterAndCap(newlyAvailable(todayIso), mediaType, hideCam, limit)
+            DiscoverCategory.POPULAR ->
+                filterAndCap(popularMovies() + popularTvShows(), mediaType, hideCam, limit)
+            DiscoverCategory.COMING_SOON ->
+                filterAndCap(upcomingMovies(todayIso) + upcomingTvShows(todayIso), mediaType, hideCam, limit)
+            DiscoverCategory.IN_THEATRES_NOW ->
+                filterAndCap(theatreGuideInternal(todayIso), "movie", hideCam, limit)
+            DiscoverCategory.SEASONAL_PICKS ->
+                filterAndCap(seasonalPicks(todayIso, null), mediaType, hideCam, limit)
+            DiscoverCategory.HALLMARK ->
+                filterAndCap(hallmarkCatalog(), mediaType, hideCam, limit)
+        }
+        TmdbDebugLogger.logFallbackToCuratedCatalog(
+            caller = "forDiscoverCategory(${category.name}, mediaType=${mediaType ?: "any"})",
+            reason = fallbackReason,
+            itemCount = result.size
+        )
+        return result
     }
 
-    fun theatreGuide(todayIso: String = WatchProgressRepository.todayIsoDate()): List<CuratedDiscoverItem> {
+    fun theatreGuide(
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        fallbackReason: String = "live_tmdb_now_playing_empty_or_unavailable"
+    ): List<CuratedDiscoverItem> {
+        val result = theatreGuideInternal(todayIso)
+        TmdbDebugLogger.logFallbackToCuratedCatalog(
+            caller = "theatreGuide",
+            reason = fallbackReason,
+            itemCount = result.size
+        )
+        return result
+    }
+
+    private fun theatreGuideInternal(todayIso: String = WatchProgressRepository.todayIsoDate()): List<CuratedDiscoverItem> {
         val d1 = NewlyAvailableValidator.addDaysIso(todayIso, -5)
         val d2 = NewlyAvailableValidator.addDaysIso(todayIso, -12)
         val d3 = NewlyAvailableValidator.addDaysIso(todayIso, -19)
@@ -653,7 +692,8 @@ object ResilientCuratedFallbackCatalog {
     fun calendarWeekFallback(
         weekStartIso: String,
         includeMovies: Boolean = true,
-        todayIso: String = WatchProgressRepository.todayIsoDate()
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        fallbackReason: String = "live_tmdb_calendar_empty_or_unavailable"
     ): List<com.example.model.CalendarEntry> {
         val mondayIso = NewlyAvailableValidator.normalizeIsoDate(weekStartIso)
             ?: NewlyAvailableValidator.normalizeIsoDate(todayIso)
@@ -700,7 +740,14 @@ object ResilientCuratedFallbackCatalog {
             )
         }
 
-        if (!includeMovies) return tvEntries
+        if (!includeMovies) {
+            TmdbDebugLogger.logFallbackToCuratedCatalog(
+                caller = "calendarWeekFallback($mondayIso, includeMovies=false)",
+                reason = fallbackReason,
+                itemCount = tvEntries.size
+            )
+            return tvEntries
+        }
 
         val movieSeeds = (popularMovies() + upcomingMovies(cleanToday))
             .distinctBy { it.card.tmdbId }
@@ -731,6 +778,12 @@ object ResilientCuratedFallbackCatalog {
                 isWatched = false
             )
         }
-        return (tvEntries + movieEntries).sortedBy { it.airDate }
+        val combined = (tvEntries + movieEntries).sortedBy { it.airDate }
+        TmdbDebugLogger.logFallbackToCuratedCatalog(
+            caller = "calendarWeekFallback($mondayIso, includeMovies=true)",
+            reason = fallbackReason,
+            itemCount = combined.size
+        )
+        return combined
     }
 }

@@ -19,6 +19,7 @@ class TmdbApi(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        .addInterceptor(TmdbDebugHttpInterceptor())
         .build()
 ) {
     companion object {
@@ -173,12 +174,17 @@ class TmdbApi(
                 }
                 client.newCall(buildRequest(builder)).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext 0
-                    val root = JSONObject(resp.body?.string() ?: "{}")
+                    val root = parseJsonObject(resp.body?.string(), "TmdbApi.findTmdbIdByTitle($path)")
+                        ?: return@withContext 0
                     val results = root.optJSONArray("results") ?: return@withContext 0
                     if (results.length() == 0) return@withContext 0
                     results.getJSONObject(0).optInt("id", 0)
                 }
-            } catch (_: Exception) {
+            } catch (e: org.json.JSONException) {
+                TmdbDebugLogger.logParseException("TmdbApi.findTmdbIdByTitle", e)
+                0
+            } catch (e: Exception) {
+                Log.w(TAG, "TMDB findTmdbIdByTitle failed: ${e.message}")
                 0
             }
         }
@@ -190,7 +196,8 @@ class TmdbApi(
                 .addQueryParameter("append_to_response", "release_dates,external_ids")
             client.newCall(buildRequest(builder)).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                val obj = JSONObject(resp.body?.string() ?: "{}")
+                val obj = parseJsonObject(resp.body?.string(), "TmdbApi.fetchMovieDetails($tmdbId)")
+                    ?: return@withContext null
                 val title = obj.optString("title").ifBlank { return@withContext null }
                 val releaseDate = obj.optString("release_date")
                 val year = releaseDate.take(4).toIntOrNull() ?: 0
@@ -227,6 +234,9 @@ class TmdbApi(
                     isCam = isCam
                 )
             }
+        } catch (e: org.json.JSONException) {
+            TmdbDebugLogger.logParseException("TmdbApi.fetchMovieDetails($tmdbId)", e)
+            null
         } catch (e: Exception) {
             Log.w(TAG, "TMDB movie detail failed: ${e.message}")
             null
@@ -241,7 +251,8 @@ class TmdbApi(
                     .addQueryParameter("append_to_response", "content_ratings,external_ids")
                 client.newCall(buildRequest(builder)).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext null
-                    val obj = JSONObject(resp.body?.string() ?: "{}")
+                    val obj = parseJsonObject(resp.body?.string(), "TmdbApi.fetchTvDetails($tmdbId)")
+                        ?: return@withContext null
                     val name = obj.optString("name").ifBlank { return@withContext null }
                     val firstAir = obj.optString("first_air_date")
                     val year = firstAir.take(4).toIntOrNull() ?: 0
@@ -323,6 +334,9 @@ class TmdbApi(
                     )
                     vodTitle to seasons
                 }
+            } catch (e: org.json.JSONException) {
+                TmdbDebugLogger.logParseException("TmdbApi.fetchTvDetails($tmdbId)", e)
+                null
             } catch (e: Exception) {
                 Log.w(TAG, "TMDB tv detail failed: ${e.message}")
                 null
@@ -341,7 +355,8 @@ class TmdbApi(
                 val builder = "$BASE_URL/tv/$tmdbId/season/$seasonNumber".toHttpUrl().newBuilder()
                 client.newCall(buildRequest(builder)).execute().use { resp ->
                     if (!resp.isSuccessful) return@withContext emptyList()
-                    val obj = JSONObject(resp.body?.string() ?: "{}")
+                    val obj = parseJsonObject(resp.body?.string(), "TmdbApi.fetchTvSeason($tmdbId,S$seasonNumber)")
+                        ?: return@withContext emptyList()
                     val epsArr = obj.optJSONArray("episodes") ?: return@withContext emptyList()
                     val seasonPoster = obj.optString("poster_path")
                     var maxEpNum = epsArr.length()
@@ -379,6 +394,9 @@ class TmdbApi(
                     }
                     result
                 }
+            } catch (e: org.json.JSONException) {
+                TmdbDebugLogger.logParseException("TmdbApi.fetchTvSeason($tmdbId,S$seasonNumber)", e)
+                emptyList()
             } catch (e: Exception) {
                 Log.w(TAG, "TMDB season failed: ${e.message}")
                 emptyList()
@@ -435,7 +453,9 @@ class TmdbApi(
                 .addQueryParameter("query", cleaned)
             client.newCall(buildRequest(builder)).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext null
-                val arr = JSONObject(resp.body?.string() ?: "{}").optJSONArray("results")
+                val root = parseJsonObject(resp.body?.string(), "TmdbApi.resolveKeywordId")
+                    ?: return@withContext null
+                val arr = root.optJSONArray("results")
                     ?: return@withContext null
                 var exactId: Int? = null
                 var firstId: Int? = null
@@ -522,7 +542,8 @@ class TmdbApi(
                     .addQueryParameter("external_source", "imdb_id")
                 client.newCall(buildRequest(findBuilder)).execute().use { resp ->
                     if (resp.isSuccessful) {
-                        val root = JSONObject(resp.body?.string() ?: "{}")
+                        val root = parseJsonObject(resp.body?.string(), "TmdbApi.findByImdb")
+                            ?: return@use
                         val tvResults = root.optJSONArray("tv_results")
                         val movieResults = root.optJSONArray("movie_results")
                         val chosenObj = if (mediaType == MediaType.SHOW) {
@@ -637,10 +658,20 @@ class TmdbApi(
             }
         }
 
+    private fun parseJsonObject(rawBody: String?, contextLabel: String): JSONObject? =
+        try {
+            JSONObject(rawBody ?: "{}")
+        } catch (e: org.json.JSONException) {
+            TmdbDebugLogger.logParseException(contextLabel, e)
+            null
+        }
+
     private fun executeList(urlBuilder: okhttp3.HttpUrl.Builder, forcedType: MediaType? = null): List<VodTitle> {
-        client.newCall(buildRequest(urlBuilder)).execute().use { resp ->
+        val request = buildRequest(urlBuilder)
+        val contextLabel = "TmdbApi.executeList(${TmdbDebugLogger.redactUrl(request.url)})"
+        client.newCall(request).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
-            val root = JSONObject(resp.body?.string() ?: "{}")
+            val root = parseJsonObject(resp.body?.string(), contextLabel) ?: return emptyList()
             val arr = root.optJSONArray("results") ?: return emptyList()
             val list = mutableListOf<VodTitle>()
             for (i in 0 until arr.length()) {

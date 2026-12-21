@@ -3832,7 +3832,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     else -> com.example.data.repository.ResilientCuratedFallbackCatalog.calendarWeekFallback(
                         weekStartIso = normalizedMonday,
                         includeMovies = true,
-                        todayIso = WatchProgressRepository.todayIsoDate()
+                        todayIso = WatchProgressRepository.todayIsoDate(),
+                        fallbackReason = "viewmodel_calendar_live_and_cache_empty"
                     )
                 }
                 if (effectiveList.isNotEmpty()) {
