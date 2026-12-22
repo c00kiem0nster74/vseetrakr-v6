@@ -237,6 +237,47 @@ interface PendingScrobbleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun enqueue(op: PendingScrobbleEntity): Long
 
+    @Query(
+        "DELETE FROM pending_scrobbles WHERE profileId = :profileId AND target = :target " +
+            "AND opType = :opType AND canonicalKey = :canonicalKey"
+    )
+    suspend fun deleteDuplicates(
+        profileId: String,
+        target: String,
+        opType: String,
+        canonicalKey: String
+    )
+
+    @Query("DELETE FROM pending_scrobbles WHERE target = 'trakt'")
+    suspend fun deleteAllTraktOnlyOps()
+
+    /**
+     * Outbox hygiene gate:
+     * - Skips enqueuing Trakt-only ops when `!isTraktActive` so re-enabling Trakt never replays stale errors.
+     * - Downgrades `TARGET_BOTH` to `TARGET_FIRESTORE` when `!isTraktActive`.
+     * - Deduplicates queued writes by `(profileId, target, opType, canonicalKey)`.
+     */
+    suspend fun enqueueIfEligible(
+        op: PendingScrobbleEntity,
+        isTraktActive: Boolean
+    ): Long {
+        val resolvedTarget = when (op.target) {
+            PendingScrobbleEntity.TARGET_TRAKT -> if (isTraktActive) op.target else return -1L
+            PendingScrobbleEntity.TARGET_BOTH -> if (isTraktActive) op.target else PendingScrobbleEntity.TARGET_FIRESTORE
+            else -> op.target
+        }
+        val normalized = if (resolvedTarget == op.target) op else op.copy(target = resolvedTarget)
+        if (normalized.canonicalKey.isNotBlank()) {
+            deleteDuplicates(
+                profileId = normalized.profileId,
+                target = normalized.target,
+                opType = normalized.opType,
+                canonicalKey = normalized.canonicalKey
+            )
+        }
+        return enqueue(normalized)
+    }
+
     @Query("DELETE FROM pending_scrobbles WHERE id = :id")
     suspend fun deleteById(id: Long)
 

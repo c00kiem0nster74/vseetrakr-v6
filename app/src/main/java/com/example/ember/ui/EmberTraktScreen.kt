@@ -176,7 +176,7 @@ fun EmberTraktScreen(
                 )
             }
 
-            if (state.isTraktConnected) {
+            if (state.isTraktActive) {
                 IconButton(
                     onClick = onRefreshTrakt,
                     modifier = Modifier
@@ -193,21 +193,7 @@ fun EmberTraktScreen(
             }
         }
 
-        if (!state.isTraktConnected) {
-            var autoRequested by remember { mutableStateOf(false) }
-            LaunchedEffect(state.isTraktConfigured, state.isTraktConnected) {
-                if (
-                    !autoRequested &&
-                    state.isTraktConfigured &&
-                    state.traktDeviceCode == null &&
-                    !state.isTraktPairingLoading &&
-                    state.traktPairingError == null
-                ) {
-                    autoRequested = true
-                    onConnectTrakt()
-                }
-            }
-
+        if (!state.isTraktActive) {
             TraktInlinePairingPanel(
                 state = state,
                 onConnectTrakt = onConnectTrakt,

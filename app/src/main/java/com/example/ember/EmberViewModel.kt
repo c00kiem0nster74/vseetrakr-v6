@@ -490,6 +490,13 @@ data class EmberUiState(
         return seen.values.toList()
     }
     /**
+     * Single canonical Trakt activation gate for UI and ViewModel logic:
+     * requires explicit opt-in (`traktSyncEnabled`) AND an active OAuth session (`isTraktConnected`).
+     */
+    val isTraktActive: Boolean
+        get() = traktSyncEnabled && isTraktConnected
+
+    /**
      * Returns all unified watchlist IDs that currently contain [card], combining the reactive
      * membership index with live vSeeBox lists and Trakt watchlist state.
      */
@@ -504,7 +511,7 @@ data class EmberUiState(
             }
         }
         if (isOnTraktWatchlist && activeCard?.key == card.key) {
-            if (unifiedWatchlists.any { it.id == "trakt_watchlist" } || isTraktConnected) {
+            if (unifiedWatchlists.any { it.id == "trakt_watchlist" } || isTraktActive) {
                 out.add("trakt_watchlist")
             }
         }
@@ -766,18 +773,23 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            combine(prefs.traktSyncEnabledFlow, prefs.isTraktConnected) { syncEnabled, connected ->
-                syncEnabled to connected
-            }.collectLatest { (syncEnabled, connected) ->
+            combine(
+                prefs.traktSyncEnabledFlow,
+                prefs.isTraktConnected,
+                prefs.isTraktActiveFlow
+            ) { syncEnabled, connected, active ->
+                Triple(syncEnabled, connected, active)
+            }.collectLatest { (syncEnabled, connected, active) ->
                 _uiState.update {
                     it.copy(
                         traktSyncEnabled = syncEnabled,
                         isTraktConnected = connected
                     )
                 }
-                if (syncEnabled && connected) {
+                if (active) {
                     refreshTraktAll()
                 } else {
+                    traktHub.setVipActive(false)
                     watchedMovieTmdbIds = emptySet()
                     watchlistTmdbKeys = emptySet()
                     traktUpNextFlow.value = emptyList()
@@ -789,7 +801,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             traktDisplayName = if (connected) it.traktDisplayName else null,
                             traktIsVip = if (connected) it.traktIsVip else false,
                             traktUpNext = emptyList(),
-                            traktCalendar = emptyList(),
+                            // Keep TMDB/Room fallback Calendar populated when Trakt is inactive
                             traktWatchlist = emptyList(),
                             traktCustomLists = emptyList(),
                             traktWatchedMovieKeys = emptySet(),
@@ -1362,7 +1374,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             if (!isStale) return@launch
             var succeeded = false
             try {
-                if (current.isTraktConnected) {
+                if (current.isTraktActive) {
                     refreshTraktAll()
                     runCatching {
                         withContext(Dispatchers.IO) {
@@ -2064,7 +2076,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 if (card.isShow) runCatching { api.episodes(card) }.getOrDefault(emptyList()) else emptyList()
             }
             val traktWatchedDeferred = async {
-                if (_uiState.value.isTraktConnected && card.isShow) {
+                if (_uiState.value.isTraktActive && card.isShow) {
                     runCatching { traktHub.fetchWatchedShowEpisodes(knownTraktId, card.tmdbId) }.getOrDefault(emptySet())
                 } else emptySet()
             }
@@ -2768,7 +2780,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             emberCardKey = card.key
                         )
                     }
-                    if (_uiState.value.isTraktConnected && card.tmdbId > 0) {
+                    if (_uiState.value.isTraktActive && card.tmdbId > 0) {
                         val traktId = traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId)
                         if (traktId > 0) traktHub.removeFromHistory(isTvShow = true, traktId = traktId, tmdbId = card.tmdbId)
                     }
@@ -2806,7 +2818,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             emberCardKey = card.key
                         )
                     }
-                    if (_uiState.value.isTraktConnected && card.tmdbId > 0) {
+                    if (_uiState.value.isTraktActive && card.tmdbId > 0) {
                         val traktId = traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId)
                         if (traktId > 0) traktHub.markAsWatched(isTvShow = true, traktId = traktId, tmdbId = card.tmdbId)
                     }
@@ -2884,7 +2896,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 } else emptySet()
             }
             val traktWatchedDeferred = async {
-                if (_uiState.value.isTraktConnected && card.isShow && card.tmdbId > 0) {
+                if (_uiState.value.isTraktActive && card.isShow && card.tmdbId > 0) {
                     runCatching { traktHub.fetchWatchedShowEpisodes(0, card.tmdbId) }.getOrDefault(emptySet())
                 } else emptySet()
             }
@@ -2971,7 +2983,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         if (!isPlayableUnit) return
 
         val traktId = _uiState.value.activeTraktId
-        val shouldScrobble = _uiState.value.isTraktConnected && _uiState.value.autoScrobbleTrakt
+        val shouldScrobble = _uiState.value.isTraktActive && _uiState.value.autoScrobbleTrakt
         val watchedThreshold = _uiState.value.watchedThreshold
 
         viewModelScope.launch {
@@ -3040,7 +3052,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         if (!card.isShow) {
             card.runtime?.takeIf { it > 0 }?.let { return it }
         }
-        if (traktAuth.isClientConfigured()) {
+        if (_uiState.value.isTraktActive && traktAuth.isClientConfigured()) {
             val vod = VodTitle(
                 mediaKey = if (card.isShow) "tv_${card.tmdbId}" else "movie_${card.tmdbId}",
                 title = card.title,
@@ -3209,7 +3221,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshTraktAll() {
-        if (!_uiState.value.traktSyncEnabled || !_uiState.value.isTraktConnected) return
+        if (!_uiState.value.isTraktActive) return
         viewModelScope.launch {
             val activeMonday = activeCalendarWeekMondayIso()
             _uiState.update {
@@ -3236,22 +3248,41 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             val calendarRaw = calendarDef.await()
             val watchlistRaw = watchlistDef.await()
             val customListsRaw = listsDef.await()
-            watchedMovieTmdbIds = watchedMoviesDef.await()
+            val fetchedWatchedMovies = watchedMoviesDef.await()
+            if (fetchedWatchedMovies.isNotEmpty()) watchedMovieTmdbIds = fetchedWatchedMovies
             val watchedShowTmdbIds = watchedShowsDef.await()
-            traktPlaybackFlow.value = playbackRaw
+            if (playbackRaw.isNotEmpty()) traktPlaybackFlow.value = playbackRaw
             val traktMovieKeys = watchedMovieTmdbIds.flatMap { id ->
                 listOf("movie_$id", "movie/$id")
             }.toSet()
             val traktShowKeys = watchedShowTmdbIds.flatMap { id ->
                 listOf("tv_$id", "show/$id")
             }.toSet()
-            watchlistTmdbKeys = watchlistRaw.mapNotNull { item ->
-                if (item.tmdbId > 0) "${if (item.isShow) "show" else "movie"}_${item.tmdbId}" else null
-            }.toSet()
+            if (watchlistRaw.isNotEmpty()) {
+                watchlistTmdbKeys = watchlistRaw.mapNotNull { item ->
+                    if (item.tmdbId > 0) "${if (item.isShow) "show" else "movie"}_${item.tmdbId}" else null
+                }.toSet()
+            }
 
-            // Hydrate calendar entries with Heat VOD / VOD Ultra badges, high-res fanart/backdrop, and watched flags
-            val hydratedCalendar = hydrateCalendarEntries(calendarRaw)
-            calendarWeekCache[activeMonday] = hydratedCalendar
+            // Hydrate calendar entries additively — NEVER let an empty/failed Trakt pull wipe existing TMDB/Room entries
+            val existingCalendar = calendarWeekCache[activeMonday].orEmpty()
+                .ifEmpty { _uiState.value.traktCalendar }
+            val hydratedCalendar = if (calendarRaw.isNotEmpty()) {
+                val traktHydrated = hydrateCalendarEntries(calendarRaw)
+                val mergedById = LinkedHashMap<String, CalendarEntry>()
+                traktHydrated.forEach { mergedById[it.id] = it }
+                existingCalendar.forEach { entry -> mergedById.putIfAbsent(entry.id, entry) }
+                mergedById.values.sortedWith(
+                    compareBy<CalendarEntry> { it.airDate }
+                        .thenBy { it.firstAiredIso.ifBlank { "9999" } }
+                        .thenBy { it.title.lowercase(Locale.US) }
+                )
+            } else {
+                existingCalendar
+            }
+            if (hydratedCalendar.isNotEmpty()) {
+                calendarWeekCache[activeMonday] = hydratedCalendar
+            }
 
             // Resolve Up Next items against watchonvseebox.com + Room/TMDB poster cache
             val resolvedUpNext = coroutineScope {
@@ -3555,12 +3586,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val episode = entry.episodeNumber
                 val resolvedTraktId = when {
                     entry.traktId > 0 -> entry.traktId
-                    _uiState.value.isTraktConnected && entry.tmdbId > 0 ->
+                    _uiState.value.isTraktActive && entry.tmdbId > 0 ->
                         runCatching { traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = entry.tmdbId) }
                             .getOrDefault(0)
                     else -> 0
                 }
-                val traktSyncedDirectly = if (_uiState.value.isTraktConnected) {
+                val traktSyncedDirectly = if (_uiState.value.isTraktActive) {
                     runCatching {
                         if (nextWatched) {
                             traktHub.markAsWatched(true, resolvedTraktId, entry.tmdbId, season, episode)
@@ -3613,12 +3644,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val resolvedTraktId = when {
                     entry.traktId > 0 -> entry.traktId
-                    _uiState.value.isTraktConnected && entry.tmdbId > 0 ->
+                    _uiState.value.isTraktActive && entry.tmdbId > 0 ->
                         runCatching { traktHub.resolveTraktIdFromTmdb(isTvShow = false, tmdbId = entry.tmdbId) }
                             .getOrDefault(0)
                     else -> 0
                 }
-                val traktSyncedDirectly = if (_uiState.value.isTraktConnected) {
+                val traktSyncedDirectly = if (_uiState.value.isTraktActive) {
                     runCatching {
                         if (nextWatched) {
                             traktHub.markAsWatched(false, resolvedTraktId, entry.tmdbId, null, null)
@@ -4121,22 +4152,45 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     fun markUpNextWatched(row: TraktUpNextCard) {
         viewModelScope.launch {
-            val ok = traktHub.markAsWatched(
-                isTvShow = true,
-                traktId = row.upNext.traktId,
-                tmdbId = row.upNext.tmdbId,
-                season = row.upNext.seasonNumber,
-                episode = row.upNext.episodeNumber
-            )
-            if (ok) {
-                row.emberCard?.let {
-                    EmberWatchedStore.markLocal(appContext, it.key, row.upNext.seasonNumber, row.upNext.episodeNumber)
+            val mediaKey = row.emberCard?.toProgressMediaKey()
+                ?: row.upNext.showMediaKey.ifBlank { "tv_${row.upNext.tmdbId}" }
+            runCatching {
+                watchProgressRepo.toggleEpisodeWatched(
+                    showMediaKey = mediaKey,
+                    seasonNumber = row.upNext.seasonNumber,
+                    episodeNumber = row.upNext.episodeNumber,
+                    watched = true,
+                    showTmdbId = row.upNext.tmdbId,
+                    showImdbId = row.upNext.imdbId,
+                    title = row.upNext.episodeTitle,
+                    airDate = row.upNext.airDate.takeIf { it.isNotBlank() },
+                    traktId = row.upNext.traktId,
+                    emberCardKey = row.emberCard?.key.orEmpty(),
+                    enqueueSync = true
+                )
+            }
+            row.emberCard?.let {
+                EmberWatchedStore.markLocal(appContext, it.key, row.upNext.seasonNumber, row.upNext.episodeNumber)
+            }
+            val epLabel = com.example.ember.ui.EpisodeCodeFormatter.format(row.upNext.seasonNumber, row.upNext.episodeNumber)
+            if (_uiState.value.isTraktActive) {
+                val ok = runCatching {
+                    traktHub.markAsWatched(
+                        isTvShow = true,
+                        traktId = row.upNext.traktId,
+                        tmdbId = row.upNext.tmdbId,
+                        season = row.upNext.seasonNumber,
+                        episode = row.upNext.episodeNumber
+                    )
+                }.getOrDefault(false)
+                if (ok) {
+                    showMessage("Marked ${row.upNext.title} $epLabel watched on Trakt")
+                    refreshTraktAll()
+                } else {
+                    showMessage("Marked ${row.upNext.title} $epLabel watched locally")
                 }
-                val epLabel = com.example.ember.ui.EpisodeCodeFormatter.format(row.upNext.seasonNumber, row.upNext.episodeNumber)
-                showMessage("Marked ${row.upNext.title} $epLabel watched on Trakt")
-                refreshTraktAll()
             } else {
-                showMessage("Could not update Trakt history")
+                showMessage("Marked ${row.upNext.title} $epLabel watched")
             }
         }
     }
@@ -4152,7 +4206,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val resolvedTraktId = when {
                 existingTraktId > 0 -> existingTraktId
-                _uiState.value.isTraktConnected && card.tmdbId > 0 ->
+                _uiState.value.isTraktActive && card.tmdbId > 0 ->
                     runCatching { traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId) }
                         .getOrDefault(0)
                 else -> 0
@@ -4161,8 +4215,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(activeTraktId = resolvedTraktId) }
             }
 
-            // Immediate Trakt sync when connected; enqueue WorkManager retry if offline or direct call fails
-            val traktSyncedDirectly = if (_uiState.value.isTraktConnected) {
+            // Immediate Trakt sync only when isTraktActive; local Room + Firestore always persist
+            val traktSyncedDirectly = if (_uiState.value.isTraktActive) {
                 runCatching {
                     if (nextWatched) {
                         traktHub.markAsWatched(true, resolvedTraktId, card.tmdbId, season, episode)
@@ -4232,7 +4286,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val code = WatchProgressRepository.formatEpisodeCode(season, episode)
-            if (_uiState.value.isTraktConnected) {
+            if (_uiState.value.isTraktActive) {
                 if (traktSyncedDirectly) {
                     showMessage(if (nextWatched) "Marked $code watched on Trakt" else "Removed $code from Trakt history")
                     refreshTraktAll()
@@ -4292,7 +4346,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val resolvedTraktId = when {
                 existingTraktId > 0 -> existingTraktId
-                _uiState.value.isTraktConnected && card.tmdbId > 0 ->
+                _uiState.value.isTraktActive && card.tmdbId > 0 ->
                     runCatching { traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId) }
                         .getOrDefault(0)
                 else -> 0
@@ -4301,7 +4355,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(activeTraktId = resolvedTraktId) }
             }
 
-            val traktSyncedDirectly = if (_uiState.value.isTraktConnected) {
+            val traktSyncedDirectly = if (_uiState.value.isTraktActive) {
                 runCatching {
                     if (watched) {
                         traktHub.markAsWatched(true, resolvedTraktId, card.tmdbId, fullSeasonNumber = seasonNumber)
@@ -4377,7 +4431,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val label = if (seasonNumber == 0) "Specials" else "Season $seasonNumber"
-            if (_uiState.value.isTraktConnected) {
+            if (_uiState.value.isTraktActive) {
                 if (traktSyncedDirectly) {
                     showMessage(if (watched) "Marked $label watched on Trakt" else "Removed $label from Trakt history")
                     refreshTraktAll()
@@ -4439,7 +4493,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val resolvedTraktId = when {
                 existingTraktId > 0 -> existingTraktId
-                _uiState.value.isTraktConnected && card.tmdbId > 0 ->
+                _uiState.value.isTraktActive && card.tmdbId > 0 ->
                     runCatching { traktHub.resolveTraktIdFromTmdb(isTvShow = true, tmdbId = card.tmdbId) }
                         .getOrDefault(0)
                 else -> 0
@@ -4448,8 +4502,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(activeTraktId = resolvedTraktId) }
             }
 
-            var allSeasonsSyncedOnTrakt = _uiState.value.isTraktConnected && seasonNums.isNotEmpty()
-            if (_uiState.value.isTraktConnected) {
+            var allSeasonsSyncedOnTrakt = _uiState.value.isTraktActive && seasonNums.isNotEmpty()
+            if (_uiState.value.isTraktActive) {
                 for (sNum in seasonNums) {
                     val ok = runCatching {
                         if (watched) {
@@ -4522,7 +4576,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
-            if (_uiState.value.isTraktConnected) {
+            if (_uiState.value.isTraktActive) {
                 if (allSeasonsSyncedOnTrakt) {
                     showMessage(if (watched) "Marked all aired seasons watched on Trakt" else "Removed all seasons from Trakt history")
                     refreshTraktAll()
@@ -4554,7 +4608,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     emberCardKey = card.key
                 )
             }
-            if (_uiState.value.isTraktConnected) {
+            if (_uiState.value.isTraktActive) {
                 val ok = if (currentlyWatched) {
                     traktHub.removeFromHistory(false, traktId, card.tmdbId)
                 } else {
@@ -4586,8 +4640,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleTraktWatchlist(card: EmberCard) {
-        if (!_uiState.value.isTraktConnected) {
-            showMessage("Connect Trakt.tv first to sync your watchlist.")
+        if (!_uiState.value.isTraktActive) {
+            showMessage("Enable and connect Optional Trakt Sync in Settings to sync your Trakt Watchlist.")
             return
         }
         val inList = _uiState.value.isOnTraktWatchlist
@@ -5167,8 +5221,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                // 3. OPTIONAL ADDITIVE OVERLAY: Trakt Up Next & /sync/playback (ONLY when traktSyncEnabled == true)
-                if (_uiState.value.traktSyncEnabled) {
+                // 3. OPTIONAL ADDITIVE OVERLAY: Trakt Up Next & /sync/playback (ONLY when isTraktActive == true)
+                if (_uiState.value.isTraktActive) {
                     inputs.upNextCards.forEachIndexed { idx, up ->
                         val u = up.upNext
                         val normalizedPoster = EmberCard.resolvePosterUrl(
@@ -5474,8 +5528,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     unifiedCardsById[wl.watchlistId] = traktFallbackCards
                 }
 
-                // 2. Live Trakt Watchlist (if connected and not yet mirrored to Room)
-                if ((_uiState.value.isTraktConnected || snapshot.traktWatchlist.isNotEmpty()) &&
+                // 2. Live Trakt Watchlist (only when isTraktActive and not yet mirrored to Room)
+                if ((_uiState.value.isTraktActive || snapshot.traktWatchlist.isNotEmpty()) &&
                     !candidates.containsKey("trakt_watchlist")
                 ) {
                     val cards = snapshot.traktWatchlist.map { applyCachedPoster(it.emberCard, posterMap) }
@@ -5934,21 +5988,21 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     buildRecommendationSeeds()
                 } else emptyList()
 
-                val traktEnabled = _uiState.value.traktSyncEnabled
-                val traktRecCards = if (railId == HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU && traktEnabled && _uiState.value.isTraktConnected) {
+                val traktActive = _uiState.value.isTraktActive
+                val traktRecCards = if (railId == HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU && traktActive) {
                     runCatching { traktHub.fetchPersonalRecommendations(limit = 30) }
                         .getOrDefault(emptyList())
                         .map { traktItemToEmberCard(it) }
                         .filterNot { it.toProgressMediaKey() in watchedKeys || it.key in watchedKeys }
                 } else emptyList()
 
-                val traktPopMovies = if (railId == HomeRailConfigItem.BUILTIN_POPULAR_MOVIES && traktEnabled) {
+                val traktPopMovies = if (railId == HomeRailConfigItem.BUILTIN_POPULAR_MOVIES && traktActive) {
                     runCatching { traktHub.fetchPopularMovies(limit = 20) }
                         .getOrDefault(emptyList())
                         .map { traktItemToEmberCard(it) }
                 } else emptyList()
 
-                val traktPopShows = if (railId == HomeRailConfigItem.BUILTIN_POPULAR_TV && traktEnabled) {
+                val traktPopShows = if (railId == HomeRailConfigItem.BUILTIN_POPULAR_TV && traktActive) {
                     runCatching { traktHub.fetchPopularShows(limit = 20) }
                         .getOrDefault(emptyList())
                         .map { traktItemToEmberCard(it) }
@@ -7051,7 +7105,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     val roomList = db.syncedWatchlistDao().getWatchlist("trakt_watchlist")
                     if (roomList != null) {
                         toggleCardInSyncedWatchlist("trakt_watchlist", card)
-                    } else if (_uiState.value.isTraktConnected) {
+                    } else if (_uiState.value.isTraktActive) {
                         toggleTraktWatchlist(card)
                     }
                 }
@@ -7540,8 +7594,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     put("updatedAtMs", now)
                 }.toString()
                 runCatching {
-                    db.pendingScrobbleDao().enqueue(
-                        com.example.data.local.PendingScrobbleEntity(
+                    db.pendingScrobbleDao().enqueueIfEligible(
+                        op = com.example.data.local.PendingScrobbleEntity(
                             profileId = profileId,
                             ownerEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
                                 _uiState.value.activeAccountEmail.ifBlank { _uiState.value.googleUser?.email.orEmpty() }
@@ -7551,7 +7605,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             canonicalKey = mediaKey,
                             payloadJson = payload,
                             createdAtMs = now
-                        )
+                        ),
+                        isTraktActive = _uiState.value.isTraktActive
                     )
                     com.example.worker.OfflineSyncWorker.enqueueNow(appContext)
                 }
@@ -7579,7 +7634,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun syncAllCloudAndTraktNow() {
         viewModelScope.launch {
             _uiState.update { it.copy(isCloudSyncing = true) }
-            if (_uiState.value.traktSyncEnabled && _uiState.value.isTraktConnected) {
+            if (_uiState.value.isTraktActive) {
                 runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
             }
             val activeProfile = _uiState.value.activeProfileId
@@ -7640,7 +7695,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             com.example.worker.OfflineSyncWorker.enqueueNow(appContext)
             _uiState.update { it.copy(isCloudSyncing = false) }
             showMessage(
-                if (_uiState.value.traktSyncEnabled) "Synced Room, Cloud & Trakt"
+                if (_uiState.value.isTraktActive) "Synced Room, Cloud & Trakt"
                 else "Synced watchlists & progress"
             )
         }
@@ -7648,7 +7703,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     /**
      * Auto Refresh on App Open / Foreground: silently refreshes Room/Firestore cloud watchlists & progress,
-     * Watch on vSeeBox lists, and optional Trakt sync (only when traktSyncEnabled == true).
+     * Watch on vSeeBox lists, and optional Trakt sync (only when isTraktActive == true).
      */
     fun syncAllSyncedDataOnAppOpen(force: Boolean = false) {
         val now = System.currentTimeMillis()
@@ -7658,9 +7713,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isCloudSyncing = true) }
             try {
-                val traktEnabled = runCatching { prefs.isTraktSyncEnabled() }.getOrDefault(_uiState.value.traktSyncEnabled)
-                val traktConnected = runCatching { prefs.isTraktConnected.first() }.getOrDefault(_uiState.value.isTraktConnected)
-                if (traktEnabled && traktConnected) {
+                val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(_uiState.value.isTraktActive)
+                if (traktActive) {
                     refreshTraktAll()
                     runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
                 }
@@ -7691,9 +7745,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         runCatching { CloudTraktSyncWorker.enqueueNow(appContext) }
         runCatching { com.example.worker.OfflineSyncWorker.enqueueNow(appContext) }
         appCloseSyncScope.launch {
-            val traktEnabled = runCatching { prefs.isTraktSyncEnabled() }.getOrDefault(_uiState.value.traktSyncEnabled)
-            val traktConnected = runCatching { prefs.isTraktConnected.first() }.getOrDefault(_uiState.value.isTraktConnected)
-            if (traktEnabled && traktConnected) {
+            val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(_uiState.value.isTraktActive)
+            if (traktActive) {
                 runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
             }
             val allLists = runCatching { db.syncedWatchlistDao().getAllWatchlists() }.getOrDefault(emptyList())
@@ -8799,7 +8852,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             registerCard(card)
             addSeedFromKey(card.key, priorityWeight = 3_000L + (item.addedAtMs / 1_000_000_000L).coerceAtMost(500L))
         }
-        if (state.traktSyncEnabled) {
+        if (state.isTraktActive) {
             state.traktWatchlist.forEach { item ->
                 addSeedFromKey(item.emberCard.key, priorityWeight = 2_800L)
             }
@@ -9429,7 +9482,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
 
-                    if (_uiState.value.traktSyncEnabled && _uiState.value.isTraktConnected) {
+                    if (_uiState.value.isTraktActive) {
                         runCatching { traktHub.fetchPersonalRecommendations(limit = 30) }
                             .getOrDefault(emptyList())
                             .map { traktItemToEmberCard(it) }
@@ -10188,9 +10241,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         discoverFilters = profileFilter.copy(type = state.discoverFilters.type ?: profileFilter.type)
                     )
                 }
-                val isProfileTraktConnected = runCatching { prefs.isTraktConnectedForProfile(profile.id) }.getOrDefault(false)
-                if (isProfileTraktConnected) {
+                val isProfileTraktActive = runCatching { prefs.isTraktActiveForProfile(profile.id) }.getOrDefault(false)
+                if (isProfileTraktActive) {
                     refreshTraktAll()
+                } else {
+                    loadCalendarWeek(activeCalendarWeekMondayIso(), forceRefresh = true)
                 }
                 syncActiveProfileToCloudIfNonKidsInternal()
                 val kidsNote = if (profile.isKidsProfile) " • Kids PG/TV-PG ceiling active" else ""

@@ -170,6 +170,9 @@ class TraktListSyncRepository(
      * Pulls all Trakt personal & VIP lists plus Trakt Watchlist into Room + Firestore.
      */
     suspend fun pullTraktListsIntoLocalAndCloud(): TraktSyncSummary = withContext(Dispatchers.IO) {
+        if (!traktHub.isTraktActive()) {
+            return@withContext TraktSyncSummary(message = "Optional Trakt sync is inactive")
+        }
         val profile = traktHub.fetchUserProfile()
         val isVip = profile?.isVip == true
         val watchlistItems = traktHub.fetchWatchlistMedia()
@@ -209,8 +212,12 @@ class TraktListSyncRepository(
         customLists.forEachIndexed { idx, list ->
             val watchlistId = "trakt_list_${list.slug.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)}"
             val existing = watchlistDao.getWatchlist(watchlistId)
-            val existingItemsByKey = watchlistDao.getWatchlistItems(watchlistId)
-                .associateBy { it.mediaKey }
+            val existingItems = watchlistDao.getWatchlistItems(watchlistId)
+            // Never allow an empty or transiently failed Trakt list pull to wipe non-empty local/Firestore items
+            if (list.items.isEmpty() && existingItems.isNotEmpty()) {
+                return@forEachIndexed
+            }
+            val existingItemsByKey = existingItems.associateBy { it.mediaKey }
             val entity = SyncedWatchlistEntity(
                 watchlistId = watchlistId,
                 name = list.name,
@@ -227,8 +234,10 @@ class TraktListSyncRepository(
             )
             val mappedItems = mapTraktItems(watchlistId, list.items, now, existingItemsByKey)
             watchlistDao.upsertWatchlist(entity)
-            watchlistDao.clearWatchlistItems(watchlistId)
-            watchlistDao.upsertWatchlistItems(mappedItems)
+            if (mappedItems.isNotEmpty()) {
+                watchlistDao.clearWatchlistItems(watchlistId)
+                watchlistDao.upsertWatchlistItems(mappedItems)
+            }
             pushWatchlistToFirestoreIfSignedIn(entity, mappedItems)
             syncedLists++
             syncedItems += mappedItems.size
@@ -259,7 +268,9 @@ class TraktListSyncRepository(
     ) = withContext(Dispatchers.IO) {
         val list = watchlistDao.getWatchlist(watchlistId) ?: return@withContext
         val isShow = mediaType.equals("show", true) || mediaType.equals("tv", true)
-        if (list.source == SyncedWatchlistEntity.SOURCE_TRAKT || list.source == SyncedWatchlistEntity.SOURCE_TRAKT_VIP) {
+        if ((list.source == SyncedWatchlistEntity.SOURCE_TRAKT || list.source == SyncedWatchlistEntity.SOURCE_TRAKT_VIP) &&
+            traktHub.isTraktActive()
+        ) {
             if (watchlistId == TRAKT_WATCHLIST_ID || list.traktSlug == "watchlist") {
                 if (added) traktHub.addToWatchlist(isShow, traktId, tmdbId)
                 else traktHub.removeFromWatchlist(isShow, traktId, tmdbId)

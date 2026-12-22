@@ -344,13 +344,13 @@ fun EmberSettingsScreen(
                         .testTag("settings_account_sync_chips_row")
                 ) {
                     AccountSyncTopicChip(
-                        title = "Trakt.tv",
+                        title = "Trakt.tv (Optional)",
                         statusText = when {
                             !state.traktSyncEnabled -> "Off"
-                            state.isTraktConnected -> "Connected"
-                            else -> "Ready"
+                            state.isTraktActive -> "Connected"
+                            else -> "Not Connected"
                         },
-                        isActive = state.traktSyncEnabled && state.isTraktConnected,
+                        isActive = state.isTraktActive,
                         expanded = expandedAccountSyncTopic == "trakt",
                         iconToken = StyleKitIconToken.LINK,
                         focusRequester = accountSyncChipFocusRequesters.getValue("trakt"),
@@ -431,7 +431,7 @@ fun EmberSettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val panelTitle = when (activeTopic) {
-                                    "trakt" -> "Trakt.tv Integration"
+                                    "trakt" -> "Trakt.tv — Optional Cloud Sync"
                                     "google" -> "Google Account & Cloud Sync"
                                     "vsee" -> "Watch on vSeeBox Account"
                                     "profiles" -> "Household Profiles (Who's Watching?)"
@@ -469,12 +469,12 @@ fun EmberSettingsScreen(
                                 "trakt" -> {
                                     Text(
                                         text = when {
-                                            !state.traktSyncEnabled -> "Optional Trakt sync is OFF — Local Room + Cloud Firestore is your primary sync engine."
-                                            state.isTraktConnected -> "Connected${state.traktUsername?.let { " as @$it" }.orEmpty()}${if (state.traktIsVip) " (VIP)" else ""} (independent of Google sign-in)"
-                                            else -> "Trakt sync is enabled, not connected yet"
+                                            !state.traktSyncEnabled -> "Optional Cloud Sync: OFF — Local Room + Cloud Firestore is your primary sync store (no Trakt sign-in required)."
+                                            state.isTraktActive -> "Optional Cloud Sync: ACTIVE${state.traktUsername?.let { " as @$it" }.orEmpty()}${if (state.traktIsVip) " (VIP)" else ""} (secondary adapter)"
+                                            else -> "Optional Cloud Sync: ENABLED • Not Connected — tap Connect Trakt.tv below when ready."
                                         },
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = if (state.traktSyncEnabled && state.isTraktConnected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                                        color = if (state.isTraktActive) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                                     )
 
                                     Row(

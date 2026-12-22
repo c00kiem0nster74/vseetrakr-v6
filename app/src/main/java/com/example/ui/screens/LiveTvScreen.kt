@@ -80,6 +80,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.LiveSlot
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import java.text.SimpleDateFormat
@@ -145,7 +146,7 @@ fun LiveTvScreen(
 
     LaunchedEffect(isSearchEditing) {
         if (isSearchEditing) {
-            runCatching { searchFocusRequester.requestFocus() }
+            searchFocusRequester.safeRequestFocusAfterFrame()
             keyboardController?.show()
         }
     }

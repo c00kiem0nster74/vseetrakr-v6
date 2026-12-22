@@ -22,25 +22,51 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+enum class TraktWriteStatus {
+    COMPLETE,
+    RETRYABLE_FAILURE,
+    PERMANENT_FAILURE,
+    SKIPPED_INACTIVE
+}
+
 class TraktHubManager(
     private val authManager: TraktAuthManager,
     private val client: OkHttpClient = OkHttpClient(),
     private val apiBaseUrl: String = TraktAuthManager.DEFAULT_API_BASE,
-    private val requestPacingMs: Long = DEFAULT_REQUEST_PACING_MS
+    private val requestPacingMs: Long = DEFAULT_REQUEST_PACING_MS,
+    private val initialRetryBackoffMs: Long = DEFAULT_RETRY_BACKOFF_MS,
+    private val maxWriteRetries: Int = DEFAULT_MAX_WRITE_RETRIES
 ) {
     private val baseUrl = apiBaseUrl.trimEnd('/')
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val pacingMutex = Mutex()
     @Volatile
     private var lastRequestAtMs: Long = 0L
+    @Volatile
+    private var vipActive: Boolean = false
+
+    fun setVipActive(isVip: Boolean) {
+        vipActive = isVip
+    }
+
+    fun isVipActive(): Boolean = vipActive
+
+    suspend fun isTraktActive(): Boolean = authManager.isTraktActive()
 
     private data class TraktHttpResponse(
         val code: Int,
         val isSuccessful: Boolean,
-        val body: String
+        val body: String,
+        val retryAfterMs: Long? = null
     )
 
-    private suspend fun paceTraktRequest() {
+    private data class TraktWriteOutcome(
+        val status: TraktWriteStatus,
+        val response: TraktHttpResponse? = null
+    )
+
+    private suspend fun paceTraktRequest(bypassForVip: Boolean = true) {
+        if (bypassForVip && vipActive) return
         val spacing = requestPacingMs.coerceAtLeast(0L)
         if (spacing <= 0L) return
         pacingMutex.withLock {
@@ -53,19 +79,29 @@ class TraktHubManager(
         }
     }
 
+    private fun parseRetryAfterMs(header: String?): Long? {
+        val sec = header?.trim()?.toLongOrNull() ?: return null
+        return (sec.coerceIn(1L, 10L)) * 1000L
+    }
+
     /**
-     * Executes an authenticated Trakt API request ONLY when optional Trakt sync mode is enabled
-     * and valid tokens exist. Paces requests (~1100ms) and automatically retries once on HTTP 401.
+     * Executes an authenticated Trakt API read ONLY when `isTraktActive` holds
+     * (`traktSyncEnabled && !accessToken.isNullOrBlank()`). Automatically retries once on HTTP 401.
      */
     private suspend fun executeAuthenticated(
         buildRequest: (token: String) -> Request
     ): TraktHttpResponse? {
-        if (!authManager.isTraktSyncEnabled()) return null
+        if (!authManager.isTraktActive()) return null
         val token = authManager.getValidAccessToken(requireSyncEnabled = true) ?: return null
         paceTraktRequest()
         val first = runCatching {
             client.newCall(buildRequest(token)).execute().use { resp ->
-                TraktHttpResponse(resp.code, resp.isSuccessful, resp.body?.string().orEmpty())
+                TraktHttpResponse(
+                    code = resp.code,
+                    isSuccessful = resp.isSuccessful,
+                    body = resp.body?.string().orEmpty(),
+                    retryAfterMs = parseRetryAfterMs(resp.header("Retry-After"))
+                )
             }
         }.getOrNull() ?: return null
 
@@ -77,9 +113,73 @@ class TraktHubManager(
         paceTraktRequest()
         return runCatching {
             client.newCall(buildRequest(refreshed)).execute().use { resp ->
-                TraktHttpResponse(resp.code, resp.isSuccessful, resp.body?.string().orEmpty())
+                TraktHttpResponse(
+                    code = resp.code,
+                    isSuccessful = resp.isSuccessful,
+                    body = resp.body?.string().orEmpty(),
+                    retryAfterMs = parseRetryAfterMs(resp.header("Retry-After"))
+                )
             }
         }.getOrNull() ?: first
+    }
+
+    /**
+     * Executes an authenticated Trakt API write (POST/PUT/DELETE) gated strictly by `isTraktActive`.
+     * - Paces requests at ~1,100ms unless VIP is explicitly active.
+     * - Treats HTTP 200, 201, 204, and 409 as [TraktWriteStatus.COMPLETE].
+     * - Retries HTTP 429, 5xx, and [java.io.IOException] with exponential backoff.
+     */
+    private suspend fun executeAuthenticatedWrite(
+        buildRequest: (token: String) -> Request
+    ): TraktWriteOutcome {
+        if (!authManager.isTraktActive()) return TraktWriteOutcome(TraktWriteStatus.SKIPPED_INACTIVE)
+        var token = authManager.getValidAccessToken(requireSyncEnabled = true)
+            ?: return TraktWriteOutcome(TraktWriteStatus.SKIPPED_INACTIVE)
+
+        val totalAttempts = maxWriteRetries.coerceAtLeast(1)
+        var refreshedOn401 = false
+        var lastResponse: TraktHttpResponse? = null
+
+        for (attempt in 0 until totalAttempts) {
+            paceTraktRequest(bypassForVip = true)
+            val attemptResult = try {
+                val httpResp = client.newCall(buildRequest(token)).execute().use { resp ->
+                    TraktHttpResponse(
+                        code = resp.code,
+                        isSuccessful = resp.isSuccessful,
+                        body = resp.body?.string().orEmpty(),
+                        retryAfterMs = parseRetryAfterMs(resp.header("Retry-After"))
+                    )
+                }
+                lastResponse = httpResp
+                when {
+                    httpResp.code in setOf(200, 201, 204, 409) || httpResp.isSuccessful ->
+                        return TraktWriteOutcome(TraktWriteStatus.COMPLETE, httpResp)
+                    httpResp.code == 401 && !refreshedOn401 -> {
+                        refreshedOn401 = true
+                        val refreshed = authManager.getValidAccessToken(forceRefresh = true, requireSyncEnabled = true)
+                        if (refreshed != null && refreshed != token) {
+                            token = refreshed
+                            continue
+                        }
+                        return TraktWriteOutcome(TraktWriteStatus.PERMANENT_FAILURE, httpResp)
+                    }
+                    httpResp.code == 429 || httpResp.code in 500..599 -> true // retryable
+                    else -> return TraktWriteOutcome(TraktWriteStatus.PERMANENT_FAILURE, httpResp)
+                }
+            } catch (_: java.io.IOException) {
+                true // retryable
+            } catch (_: Exception) {
+                return TraktWriteOutcome(TraktWriteStatus.PERMANENT_FAILURE, lastResponse)
+            }
+
+            if (attemptResult && attempt < totalAttempts - 1) {
+                val baseBackoff = (initialRetryBackoffMs.coerceAtLeast(0L)) shl attempt
+                val delayMs = (lastResponse?.retryAfterMs ?: baseBackoff).coerceAtLeast(0L)
+                if (delayMs > 0L) delay(delayMs)
+            }
+        }
+        return TraktWriteOutcome(TraktWriteStatus.RETRYABLE_FAILURE, lastResponse)
     }
 
     suspend fun fetchUpNextEpisodes(limit: Int = 15): List<UpNextItem> = withContext(Dispatchers.IO) {
@@ -448,7 +548,7 @@ class TraktHubManager(
             }
         }
 
-    suspend fun sendScrobble(
+    suspend fun sendScrobbleDetailed(
         action: String,
         isTvShow: Boolean,
         traktId: Int,
@@ -456,8 +556,9 @@ class TraktHubManager(
         season: Int?,
         episode: Int?,
         progress: Double
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (traktId <= 0 && tmdbId <= 0) return@withContext false
+    ): TraktWriteStatus = withContext(Dispatchers.IO) {
+        if (!authManager.isTraktActive()) return@withContext TraktWriteStatus.SKIPPED_INACTIVE
+        if (traktId <= 0 && tmdbId <= 0) return@withContext TraktWriteStatus.PERMANENT_FAILURE
 
         val idsJson = JSONObject().apply {
             if (traktId > 0) put("trakt", traktId)
@@ -475,25 +576,39 @@ class TraktHubManager(
         }
         val bodyStr = payload.toString()
 
-        try {
-            val resp = executeAuthenticated { token ->
-                buildPost("$baseUrl/scrobble/$action", bodyStr, token)
-            }
-            resp != null && (resp.isSuccessful || resp.code == 409)
-        } catch (_: Exception) {
-            false
-        }
+        executeAuthenticatedWrite { token ->
+            buildPost("$baseUrl/scrobble/$action", bodyStr, token)
+        }.status
     }
 
-    suspend fun markAsWatched(
+    suspend fun sendScrobble(
+        action: String,
+        isTvShow: Boolean,
+        traktId: Int,
+        tmdbId: Int,
+        season: Int?,
+        episode: Int?,
+        progress: Double
+    ): Boolean = sendScrobbleDetailed(
+        action = action,
+        isTvShow = isTvShow,
+        traktId = traktId,
+        tmdbId = tmdbId,
+        season = season,
+        episode = episode,
+        progress = progress
+    ) == TraktWriteStatus.COMPLETE
+
+    suspend fun markAsWatchedDetailed(
         isTvShow: Boolean,
         traktId: Int,
         tmdbId: Int,
         season: Int? = null,
         episode: Int? = null,
         fullSeasonNumber: Int? = null
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (traktId <= 0 && tmdbId <= 0) return@withContext false
+    ): TraktWriteStatus = withContext(Dispatchers.IO) {
+        if (!authManager.isTraktActive()) return@withContext TraktWriteStatus.SKIPPED_INACTIVE
+        if (traktId <= 0 && tmdbId <= 0) return@withContext TraktWriteStatus.PERMANENT_FAILURE
 
         val idsJson = JSONObject().apply {
             if (traktId > 0) put("trakt", traktId)
@@ -522,14 +637,26 @@ class TraktHubManager(
         }
         val bodyStr = payload.toString()
 
-        try {
-            executeAuthenticated { token ->
-                buildPost("$baseUrl/sync/history", bodyStr, token)
-            }?.isSuccessful == true
-        } catch (_: Exception) {
-            false
-        }
+        executeAuthenticatedWrite { token ->
+            buildPost("$baseUrl/sync/history", bodyStr, token)
+        }.status
     }
+
+    suspend fun markAsWatched(
+        isTvShow: Boolean,
+        traktId: Int,
+        tmdbId: Int,
+        season: Int? = null,
+        episode: Int? = null,
+        fullSeasonNumber: Int? = null
+    ): Boolean = markAsWatchedDetailed(
+        isTvShow = isTvShow,
+        traktId = traktId,
+        tmdbId = tmdbId,
+        season = season,
+        episode = episode,
+        fullSeasonNumber = fullSeasonNumber
+    ) == TraktWriteStatus.COMPLETE
 
     suspend fun removeFromHistory(
         isTvShow: Boolean,
@@ -569,13 +696,9 @@ class TraktHubManager(
         }
         val bodyStr = payload.toString()
 
-        try {
-            executeAuthenticated { token ->
-                buildPost("$baseUrl/sync/history/remove", bodyStr, token)
-            }?.isSuccessful == true
-        } catch (_: Exception) {
-            false
-        }
+        executeAuthenticatedWrite { token ->
+            buildPost("$baseUrl/sync/history/remove", bodyStr, token)
+        }.status == TraktWriteStatus.COMPLETE
     }
 
     suspend fun syncRating(isTvShow: Boolean, traktId: Int, tmdbId: Int, rating: Int): Boolean =
@@ -587,13 +710,9 @@ class TraktHubManager(
             }
             val itemObj = JSONObject().put("rating", rating).put("ids", idsJson)
             val bodyStr = JSONObject().put(if (isTvShow) "shows" else "movies", JSONArray().put(itemObj)).toString()
-            try {
-                executeAuthenticated { token ->
-                    buildPost("$baseUrl/sync/ratings", bodyStr, token)
-                }?.isSuccessful == true
-            } catch (_: Exception) {
-                false
-            }
+            executeAuthenticatedWrite { token ->
+                buildPost("$baseUrl/sync/ratings", bodyStr, token)
+            }.status == TraktWriteStatus.COMPLETE
         }
 
     suspend fun fetchWatchlistAndCustomLists(): List<ImportedWatchlistBatch> =
@@ -650,10 +769,12 @@ class TraktHubManager(
             } ?: return@withContext null
             if (!resp.isSuccessful) return@withContext null
             val user = JSONObject(resp.body.ifBlank { "{}" }).optJSONObject("user") ?: return@withContext null
+            val isVip = user.optBoolean("vip", false) || user.optBoolean("vip_ep", false)
+            vipActive = isVip
             TraktUserProfile(
                 username = user.optString("username").trim(),
                 name = user.optString("name").trim().ifBlank { user.optString("username").trim() },
-                isVip = user.optBoolean("vip", false) || user.optBoolean("vip_ep", false)
+                isVip = isVip
             )
         } catch (_: Exception) {
             null
@@ -661,25 +782,18 @@ class TraktHubManager(
     }
 
     suspend fun resolveTraktIdFromTmdb(isTvShow: Boolean, tmdbId: Int): Int = withContext(Dispatchers.IO) {
-        if (!authManager.isTraktSyncEnabled()) return@withContext 0
+        if (!authManager.isTraktActive()) return@withContext 0
         if (tmdbId <= 0 || !authManager.isClientConfigured()) return@withContext 0
         val type = if (isTvShow) "show" else "movie"
-        val req = Request.Builder()
-            .url("$baseUrl/search/tmdb/$tmdbId?type=$type")
-            .get()
-            .header("Content-Type", "application/json")
-            .header("trakt-api-version", "2")
-            .header("trakt-api-key", authManager.clientId)
-            .build()
         try {
-            paceTraktRequest()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@withContext 0
-                val arr = JSONArray(resp.body?.string() ?: "[]")
-                val first = arr.optJSONObject(0) ?: return@withContext 0
-                val media = first.optJSONObject(type) ?: return@withContext 0
-                media.optJSONObject("ids")?.optInt("trakt", 0) ?: 0
-            }
+            val resp = executeAuthenticated { token ->
+                buildGet("$baseUrl/search/tmdb/$tmdbId?type=$type", token)
+            } ?: return@withContext 0
+            if (!resp.isSuccessful) return@withContext 0
+            val arr = JSONArray(resp.body.ifBlank { "[]" })
+            val first = arr.optJSONObject(0) ?: return@withContext 0
+            val media = first.optJSONObject(type) ?: return@withContext 0
+            media.optJSONObject("ids")?.optInt("trakt", 0) ?: 0
         } catch (_: Exception) {
             0
         }
@@ -851,27 +965,10 @@ class TraktHubManager(
         url: String,
         mediaType: MediaType
     ): List<TraktMediaItem> {
-        if (!authManager.isTraktSyncEnabled()) return emptyList()
-        val authed = executeAuthenticated { token -> buildGet(url, token) }
-        val body = when {
-            authed != null && authed.isSuccessful -> authed.body
-            authManager.clientId.isNotBlank() -> runCatching {
-                paceTraktRequest()
-                val req = Request.Builder()
-                    .url(url)
-                    .get()
-                    .header("Content-Type", "application/json")
-                    .header("trakt-api-version", "2")
-                    .header("trakt-api-key", authManager.clientId)
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
-                }
-            }.getOrDefault("")
-            else -> ""
-        }
-        if (body.isBlank()) return emptyList()
-        return parseDirectTraktObjects(body, mediaType)
+        if (!authManager.isTraktActive()) return emptyList()
+        val authed = executeAuthenticated { token -> buildGet(url, token) } ?: return emptyList()
+        if (!authed.isSuccessful || authed.body.isBlank()) return emptyList()
+        return parseDirectTraktObjects(authed.body, mediaType)
     }
 
     private fun parseDirectTraktObjects(json: String, mediaType: MediaType): List<TraktMediaItem> {
@@ -922,6 +1019,7 @@ class TraktHubManager(
             val limits = root.optJSONObject("limits") ?: JSONObject()
             val listLimits = limits.optJSONObject("list") ?: JSONObject()
             val isVip = user.optBoolean("vip", false) || user.optBoolean("vip_ep", false)
+            vipActive = isVip
             val maxLists = listLimits.optInt("count", if (isVip) 100 else 2).coerceAtLeast(2)
             val maxItems = listLimits.optInt("item_count", if (isVip) 10_000 else 100).coerceAtLeast(100)
             TraktVipCapabilities(
@@ -1071,9 +1169,9 @@ class TraktHubManager(
             if (moviesArr.length() > 0) put("movies", moviesArr)
             if (showsArr.length() > 0) put("shows", showsArr)
         }.toString()
-        runCatching {
-            executeAuthenticated { token -> buildPost(url, payload, token) }?.isSuccessful == true
-        }.getOrDefault(false)
+        executeAuthenticatedWrite { token ->
+            buildPost(url, payload, token)
+        }.status == TraktWriteStatus.COMPLETE
     }
 
     /**
@@ -1096,10 +1194,11 @@ class TraktHubManager(
                 put("allow_comments", false)
             }.toString()
             try {
-                val resp = executeAuthenticated { token ->
+                val outcome = executeAuthenticatedWrite { token ->
                     buildPost("$baseUrl/users/me/lists", bodyStr, token)
-                } ?: return@withContext null
-                if (!resp.isSuccessful) return@withContext null
+                }
+                val resp = outcome.response ?: return@withContext null
+                if (outcome.status != TraktWriteStatus.COMPLETE) return@withContext null
                 val obj = runCatching { JSONObject(resp.body) }.getOrNull() ?: return@withContext null
                 val ids = obj.optJSONObject("ids") ?: JSONObject()
                 val slug = ids.optString("slug").ifBlank { ids.optString("trakt") }
@@ -1129,21 +1228,16 @@ class TraktHubManager(
                 put("privacy", it)
             }
         }.toString()
-        try {
-            val resp = executeAuthenticated { token ->
-                Request.Builder()
-                    .url("$baseUrl/users/me/lists/$clean")
-                    .put(bodyStr.toRequestBody(jsonMediaType))
-                    .header("Content-Type", "application/json")
-                    .header("trakt-api-version", "2")
-                    .header("trakt-api-key", authManager.clientId)
-                    .header("Authorization", "Bearer $token")
-                    .build()
-            } ?: return@withContext false
-            resp.isSuccessful
-        } catch (_: Exception) {
-            false
-        }
+        executeAuthenticatedWrite { token ->
+            Request.Builder()
+                .url("$baseUrl/users/me/lists/$clean")
+                .put(bodyStr.toRequestBody(jsonMediaType))
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", authManager.clientId)
+                .header("Authorization", "Bearer $token")
+                .build()
+        }.status == TraktWriteStatus.COMPLETE
     }
 
     /**
@@ -1152,21 +1246,17 @@ class TraktHubManager(
     suspend fun deleteCustomList(listSlugOrId: String): Boolean = withContext(Dispatchers.IO) {
         val clean = listSlugOrId.trim()
         if (clean.isBlank()) return@withContext false
-        try {
-            val resp = executeAuthenticated { token ->
-                Request.Builder()
-                    .url("$baseUrl/users/me/lists/$clean")
-                    .delete()
-                    .header("Content-Type", "application/json")
-                    .header("trakt-api-version", "2")
-                    .header("trakt-api-key", authManager.clientId)
-                    .header("Authorization", "Bearer $token")
-                    .build()
-            } ?: return@withContext false
-            resp.isSuccessful || resp.code == 404
-        } catch (_: Exception) {
-            false
+        val outcome = executeAuthenticatedWrite { token ->
+            Request.Builder()
+                .url("$baseUrl/users/me/lists/$clean")
+                .delete()
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", authManager.clientId)
+                .header("Authorization", "Bearer $token")
+                .build()
         }
+        outcome.status == TraktWriteStatus.COMPLETE || outcome.response?.code == 404
     }
 
     private suspend fun updateWatchlist(
@@ -1184,13 +1274,9 @@ class TraktHubManager(
             if (isTvShow) "shows" else "movies",
             JSONArray().put(JSONObject().put("ids", idsJson))
         ).toString()
-        try {
-            executeAuthenticated { token ->
-                buildPost(url, bodyStr, token)
-            }?.isSuccessful == true
-        } catch (_: Exception) {
-            false
-        }
+        executeAuthenticatedWrite { token ->
+            buildPost(url, bodyStr, token)
+        }.status == TraktWriteStatus.COMPLETE
     }
 
     private fun parseTraktMediaItems(rawJson: String): List<TraktMediaItem> {
@@ -1253,6 +1339,8 @@ class TraktHubManager(
 
     companion object {
         const val DEFAULT_REQUEST_PACING_MS = 1100L
+        const val DEFAULT_RETRY_BACKOFF_MS = 350L
+        const val DEFAULT_MAX_WRITE_RETRIES = 3
         const val CALENDAR_LOOKBACK_DAYS = 14L
         const val CALENDAR_LOOKAHEAD_DAYS = 7L
         const val CALENDAR_WINDOW_DAYS = 21

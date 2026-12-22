@@ -70,6 +70,13 @@ class UserPreferencesDataStore(private val context: Context) {
             if (trimmed.isEmpty() || trimmed == UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID) return ""
             return "p_${trimmed.replace(PROFILE_KEY_SANITIZER, "_")}_"
         }
+
+        /**
+         * Single canonical Trakt activation gate: requires explicit opt-in (`traktSyncEnabled`)
+         * AND a non-blank OAuth access token.
+         */
+        fun isTraktActive(syncEnabled: Boolean, accessToken: String?): Boolean =
+            syncEnabled && !accessToken.isNullOrBlank()
     }
 
     private object Keys {
@@ -268,6 +275,24 @@ class UserPreferencesDataStore(private val context: Context) {
         context.vseeDataStore.edit { prefs ->
             prefs[booleanKey(pid, Keys.TRAKT_SYNC_ENABLED_NAME)] = enabled
         }
+    }
+
+    val isTraktActiveFlow: Flow<Boolean> = context.vseeDataStore.data.map { prefs ->
+        val pid = activeProfileOf(prefs)
+        isTraktActive(
+            syncEnabled = prefs[booleanKey(pid, Keys.TRAKT_SYNC_ENABLED_NAME)] ?: false,
+            accessToken = prefs[stringKey(pid, Keys.TRAKT_ACCESS_TOKEN_NAME)]
+        )
+    }
+
+    suspend fun isTraktActive(): Boolean = isTraktActiveFlow.first()
+
+    suspend fun isTraktActiveForProfile(profileId: String): Boolean {
+        val prefs = context.vseeDataStore.data.first()
+        return isTraktActive(
+            syncEnabled = prefs[booleanKey(profileId, Keys.TRAKT_SYNC_ENABLED_NAME)] ?: false,
+            accessToken = prefs[stringKey(profileId, Keys.TRAKT_ACCESS_TOKEN_NAME)]
+        )
     }
 
     val traktUsernameFlow: Flow<String> = context.vseeDataStore.data.map { prefs ->

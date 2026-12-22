@@ -139,10 +139,10 @@ class WatchCompletionWorker(
             }
         }
 
-        val traktEnabled = prefs.isTraktSyncEnabled()
+        val traktActive = prefs.isTraktActive()
         val traktHub = TraktHubManager(TraktAuthManager(prefs))
-        val traktOk = if (traktEnabled && (traktId > 0 || tmdbId > 0)) {
-            traktHub.sendScrobble(
+        val traktStatus = if (traktActive && (traktId > 0 || tmdbId > 0)) {
+            traktHub.sendScrobbleDetailed(
                 action = "stop",
                 isTvShow = isTvShow,
                 traktId = traktId,
@@ -152,7 +152,7 @@ class WatchCompletionWorker(
                 progress = (threshold * 100.0).coerceIn(80.0, 100.0)
             )
         } else {
-            true
+            com.example.data.remote.TraktWriteStatus.SKIPPED_INACTIVE
         }
 
         // Only mark watched locally and on Watch on vSeeBox once configured threshold of runtime has elapsed
@@ -229,7 +229,11 @@ class WatchCompletionWorker(
                 )
             )
         }
-        return if (traktOk) Result.success() else Result.retry()
+        return if (traktStatus == com.example.data.remote.TraktWriteStatus.RETRYABLE_FAILURE) {
+            Result.retry()
+        } else {
+            Result.success()
+        }
     }
 
     companion object {
@@ -267,13 +271,11 @@ class WatchCompletionWorker(
                 "ember_card_key" to emberCardKey,
                 "profile_id" to profileId
             )
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
+            // No NetworkType.CONNECTED requirement: local Room elapsed-time completion timer must fire
+            // reliably offline and without Trakt or Accessibility; cloud/Trakt pushes sync when online.
             val request = OneTimeWorkRequestBuilder<WatchCompletionWorker>()
                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
                 .setInputData(data)
-                .setConstraints(constraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .build()
             safeWorkManager(context)?.enqueueUniqueWork(
@@ -350,11 +352,11 @@ class WatchProgressSyncWorker(
 
         val prefs = UserPreferencesDataStore(applicationContext)
         val db = VSeeTrakrDatabase.getInstance(applicationContext)
-        val traktEnabled = prefs.isTraktSyncEnabled()
+        val traktActive = prefs.isTraktActive()
         val traktHub = TraktHubManager(TraktAuthManager(prefs))
 
-        // 1. Optional Trakt.tv sync (skipped completely when traktSyncEnabled == false)
-        if (traktEnabled && (traktId > 0 || tmdbId > 0)) {
+        // 1. Optional Trakt.tv sync (skipped completely unless isTraktActive == true)
+        if (traktActive && (traktId > 0 || tmdbId > 0)) {
             runCatching {
                 when {
                     scrobbleAction == "pause" -> {
@@ -683,7 +685,7 @@ class CloudTraktSyncWorker(
             traktHub = traktHub,
             firestoreRepo = firestoreRepo
         )
-        if (prefs.isTraktSyncEnabled() && !prefs.getTraktAccessToken().isNullOrBlank()) {
+        if (prefs.isTraktActive()) {
             runCatching { syncRepo.pullTraktListsIntoLocalAndCloud() }
         }
         runCatching {
@@ -876,10 +878,11 @@ class OfflineSyncWorker(
             runCatching { repo.flushOfflineQueue(uid) }
         }
 
-        // Replay PendingScrobbleDao offline-first outbox (Firestore when signed in, Trakt only when traktSyncEnabled)
+        // Replay PendingScrobbleDao offline-first outbox (Firestore when signed in, Trakt only when isTraktActive)
         val pendingDao = db.pendingScrobbleDao()
-        val traktEnabled = prefs.isTraktSyncEnabled()
+        val traktActive = prefs.isTraktActive()
         val ops = pendingDao.getPendingOps(limit = 100)
+        var hasRetryableFailure = false
         for (op in ops) {
             val payload = runCatching { JSONObject(op.payloadJson) }.getOrNull()
             if (payload == null) {
@@ -892,16 +895,15 @@ class OfflineSyncWorker(
                 op.target == com.example.data.local.PendingScrobbleEntity.TARGET_BOTH
 
             if (needsFirestore && (uid.isNullOrBlank() || firestoreRepo == null)) continue
-            if (needsTrakt && !needsFirestore && !traktEnabled) {
-                // Keep queued until user enables Trakt or drop stale scrobble after 7 days
-                if (System.currentTimeMillis() - op.createdAtMs > 7L * 86_400_000L) {
-                    pendingDao.deleteById(op.id)
-                }
+            if (needsTrakt && !needsFirestore && !traktActive) {
+                // Never replay Trakt-only rows while Trakt is inactive; purge stale entries
+                pendingDao.deleteById(op.id)
                 continue
             }
 
-            val ok = runCatching {
-                var fsOk = true
+            var fsOk = true
+            var traktStatus = com.example.data.remote.TraktWriteStatus.COMPLETE
+            runCatching {
                 if (needsFirestore && firestoreRepo != null) {
                     fsOk = when (op.opType) {
                         com.example.data.local.PendingScrobbleEntity.OP_RATING -> {
@@ -950,11 +952,10 @@ class OfflineSyncWorker(
                         else -> true
                     }
                 }
-                var traktOk = true
-                if (needsTrakt && traktEnabled) {
-                    traktOk = when (op.opType) {
+                if (needsTrakt && traktActive) {
+                    traktStatus = when (op.opType) {
                         com.example.data.local.PendingScrobbleEntity.OP_SCROBBLE -> {
-                            traktHub.sendScrobble(
+                            traktHub.sendScrobbleDetailed(
                                 action = payload.optString("action", "pause"),
                                 isTvShow = payload.optBoolean("isTvShow", false),
                                 traktId = payload.optInt("traktId", 0),
@@ -964,21 +965,30 @@ class OfflineSyncWorker(
                                 progress = payload.optDouble("progress", 50.0)
                             )
                         }
-                        else -> true
+                        else -> com.example.data.remote.TraktWriteStatus.COMPLETE
                     }
                 }
-                fsOk && traktOk
-            }.getOrDefault(false)
+            }.onFailure {
+                fsOk = false
+            }
 
-            if (ok) {
-                pendingDao.deleteById(op.id)
-            } else if (op.retryCount >= 6) {
-                pendingDao.deleteById(op.id)
-            } else {
-                pendingDao.incrementRetry(op.id)
+            val traktCompleted = !needsTrakt || !traktActive ||
+                traktStatus == com.example.data.remote.TraktWriteStatus.COMPLETE ||
+                traktStatus == com.example.data.remote.TraktWriteStatus.SKIPPED_INACTIVE
+            val traktPermanentFail = traktStatus == com.example.data.remote.TraktWriteStatus.PERMANENT_FAILURE
+            val traktRetryable = traktStatus == com.example.data.remote.TraktWriteStatus.RETRYABLE_FAILURE
+
+            when {
+                fsOk && traktCompleted -> pendingDao.deleteById(op.id)
+                fsOk && traktPermanentFail -> pendingDao.deleteById(op.id)
+                op.retryCount >= 6 -> pendingDao.deleteById(op.id)
+                else -> {
+                    pendingDao.incrementRetry(op.id)
+                    if (!fsOk || traktRetryable) hasRetryableFailure = true
+                }
             }
         }
-        return Result.success()
+        return if (hasRetryableFailure) Result.retry() else Result.success()
     }
 
     companion object {

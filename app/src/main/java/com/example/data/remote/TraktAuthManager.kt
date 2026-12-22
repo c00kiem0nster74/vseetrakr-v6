@@ -139,6 +139,11 @@ class TraktAuthManager(
      */
     suspend fun isTraktSyncEnabled(): Boolean = prefs.isTraktSyncEnabled()
 
+    /**
+     * Single canonical Trakt gate: requires `traktSyncEnabled && !accessToken.isNullOrBlank()`.
+     */
+    suspend fun isTraktActive(): Boolean = prefs.isTraktActive()
+
     suspend fun requestDeviceCode(): TraktDeviceCode? =
         (requestDeviceCodeResult() as? TraktDeviceCodeResult.Success)?.code
 
@@ -368,7 +373,7 @@ class TraktAuthManager(
         forceRefresh: Boolean = false,
         requireSyncEnabled: Boolean = true
     ): String? = withContext(Dispatchers.IO) {
-        if (requireSyncEnabled && !prefs.isTraktSyncEnabled()) return@withContext null
+        if (requireSyncEnabled && !prefs.isTraktActive()) return@withContext null
         if (!isClientConfigured()) return@withContext null
         val activeClientId = clientId
         val activeClientSecret = clientSecret
@@ -377,11 +382,14 @@ class TraktAuthManager(
         tokenMutex.withLock {
             val access = prefs.getTraktAccessToken().orEmpty()
             val refresh = prefs.getTraktRefreshToken().orEmpty()
-            if (access.isBlank() && refresh.isBlank()) return@withLock null
+            if (requireSyncEnabled && !UserPreferencesDataStore.isTraktActive(prefs.isTraktSyncEnabled(), access)) {
+                return@withLock null
+            }
+            if (access.isBlank()) return@withLock null
 
             val expiresAt = prefs.getTraktExpiresAt()
             val nowSec = System.currentTimeMillis() / 1000L
-            if (!forceRefresh && access.isNotBlank() && nowSec + 300 < expiresAt) {
+            if (!forceRefresh && nowSec + 300 < expiresAt) {
                 return@withLock access
             }
 

@@ -128,6 +128,8 @@ import com.example.ui.components.FilterSortDialog
 import com.example.ui.components.MediaPosterCard
 import com.example.ui.components.OfflineStatusPill
 import com.example.ui.components.RatingBadgesRow
+import com.example.ui.components.safeRequestFocus
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.WatchlistPickerDialog
 import com.example.ui.components.formatShortIsoDate
 import com.example.ui.components.tvFocusBorderOverlay
@@ -253,7 +255,7 @@ fun DiscoverScreen(
     LaunchedEffect(isSearchEditing) {
         if (isSearchEditing) {
             hasSearchFieldEverFocused = false
-            runCatching { searchFieldFocusRequester.requestFocus() }
+            searchFieldFocusRequester.safeRequestFocusAfterFrame()
             keyboardController?.show()
         } else {
             keyboardController?.hide()
@@ -585,10 +587,7 @@ fun DiscoverScreen(
                             event.key == Key.DirectionDown &&
                             !hasEnteredSectionOnce
                         ) {
-                            val moved = runCatching {
-                                firstSectionFocusRequester.requestFocus()
-                                true
-                            }.getOrDefault(false)
+                            val moved = firstSectionFocusRequester.safeRequestFocus()
                             if (moved) {
                                 hasEnteredSectionOnce = true
                                 return@onPreviewKeyEvent true
