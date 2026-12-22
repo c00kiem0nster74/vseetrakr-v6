@@ -72,10 +72,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -84,6 +86,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -130,6 +133,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun EmberAppRoot(
     viewModel: EmberViewModel = viewModel(),
@@ -137,10 +141,17 @@ fun EmberAppRoot(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val homeGridState = rememberLazyGridState()
     val discoverGridState = rememberLazyGridState()
     var isSidebarExpanded by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(state.showTraktFiltersDrawer) {
+        if (state.showTraktFiltersDrawer) {
+            focusManager.clearFocus(force = true)
+        }
+    }
     var globalQuickActionCard by remember { mutableStateOf<com.example.ember.EmberCard?>(null) }
     var globalWatchlistPickerCard by remember { mutableStateOf<com.example.ember.EmberCard?>(null) }
     var showHomeExitDialog by remember { mutableStateOf(false) }
@@ -360,6 +371,14 @@ fun EmberAppRoot(
                     }
                 }
 
+                val filtersDrawerOpen = state.showTraktFiltersDrawer
+                val backgroundFocusBlockModifier = Modifier.focusProperties {
+                    canFocus = !filtersDrawerOpen
+                    enter = {
+                        if (filtersDrawerOpen) FocusRequester.Cancel else FocusRequester.Default
+                    }
+                }
+
                 if (isWide) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         EmberSidebar(
@@ -380,6 +399,7 @@ fun EmberAppRoot(
                                 }
                             },
                             onOpenSettings = { viewModel.navigateTo(EmberScreen.Settings) },
+                            modifier = backgroundFocusBlockModifier,
                             selectedListsSection = state.selectedListsSection,
                             discoverMediaType = state.discoverMediaType,
                             discoverCategory = state.discoverCategory,
@@ -401,6 +421,7 @@ fun EmberAppRoot(
                                         isSidebarExpanded = false
                                     }
                                 }
+                                .then(backgroundFocusBlockModifier)
                                 .focusGroup()
                                 .testTag("ember_main_content_pane")
                         ) {
@@ -419,9 +440,17 @@ fun EmberAppRoot(
                         sidebarScreens + EmberScreen.Settings
                     }
                     Scaffold(
+                        modifier = Modifier
+                            .then(backgroundFocusBlockModifier)
+                            .focusGroup(),
                         containerColor = Color.Transparent,
                         bottomBar = {
-                            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier
+                                    .then(backgroundFocusBlockModifier)
+                                    .focusGroup()
+                            ) {
                                 compactScreens.forEach { screen ->
                                     val isSelected = when (screen) {
                                         EmberScreen.Lists -> state.currentScreen == EmberScreen.Lists ||
@@ -459,6 +488,8 @@ fun EmberAppRoot(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(innerPadding)
+                                .then(backgroundFocusBlockModifier)
+                                .focusGroup()
                         ) {
                             EmberScreenHost(
                                 state = state,

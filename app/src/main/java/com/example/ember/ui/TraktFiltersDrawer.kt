@@ -71,8 +71,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -106,6 +108,7 @@ import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIcons
 import com.example.ui.theme.TrakrStyle
+import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -135,7 +138,7 @@ private enum class ActiveFilterPopup {
  * - Ratings filter uses the 0–10 TMDB rating scale.
  * - Status appears ONLY in Advanced Filters.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun TraktFiltersDrawerOverlay(
     visible: Boolean,
@@ -162,7 +165,18 @@ fun TraktFiltersDrawerOverlay(
     val firstRowFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(visible) {
-        if (!visible) {
+        if (visible) {
+            if (!hasRequestedInitialFocus) {
+                var focused = firstRowFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = true)
+                var attempts = 0
+                while (!focused && attempts < 8) {
+                    delay(32L)
+                    focused = firstRowFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
+                    attempts++
+                }
+                hasRequestedInitialFocus = focused
+            }
+        } else {
             hasRequestedInitialFocus = false
             activePopup = null
             showGenreDialog = false
@@ -205,6 +219,7 @@ fun TraktFiltersDrawerOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.62f))
+                    .focusProperties { canFocus = false }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -235,6 +250,11 @@ fun TraktFiltersDrawerOverlay(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 18.dp, vertical = 14.dp)
+                        .focusProperties {
+                            exit = {
+                                if (visible) FocusRequester.Cancel else FocusRequester.Default
+                            }
+                        }
                         .focusGroup(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -494,12 +514,6 @@ fun TraktFiltersDrawerOverlay(
                     ) {
                         // Row 1: Watched (default = Hide Watched)
                         item(key = "row_watched") {
-                            LaunchedEffect(visible, hasRequestedInitialFocus) {
-                                if (visible && !hasRequestedInitialFocus) {
-                                    hasRequestedInitialFocus = true
-                                    firstRowFocusRequester.safeRequestFocusAfterFrame()
-                                }
-                            }
                             val selectedWatched = filters.effectiveWatchedFilter
                             DrawerDropdownSelectorRow(
                                 title = "Watched",

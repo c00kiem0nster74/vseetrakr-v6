@@ -195,6 +195,21 @@ object TmdbDebugLogger {
         }
     }
 
+    fun logEnglishAudioFilter(
+        caller: String,
+        totalCount: Int,
+        keptCount: Int,
+        droppedCount: Int,
+        retainedFallback: Boolean = false
+    ) {
+        val summary = "EnglishAudioFilter [$caller]: total=$totalCount, kept=$keptCount, dropped=$droppedCount"
+        when {
+            retainedFallback -> logWarn("$summary -> filter would empty non-empty list; retaining $totalCount fallback items")
+            droppedCount > 0 -> logWarn(summary)
+            else -> logDebug(summary)
+        }
+    }
+
     internal data class ResultInspection(val fieldName: String, val count: Int)
 
     internal fun inspectResultCount(bodyPreview: String?): ResultInspection? {

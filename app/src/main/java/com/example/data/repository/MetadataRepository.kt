@@ -11,6 +11,7 @@ import com.example.data.remote.MetadataApiFactory
 import com.example.data.remote.OmdbResponseDto
 import com.example.data.remote.OmdbRetrofitService
 import com.example.data.remote.TmdbDebugLogger
+import com.example.data.remote.TmdbMovieDetailDto
 import com.example.data.remote.TmdbPersonCreditDto
 import com.example.data.remote.TmdbReviewItemDto
 import com.example.data.remote.TmdbSearchItemDto
@@ -18,14 +19,17 @@ import com.example.data.remote.TmdbTvDetailDto
 import com.example.data.remote.TmdbV3Service
 import com.example.data.remote.TmdbVideosResponseDto
 import com.example.ember.EmberCard
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -308,6 +312,14 @@ class MetadataRepository(
         val DISCOVER_CACHE_TTL_MS: Long = TimeUnit.MINUTES.toMillis(10)
         val PERSON_PROFILE_CACHE_TTL_MS: Long = TimeUnit.MINUTES.toMillis(30)
         val CALENDAR_WEEK_CACHE_TTL_MS: Long = TimeUnit.MINUTES.toMillis(10)
+        val ENGLISH_AUDIO_CACHE_TTL_MS: Long = TimeUnit.HOURS.toMillis(6)
+        const val ENGLISH_AUDIO_CONCURRENCY = 5
+
+        fun hasEnglishSpokenLanguage(movie: TmdbMovieDetailDto): Boolean =
+            movie.spokenLanguages.any { it.iso6391.equals("en", ignoreCase = true) }
+
+        fun hasEnglishTvLanguage(tv: TmdbTvDetailDto): Boolean =
+            tv.languages.any { it.equals("en", ignoreCase = true) }
         const val HALLMARK_MEDIA_COMPANY_ID = "53015"
         const val HALLMARK_NETWORK_IDS = "384|1685|2280"
         const val HALLMARK_COMPANY_IDS = "53015|4056|6438|3958|150621"
@@ -510,9 +522,175 @@ class MetadataRepository(
     private val newlyAvailableCache = ConcurrentHashMap<String, TimedCacheEntry<List<CuratedDiscoverItem>>>()
     private val personProfileCache = ConcurrentHashMap<Int, TimedCacheEntry<CastCrewProfileUiModel>>()
     private val tmdbCalendarWeekCache = ConcurrentHashMap<String, TimedCacheEntry<TmdbCalendarWeekResult>>()
+    private val englishAudioCache = ConcurrentHashMap<String, TimedCacheEntry<Boolean>>()
+    private val englishAudioSemaphore = Semaphore(ENGLISH_AUDIO_CONCURRENCY)
 
     private fun isTmdbConfigured(): Boolean = MetadataApiFactory.isKeyConfigured(tmdbApiKeyProvider())
     private fun isOmdbConfigured(): Boolean = MetadataApiFactory.isKeyConfigured(omdbApiKeyProvider())
+
+    private fun englishAudioCacheKey(isShow: Boolean, tmdbId: Int): String =
+        "${if (isShow) "tv" else "movie"}:$tmdbId"
+
+    internal fun seedEnglishAudioCache(isShow: Boolean, tmdbId: Int, hasEnglish: Boolean) {
+        if (tmdbId <= 0) return
+        englishAudioCache[englishAudioCacheKey(isShow, tmdbId)] = TimedCacheEntry(hasEnglish, nowProvider())
+    }
+
+    fun clearEnglishAudioCache() {
+        englishAudioCache.clear()
+    }
+
+    private fun isCancellationOrCanceledIo(throwable: Throwable, stillActive: Boolean): Boolean {
+        if (!stillActive || throwable is CancellationException) return true
+        var current: Throwable? = throwable
+        while (current != null) {
+            if (current is CancellationException) return true
+            if (current is IOException) {
+                val msg = current.message.orEmpty()
+                if (msg.contains("Canceled", ignoreCase = true) || msg.contains("Cancelled", ignoreCase = true)) {
+                    return true
+                }
+            }
+            current = current.cause
+        }
+        return false
+    }
+
+    /**
+     * Hardcoded, non-configurable global English audio check backed by TMDB detail metadata:
+     * - Movies require `"en"` in `spoken_languages` (`iso_639_1`).
+     * - TV shows require `"en"` in `languages`.
+     *
+     * Uses a TTL in-memory cache and bounded concurrency ([Semaphore]), while never caching
+     * [CancellationException], `IOException: Canceled`, or transient network errors.
+     */
+    suspend fun hasEnglishAudio(isShow: Boolean, tmdbId: Int): Boolean {
+        if (tmdbId <= 0 || !isTmdbConfigured()) return true
+        val cacheKey = englishAudioCacheKey(isShow, tmdbId)
+        val now = nowProvider()
+        englishAudioCache[cacheKey]?.let { entry ->
+            if ((now - entry.cachedAtMs) < ENGLISH_AUDIO_CACHE_TTL_MS) {
+                return entry.value
+            }
+            englishAudioCache.remove(cacheKey, entry)
+        }
+
+        return withContext(Dispatchers.IO) {
+            englishAudioSemaphore.withPermit {
+                val innerNow = nowProvider()
+                englishAudioCache[cacheKey]?.let { entry ->
+                    if ((innerNow - entry.cachedAtMs) < ENGLISH_AUDIO_CACHE_TTL_MS) {
+                        return@withPermit entry.value
+                    }
+                    englishAudioCache.remove(cacheKey, entry)
+                }
+
+                try {
+                    val hasEnglish = if (isShow) {
+                        val tv = tmdbService.getTvDetails(tvId = tmdbId, appendToResponse = "")
+                        hasEnglishTvLanguage(tv)
+                    } else {
+                        val movie = tmdbService.getMovieDetails(movieId = tmdbId, appendToResponse = "")
+                        hasEnglishSpokenLanguage(movie)
+                    }
+                    englishAudioCache[cacheKey] = TimedCacheEntry(hasEnglish, nowProvider())
+                    hasEnglish
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    if (isCancellationOrCanceledIo(t, isActive)) {
+                        TmdbDebugLogger.logDebug(
+                            "EnglishAudio[$cacheKey] canceled (${t.javaClass.simpleName}: ${t.message}); not cached"
+                        )
+                        true
+                    } else {
+                        TmdbDebugLogger.logWarn(
+                            "EnglishAudio[$cacheKey] detail lookup failed (${t.javaClass.simpleName}: ${t.message}); failing open without caching"
+                        )
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Enforces the global English audio filter across any batch of items while logging
+     * `TMDB_DEBUG` kept/dropped counts and preserving fallback retention when filtering would
+     * otherwise empty a non-empty list.
+     */
+    suspend fun <T> filterEnglishAudio(
+        items: List<T>,
+        caller: String,
+        isShowSelector: (T) -> Boolean,
+        tmdbIdSelector: (T) -> Int
+    ): List<T> {
+        if (items.isEmpty()) return items
+        if (!isTmdbConfigured()) return items
+
+        val uniqueTargets = items
+            .map { isShowSelector(it) to tmdbIdSelector(it) }
+            .filter { it.second > 0 }
+            .distinct()
+
+        if (uniqueTargets.isEmpty()) return items
+
+        val evaluationMap = coroutineScope {
+            uniqueTargets.map { target ->
+                async {
+                    target to hasEnglishAudio(isShow = target.first, tmdbId = target.second)
+                }
+            }.awaitAll().toMap()
+        }
+
+        val filtered = items.filter { item ->
+            val tmdbId = tmdbIdSelector(item)
+            if (tmdbId <= 0) true
+            else evaluationMap[isShowSelector(item) to tmdbId] != false
+        }
+        val keptCount = filtered.size
+        val droppedCount = items.size - keptCount
+        val retainedFallback = items.isNotEmpty() && filtered.isEmpty()
+
+        TmdbDebugLogger.logEnglishAudioFilter(
+            caller = caller,
+            totalCount = items.size,
+            keptCount = keptCount,
+            droppedCount = droppedCount,
+            retainedFallback = retainedFallback
+        )
+        return if (retainedFallback) items else filtered
+    }
+
+    suspend fun filterEnglishAudioItems(
+        items: List<CuratedDiscoverItem>,
+        caller: String
+    ): List<CuratedDiscoverItem> = filterEnglishAudio(
+        items = items,
+        caller = caller,
+        isShowSelector = { it.card.isShow },
+        tmdbIdSelector = { it.card.tmdbId }
+    )
+
+    suspend fun filterEnglishAudioCards(
+        cards: List<EmberCard>,
+        caller: String
+    ): List<EmberCard> = filterEnglishAudio(
+        items = cards,
+        caller = caller,
+        isShowSelector = { it.isShow },
+        tmdbIdSelector = { it.tmdbId }
+    )
+
+    suspend fun filterEnglishAudioCalendarEntries(
+        entries: List<com.example.model.CalendarEntry>,
+        caller: String
+    ): List<com.example.model.CalendarEntry> = filterEnglishAudio(
+        items = entries,
+        caller = caller,
+        isShowSelector = { it.mediaType == com.example.model.MediaType.SHOW },
+        tmdbIdSelector = { it.tmdbId }
+    )
 
     fun getMemoryCachedOmdb(imdbId: String): OmdbCacheEntity? {
         val cleanKey = imdbId.trim()
@@ -1566,7 +1744,7 @@ class MetadataRepository(
                 originalAirDateIso = showFirstAirDate,
                 posterUrl = fullPoster,
                 backdropUrl = fullBackdrop,
-                totalEpisodesHint = tv.numberOfEpisodes,
+                totalEpisodesHint = tv.numberOfEpisodes ?: 0,
                 episodeSeasonNumber = if (isSpecificEpisode) (epDto?.seasonNumber ?: targetSeasonNumber) else 0,
                 episodeNumber = if (isSpecificEpisode) (epDto?.episodeNumber ?: targetEpisodeNumber) else 0,
                 episodeName = epDto?.name.orEmpty(),
@@ -2111,7 +2289,8 @@ class MetadataRepository(
         limit: Int = DEFAULT_DISCOVER_LIMIT,
         excludedCatalogIndex: VSeeBoxCatalogCrossReferencer.CatalogIndex? = null,
         excludedWatchedKeys: Set<String> = emptySet()
-    ): List<CuratedDiscoverItem> = when (category) {
+    ): List<CuratedDiscoverItem> {
+        val rawItems = when (category) {
         DiscoverCategory.FULL_CATALOG -> {
             val baseCards = (catalogFallbackCards + catalogNewCards)
                 .distinctBy { it.key }
@@ -2196,6 +2375,11 @@ class MetadataRepository(
             mediaType = mediaType,
             hideCam = hideCam,
             limit = limit
+        )
+        }
+        return filterEnglishAudioItems(
+            items = rawItems,
+            caller = "fetchDiscoverCategory(${category.name},media=${mediaType ?: "all"})"
         )
     }
 
@@ -3851,7 +4035,8 @@ class MetadataRepository(
         limit: Int = DEFAULT_DISCOVER_LIMIT,
         excludedCatalogIndex: VSeeBoxCatalogCrossReferencer.CatalogIndex? = null,
         excludedWatchedKeys: Set<String> = emptySet()
-    ): List<CuratedDiscoverItem> = when (railId) {
+    ): List<CuratedDiscoverItem> {
+        val rawItems = when (railId) {
         com.example.ember.HomeRailConfigItem.BUILTIN_SEASONAL_PICKS -> fetchSeasonalPicks(
             holiday = null,
             mediaType = null,
@@ -3975,6 +4160,11 @@ class MetadataRepository(
             limit = limit
         )
         else -> emptyList()
+        }
+        return filterEnglishAudioItems(
+            items = rawItems,
+            caller = "fetchCuratedHomeRail($railId)"
+        )
     }
 
     /**
@@ -4264,6 +4454,11 @@ class MetadataRepository(
                             )
                         }
 
+                        seedEnglishAudioCache(
+                            isShow = true,
+                            tmdbId = tvId,
+                            hasEnglish = hasEnglishTvLanguage(tv)
+                        )
                         val showTitle = tv.name.ifBlank { return@withPermit emptyList() }
                         val imdbId = tv.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }.orEmpty()
                         val networkNames = tv.networks.map { it.name }.filter { it.isNotBlank() }
@@ -4420,7 +4615,11 @@ class MetadataRepository(
                 }
             }.awaitAll().flatten()
         }
-        tvEntries.forEach { entriesById.putIfAbsent(it.id, it) }
+        val filteredTvEntries = filterEnglishAudioCalendarEntries(
+            entries = tvEntries,
+            caller = "fetchTmdbCalendarWeek[$mondayIso].tv"
+        )
+        filteredTvEntries.forEach { entriesById.putIfAbsent(it.id, it) }
 
         // 2. Movie releases in [mondayIso..sundayIso]
         if (includeMovies) {
@@ -4488,6 +4687,13 @@ class MetadataRepository(
                                     appendToResponse = "external_ids,watch/providers"
                                 )
                             }.getOrNull()
+                            if (mv != null) {
+                                seedEnglishAudioCache(
+                                    isShow = false,
+                                    tmdbId = dto.id,
+                                    hasEnglish = hasEnglishSpokenLanguage(mv)
+                                )
+                            }
                             val imdbId = mv?.externalIds?.imdbId?.takeIf { it.startsWith("tt", true) }
                                 ?: mv?.imdbId?.takeIf { it.startsWith("tt", true) }
                                 ?: ""
@@ -4532,7 +4738,11 @@ class MetadataRepository(
                     }
                 }.awaitAll().filterNotNull()
             }
-            movieEntries.forEach { entriesById.putIfAbsent(it.id, it) }
+            val filteredMovieEntries = filterEnglishAudioCalendarEntries(
+                entries = movieEntries,
+                caller = "fetchTmdbCalendarWeek[$mondayIso].movies"
+            )
+            filteredMovieEntries.forEach { entriesById.putIfAbsent(it.id, it) }
         }
 
         // 3. Resilient fallback safety net: guarantee neither Shows nor Movies calendar renders completely blank

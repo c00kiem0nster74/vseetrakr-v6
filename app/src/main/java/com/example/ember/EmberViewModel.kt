@@ -3831,7 +3831,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val combinedList = mergedRaw.values.toList()
+                val combinedRaw = mergedRaw.values.toList()
+                val combinedList = if (combinedRaw.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        metadataRepo.filterEnglishAudioCalendarEntries(
+                            entries = combinedRaw,
+                            caller = "EmberViewModel.loadCalendarWeek[$normalizedMonday]"
+                        )
+                    }
+                } else {
+                    combinedRaw
+                }
                 val effectiveList = when {
                     combinedList.isNotEmpty() -> combinedList
                     !calendarWeekCache[normalizedMonday].isNullOrEmpty() -> calendarWeekCache[normalizedMonday].orEmpty()
@@ -5801,10 +5811,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val hideCam = _uiState.value.filters.hideCam
                 val watchedKeys = _uiState.value.watchedMediaKeys()
                 if (railId == HomeRailConfigItem.BUILTIN_FULL_CATALOG) {
-                    val fullCatalogCards = fetchFullCatalogCards(
+                    val rawFullCatalogCards = fetchFullCatalogCards(
                         mediaType = _uiState.value.activeMediaTypeKey,
                         hideCam = hideCam,
                         forceRefresh = forceRefresh
+                    )
+                    val fullCatalogCards = metadataRepo.filterEnglishAudioCards(
+                        cards = rawFullCatalogCards,
+                        caller = "ensureBuiltinRailLoaded($railId)"
                     )
                     if (fullCatalogCards.isNotEmpty()) {
                         builtinRailCardsFlow.update { it + (railId to fullCatalogCards) }
@@ -5871,10 +5885,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     val kidsActive = _uiState.value.isKidsModeActive
-                    val seasonalCards = crossReferenced.filter { card ->
+                    val preAudioSeasonalCards = crossReferenced.filter { card ->
                         (!hideCam || !card.isCamRelease) &&
                             (!kidsActive || KidsContentFilter.isAllowedForKids(certification = null, genres = card.genres))
                     }
+                    val seasonalCards = metadataRepo.filterEnglishAudioCards(
+                        cards = preAudioSeasonalCards,
+                        caller = "ensureBuiltinRailLoaded($railId)"
+                    )
                     runCatching {
                         android.util.Log.d(
                             "SeasonalPicks",
@@ -9065,7 +9083,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val activeHoliday = SeasonalHoliday.currentForIsoDate(todayIso)
                 val localVodIndex = buildLocalVodCatalogIndex(catalogPool)
                 val isTheatreGuide = category == DiscoverCategory.IN_THEATRES_NOW && mediaType != "show"
-                val rawItems = if (category == DiscoverCategory.FULL_CATALOG) {
+                val rawFetchedItems = if (category == DiscoverCategory.FULL_CATALOG) {
                     val mergedCards = fetchFullCatalogCards(
                         mediaType = queryMediaType,
                         hideCam = hideCam
@@ -9231,6 +9249,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         todayIso = todayIso
                     )
                 }
+                val rawItems = metadataRepo.filterEnglishAudioItems(
+                    items = rawFetchedItems,
+                    caller = "loadDiscoverItems(${category.name},media=${queryMediaType ?: "all"})"
+                )
                 val discoverCacheKey = "${category.name}|$queryMediaType"
                 val comingSoonEnforced = when (category) {
                     DiscoverCategory.COMING_SOON -> {

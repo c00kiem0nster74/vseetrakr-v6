@@ -128,6 +128,11 @@ data class TmdbGenreDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class TmdbSpokenLanguageDto(
+    @param:Json(name = "iso_639_1") val iso6391: String? = null
+)
+
+@JsonClass(generateAdapter = true)
 data class TmdbMovieDetailDto(
     @param:Json(name = "id") val id: Int = 0,
     @param:Json(name = "title") val title: String = "",
@@ -140,6 +145,7 @@ data class TmdbMovieDetailDto(
     @param:Json(name = "poster_path") val posterPath: String? = null,
     @param:Json(name = "backdrop_path") val backdropPath: String? = null,
     @param:Json(name = "genres") val genres: List<TmdbGenreDto> = emptyList(),
+    @param:Json(name = "spoken_languages") val spokenLanguages: List<TmdbSpokenLanguageDto> = emptyList(),
     @param:Json(name = "external_ids") val externalIds: TmdbExternalIdsDto? = null,
     @param:Json(name = "release_dates") val releaseDates: TmdbReleaseDatesWrapperDto? = null,
     @param:Json(name = "reviews") val reviews: TmdbReviewsResponseDto? = null,
@@ -156,8 +162,9 @@ data class TmdbTvDetailDto(
     @param:Json(name = "first_air_date") val firstAirDate: String? = null,
     @param:Json(name = "last_air_date") val lastAirDate: String? = null,
     @param:Json(name = "status") val status: String? = null,
-    @param:Json(name = "number_of_episodes") val numberOfEpisodes: Int = 0,
+    @param:Json(name = "number_of_episodes") val numberOfEpisodes: Int? = 0,
     @param:Json(name = "episode_run_time") val episodeRunTime: List<Int> = emptyList(),
+    @param:Json(name = "languages") val languages: List<String> = emptyList(),
     @param:Json(name = "vote_average") val voteAverage: Double? = null,
     @param:Json(name = "vote_count") val voteCount: Int? = null,
     @param:Json(name = "poster_path") val posterPath: String? = null,
