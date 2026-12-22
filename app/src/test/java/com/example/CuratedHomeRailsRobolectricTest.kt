@@ -490,7 +490,7 @@ class CuratedHomeRailsRobolectricTest {
         ) = OmdbResponseDto()
     }
 
-    private class FakeCuratedTmdbService : TmdbV3Service {
+    private class FakeCuratedTmdbService : StubTmdbV3Service() {
         private fun movie(id: Int, title: String, date: String, rating: Double = 8.2) = TmdbSearchItemDto(
             id = id,
             title = title,

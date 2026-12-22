@@ -855,7 +855,7 @@ class TitleDrillDownAndCastProfileRobolectricTest {
 
     @Test
     fun `MetadataRepository fetchPersonProfile parses TMDB bio and sorted filmography`() = runBlocking {
-        val fakeTmdb = object : TmdbV3Service {
+        val fakeTmdb = object : StubTmdbV3Service() {
             override suspend fun getMovieDetails(movieId: Int, appendToResponse: String) = TmdbMovieDetailDto()
             override suspend fun getTvDetails(tvId: Int, appendToResponse: String) = TmdbTvDetailDto()
             override suspend fun getSeasonDetails(tvId: Int, seasonNumber: Int) = TmdbSeasonDetailDto()

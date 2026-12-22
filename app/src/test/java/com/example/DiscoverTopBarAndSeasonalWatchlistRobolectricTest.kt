@@ -699,7 +699,7 @@ class DiscoverTopBarAndSeasonalWatchlistRobolectricTest {
         private val narrowTvResults: List<TmdbSearchItemDto> = emptyList(),
         private val broadMovieResults: List<TmdbSearchItemDto> = emptyList(),
         private val broadTvResults: List<TmdbSearchItemDto> = emptyList()
-    ) : TmdbV3Service {
+    ) : StubTmdbV3Service() {
         val movieCalls = mutableListOf<DiscoverCall>()
         val tvCalls = mutableListOf<DiscoverCall>()
 

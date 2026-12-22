@@ -542,7 +542,7 @@ class BackendAutopilotDiscoverRobolectricTest {
         ): OmdbResponseDto = OmdbResponseDto(response = "False")
     }
 
-    private class FakeCuratedTmdbService : TmdbV3Service {
+    private class FakeCuratedTmdbService : StubTmdbV3Service() {
         var lastDiscoverTvNetworks: String? = null
         var lastDiscoverMovieCompanies: String? = null
 

@@ -481,7 +481,7 @@ class ChangeList2ParityTmdbCalendarRobolectricTest {
         composeRule.onNodeWithTag("calendar_preview_parent_title").assertTextContains("MAX DRAMA")
     }
 
-    private class RecordingTmdbService : TmdbV3Service {
+    private class RecordingTmdbService : StubTmdbV3Service() {
         var lastMovieWatchRegion: String? = null
         var lastMovieMonetization: String? = null
         var lastMovieReleaseType: String? = null

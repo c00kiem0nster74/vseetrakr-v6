@@ -163,6 +163,12 @@ class EmberApi(
                 val backdrop = if (backdropPath.isNotBlank() && backdropPath != "null") {
                     "https://image.tmdb.org/t/p/w780$backdropPath"
                 } else null
+                val artworkCount = (if (poster != null) 1 else 0) + (if (backdrop != null) 1 else 0)
+                if (artworkCount == 0) {
+                    com.example.data.remote.TmdbDebugLogger.logEmptyResults("EmberApi.fetchTmdbArtwork($path)", "poster=null backdrop=null")
+                } else {
+                    com.example.data.remote.TmdbDebugLogger.logDebug("EmberApi.fetchTmdbArtwork($path) -> artworkCount=$artworkCount")
+                }
                 poster to backdrop
             }
         }.onFailure { err ->

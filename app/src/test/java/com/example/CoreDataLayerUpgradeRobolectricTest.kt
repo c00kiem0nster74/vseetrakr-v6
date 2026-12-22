@@ -634,7 +634,7 @@ class CoreDataLayerUpgradeRobolectricTest {
         ): OmdbResponseDto = OmdbResponseDto(response = "False")
     }
 
-    private class FakeTmdbForHydration : TmdbV3Service {
+    private class FakeTmdbForHydration : StubTmdbV3Service() {
         override suspend fun getMovieDetails(movieId: Int, appendToResponse: String): TmdbMovieDetailDto {
             val isTheatricalOnly = movieId == 8801
             val entries = if (isTheatricalOnly) {

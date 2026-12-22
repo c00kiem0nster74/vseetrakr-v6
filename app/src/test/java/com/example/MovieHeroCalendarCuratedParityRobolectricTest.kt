@@ -333,7 +333,7 @@ class MovieHeroCalendarCuratedParityRobolectricTest {
     @Test
     fun `item 4 - TMDB calendar populates multi-season shows with un-aired future season and falls back when unconfigured`() = runBlocking {
         // Case A: Live TMDB with a show that has an announced empty Season 5 while Season 4 airs this week
-        val liveService = object : TmdbV3Service {
+        val liveService = object : StubTmdbV3Service() {
             override suspend fun getMovieDetails(movieId: Int, appendToResponse: String) =
                 TmdbMovieDetailDto(id = movieId, title = "Starfall", releaseDate = "2026-06-12", runtime = 122)
 

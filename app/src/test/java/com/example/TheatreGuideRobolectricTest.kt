@@ -397,7 +397,7 @@ class TheatreGuideRobolectricTest {
         assertEquals("movie" to DiscoverCategory.IN_THEATRES_NOW, selectedDiscover)
     }
 
-    private class FakeTheatreTmdbService : TmdbV3Service {
+    private class FakeTheatreTmdbService : StubTmdbV3Service() {
         val nowPlayingCalls = mutableListOf<Pair<String, Int>>()
 
         override suspend fun getNowPlayingMovies(region: String, page: Int): TmdbSearchResponseDto {

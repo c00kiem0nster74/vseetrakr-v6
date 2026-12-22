@@ -401,7 +401,7 @@ interface TmdbV3Service {
         @Query("with_release_type") withReleaseType: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("discover/movie")
     suspend fun discoverMoviesFiltered(
@@ -417,7 +417,7 @@ interface TmdbV3Service {
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("discover/tv")
     suspend fun discoverTv(
@@ -436,7 +436,7 @@ interface TmdbV3Service {
         @Query("with_watch_monetization_types") withWatchMonetizationTypes: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("discover/tv")
     suspend fun discoverTvFiltered(
@@ -453,80 +453,80 @@ interface TmdbV3Service {
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("movie/now_playing")
     suspend fun getNowPlayingMovies(
         @Query("region") region: String = "US",
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("movie/upcoming")
     suspend fun getUpcomingMovies(
         @Query("region") region: String = "US",
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("movie/popular")
     suspend fun getPopularMovies(
         @Query("region") region: String = "US",
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("tv/popular")
     suspend fun getPopularTv(
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("movie/top_rated")
     suspend fun getTopRatedMovies(
         @Query("region") region: String = "US",
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("tv/top_rated")
     suspend fun getTopRatedTv(
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("tv/on_the_air")
     suspend fun getOnTheAirTv(
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("movie/{movie_id}/recommendations")
     suspend fun getMovieRecommendations(
         @Path("movie_id") movieId: Int,
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("tv/{tv_id}/recommendations")
     suspend fun getTvRecommendations(
         @Path("tv_id") tvId: Int,
         @Query("page") page: Int = 1
-    ): TmdbSearchResponseDto = TmdbSearchResponseDto()
+    ): TmdbSearchResponseDto
 
     @GET("movie/{movie_id}/videos")
     suspend fun getMovieVideos(
         @Path("movie_id") movieId: Int
-    ): TmdbVideosResponseDto = TmdbVideosResponseDto()
+    ): TmdbVideosResponseDto
 
     @GET("tv/{tv_id}/videos")
     suspend fun getTvVideos(
         @Path("tv_id") tvId: Int
-    ): TmdbVideosResponseDto = TmdbVideosResponseDto()
+    ): TmdbVideosResponseDto
 
     @GET("person/{person_id}")
     suspend fun getPersonDetails(
         @Path("person_id") personId: Int,
         @Query("append_to_response") appendToResponse: String = "combined_credits,external_ids"
-    ): TmdbPersonDetailDto = TmdbPersonDetailDto()
+    ): TmdbPersonDetailDto
 
     @GET("search/person")
     suspend fun searchPerson(
         @Query("query") query: String,
         @Query("include_adult") includeAdult: Boolean = false
-    ): TmdbPersonSearchResponseDto = TmdbPersonSearchResponseDto()
+    ): TmdbPersonSearchResponseDto
 }
 
 interface OmdbRetrofitService {

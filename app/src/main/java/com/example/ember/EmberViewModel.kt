@@ -633,6 +633,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private var calendarPreviewHydrationJob: Job? = null
     private var detailEpisodeHydrationJob: Job? = null
     private val calendarWeekCache = java.util.concurrent.ConcurrentHashMap<String, List<CalendarEntry>>()
+    private val discoverCategoryCache = java.util.concurrent.ConcurrentHashMap<String, List<CuratedDiscoverItem>>()
     private val attemptedPreviewCastKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val attemptedEpisodePreviewKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var watchedMovieTmdbIds: Set<Int> = emptySet()
@@ -3765,6 +3766,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             trackedShowTmdbIds = trackedTvIds
                         )
                     }
+                }.onFailure { err ->
+                    com.example.data.remote.TmdbDebugLogger.logError(
+                        "EmberViewModel.loadCalendarWeek[$normalizedMonday] TMDB fetch failed",
+                        err
+                    )
                 }.getOrNull()
 
                 if (tmdbResult != null && tmdbResult.serviceInfoByKey.isNotEmpty()) {
@@ -5487,11 +5493,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         spec.railId == HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES ||
                         spec.railId == HomeRailConfigItem.BUILTIN_UPCOMING_TV_SHOWS
                     ) {
-                        com.example.data.repository.VSeeBoxCatalogCrossReferencer.filterComingSoonCards(
+                        val filtered = com.example.data.repository.VSeeBoxCatalogCrossReferencer.filterComingSoonCards(
                             cards = crossReferenced,
                             index = vseeCatalogIndex,
                             todayIso = todayIso
                         )
+                        val keptUnfiltered = crossReferenced.isNotEmpty() && filtered.isEmpty()
+                        com.example.data.remote.TmdbDebugLogger.logComingSoonFilter(
+                            caller = "HomeRailPipeline(${spec.railId})",
+                            rawCount = crossReferenced.size,
+                            filteredCount = filtered.size,
+                            keptUnfiltered = keptUnfiltered
+                        )
+                        if (keptUnfiltered) crossReferenced else filtered
                     } else {
                         crossReferenced
                     }
@@ -5915,11 +5929,27 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     railId == HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES ||
                     railId == HomeRailConfigItem.BUILTIN_UPCOMING_TV_SHOWS
                 ) {
-                    com.example.data.repository.VSeeBoxCatalogCrossReferencer.filterComingSoonCards(
+                    val filtered = com.example.data.repository.VSeeBoxCatalogCrossReferencer.filterComingSoonCards(
                         cards = mappedCards,
                         index = localVodIndex,
                         todayIso = todayIso
                     )
+                    val keptUnfiltered = mappedCards.isNotEmpty() && filtered.isEmpty()
+                    val previousCached = builtinRailCardsFlow.value[railId].orEmpty()
+                    val retainedCache = if (!keptUnfiltered && filtered.isEmpty()) previousCached else emptyList()
+                    com.example.data.remote.TmdbDebugLogger.logComingSoonFilter(
+                        caller = "ensureBuiltinRailLoaded($railId)",
+                        rawCount = mappedCards.size,
+                        filteredCount = filtered.size,
+                        keptUnfiltered = keptUnfiltered,
+                        retainedCacheCount = retainedCache.size
+                    )
+                    when {
+                        keptUnfiltered -> mappedCards
+                        filtered.isNotEmpty() -> filtered
+                        retainedCache.isNotEmpty() -> retainedCache
+                        else -> filtered
+                    }
                 } else {
                     mappedCards
                 }
@@ -9201,12 +9231,34 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         todayIso = todayIso
                     )
                 }
+                val discoverCacheKey = "${category.name}|$queryMediaType"
                 val comingSoonEnforced = when (category) {
-                    DiscoverCategory.COMING_SOON -> com.example.data.repository.VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
-                        items = rawItems,
-                        index = localVodIndex,
-                        todayIso = todayIso
-                    )
+                    DiscoverCategory.COMING_SOON -> {
+                        val rawForType = rawItems.filter { item ->
+                            if (queryMediaType == "movie") !item.card.isShow else item.card.isShow
+                        }
+                        val filtered = com.example.data.repository.VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
+                            items = rawForType,
+                            index = localVodIndex,
+                            todayIso = todayIso
+                        )
+                        val keptUnfiltered = rawForType.isNotEmpty() && filtered.isEmpty()
+                        val previousCached = discoverCategoryCache[discoverCacheKey].orEmpty()
+                        val retainedCache = if (!keptUnfiltered && filtered.isEmpty()) previousCached else emptyList()
+                        com.example.data.remote.TmdbDebugLogger.logComingSoonFilter(
+                            caller = "loadDiscoverItems($queryMediaType)",
+                            rawCount = rawForType.size,
+                            filteredCount = filtered.size,
+                            keptUnfiltered = keptUnfiltered,
+                            retainedCacheCount = retainedCache.size
+                        )
+                        when {
+                            keptUnfiltered -> rawForType
+                            filtered.isNotEmpty() -> filtered
+                            retainedCache.isNotEmpty() -> retainedCache
+                            else -> filtered
+                        }
+                    }
                     DiscoverCategory.SEASONAL_PICKS -> rawItems.map { item ->
                         // Attach Heat VOD / VOD Ultra availability metadata without dropping unmatched seasonal titles
                         val enriched = com.example.data.repository.VSeeBoxCatalogCrossReferencer.crossReferenceCard(
@@ -9218,10 +9270,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         item.copy(card = enriched, isCam = item.isCam || enriched.isCamRelease)
                     }.filter { item ->
                         !hideCam || (!item.isCam && !item.card.isCamRelease)
+                    }.filter { item ->
+                        if (queryMediaType == "movie") !item.card.isShow else item.card.isShow
                     }
-                    else -> rawItems
-                }.filter { item ->
-                    if (queryMediaType == "movie") !item.card.isShow else item.card.isShow
+                    else -> rawItems.filter { item ->
+                        if (queryMediaType == "movie") !item.card.isShow else item.card.isShow
+                    }
                 }
                 val kidsActive = _uiState.value.isKidsModeActive
                 val kidsFiltered = if (kidsActive) {
@@ -9244,20 +9298,28 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 val withRoomMilestones = mergeRoomMilestones(kidsFiltered)
+                val finalDiscoverItems = if (withRoomMilestones.isNotEmpty()) {
+                    discoverCategoryCache[discoverCacheKey] = withRoomMilestones
+                    withRoomMilestones
+                } else if (category == DiscoverCategory.COMING_SOON) {
+                    discoverCategoryCache[discoverCacheKey].orEmpty()
+                } else {
+                    withRoomMilestones
+                }
                 _uiState.update { cur ->
                     cur.copy(
-                        discoverItems = withRoomMilestones,
+                        discoverItems = finalDiscoverItems,
                         activeSeasonalHoliday = activeHoliday,
                         isDiscoverLoading = false,
-                        discoverError = if (withRoomMilestones.isEmpty() && !cur.isTmdbConfigured) {
+                        discoverError = if (finalDiscoverItems.isEmpty() && !cur.isTmdbConfigured) {
                             "Add TMDB_API_KEY in AI Studio Secrets to populate live Discover catalogs."
                         } else null
                     )
                 }
-                withRoomMilestones.firstOrNull()?.let { onDiscoverItemFocused(it) }
-                if (hasActiveStreamingServiceFilter() && withRoomMilestones.isNotEmpty()) {
+                finalDiscoverItems.firstOrNull()?.let { onDiscoverItemFocused(it) }
+                if (hasActiveStreamingServiceFilter() && finalDiscoverItems.isNotEmpty()) {
                     hydrateMissingStreamingServicesForActiveLists(
-                        extraCards = withRoomMilestones.map { it.card }
+                        extraCards = finalDiscoverItems.map { it.card }
                     )
                 }
 

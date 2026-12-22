@@ -325,7 +325,7 @@ class WatchProgressAndSyncRobolectricTest {
             ): OmdbResponseDto = getByImdbId("${seriesImdbId}_S${season}E${episode}", apiKey, plot)
         }
 
-        val fakeTmdb = object : TmdbV3Service {
+        val fakeTmdb = object : StubTmdbV3Service() {
             override suspend fun getMovieDetails(movieId: Int, appendToResponse: String) = TmdbMovieDetailDto()
             override suspend fun getTvDetails(tvId: Int, appendToResponse: String) = TmdbTvDetailDto()
             override suspend fun getSeasonDetails(tvId: Int, seasonNumber: Int) = TmdbSeasonDetailDto()
@@ -1277,7 +1277,7 @@ class WatchProgressAndSyncRobolectricTest {
                 plot: String
             ) = OmdbResponseDto()
         }
-        val fakeTmdb = object : TmdbV3Service {
+        val fakeTmdb = object : StubTmdbV3Service() {
             override suspend fun getMovieDetails(movieId: Int, appendToResponse: String) = TmdbMovieDetailDto(
                 id = movieId,
                 title = "Dune: Part Two",
@@ -1572,7 +1572,7 @@ class WatchProgressAndSyncRobolectricTest {
             ) = OmdbResponseDto()
         }
 
-        val fakeTmdb = object : TmdbV3Service {
+        val fakeTmdb = object : StubTmdbV3Service() {
             override suspend fun getMovieDetails(movieId: Int, appendToResponse: String) = TmdbMovieDetailDto(
                 id = movieId,
                 title = "No Artwork Film",

@@ -501,7 +501,7 @@ class StreamingServiceFilterResolutionRobolectricTest {
     private class FakeProviderTmdbService(
         private val tvById: Map<Int, TmdbTvDetailDto> = emptyMap(),
         private val movieById: Map<Int, TmdbMovieDetailDto> = emptyMap()
-    ) : TmdbV3Service {
+    ) : StubTmdbV3Service() {
         override suspend fun getMovieDetails(movieId: Int, appendToResponse: String): TmdbMovieDetailDto =
             movieById[movieId] ?: TmdbMovieDetailDto(id = movieId)
 

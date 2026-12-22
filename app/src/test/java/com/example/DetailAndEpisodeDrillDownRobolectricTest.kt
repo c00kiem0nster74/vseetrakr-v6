@@ -436,7 +436,7 @@ class DetailAndEpisodeDrillDownRobolectricTest {
 
     @Test
     fun `MetadataRepository parses MPAA content advisory reason, sorts TMDB main cast by billing order, excludes crew, and extracts TV descriptors`() = runBlocking {
-        val fakeTmdb = object : TmdbV3Service {
+        val fakeTmdb = object : StubTmdbV3Service() {
             override suspend fun getMovieDetails(movieId: Int, appendToResponse: String) = TmdbMovieDetailDto(
                 id = movieId,
                 title = "Dune: Part Two",

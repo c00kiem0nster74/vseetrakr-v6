@@ -17,8 +17,8 @@ import java.lang.reflect.Type
 
 /**
  * Centralized diagnostic logger for all TMDB HTTP traffic, Moshi/JSON deserialization,
- * empty-result detection, and [com.example.data.repository.ResilientCuratedFallbackCatalog]
- * fallback activations.
+ * result-count inspection, empty-result detection, and
+ * [com.example.data.repository.ResilientCuratedFallbackCatalog] fallback activations.
  *
  * Guarantees that query parameter values, API keys, and Bearer/JWT tokens are redacted
  * before emitting to Logcat (`TMDB_DEBUG`) or mirroring warnings/errors to [DebugLogBuffer].
@@ -26,7 +26,7 @@ import java.lang.reflect.Type
 object TmdbDebugLogger {
     const val TAG = "TMDB_DEBUG"
     private const val MAX_ERROR_BODY_CHARS = 240
-    private const val MAX_PEEK_BYTES = 4096L
+    private const val MAX_PEEK_BYTES = 65_536L
 
     private val JWT_REGEX = Regex("eyJ[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}")
     private val SENSITIVE_KV_REGEX = Regex(
@@ -107,9 +107,10 @@ object TmdbDebugLogger {
     }
 
     /**
-     * Logs a completed TMDB HTTP call.
-     * - 200 OK -> `Log.d` + empty `results` inspection (`Log.w` + `DebugLogBuffer` if empty).
-     * - Non-200 -> `Log.e` (for 401/403/5xx) or `Log.w` (other non-200) with truncated error body,
+     * Logs a completed TMDB HTTP call including method, redacted URL, HTTP status code,
+     * elapsed ms, and result count (when available from JSON body).
+     * - 200 OK -> `Log.d` with `results=<N>` + empty `results` warning (`Log.w` + `DebugLogBuffer`).
+     * - Non-200 -> `Log.e` (401/403/5xx) or `Log.w` (other non-200) with truncated error body,
      *   mirrored into `DebugLogBuffer`.
      */
     fun logHttpResponse(
@@ -117,7 +118,8 @@ object TmdbDebugLogger {
         redactedUrl: String,
         statusCode: Int,
         elapsedMs: Long,
-        bodyPreview: String? = null
+        bodyPreview: String? = null,
+        explicitResultCount: Int? = null
     ) {
         if (statusCode != 200) {
             val truncatedBody = truncateAndRedactBody(bodyPreview)
@@ -130,11 +132,15 @@ object TmdbDebugLogger {
             return
         }
 
-        logDebug("$method $redactedUrl -> HTTP $statusCode (${elapsedMs}ms)")
+        val inspection = inspectResultCount(bodyPreview)
+        val count = explicitResultCount ?: inspection?.count
+        val countSuffix = if (count != null) " results=$count" else ""
+        logDebug("$method $redactedUrl -> HTTP $statusCode (${elapsedMs}ms)$countSuffix")
 
-        val emptyReason = detectEmptyResultsReason(bodyPreview)
-        if (emptyReason != null) {
-            logWarn("Empty $emptyReason for $method $redactedUrl (HTTP $statusCode, ${elapsedMs}ms)")
+        if (inspection != null && inspection.count == 0) {
+            logWarn("Empty ${inspection.fieldName} for $method $redactedUrl (HTTP $statusCode, ${elapsedMs}ms)")
+        } else if (explicitResultCount == 0) {
+            logWarn("Empty results for $method $redactedUrl (HTTP $statusCode, ${elapsedMs}ms)")
         }
     }
 
@@ -173,7 +179,25 @@ object TmdbDebugLogger {
         logWarn("Fallback to ResilientCuratedFallbackCatalog [$caller]: reason=$reason$countSuffix")
     }
 
-    internal fun detectEmptyResultsReason(bodyPreview: String?): String? {
+    fun logComingSoonFilter(
+        caller: String,
+        rawCount: Int,
+        filteredCount: Int,
+        keptUnfiltered: Boolean,
+        retainedCacheCount: Int = 0
+    ) {
+        val summary = "ComingSoon [$caller]: raw=$rawCount, postFilter=$filteredCount"
+        when {
+            keptUnfiltered -> logWarn("$summary -> filter emptied non-empty response; keeping $rawCount unfiltered upcoming items")
+            retainedCacheCount > 0 -> logWarn("$summary -> empty response; retaining $retainedCacheCount cached items")
+            rawCount == 0 -> logWarn("$summary -> upstream returned 0 upcoming items")
+            else -> logDebug(summary)
+        }
+    }
+
+    internal data class ResultInspection(val fieldName: String, val count: Int)
+
+    internal fun inspectResultCount(bodyPreview: String?): ResultInspection? {
         val trimmed = bodyPreview?.trim().orEmpty()
         if (!trimmed.startsWith("{")) return null
         return runCatching {
@@ -181,18 +205,30 @@ object TmdbDebugLogger {
             when {
                 obj.has("results") -> {
                     val arr = obj.optJSONArray("results")
-                    if (arr != null && arr.length() == 0) "results" else null
+                    if (arr != null) ResultInspection("results", arr.length()) else null
                 }
-                obj.has("movie_results") && obj.has("tv_results") -> {
-                    val mv = obj.optJSONArray("movie_results")
-                    val tv = obj.optJSONArray("tv_results")
-                    if ((mv == null || mv.length() == 0) && (tv == null || tv.length() == 0)) {
-                        "movie_results/tv_results"
-                    } else null
+                obj.has("movie_results") || obj.has("tv_results") -> {
+                    val mv = obj.optJSONArray("movie_results")?.length() ?: 0
+                    val tv = obj.optJSONArray("tv_results")?.length() ?: 0
+                    ResultInspection("movie_results/tv_results", mv + tv)
+                }
+                obj.has("episodes") -> {
+                    val eps = obj.optJSONArray("episodes")
+                    if (eps != null) ResultInspection("episodes", eps.length()) else null
                 }
                 else -> null
             }
         }.getOrNull()
+    }
+
+    internal fun extractParsedResultCount(parsed: Any?): Int? = when (parsed) {
+        is TmdbSearchResponseDto -> parsed.results.size
+        is TmdbFindResponseDto -> parsed.movieResults.size + parsed.tvResults.size
+        is TmdbReviewsResponseDto -> parsed.results.size
+        is TmdbVideosResponseDto -> parsed.results.size
+        is TmdbSeasonDetailDto -> parsed.episodes.size
+        is TmdbPersonSearchResponseDto -> parsed.results.size
+        else -> null
     }
 
     internal fun peekBodySafely(response: Response): String? = runCatching {
@@ -202,8 +238,8 @@ object TmdbDebugLogger {
 
 /**
  * OkHttp interceptor attached to TMDB HTTP clients (`MetadataApiFactory.createTmdbService`,
- * `TmdbApi`) that logs method, redacted URL, HTTP status code, elapsed ms, truncated error body,
- * empty `results` payloads, and network exceptions under tag `"TMDB_DEBUG"`.
+ * `TmdbApi`) that logs method, redacted URL, HTTP status code, elapsed ms, result count,
+ * truncated error body, empty `results` payloads, and network exceptions under tag `"TMDB_DEBUG"`.
  */
 class TmdbDebugHttpInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -240,7 +276,8 @@ class TmdbDebugHttpInterceptor : Interceptor {
 /**
  * Wraps [MoshiConverterFactory] for TMDB Retrofit services so any Moshi `JsonDataException`,
  * `JsonEncodingException`, or unexpected deserialization failure is logged to `"TMDB_DEBUG"`
- * and mirrored into [DebugLogBuffer] before propagating to callers.
+ * and mirrored into [DebugLogBuffer] before propagating to callers, while also logging exact
+ * parsed result counts for large responses.
  */
 class TmdbDebugMoshiConverterFactory(
     private val delegate: MoshiConverterFactory
@@ -254,7 +291,12 @@ class TmdbDebugMoshiConverterFactory(
         val inner = delegate.responseBodyConverter(type, annotations, retrofit) ?: return null
         return Converter<ResponseBody, Any?> { body ->
             try {
-                inner.convert(body)
+                val parsed = inner.convert(body)
+                val count = TmdbDebugLogger.extractParsedResultCount(parsed)
+                if (count != null) {
+                    TmdbDebugLogger.logDebug("Moshi decoded ${type.typeName.substringAfterLast('.')} -> results=$count")
+                }
+                parsed
             } catch (t: Throwable) {
                 TmdbDebugLogger.logParseException(type.toString(), t)
                 throw t

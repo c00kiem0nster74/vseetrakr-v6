@@ -10,6 +10,7 @@ import com.example.data.local.TmdbPosterCacheEntity
 import com.example.data.remote.MetadataApiFactory
 import com.example.data.remote.OmdbResponseDto
 import com.example.data.remote.OmdbRetrofitService
+import com.example.data.remote.TmdbDebugLogger
 import com.example.data.remote.TmdbPersonCreditDto
 import com.example.data.remote.TmdbReviewItemDto
 import com.example.data.remote.TmdbSearchItemDto
@@ -2864,6 +2865,7 @@ class MetadataRepository(
             mediaType.equals("movie", true)
 
         val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+        val unfilteredTmdb = LinkedHashMap<String, CuratedDiscoverItem>()
 
         if (isTmdbConfigured()) {
             if (includeTv) {
@@ -2874,6 +2876,8 @@ class MetadataRepository(
                         firstAirDateLte = tvEndIso,
                         page = 1
                     )
+                }.onFailure {
+                    TmdbDebugLogger.logError("fetchComingSoon.discoverTv(firstAirDate) failed", it)
                 }.getOrNull()?.results.orEmpty()
                 val tvCalendarUpcomingDtos = runCatching {
                     tmdbService.discoverTv(
@@ -2882,9 +2886,13 @@ class MetadataRepository(
                         airDateLte = tvEndIso,
                         page = 1
                     )
+                }.onFailure {
+                    TmdbDebugLogger.logError("fetchComingSoon.discoverTv(airDate) failed", it)
                 }.getOrNull()?.results.orEmpty()
                 val tvOnAirDtos = if (tvDiscoverDtos.size < limit) {
-                    runCatching { tmdbService.getOnTheAirTv(page = 1) }.getOrNull()?.results.orEmpty()
+                    runCatching { tmdbService.getOnTheAirTv(page = 1) }
+                        .onFailure { TmdbDebugLogger.logError("fetchComingSoon.getOnTheAirTv failed", it) }
+                        .getOrNull()?.results.orEmpty()
                 } else emptyList()
 
                 (tvDiscoverDtos + tvCalendarUpcomingDtos + tvOnAirDtos).distinctBy { it.id }.forEach { dto ->
@@ -2904,15 +2912,17 @@ class MetadataRepository(
                                 )
                             )
                         }
-                        if ((!hideCam || !base.isCam) &&
-                            VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
-                                card = base.card,
-                                index = excludedCatalogIndex,
-                                releaseDateIso = releaseIso,
-                                todayIso = todayIso
-                            )
-                        ) {
-                            collected.putIfAbsent(base.card.key, enrichDiscoverItemWithImdbAndTrailer(base))
+                        if (!hideCam || !base.isCam) {
+                            unfilteredTmdb.putIfAbsent(base.card.key, base)
+                            if (VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
+                                    card = base.card,
+                                    index = excludedCatalogIndex,
+                                    releaseDateIso = releaseIso,
+                                    todayIso = todayIso
+                                )
+                            ) {
+                                collected.putIfAbsent(base.card.key, enrichDiscoverItemWithImdbAndTrailer(base))
+                            }
                         }
                     }
                 }
@@ -2921,6 +2931,8 @@ class MetadataRepository(
             if (includeMovies) {
                 val upcomingMovieDtos = runCatching {
                     tmdbService.getUpcomingMovies(region = "US", page = 1)
+                }.onFailure {
+                    TmdbDebugLogger.logError("fetchComingSoon.getUpcomingMovies failed", it)
                 }.getOrNull()?.results.orEmpty()
                 val discoverMovieDtos = runCatching {
                     tmdbService.discoverMovies(
@@ -2929,6 +2941,8 @@ class MetadataRepository(
                         primaryReleaseDateLte = movieEndIso,
                         page = 1
                     )
+                }.onFailure {
+                    TmdbDebugLogger.logError("fetchComingSoon.discoverMovies failed", it)
                 }.getOrNull()?.results.orEmpty()
 
                 (discoverMovieDtos + upcomingMovieDtos).distinctBy { it.id }.forEach { dto ->
@@ -2948,19 +2962,33 @@ class MetadataRepository(
                                 )
                             )
                         }
-                        if ((!hideCam || !base.isCam) &&
-                            VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
-                                card = base.card,
-                                index = excludedCatalogIndex,
-                                releaseDateIso = releaseIso,
-                                todayIso = todayIso
-                            )
-                        ) {
-                            collected.putIfAbsent(base.card.key, enrichDiscoverItemWithImdbAndTrailer(base))
+                        if (!hideCam || !base.isCam) {
+                            unfilteredTmdb.putIfAbsent(base.card.key, base)
+                            if (VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
+                                    card = base.card,
+                                    index = excludedCatalogIndex,
+                                    releaseDateIso = releaseIso,
+                                    todayIso = todayIso
+                                )
+                            ) {
+                                collected.putIfAbsent(base.card.key, enrichDiscoverItemWithImdbAndTrailer(base))
+                            }
                         }
                     }
                 }
             }
+        } else {
+            TmdbDebugLogger.logWarn("fetchComingSoon(${mediaType ?: "all"}): TMDB API key not configured")
+        }
+
+        if (collected.isEmpty() && unfilteredTmdb.isNotEmpty()) {
+            TmdbDebugLogger.logComingSoonFilter(
+                caller = "MetadataRepository.fetchComingSoon(${mediaType ?: "all"})/eligibility",
+                rawCount = unfilteredTmdb.size,
+                filteredCount = 0,
+                keptUnfiltered = true
+            )
+            unfilteredTmdb.values.forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
         if (collected.isEmpty()) {
@@ -2969,15 +2997,25 @@ class MetadataRepository(
                 mediaType = mediaType,
                 hideCam = hideCam,
                 todayIso = todayIso,
-                limit = limit
+                limit = limit,
+                fallbackReason = if (!isTmdbConfigured()) "tmdb_api_key_unconfigured" else "tmdb_coming_soon_empty"
             ).forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
-        VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
-            items = collected.values.toList(),
+        val rawList = collected.values.toList()
+        val filteredList = VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
+            items = rawList,
             index = excludedCatalogIndex,
             todayIso = todayIso
         )
+        val keptUnfiltered = rawList.isNotEmpty() && filteredList.isEmpty()
+        TmdbDebugLogger.logComingSoonFilter(
+            caller = "MetadataRepository.fetchComingSoon(${mediaType ?: "all"})",
+            rawCount = rawList.size,
+            filteredCount = filteredList.size,
+            keptUnfiltered = keptUnfiltered
+        )
+        (if (keptUnfiltered) rawList else filteredList)
             .sortedBy { it.releaseDate }
             .take(limit.coerceAtLeast(1))
     }
@@ -3316,9 +3354,11 @@ class MetadataRepository(
         val tomorrowIso = addDaysIso(todayIso, 1)
         val endIso = addMonthsIso(todayIso, COMING_SOON_MOVIE_MONTHS)
         val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+        val unfilteredTmdb = LinkedHashMap<String, CuratedDiscoverItem>()
 
         if (isTmdbConfigured()) {
             runCatching { tmdbService.getUpcomingMovies(region = "US", page = 1) }
+                .onFailure { TmdbDebugLogger.logError("fetchUpcomingMovies.getUpcomingMovies failed", it) }
                 .getOrNull()?.results.orEmpty()
                 .forEach { dto ->
                     val releaseIso = WatchProgressRepository.normalizeValidIsoDate(dto.releaseDate).orEmpty()
@@ -3329,15 +3369,17 @@ class MetadataRepository(
                             categoryTag = "Coming Soon",
                             sourceReason = "Releases ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
                         )
-                        if (CamVideoDetector.shouldInclude(item.isCam, hideCam) &&
-                            VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
-                                card = item.card,
-                                index = excludedCatalogIndex,
-                                releaseDateIso = releaseIso,
-                                todayIso = todayIso
-                            )
-                        ) {
-                            collected.putIfAbsent(item.card.key, item)
+                        if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                            unfilteredTmdb.putIfAbsent(item.card.key, item)
+                            if (VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
+                                    card = item.card,
+                                    index = excludedCatalogIndex,
+                                    releaseDateIso = releaseIso,
+                                    todayIso = todayIso
+                                )
+                            ) {
+                                collected.putIfAbsent(item.card.key, item)
+                            }
                         }
                     }
                 }
@@ -3350,6 +3392,8 @@ class MetadataRepository(
                         primaryReleaseDateLte = endIso,
                         page = 1
                     )
+                }.onFailure {
+                    TmdbDebugLogger.logError("fetchUpcomingMovies.discoverMovies failed", it)
                 }.getOrNull()?.results.orEmpty().forEach { dto ->
                     val releaseIso = WatchProgressRepository.normalizeValidIsoDate(dto.releaseDate).orEmpty()
                     if (releaseIso.length == 10 && releaseIso in tomorrowIso..endIso) {
@@ -3359,19 +3403,33 @@ class MetadataRepository(
                             categoryTag = "Coming Soon",
                             sourceReason = "Releases ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
                         )
-                        if (CamVideoDetector.shouldInclude(item.isCam, hideCam) &&
-                            VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
-                                card = item.card,
-                                index = excludedCatalogIndex,
-                                releaseDateIso = releaseIso,
-                                todayIso = todayIso
-                            )
-                        ) {
-                            collected.putIfAbsent(item.card.key, item)
+                        if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                            unfilteredTmdb.putIfAbsent(item.card.key, item)
+                            if (VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
+                                    card = item.card,
+                                    index = excludedCatalogIndex,
+                                    releaseDateIso = releaseIso,
+                                    todayIso = todayIso
+                                )
+                            ) {
+                                collected.putIfAbsent(item.card.key, item)
+                            }
                         }
                     }
                 }
             }
+        } else {
+            TmdbDebugLogger.logWarn("fetchUpcomingMovies: TMDB API key not configured")
+        }
+
+        if (collected.isEmpty() && unfilteredTmdb.isNotEmpty()) {
+            TmdbDebugLogger.logComingSoonFilter(
+                caller = "MetadataRepository.fetchUpcomingMovies/eligibility",
+                rawCount = unfilteredTmdb.size,
+                filteredCount = 0,
+                keptUnfiltered = true
+            )
+            unfilteredTmdb.values.forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
         if (collected.isEmpty()) {
@@ -3380,15 +3438,25 @@ class MetadataRepository(
                 mediaType = "movie",
                 hideCam = hideCam,
                 todayIso = todayIso,
-                limit = capped
+                limit = capped,
+                fallbackReason = if (!isTmdbConfigured()) "tmdb_api_key_unconfigured" else "tmdb_upcoming_movies_empty"
             ).forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
-        VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
-            items = collected.values.toList(),
+        val rawMovies = collected.values.toList()
+        val filteredMovies = VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
+            items = rawMovies,
             index = excludedCatalogIndex,
             todayIso = todayIso
         )
+        val keptUnfilteredMovies = rawMovies.isNotEmpty() && filteredMovies.isEmpty()
+        TmdbDebugLogger.logComingSoonFilter(
+            caller = "MetadataRepository.fetchUpcomingMovies",
+            rawCount = rawMovies.size,
+            filteredCount = filteredMovies.size,
+            keptUnfiltered = keptUnfilteredMovies
+        )
+        (if (keptUnfilteredMovies) rawMovies else filteredMovies)
             .sortedBy { it.releaseDate }
             .take(capped)
     }
@@ -3408,6 +3476,7 @@ class MetadataRepository(
         val tomorrowIso = addDaysIso(todayIso, 1)
         val endIso = addMonthsIso(todayIso, COMING_SOON_TV_MONTHS)
         val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+        val unfilteredTmdb = LinkedHashMap<String, CuratedDiscoverItem>()
 
         if (isTmdbConfigured()) {
             runCatching {
@@ -3417,6 +3486,8 @@ class MetadataRepository(
                     firstAirDateLte = endIso,
                     page = 1
                 )
+            }.onFailure {
+                TmdbDebugLogger.logError("fetchUpcomingTvShows.discoverTv failed", it)
             }.getOrNull()?.results.orEmpty().forEach { dto ->
                 val releaseIso = WatchProgressRepository.normalizeValidIsoDate(dto.firstAirDate).orEmpty()
                 if (releaseIso.length == 10 && releaseIso >= tomorrowIso) {
@@ -3426,21 +3497,24 @@ class MetadataRepository(
                         categoryTag = "Coming Soon",
                         sourceReason = "Premieres ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
                     )
-                    if (CamVideoDetector.shouldInclude(item.isCam, hideCam) &&
-                        VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
-                            card = item.card,
-                            index = excludedCatalogIndex,
-                            releaseDateIso = releaseIso,
-                            todayIso = todayIso
-                        )
-                    ) {
-                        collected.putIfAbsent(item.card.key, item)
+                    if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                        unfilteredTmdb.putIfAbsent(item.card.key, item)
+                        if (VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
+                                card = item.card,
+                                index = excludedCatalogIndex,
+                                releaseDateIso = releaseIso,
+                                todayIso = todayIso
+                            )
+                        ) {
+                            collected.putIfAbsent(item.card.key, item)
+                        }
                     }
                 }
             }
 
             if (collected.size < capped) {
                 runCatching { tmdbService.getOnTheAirTv(page = 1) }
+                    .onFailure { TmdbDebugLogger.logError("fetchUpcomingTvShows.getOnTheAirTv failed", it) }
                     .getOrNull()?.results.orEmpty().forEach { dto ->
                         val releaseIso = WatchProgressRepository.normalizeValidIsoDate(dto.firstAirDate).orEmpty()
                         if (releaseIso.length == 10 && releaseIso >= tomorrowIso) {
@@ -3450,19 +3524,33 @@ class MetadataRepository(
                                 categoryTag = "Coming Soon",
                                 sourceReason = "Premieres ${WatchProgressRepository.formatIsoAirDate(releaseIso)}"
                             )
-                            if (CamVideoDetector.shouldInclude(item.isCam, hideCam) &&
-                                VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
-                                    card = item.card,
-                                    index = excludedCatalogIndex,
-                                    releaseDateIso = releaseIso,
-                                    todayIso = todayIso
-                                )
-                            ) {
-                                collected.putIfAbsent(item.card.key, item)
+                            if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                                unfilteredTmdb.putIfAbsent(item.card.key, item)
+                                if (VSeeBoxCatalogCrossReferencer.isEligibleForComingSoon(
+                                        card = item.card,
+                                        index = excludedCatalogIndex,
+                                        releaseDateIso = releaseIso,
+                                        todayIso = todayIso
+                                    )
+                                ) {
+                                    collected.putIfAbsent(item.card.key, item)
+                                }
                             }
                         }
                     }
             }
+        } else {
+            TmdbDebugLogger.logWarn("fetchUpcomingTvShows: TMDB API key not configured")
+        }
+
+        if (collected.isEmpty() && unfilteredTmdb.isNotEmpty()) {
+            TmdbDebugLogger.logComingSoonFilter(
+                caller = "MetadataRepository.fetchUpcomingTvShows/eligibility",
+                rawCount = unfilteredTmdb.size,
+                filteredCount = 0,
+                keptUnfiltered = true
+            )
+            unfilteredTmdb.values.forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
         if (collected.isEmpty()) {
@@ -3471,15 +3559,25 @@ class MetadataRepository(
                 mediaType = "show",
                 hideCam = hideCam,
                 todayIso = todayIso,
-                limit = capped
+                limit = capped,
+                fallbackReason = if (!isTmdbConfigured()) "tmdb_api_key_unconfigured" else "tmdb_upcoming_tv_empty"
             ).forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
-        VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
-            items = collected.values.toList(),
+        val rawShows = collected.values.toList()
+        val filteredShows = VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
+            items = rawShows,
             index = excludedCatalogIndex,
             todayIso = todayIso
         )
+        val keptUnfilteredShows = rawShows.isNotEmpty() && filteredShows.isEmpty()
+        TmdbDebugLogger.logComingSoonFilter(
+            caller = "MetadataRepository.fetchUpcomingTvShows",
+            rawCount = rawShows.size,
+            filteredCount = filteredShows.size,
+            keptUnfiltered = keptUnfilteredShows
+        )
+        (if (keptUnfilteredShows) rawShows else filteredShows)
             .sortedBy { it.releaseDate }
             .take(capped)
     }
@@ -4111,10 +4209,14 @@ class MetadataRepository(
                 airDateLte = sundayIso,
                 page = 1
             )
+        }.onFailure {
+            TmdbDebugLogger.logError("fetchTmdbCalendarWeek[$mondayIso].discoverTv failed", it)
         }.getOrNull()?.results.orEmpty()
 
         val onTheAirTv = runCatching {
             tmdbService.getOnTheAirTv(page = 1)
+        }.onFailure {
+            TmdbDebugLogger.logError("fetchTmdbCalendarWeek[$mondayIso].getOnTheAirTv failed", it)
         }.getOrNull()?.results.orEmpty()
 
         val discoveredTvById = discoveredTv.filter { it.id > 0 }.associateBy { it.id }
@@ -4330,15 +4432,21 @@ class MetadataRepository(
                     region = "US",
                     page = 1
                 )
+            }.onFailure {
+                TmdbDebugLogger.logError("fetchTmdbCalendarWeek[$mondayIso].discoverMovies(US) failed", it)
             }.getOrNull()?.results.orEmpty()
             val upcomingMovies = runCatching {
                 tmdbService.getUpcomingMovies(region = "US", page = 1)
+            }.onFailure {
+                TmdbDebugLogger.logError("fetchTmdbCalendarWeek[$mondayIso].getUpcomingMovies failed", it)
             }.getOrNull()?.results.orEmpty().filter { dto ->
                 val rel = WatchProgressRepository.normalizeValidIsoDate(dto.releaseDate)
                 rel != null && rel in mondayIso..sundayIso
             }
             val nowPlayingMovies = runCatching {
                 tmdbService.getNowPlayingMovies(region = "US", page = 1)
+            }.onFailure {
+                TmdbDebugLogger.logError("fetchTmdbCalendarWeek[$mondayIso].getNowPlayingMovies failed", it)
             }.getOrNull()?.results.orEmpty().filter { dto ->
                 val rel = WatchProgressRepository.normalizeValidIsoDate(dto.releaseDate)
                 rel != null && rel in mondayIso..sundayIso
@@ -4359,6 +4467,8 @@ class MetadataRepository(
                         region = null,
                         page = 1
                     )
+                }.onFailure {
+                    TmdbDebugLogger.logError("fetchTmdbCalendarWeek[$mondayIso].discoverMovies(global) failed", it)
                 }.getOrNull()?.results.orEmpty()
                     .filter { it.id > 0 }
                     .distinctBy { it.id }
@@ -4447,6 +4557,10 @@ class MetadataRepository(
         val sortedEntries = entriesById.values
             .sortedWith(compareBy<com.example.model.CalendarEntry> { it.airDate }.thenByDescending { it.tmdbRating })
             .take(limit.coerceAtLeast(1))
+        TmdbDebugLogger.logDebug(
+            "fetchTmdbCalendarWeek[$mondayIso..$sundayIso]: discoveredTv=${discoveredTv.size}, " +
+                "onTheAirTv=${onTheAirTv.size}, tvEntries=${tvEntries.size}, totalEntries=${sortedEntries.size}"
+        )
         val result = TmdbCalendarWeekResult(
             entries = sortedEntries,
             serviceInfoByKey = serviceInfoMap.toMap()

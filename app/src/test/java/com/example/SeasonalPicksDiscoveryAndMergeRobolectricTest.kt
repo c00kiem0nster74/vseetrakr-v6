@@ -403,7 +403,7 @@ class SeasonalPicksDiscoveryAndMergeRobolectricTest {
         private val genreTvPage1: List<TmdbSearchItemDto> = emptyList(),
         private val searchMovies: List<TmdbSearchItemDto> = emptyList(),
         private val searchTv: List<TmdbSearchItemDto> = emptyList()
-    ) : TmdbV3Service {
+    ) : StubTmdbV3Service() {
         val movieCalls = mutableListOf<RecordedDiscoverCall>()
         val tvCalls = mutableListOf<RecordedDiscoverCall>()
         val searchMovieQueries = mutableListOf<String>()

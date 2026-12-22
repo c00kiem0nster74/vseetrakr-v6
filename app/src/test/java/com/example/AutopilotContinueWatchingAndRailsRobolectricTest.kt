@@ -64,7 +64,7 @@ class AutopilotContinueWatchingAndRailsRobolectricTest {
         db = Room.inMemoryDatabaseBuilder(context, VSeeTrakrDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        val emptyTmdb = object : TmdbV3Service {
+        val emptyTmdb = object : StubTmdbV3Service() {
             override suspend fun getMovieDetails(movieId: Int, appendToResponse: String) = TmdbMovieDetailDto(id = movieId)
             override suspend fun getTvDetails(tvId: Int, appendToResponse: String) = TmdbTvDetailDto(id = tvId)
             override suspend fun getSeasonDetails(tvId: Int, seasonNumber: Int) = TmdbSeasonDetailDto(seasonNumber = seasonNumber)

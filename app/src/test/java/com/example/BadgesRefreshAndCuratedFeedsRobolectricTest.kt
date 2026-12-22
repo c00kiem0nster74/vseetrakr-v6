@@ -576,7 +576,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
         ): OmdbResponseDto = OmdbResponseDto(response = "False")
     }
 
-    private class FakeCuratedFeedsTmdbService : TmdbV3Service {
+    private class FakeCuratedFeedsTmdbService : StubTmdbV3Service() {
         override suspend fun getMovieDetails(movieId: Int, appendToResponse: String): TmdbMovieDetailDto =
             TmdbMovieDetailDto(id = movieId, title = "Movie $movieId")
 
