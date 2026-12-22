@@ -242,7 +242,9 @@ data class TmdbSearchItemDto(
 
 @JsonClass(generateAdapter = true)
 data class TmdbSearchResponseDto(
-    @param:Json(name = "results") val results: List<TmdbSearchItemDto> = emptyList()
+    @param:Json(name = "results") val results: List<TmdbSearchItemDto> = emptyList(),
+    @param:Json(name = "total_pages") val totalPages: Int = 0,
+    @param:Json(name = "total_results") val totalResults: Int = 0
 )
 
 @JsonClass(generateAdapter = true)

@@ -178,8 +178,31 @@ fun MediaDetailScreen(
     }
 
     val currentSeason = detailState.seasons.firstOrNull { it.seasonNumber == detailState.selectedSeason }
-    val nextEpisode = remember(currentSeason, watchedEpKeys) {
-        currentSeason?.episodes?.firstOrNull { "${it.seasonNumber}_${it.episodeNumber}" !in watchedEpKeys }
+    val nextEpisode = remember(detailState.seasons, watchedEpKeys) {
+        val ordered = detailState.seasons
+            .filter { it.seasonNumber > 0 }
+            .sortedBy { it.seasonNumber }
+            .flatMap { season ->
+                season.episodes
+                    .filter { it.episodeNumber > 0 }
+                    .distinctBy { it.episodeNumber }
+                    .sortedBy { it.episodeNumber }
+            }
+        val availableUnwatched = ordered.filter { ep ->
+            "${ep.seasonNumber}_${ep.episodeNumber}" !in watchedEpKeys &&
+                !com.example.model.VodAvailabilityHelper.isFutureReleaseDate(ep.airDate)
+        }
+        val highestWatched = ordered
+            .filter { "${it.seasonNumber}_${it.episodeNumber}" in watchedEpKeys }
+            .maxWithOrNull(compareBy<com.example.model.EpisodeSummary> { it.seasonNumber }.thenBy { it.episodeNumber })
+        if (highestWatched != null) {
+            availableUnwatched.firstOrNull { ep ->
+                ep.seasonNumber > highestWatched.seasonNumber ||
+                    (ep.seasonNumber == highestWatched.seasonNumber && ep.episodeNumber > highestWatched.episodeNumber)
+            }
+        } else {
+            availableUnwatched.firstOrNull()
+        }
     }
     val canLaunchHeatVod = remember(item, nextEpisode) {
         item.isAvailableOn(

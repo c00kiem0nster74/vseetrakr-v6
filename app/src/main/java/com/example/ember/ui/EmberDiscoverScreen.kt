@@ -153,6 +153,7 @@ fun EmberDiscoverScreen(
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
     onLoadMoreFullCatalog: () -> Unit = {},
+    onSetFullCatalogStreamingNow: (Boolean) -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
     modifier: Modifier = Modifier
 ) {
@@ -230,12 +231,15 @@ fun EmberDiscoverScreen(
     val filteredItems = remember(
         state.discoverItems,
         state.discoverQuery,
+        state.discoverCategory,
+        state.fullCatalogStreamingNowOnly,
+        state.roomVodAvailabilityKeys,
         scopedDiscoverFilters,
         watchedKeys,
         watchlistKeys,
         state.serviceEnrichmentByKey
     ) {
-        com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
+        val baseFiltered = com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
             items = state.discoverItems,
             query = state.discoverQuery,
             filters = scopedDiscoverFilters,
@@ -243,6 +247,14 @@ fun EmberDiscoverScreen(
             watchlistedKeys = watchlistKeys,
             serviceCacheByKey = state.serviceEnrichmentByKey
         )
+        if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && state.fullCatalogStreamingNowOnly) {
+            baseFiltered.filter { item ->
+                item.card.availableOnVseeBox ||
+                    (item.card.tmdbId > 0 && (item.card.tmdbId to item.card.isShow) in state.roomVodAvailabilityKeys)
+            }
+        } else {
+            baseFiltered
+        }
     }
 
     val preparedItems = remember(filteredItems, isComingSoonOrInTheatres) {
@@ -794,6 +806,69 @@ fun EmberDiscoverScreen(
             }
         }
 
+        if (state.discoverCategory == DiscoverCategory.FULL_CATALOG) {
+            val showRecoveryActions = com.example.data.repository.FullCatalogStreamingNowController
+                .shouldShowManualRecoveryActions(
+                    streamingNowOnly = state.fullCatalogStreamingNowOnly,
+                    visibleMatchCount = filteredItems.size,
+                    autoStopped = state.fullCatalogStreamingAutoStopped,
+                    hasMore = state.fullCatalogHasMore
+                )
+            UnscaledChipScope {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .testTag("discover_full_catalog_streaming_bar"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    com.example.ui.components.TvSelectableChip(
+                        label = "Streaming Now",
+                        selected = state.fullCatalogStreamingNowOnly,
+                        onClick = { onSetFullCatalogStreamingNow(!state.fullCatalogStreamingNowOnly) },
+                        modifier = Modifier.testTag("discover_full_catalog_streaming_now_chip")
+                    )
+                    if (showRecoveryActions) {
+                        if (state.fullCatalogHasMore && !state.isFullCatalogLoadingMore) {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = onLoadMoreFullCatalog,
+                                shape = TrakrStyle.PillShape,
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                                    .testTag("discover_full_catalog_load_next_page_button")
+                            ) {
+                                Text("Load Next Page", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { onSetFullCatalogStreamingNow(false) },
+                            shape = TrakrStyle.PillShape,
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                                .testTag("discover_full_catalog_clear_streaming_filter_button")
+                        ) {
+                            Text("Clear Filter", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = if (state.fullCatalogStreamingNowOnly) {
+                            "${filteredItems.size} streaming now"
+                        } else {
+                            "${filteredItems.size} loaded"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
         if (state.isDiscoverLoading) {
             LinearProgressIndicator(
                 modifier = Modifier
@@ -807,6 +882,7 @@ fun EmberDiscoverScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .focusGroup()
         ) {
             when {
                 state.isDiscoverLoading && filteredItems.isEmpty() -> {
@@ -825,25 +901,58 @@ fun EmberDiscoverScreen(
                     }
                 }
                 filteredItems.isEmpty() -> {
+                    val emptyFullCatalogStreaming = state.discoverCategory == DiscoverCategory.FULL_CATALOG &&
+                        state.fullCatalogStreamingNowOnly
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = state.discoverError
-                                    ?: "No titles match your current Discover search and filters.",
+                                text = when {
+                                    emptyFullCatalogStreaming ->
+                                        "No Streaming Now titles found in the loaded Full Catalog pages."
+                                    else -> state.discoverError
+                                        ?: "No titles match your current Discover search and filters."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Button(
-                                onClick = onRefresh,
-                                shape = RoundedCornerShape(22.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 44.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
-                            ) {
-                                Text("Refresh", maxLines = 1, softWrap = false)
+                            if (emptyFullCatalogStreaming) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (state.fullCatalogHasMore) {
+                                        Button(
+                                            onClick = onLoadMoreFullCatalog,
+                                            shape = RoundedCornerShape(22.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 44.dp)
+                                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                                                .testTag("discover_full_catalog_empty_load_next_page")
+                                        ) {
+                                            Text("Load Next Page", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    androidx.compose.material3.OutlinedButton(
+                                        onClick = { onSetFullCatalogStreamingNow(false) },
+                                        shape = RoundedCornerShape(22.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 44.dp)
+                                            .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                                            .testTag("discover_full_catalog_empty_clear_filter")
+                                    ) {
+                                        Text("Clear Filter", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            } else {
+                                Button(
+                                    onClick = onRefresh,
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 44.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                                ) {
+                                    Text("Refresh", maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                     }

@@ -54,24 +54,25 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.example.ui.theme.FocusBrightGreen
-import com.example.ui.theme.FocusGreenLight
+import com.example.ui.theme.FocusGoldDark
+import com.example.ui.theme.FocusGoldLight
 
 /**
- * Returns the high-contrast bright green TV focus ring color (`#00E676` on dark surfaces)
- * aligned with the `@vseetrakr` style kit.
+ * Returns the high-contrast warm gold TV focus ring color (`#FFD54F` on dark surfaces,
+ * `#D97706` on light surfaces) so D-pad focus outlines stay visually distinct from
+ * emerald green (`#34D399`) "watched" status badges.
  */
 @Composable
 fun tvFocusYellow(): Color {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return if (isDark) FocusBrightGreen else FocusGreenLight
+    return if (isDark) FocusGoldDark else FocusGoldLight
 }
 
 /**
  * Safely draws a focus outline matching [shape] inside the current [DrawScope] bounds.
- * Guards against zero, negative, non-finite, or tiny/collapsing dimensions so `CanvasDrawScope`
- * `inset(...)` never computes a negative width or height and never throws
- * `IllegalArgumentException: Width and height must be greater than or equal to zero`.
+ * Guards against zero, negative, non-finite, or collapsing dimensions and clamps stroke width
+ * to half of the smaller dimension so `CanvasDrawScope.inset(...)` never computes negative
+ * width or height and never throws `IllegalArgumentException: Width and height must be greater than or equal to zero`.
  */
 internal fun DrawScope.drawSafeFocusOutline(
     shape: Shape,
@@ -81,20 +82,20 @@ internal fun DrawScope.drawSafeFocusOutline(
     if (color.alpha <= 0.01f) return
     val width = size.width
     val height = size.height
-    if (!width.isFinite() || !height.isFinite() || width <= 1f || height <= 1f) return
+    if (!width.isFinite() || !height.isFinite() || width <= 0f || height <= 0f) return
 
     val minDim = minOf(width, height)
     val requestedStrokePx = strokeWidth.toPx()
     if (!requestedStrokePx.isFinite() || requestedStrokePx <= 0f) return
 
-    // Clamp stroke so 2 * halfStroke is strictly smaller than both width and height.
-    val maxAllowedStrokePx = (minDim - 1f).coerceAtLeast(0f)
-    val safeStrokePx = requestedStrokePx.coerceAtMost(maxAllowedStrokePx)
-    if (safeStrokePx <= 0f) return
+    // Clamp stroke strictly to half of the smaller dimension so inset bounds remain positive.
+    val maxStrokePx = minDim / 2f
+    val safeStrokePx = requestedStrokePx.coerceAtMost(maxStrokePx)
+    if (!safeStrokePx.isFinite() || safeStrokePx <= 0f) return
 
-    val halfStroke = (safeStrokePx / 2f).coerceAtMost((minDim - 1f) / 2f)
-    val insetWidth = width - (2f * halfStroke)
-    val insetHeight = height - (2f * halfStroke)
+    val halfStroke = safeStrokePx / 2f
+    val insetWidth = width - safeStrokePx
+    val insetHeight = height - safeStrokePx
     if (!halfStroke.isFinite() || halfStroke <= 0f || insetWidth <= 0f || insetHeight <= 0f) return
 
     inset(horizontal = halfStroke, vertical = halfStroke) {
@@ -110,7 +111,7 @@ internal fun DrawScope.drawSafeFocusOutline(
 }
 
 /**
- * Exact-shape, zero-shift TV focus outline: draws a crisp high-contrast bright green (`#00E676`)
+ * Exact-shape, zero-shift TV focus outline: draws a crisp high-contrast gold (`#FFD54F`)
  * outline strictly matching the focused item's exact shape, corner radius, and bounds without
  * scaling overflow, clipping, or layout shift during D-pad navigation.
  */

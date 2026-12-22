@@ -161,6 +161,12 @@ fun CalendarScreen(
 
     val filtered = remember(entries, selectedMediaType, windowFilter, onlyTracked) {
         entries.filter { e ->
+            val notCam = !(e.isCam ||
+                com.example.data.repository.CamVideoDetector.isCam(title = e.title) ||
+                com.example.data.repository.CamVideoDetector.isCam(title = e.episodeTitle) ||
+                com.example.data.repository.CamVideoDetector.isCam(title = e.overview) ||
+                com.example.data.repository.CamVideoDetector.isCamQuality(e.network) ||
+                com.example.data.repository.CamVideoDetector.isCamQuality(e.airTimeLabel))
             val typeOk = e.mediaType == selectedMediaType
             val windowOk = when (windowFilter) {
                 1 -> e.isReleased
@@ -168,7 +174,7 @@ fun CalendarScreen(
                 else -> true
             }
             val trackedOk = !onlyTracked || e.isTracked
-            typeOk && windowOk && trackedOk
+            notCam && typeOk && windowOk && trackedOk
         }.let { list ->
             if (windowFilter == 1) list.sortedByDescending { it.airDate } else list.sortedBy { it.airDate }
         }

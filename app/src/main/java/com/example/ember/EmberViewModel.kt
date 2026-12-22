@@ -55,6 +55,7 @@ import com.example.data.repository.ImdbHeaderBarUiModel
 import com.example.data.repository.MetadataRepository
 import com.example.data.repository.SeasonalHoliday
 import com.example.data.repository.TraktListSyncRepository
+import com.example.data.repository.VSeeBoxCatalogCrossReferencer
 import com.example.data.repository.WatchHistorySeed
 import com.example.data.repository.WatchProgressRepository
 import com.example.data.repository.WatchProgressSummary
@@ -164,6 +165,10 @@ data class EmberUiState(
     val isCatalogLoading: Boolean = false,
     val fullCatalogHasMore: Boolean = false,
     val isFullCatalogLoadingMore: Boolean = false,
+    val fullCatalogStreamingNowOnly: Boolean = false,
+    val fullCatalogStreamingAutoStopped: Boolean = false,
+    val fullCatalogStreamingPagesUsed: Int = 0,
+    val roomVodAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet(),
     val catalogError: String? = null,
 
     // Full-screen Title Overlay
@@ -668,6 +673,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private val autoRefreshThrottle = AutoRefreshThrottle()
     private var listsAutoRefreshJob: Job? = null
     private var calendarAutoRefreshJob: Job? = null
+    private val roomAvailabilityByCompositeKeyFlow =
+        MutableStateFlow<Map<Pair<Int, Boolean>, VSeeBoxCatalogCrossReferencer.RoomVodAvailability>>(emptyMap())
+    private val streamingNowController =
+        com.example.data.repository.FullCatalogStreamingNowController()
 
     init {
         val tmdbKey = BuildConfig.TMDB_API_KEY.trim().trim('"', '\'')
@@ -702,6 +711,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        streamingNowController.cancelActiveFill()
         syncAllSyncedDataBeforeClose()
         stopCloudSyncListeners()
         googleDevicePollJob?.cancel()
@@ -726,6 +736,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 savedDefaultWatchlist.ifBlank { "continue_watching" }
             }
+            // Enforce cold-start SHOW default (and clean Continue Watching on Exit-dialog restart)
+            // before observing activeMediaTypeFlow so a prior session's Movies toggle never races
+            // and overwrites cold-start defaults.
+            runCatching { prefs.setActiveMediaType(com.example.model.MediaType.SHOW) }
+            if (isExitReset) {
+                runCatching { prefs.setLastViewedHomeRailId("continue_watching") }
+            }
             _uiState.update { state ->
                 state.copy(
                     currentScreen = EmberScreen.Home,
@@ -734,12 +751,18 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     startupForceContinueWatching = isExitReset,
                     lastViewedHomeRailId = startupRailId,
                     query = "",
+                    discoverQuery = "",
+                    liveQuery = "",
                     defaultFilters = savedDefault?.copy(type = "show"),
                     filters = startupFilters,
                     discoverFilters = startupFilters,
                     globalStreamingServices = startupFilters.services,
-                    pendingDrillDownReturn = null
+                    pendingDrillDownReturn = null,
+                    expandHomeWatchlistsOnSettingsOpen = false
                 )
+            }
+            prefs.activeMediaTypeFlow.collectLatest { savedMediaType ->
+                applyGlobalMediaTypeState(savedMediaType, reloadActive = false)
             }
         }
         viewModelScope.launch {
@@ -922,11 +945,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        viewModelScope.launch {
-            prefs.activeMediaTypeFlow.collectLatest { savedMediaType ->
-                applyGlobalMediaTypeState(savedMediaType, reloadActive = false)
-            }
-        }
+        // activeMediaTypeFlow is collected inside the startup coroutine above after cold-start defaults apply.
         viewModelScope.launch {
             var appliedInitialDefault = false
             prefs.defaultFilterFlow.collectLatest { savedDefault ->
@@ -1144,14 +1163,53 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun clearTransientStateOnScreenSwitch(
+        targetScreen: EmberScreen,
+        preserveExpandHomeWatchlists: Boolean = false
+    ) {
+        val current = _uiState.value
+        val screenChanged = current.currentScreen != targetScreen
+        if (!screenChanged) return
+        val hadHomeQuery = current.query.isNotBlank()
+        searchJob?.cancel()
+        searchJob = null
+        streamingNowController.cancelActiveFill()
+        _uiState.update { state ->
+            state.copy(
+                query = "",
+                discoverQuery = "",
+                liveQuery = "",
+                pendingDrillDownReturn = null,
+                showTraktFiltersDrawer = false,
+                expandHomeWatchlistsOnSettingsOpen = if (preserveExpandHomeWatchlists) {
+                    state.expandHomeWatchlistsOnSettingsOpen
+                } else {
+                    false
+                },
+                startupForceContinueWatching = if (targetScreen != EmberScreen.Home) {
+                    false
+                } else {
+                    state.startupForceContinueWatching
+                }
+            )
+        }
+        if (hadHomeQuery && targetScreen == EmberScreen.Home) {
+            loadCatalog(reset = true)
+        }
+    }
+
     fun navigateTo(screen: EmberScreen) {
         if (screen == EmberScreen.Live && !_uiState.value.isLiveTvEnabled) {
+            clearTransientStateOnScreenSwitch(EmberScreen.Home)
             _uiState.update { it.copy(currentScreen = EmberScreen.Home) }
             return
         }
-        if (_uiState.value.currentScreen != screen && _uiState.value.pendingDrillDownReturn != null) {
-            _uiState.update { it.copy(pendingDrillDownReturn = null) }
+        val effectiveTargetScreen = when (screen) {
+            EmberScreen.Trakt -> if (_uiState.value.showTraktHub) EmberScreen.Lists else EmberScreen.Calendar
+            EmberScreen.Watchlists -> EmberScreen.Lists
+            else -> screen
         }
+        clearTransientStateOnScreenSwitch(effectiveTargetScreen)
         when (screen) {
             EmberScreen.Lists -> {
                 val safeSection = if (_uiState.value.selectedListsSection in setOf("calendar", "home_rails")) {
@@ -1214,6 +1272,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openConfigureHomeWatchlists() {
+        clearTransientStateOnScreenSwitch(EmberScreen.Settings, preserveExpandHomeWatchlists = true)
         _uiState.update {
             it.copy(
                 currentScreen = EmberScreen.Settings,
@@ -1244,6 +1303,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
         }
+        clearTransientStateOnScreenSwitch(EmberScreen.Lists)
         val resolved = if (section == "trakt" && !_uiState.value.showTraktHub) "watchlists" else section
         _uiState.update {
             it.copy(
@@ -1430,6 +1490,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         if (reloadActive) {
+            streamingNowController.cancelActiveFill()
             loadCatalog(reset = true)
             builtinRailAttemptedIds.remove(HomeRailConfigItem.BUILTIN_FULL_CATALOG)
             ensureBuiltinRailLoaded(HomeRailConfigItem.BUILTIN_FULL_CATALOG, forceRefresh = true)
@@ -3831,7 +3892,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                val combinedRaw = mergedRaw.values.toList()
+                val combinedRaw = mergedRaw.values.filter { entry ->
+                    !(entry.isCam ||
+                        CamVideoDetector.isCam(title = entry.title) ||
+                        CamVideoDetector.isCam(title = entry.episodeTitle) ||
+                        CamVideoDetector.isCam(title = entry.overview) ||
+                        CamVideoDetector.isCamQuality(entry.network) ||
+                        CamVideoDetector.isCamQuality(entry.airTimeLabel))
+                }
                 val combinedList = if (combinedRaw.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
                         metadataRepo.filterEnglishAudioCalendarEntries(
@@ -4918,6 +4986,39 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     resolvedPosterCache["${if (normType == "show") "tv" else "movie"}_${e.tmdbId}"] = fullUrl
                 }
                 roomPosterMapFlow.value = map
+            }
+        }
+        viewModelScope.launch {
+            db.dao().observeAllCachedMedia().collectLatest { cachedRows ->
+                val availabilityIndex = VSeeBoxCatalogCrossReferencer.buildRoomAvailabilityIndex(cachedRows)
+                roomAvailabilityByCompositeKeyFlow.value = availabilityIndex
+                val existingFullCatalog = builtinRailCardsFlow.value[HomeRailConfigItem.BUILTIN_FULL_CATALOG].orEmpty()
+                if (existingFullCatalog.isNotEmpty() && availabilityIndex.isNotEmpty()) {
+                    val joined = VSeeBoxCatalogCrossReferencer.joinRoomAvailability(
+                        cards = existingFullCatalog,
+                        availabilityIndex = availabilityIndex
+                    )
+                    if (joined != existingFullCatalog) {
+                        builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to joined) }
+                    }
+                }
+                _uiState.update { state ->
+                    val updatedDiscover = if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && state.discoverItems.isNotEmpty()) {
+                        state.discoverItems.map { item ->
+                            val joinedCard = VSeeBoxCatalogCrossReferencer.joinRoomAvailability(
+                                cards = listOf(item.card),
+                                availabilityIndex = availabilityIndex
+                            ).first()
+                            if (joinedCard == item.card) item else item.copy(card = joinedCard)
+                        }
+                    } else {
+                        state.discoverItems
+                    }
+                    state.copy(
+                        roomVodAvailabilityKeys = availabilityIndex.keys,
+                        discoverItems = updatedDiscover
+                    )
+                }
             }
         }
 
@@ -8793,6 +8894,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             emptyList()
         }
+        val switchedToDiscover = _uiState.value.currentScreen != EmberScreen.Discover
+        if (switchedToDiscover) {
+            clearTransientStateOnScreenSwitch(EmberScreen.Discover)
+        }
         _uiState.update { state ->
             state.copy(
                 currentScreen = EmberScreen.Discover,
@@ -8801,7 +8906,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 calendarMediaType = calendarKey,
                 discoverMediaType = normalizedType,
                 discoverCategory = resolvedCategory,
-                discoverQuery = if (stateChanged) "" else state.discoverQuery,
+                discoverQuery = if (stateChanged || switchedToDiscover) "" else state.discoverQuery,
                 discoverItems = if (preseededItems.isNotEmpty() && (stateChanged || state.discoverItems.isEmpty())) {
                     preseededItems
                 } else {
@@ -8841,10 +8946,60 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Primary TMDB-backed page fetcher for Full Catalog (never filters by Streaming Now inside
+     * page loading; Room VOD availability is joined reactively by composite `(tmdbId, isTvShow)`).
+     * Falls back to `api.search` only when TMDB is unconfigured or returns an empty page.
+     */
+    private suspend fun fetchFullCatalogPageSource(
+        queryMediaType: String,
+        hideCam: Boolean,
+        pageNum: Int
+    ): EmberSearchResponse {
+        val tmdbPage = metadataRepo.fetchTmdbCatalogPage(
+            mediaType = queryMediaType,
+            page = pageNum,
+            hideCam = hideCam
+        )
+        if (tmdbPage.results.isNotEmpty()) {
+            return tmdbPage
+        }
+        return api.search(
+            query = "",
+            filters = EmberFilters(
+                type = queryMediaType,
+                hideCam = hideCam
+            ),
+            page = pageNum
+        )
+    }
+
+    private fun joinFullCatalogAvailability(cards: List<EmberCard>): List<EmberCard> {
+        val roomIndex = roomAvailabilityByCompositeKeyFlow.value
+        val withRoom = VSeeBoxCatalogCrossReferencer.joinRoomAvailability(cards, roomIndex)
+        val liveVseeCards = vseeCatalogCardsFlow.value.filter { it.availableOnVseeBox }
+        if (liveVseeCards.isEmpty()) return withRoom
+        val liveCompositeKeys = liveVseeCards.mapNotNull { c ->
+            c.tmdbId.takeIf { it > 0 }?.let { it to c.isShow }
+        }.toSet()
+        if (liveCompositeKeys.isEmpty()) return withRoom
+        return withRoom.map { card ->
+            val key = card.tmdbId.takeIf { it > 0 }?.let { it to card.isShow }
+            if (key != null && key in liveCompositeKeys && !card.availableOnVseeBox) {
+                card.copy(
+                    availableOnVseeBox = true,
+                    catalogStatus = VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW
+                )
+            } else {
+                card
+            }
+        }
+    }
+
+    /**
      * Shared paginated Full Catalog provider powering BOTH Home (`BUILTIN_FULL_CATALOG`) and
-     * Discover (`DiscoverCategory.FULL_CATALOG`). Loads 40-item chunks via [CatalogPaginationManager]
-     * with stale-while-revalidate bounded LRU caching, in-flight request deduplication, and
-     * off-main-thread IO/Default dispatchers.
+     * Discover (`DiscoverCategory.FULL_CATALOG`). Keeps TMDB paging as primary catalog source,
+     * joins Room availability reactively by composite `(tmdbId, isTvShow)` key, and never
+     * filters by Streaming Now inside page fetches.
      */
     private suspend fun fetchFullCatalogCards(
         mediaType: String,
@@ -8866,37 +9021,130 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 applyFullCatalogChunkSnapshot(refreshed)
             }
         ) { pageNum ->
-            api.search(
-                query = "",
-                filters = EmberFilters(
-                    type = queryMediaType,
-                    hideCam = hideCam
-                ),
-                page = pageNum
+            fetchFullCatalogPageSource(
+                queryMediaType = queryMediaType,
+                hideCam = hideCam,
+                pageNum = pageNum
             )
         }
 
+        val joinedCards = joinFullCatalogAvailability(snapshot.cards)
         _uiState.update {
             it.copy(
                 fullCatalogHasMore = snapshot.hasMore,
                 isFullCatalogLoadingMore = false
             )
         }
-        if (snapshot.cards.isNotEmpty()) {
-            vseeCatalogCardsFlow.update { cur ->
-                (snapshot.cards + cur).distinctBy { it.key }.take(com.example.data.repository.CatalogPaginationManager.DEFAULT_MAX_CARDS_PER_FEED)
-            }
+        if (joinedCards.isNotEmpty()) {
+            builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to joinedCards) }
         }
-        return snapshot.cards
+        return joinedCards
+    }
+
+    /**
+     * Toggles the Full Catalog "Streaming Now" filter on Home and Discover.
+     * - Turning OFF cancels any in-flight auto-fill Job and RETAINS all already-loaded items.
+     * - Turning ON runs a single-flight, cancellable bounded auto-fill pass that stops on the
+     *   first zero-match page or per-session budget cap.
+     */
+    fun setFullCatalogStreamingNowOnly(enabled: Boolean) {
+        streamingNowController.cancelActiveFill()
+        _uiState.update {
+            it.copy(
+                fullCatalogStreamingNowOnly = enabled,
+                fullCatalogStreamingAutoStopped = false
+            )
+        }
+        if (enabled) {
+            triggerBoundedStreamingNowAutoFill()
+        }
+    }
+
+    fun toggleFullCatalogStreamingNowOnly() {
+        setFullCatalogStreamingNowOnly(!_uiState.value.fullCatalogStreamingNowOnly)
+    }
+
+    private fun countFullCatalogStreamingMatches(cards: List<EmberCard>): Int {
+        val availKeys = roomAvailabilityByCompositeKeyFlow.value.keys
+        return cards.count { card ->
+            card.availableOnVseeBox || (card.tmdbId > 0 && (card.tmdbId to card.isShow) in availKeys)
+        }
+    }
+
+    private fun triggerBoundedStreamingNowAutoFill() {
+        val state = _uiState.value
+        if (!state.fullCatalogStreamingNowOnly || !state.fullCatalogHasMore) return
+        val currentLoaded = builtinRailCardsFlow.value[HomeRailConfigItem.BUILTIN_FULL_CATALOG].orEmpty()
+        val initialMatches = countFullCatalogStreamingMatches(currentLoaded)
+        if (initialMatches >= com.example.data.repository.FullCatalogStreamingNowController.SPARSE_RESULTS_THRESHOLD) {
+            return
+        }
+        if (streamingNowController.isBudgetExhausted) {
+            _uiState.update {
+                it.copy(
+                    fullCatalogStreamingAutoStopped = true,
+                    fullCatalogStreamingPagesUsed = streamingNowController.pagesUsedThisSession
+                )
+            }
+            return
+        }
+        val queryMediaType = state.activeMediaTypeKey
+        val isMovieCatalog = queryMediaType == "movie"
+        val hideCam = state.filters.hideCam
+
+        streamingNowController.launchSingleFlightFill(
+            scope = viewModelScope,
+            initialMatchingCount = initialMatches,
+            hasMoreProvider = { _uiState.value.fullCatalogHasMore },
+            fetchNextPageAndCountNewMatches = {
+                val beforeKeys = builtinRailCardsFlow.value[HomeRailConfigItem.BUILTIN_FULL_CATALOG]
+                    .orEmpty()
+                    .map { it.key }
+                    .toSet()
+                _uiState.update { it.copy(isFullCatalogLoadingMore = true) }
+                try {
+                    val catalogPool = buildFullCatalogSeedPool(isMovieCatalog)
+                    val nextSnapshot = fullCatalogPaginator.loadNextChunk(
+                        mediaType = queryMediaType,
+                        hideCam = hideCam,
+                        cachedSeedCards = catalogPool
+                    ) { pageNum ->
+                        fetchFullCatalogPageSource(
+                            queryMediaType = queryMediaType,
+                            hideCam = hideCam,
+                            pageNum = pageNum
+                        )
+                    }
+                    applyFullCatalogChunkSnapshot(nextSnapshot)
+                    val afterJoined = builtinRailCardsFlow.value[HomeRailConfigItem.BUILTIN_FULL_CATALOG].orEmpty()
+                    val newlyAdded = afterJoined.filter { it.key !in beforeKeys }
+                    val newMatches = countFullCatalogStreamingMatches(newlyAdded)
+                    newMatches to nextSnapshot.hasMore
+                } finally {
+                    _uiState.update { it.copy(isFullCatalogLoadingMore = false) }
+                }
+            },
+            onCompleted = { outcome ->
+                _uiState.update {
+                    it.copy(
+                        fullCatalogStreamingAutoStopped = outcome.stoppedOnZeroMatchPage || outcome.stoppedOnSessionBudget,
+                        fullCatalogStreamingPagesUsed = outcome.totalSessionPagesUsed,
+                        isFullCatalogLoadingMore = false
+                    )
+                }
+            }
+        )
     }
 
     /**
      * Appends the next 40 items to the Full Catalog grid on Home (`BUILTIN_FULL_CATALOG`) and
-     * Discover (`DiscoverCategory.FULL_CATALOG`) when D-pad/scroll reaches near the bottom.
+     * Discover (`DiscoverCategory.FULL_CATALOG`) when D-pad/scroll reaches near the bottom or
+     * the user clicks manual "Load Next Page".
      */
     fun loadMoreFullCatalog() {
         val state = _uiState.value
         if (state.isFullCatalogLoadingMore || !state.fullCatalogHasMore) return
+        streamingNowController.cancelActiveFill()
         val queryMediaType = state.activeMediaTypeKey
         val isMovieCatalog = queryMediaType == "movie"
         val hideCam = state.filters.hideCam
@@ -8909,13 +9157,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     hideCam = hideCam,
                     cachedSeedCards = catalogPool
                 ) { pageNum ->
-                    api.search(
-                        query = "",
-                        filters = EmberFilters(
-                            type = queryMediaType,
-                            hideCam = hideCam
-                        ),
-                        page = pageNum
+                    fetchFullCatalogPageSource(
+                        queryMediaType = queryMediaType,
+                        hideCam = hideCam,
+                        pageNum = pageNum
                     )
                 }
                 applyFullCatalogChunkSnapshot(nextSnapshot)
@@ -8941,16 +9186,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         .distinctBy { it.key }
 
     private fun applyFullCatalogChunkSnapshot(snapshot: com.example.data.repository.CatalogChunkSnapshot) {
-        if (snapshot.cards.isNotEmpty()) {
-            builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to snapshot.cards) }
-            vseeCatalogCardsFlow.update { cur ->
-                (snapshot.cards + cur).distinctBy { it.key }.take(com.example.data.repository.CatalogPaginationManager.DEFAULT_MAX_CARDS_PER_FEED)
-            }
-            backfillMissingPosters(snapshot.cards)
+        val joinedCards = joinFullCatalogAvailability(snapshot.cards)
+        if (joinedCards.isNotEmpty()) {
+            builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to joinedCards) }
+            backfillMissingPosters(joinedCards)
         }
         _uiState.update { state ->
-            val updatedDiscoverItems = if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && snapshot.cards.isNotEmpty()) {
-                snapshot.cards.map { card -> card.toFullCatalogDiscoverItem() }
+            val updatedDiscoverItems = if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && joinedCards.isNotEmpty()) {
+                joinedCards.map { card -> card.toFullCatalogDiscoverItem() }
             } else {
                 state.discoverItems
             }

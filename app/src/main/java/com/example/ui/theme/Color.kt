@@ -44,9 +44,13 @@ val TextPrimaryLight = Color(0xFF0F172A)
 val TextSecondaryLight = Color(0xFF475569)
 val BorderSubtleLight = Color(0xFFCBD5E1)
 
-// High-Visibility TV Remote Focus & Selection Outline (high-contrast bright green #00E676)
+// High-Visibility TV Remote Focus & Selection Outline
+// Warm luminous gold (#FFD54F on dark / #D97706 on light) stays unmistakably distinct from
+// EmeraldWatched (#34D399) green "watched" status badges across cards, pills, and circles.
+val FocusGoldDark = Color(0xFFFFD54F)
+val FocusGoldLight = Color(0xFFD97706)
 val FocusBrightGreen = Color(0xFF00E676)
 val FocusGreenLight = Color(0xFF00A854)
 val FocusWhite = Color.White
-val FocusYellowDark = FocusBrightGreen
-val FocusYellowLight = FocusGreenLight
+val FocusYellowDark = FocusGoldDark
+val FocusYellowLight = FocusGoldLight

@@ -2922,6 +2922,81 @@ class MetadataRepository(
     }
 
     /**
+     * Primary TMDB paged catalog fetcher for Full Catalog (Home & Discover).
+     * Strictly paging-safe: returns unfiltered TMDB catalog items for [page] without dropping
+     * items by Room/Streaming Now availability inside page loading. Availability is joined
+     * reactively downstream by composite `(tmdbId, isTvShow)` key.
+     */
+    suspend fun fetchTmdbCatalogPage(
+        mediaType: String,
+        page: Int,
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS
+    ): com.example.ember.EmberSearchResponse = withContext(Dispatchers.IO) {
+        val safePage = page.coerceAtLeast(1)
+        val isShow = mediaType.equals("show", ignoreCase = true) || mediaType.equals("tv", ignoreCase = true)
+        if (!isTmdbConfigured()) {
+            return@withContext com.example.ember.EmberSearchResponse(
+                total = 0,
+                page = safePage,
+                per = 20,
+                results = emptyList()
+            )
+        }
+
+        val response = if (isShow) {
+            runCatching {
+                tmdbService.discoverTv(
+                    sortBy = "popularity.desc",
+                    voteCountGte = 25,
+                    page = safePage
+                )
+            }.onFailure {
+                com.example.data.remote.TmdbDebugLogger.logError("fetchTmdbCatalogPage[tv,p=$safePage] failed", it)
+            }.getOrNull()
+        } else {
+            runCatching {
+                tmdbService.discoverMovies(
+                    sortBy = "popularity.desc",
+                    voteCountGte = 25,
+                    page = safePage
+                )
+            }.onFailure {
+                com.example.data.remote.TmdbDebugLogger.logError("fetchTmdbCatalogPage[movie,p=$safePage] failed", it)
+            }.getOrNull()
+        }
+
+        val dtos = response?.results.orEmpty()
+        val cards = dtos.mapNotNull { dto ->
+            val id = dto.id ?: return@mapNotNull null
+            if (id <= 0) return@mapNotNull null
+            val item = mapTmdbSearchItemToCurated(
+                dto = dto,
+                isShow = isShow,
+                categoryTag = DiscoverCategory.FULL_CATALOG.label,
+                sourceReason = "TMDB Full Catalog"
+            )
+            if (!CamVideoDetector.shouldInclude(item.isCam, hideCam)) return@mapNotNull null
+            item.card.copy(
+                availableOnVseeBox = false,
+                catalogStatus = if (VSeeBoxCatalogCrossReferencer.isReleasedOrAvailable(item.card)) {
+                    VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW
+                } else {
+                    VSeeBoxCatalogCrossReferencer.STATUS_COMING_SOON
+                }
+            )
+        }.distinctBy { it.key }
+
+        val totalResults = (response?.totalResults ?: cards.size).coerceAtLeast(cards.size)
+        val perPage = dtos.size.coerceAtLeast(20)
+        com.example.ember.EmberSearchResponse(
+            total = totalResults,
+            page = safePage,
+            per = perPage,
+            results = cards
+        )
+    }
+
+    /**
      * Popular: top 20 watched over the last 3 months with rating >= 6.5/10 and >= 20 ratings,
      * with resilient fallbacks when TMDB returns empty or is unconfigured.
      */

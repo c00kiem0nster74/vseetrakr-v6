@@ -1083,10 +1083,9 @@ class WatchProgressRepository(
 
         if (anchor != null) {
             val (anchorS, anchorE) = anchor
-            val strictlyAfter = availableUnwatched.firstOrNull { ep ->
+            return availableUnwatched.firstOrNull { ep ->
                 ep.seasonNumber > anchorS || (ep.seasonNumber == anchorS && ep.episodeNumber > anchorE)
             }
-            if (strictlyAfter != null) return strictlyAfter
         }
 
         return availableUnwatched.firstOrNull()
@@ -1205,9 +1204,9 @@ class WatchProgressRepository(
         val fraction = if (totalAired > 0) (watchedCount.toFloat() / totalAired.toFloat()).coerceIn(0f, 1f) else 0f
         val percentComplete = (fraction * 100f).roundToInt().coerceIn(0, 100)
 
-        // Prefer next unwatched aired episode (preferring main seasons >= 1 first, then Season 0 specials)
-        val nextUnwatched = unwatchedAired.firstOrNull { it.seasonNumber >= 1 }
-            ?: unwatchedAired.firstOrNull()
+        // Resolve next unwatched aired episode strictly after highest watched (season, episode)
+        val nextUnwatched = resolveNextEpisode(episodes = episodes, todayIso = todayIso)
+            ?: if (watchedAired.isEmpty()) unwatchedAired.firstOrNull() else null
         val lastWatchedEp = airedAvailable
             .filter { it.isWatched }
             .maxWithOrNull(

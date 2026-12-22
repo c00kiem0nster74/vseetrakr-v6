@@ -37,7 +37,9 @@ import com.example.ember.ui.StreamingServicesPopupDialog
 import com.example.model.CalendarEntry
 import com.example.model.MediaType
 import com.example.ui.components.tvFocusYellow
+import com.example.ui.theme.EmeraldWatched
 import com.example.ui.theme.FocusBrightGreen
+import com.example.ui.theme.FocusGoldDark
 import com.example.ui.theme.MetallicSilverAccent
 import com.example.ui.theme.TrakrIcons
 import com.example.ui.theme.VSeeTrakrTheme
@@ -73,7 +75,8 @@ class VSeeTrakrUiAndAutopilotUpdatesTest {
             }
         }
         composeRule.waitForIdle()
-        assertEquals(FocusBrightGreen, resolvedDarkFocus)
+        assertEquals(FocusGoldDark, resolvedDarkFocus)
+        assertTrue(resolvedDarkFocus != EmeraldWatched)
         assertEquals(Color(0xFF00E676), FocusBrightGreen)
         assertEquals(Color(0xFF5EEAD4), MetallicSilverAccent)
         assertNotNull(TrakrIcons.Watchlist)

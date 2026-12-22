@@ -74,10 +74,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -111,7 +113,9 @@ import kotlinx.coroutines.delay
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
+import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.TvSelectableChip
+import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
@@ -1260,6 +1264,7 @@ private fun CalendarCircularArrowButton(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun CalendarControlStrip(
     activeRangeLabel: String,
@@ -1290,6 +1295,8 @@ private fun CalendarControlStrip(
         )
     }
 
+    val todayAttachedRequester = remember { AttachedFocusRequester() }
+
     // Locked fixed height, flush borderless transparent strip against the dark canvas background (exempt from global scaling)
     UnscaledChipScope {
     Surface(
@@ -1307,6 +1314,12 @@ private fun CalendarControlStrip(
                     .fillMaxSize()
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 4.dp)
+                    .focusProperties {
+                        enter = {
+                            if (todayAttachedRequester.isAttached) todayAttachedRequester.requester
+                            else FocusRequester.Default
+                        }
+                    }
                     .focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1318,7 +1331,9 @@ private fun CalendarControlStrip(
                     testTag = "calendar_today",
                     onClick = onToday,
                     iconSize = 16.dp,
-                    modifier = Modifier.focusRequester(todayFocusRequester)
+                    modifier = Modifier
+                        .attachSafeFocusRequester(todayAttachedRequester)
+                        .focusRequester(todayFocusRequester)
                 )
 
                 // 2. Previous Week (<)

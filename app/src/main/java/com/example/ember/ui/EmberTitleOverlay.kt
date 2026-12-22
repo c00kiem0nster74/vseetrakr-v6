@@ -67,9 +67,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -153,7 +155,7 @@ internal fun resolveInitialDetailSeasonNumber(
     }?.number ?: seasonOneFallback
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun EmberTitleOverlay(
     state: EmberUiState,
@@ -216,24 +218,30 @@ fun EmberTitleOverlay(
 
     val isCamRelease = card.isCamRelease || detail?.isCamRelease == true
 
-    // Resolve next unwatched available episode per platform for Autopilot Watch Next chips
-    val nextHeatEpisode = remember(detail, state.activeSeasons, state.watchedEpisodes) {
+    // Resolve next unwatched available episode per platform strictly after any completed Autopilot episode
+    val lastCompletedEpisode = com.example.autopilot.WatchSessionTracker.getLastCompletedEpisode(card.key)
+    val effectiveWatchedForNext = remember(state.watchedEpisodes, lastCompletedEpisode) {
+        if (lastCompletedEpisode != null) state.watchedEpisodes + lastCompletedEpisode else state.watchedEpisodes
+    }
+    val nextHeatEpisode = remember(detail, state.activeSeasons, effectiveWatchedForNext, lastCompletedEpisode) {
         if (card.isShow && state.activeSeasons.isNotEmpty()) {
             EmberAvailability.resolveNextAvailableUnwatchedEpisode(
                 detail = detail,
                 seasons = state.activeSeasons,
-                watchedEpisodes = state.watchedEpisodes,
-                targetApp = EmberWatchApp.HeatVod
+                watchedEpisodes = effectiveWatchedForNext,
+                targetApp = EmberWatchApp.HeatVod,
+                afterEpisode = lastCompletedEpisode
             )
         } else null
     }
-    val nextUltraEpisode = remember(detail, state.activeSeasons, state.watchedEpisodes) {
+    val nextUltraEpisode = remember(detail, state.activeSeasons, effectiveWatchedForNext, lastCompletedEpisode) {
         if (card.isShow && state.activeSeasons.isNotEmpty()) {
             EmberAvailability.resolveNextAvailableUnwatchedEpisode(
                 detail = detail,
                 seasons = state.activeSeasons,
-                watchedEpisodes = state.watchedEpisodes,
-                targetApp = EmberWatchApp.VodUltra
+                watchedEpisodes = effectiveWatchedForNext,
+                targetApp = EmberWatchApp.VodUltra,
+                afterEpisode = lastCompletedEpisode
             )
         } else null
     }
@@ -427,6 +435,13 @@ fun EmberTitleOverlay(
         color = MaterialTheme.colorScheme.background,
         modifier = Modifier
             .fillMaxSize()
+            .focusProperties {
+                canFocus = !anySubOverlayOpen
+                enter = {
+                    if (anySubOverlayOpen) FocusRequester.Cancel else FocusRequester.Default
+                }
+            }
+            .focusGroup()
             .testTag("ember_title_overlay")
     ) {
         if (isShowWithEpisodes) {

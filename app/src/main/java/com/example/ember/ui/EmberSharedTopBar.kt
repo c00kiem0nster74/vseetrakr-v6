@@ -27,6 +27,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -56,6 +57,7 @@ import com.example.ui.theme.TrakrStyleIcon
  * Optional slots (leading selector, Manage Lists, Sync, Sort, optional status badge)
  * safely fall back when loading or empty so top bar proportions never shift.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun EmberSharedTopBar(
     selectedMediaType: String?,
@@ -96,10 +98,13 @@ fun EmberSharedTopBar(
     filterButtonFocusRequester: FocusRequester? = null,
     filterButtonAttachedRequester: AttachedFocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
-    resolveDownFocusRequester: (() -> FocusRequester?)? = null
+    resolveDownFocusRequester: (() -> FocusRequester?)? = null,
+    entryLeafRequester: AttachedFocusRequester? = null
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
     val pillShape = TrakrStyle.PillShape
+    val internalEntryLeaf = remember { AttachedFocusRequester() }
+    val activeEntryLeaf = entryLeafRequester ?: internalEntryLeaf
     val downModifier = if (resolveDownFocusRequester != null || downFocusRequester != null) {
         Modifier.safeDirectionalFocus(
             downTarget = { resolveDownFocusRequester?.invoke() ?: downFocusRequester }
@@ -115,6 +120,15 @@ fun EmberSharedTopBar(
                 .fillMaxWidth()
                 .height(TrakrStyle.TopBarHeight)
                 .tvTopBarClockSafeArea()
+                .focusProperties {
+                    enter = {
+                        when {
+                            activeEntryLeaf.isAttached -> activeEntryLeaf.requester
+                            filterButtonAttachedRequester?.isAttached == true -> filterButtonAttachedRequester.requester
+                            else -> FocusRequester.Default
+                        }
+                    }
+                }
                 .focusGroup()
                 .testTag(topBarTestTag),
             verticalAlignment = Alignment.CenterVertically,
@@ -125,7 +139,9 @@ fun EmberSharedTopBar(
                 selectedType = selectedMediaType,
                 onSelectType = onSelectMediaType,
                 iconOnly = true,
-                modifier = downModifier
+                modifier = Modifier
+                    .attachSafeFocusRequester(activeEntryLeaf)
+                    .then(downModifier)
             )
 
             // Optional leading dropdown / selector (Watchlist selector on Home; omitted on Discover)

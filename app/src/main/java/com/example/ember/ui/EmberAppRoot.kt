@@ -121,6 +121,7 @@ import com.example.ui.StyleKitEmblem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
+import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
@@ -371,11 +372,21 @@ fun EmberAppRoot(
                     }
                 }
 
-                val filtersDrawerOpen = state.showTraktFiltersDrawer
+                val hasModalOverlayOpen = state.showTraktFiltersDrawer ||
+                    state.showProfilePickerOverlay ||
+                    state.pendingPinProfile != null ||
+                    globalQuickActionCard != null ||
+                    globalWatchlistPickerCard != null ||
+                    showHomeExitDialog ||
+                    state.showVseeSignInDialog ||
+                    state.showGoogleSignInDialog ||
+                    state.pendingVodUltraLaunch != null ||
+                    state.showManageListsOverlay ||
+                    state.showImportOverlay
                 val backgroundFocusBlockModifier = Modifier.focusProperties {
-                    canFocus = !filtersDrawerOpen
+                    canFocus = !hasModalOverlayOpen
                     enter = {
-                        if (filtersDrawerOpen) FocusRequester.Cancel else FocusRequester.Default
+                        if (hasModalOverlayOpen) FocusRequester.Cancel else FocusRequester.Default
                     }
                 }
 
@@ -964,7 +975,8 @@ private fun EmberScreenHost(
             },
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
-            onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog
+            onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
+            onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly
         )
         EmberScreen.Lists, EmberScreen.Trakt, EmberScreen.Watchlists -> EmberListsScreen(
             state = state,
@@ -1094,6 +1106,7 @@ private fun EmberScreenHost(
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("discover") },
             onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
+            onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly,
             gridState = discoverGridState
         )
         EmberScreen.Live -> if (state.isLiveTvEnabled) {
@@ -1150,7 +1163,9 @@ private fun EmberScreenHost(
                     viewModel.openTitleFromList(card = card, listKey = railKey)
                 },
                 onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
-                onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") }
+                onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
+                onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
+                onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly
             )
         }
         EmberScreen.Settings -> EmberSettingsScreen(
@@ -1203,6 +1218,7 @@ private fun EmberScreenHost(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun EmberSidebar(
     screens: List<EmberScreen>,
@@ -1232,6 +1248,12 @@ internal fun EmberSidebar(
     // Icon-only fixed-width left navigation rail matching the Home Screen design:
     // Glossy V emblem at top -> Home, Discover (sparkles), Calendar, Lists -> Profile badge & Settings gear at bottom.
     val sidebarWidth = UiScalingConfig.SIDEBAR_COLLAPSED_WIDTH_DP
+    val navLeafRequesters = remember { mutableMapOf<EmberScreen, com.example.ui.components.AttachedFocusRequester>() }
+    val settingsLeafRequester = remember { com.example.ui.components.AttachedFocusRequester() }
+    val activeSidebarScreen = when (current) {
+        EmberScreen.Trakt, EmberScreen.Watchlists -> EmberScreen.Lists
+        else -> current
+    }
 
     Column(
         modifier = modifier
@@ -1239,6 +1261,17 @@ internal fun EmberSidebar(
             .width(sidebarWidth)
             .background(MaterialTheme.colorScheme.surface)
             .padding(horizontal = 6.dp, vertical = 10.dp)
+            .focusProperties {
+                enter = {
+                    val target = if (activeSidebarScreen == EmberScreen.Settings) {
+                        settingsLeafRequester
+                    } else {
+                        navLeafRequesters[activeSidebarScreen]
+                            ?: screens.firstNotNullOfOrNull { navLeafRequesters[it]?.takeIf { r -> r.isAttached } }
+                    }
+                    if (target != null && target.isAttached) target.requester else FocusRequester.Default
+                }
+            }
             .focusGroup()
             .testTag("ember_collapsible_sidebar"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1282,6 +1315,9 @@ internal fun EmberSidebar(
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
                 val shape = RoundedCornerShape(12.dp)
+                val leafRequester = remember(screen) {
+                    navLeafRequesters.getOrPut(screen) { com.example.ui.components.AttachedFocusRequester() }
+                }
                 Surface(
                     onClick = { onSelect(screen) },
                     interactionSource = interaction,
@@ -1301,6 +1337,7 @@ internal fun EmberSidebar(
                     contentColor = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .size(42.dp)
+                        .attachSafeFocusRequester(leafRequester)
                         .tvFocusBorderOverlay(focused = focused, shape = shape)
                         .testTag("nav_${screen.name.lowercase()}")
                 ) {
@@ -1368,6 +1405,7 @@ internal fun EmberSidebar(
             ),
             modifier = Modifier
                 .size(42.dp)
+                .attachSafeFocusRequester(settingsLeafRequester)
                 .tvFocusBorderOverlay(focused = userFocused, shape = userShape)
                 .testTag("sidebar_user_settings_chip")
         ) {

@@ -43,13 +43,37 @@ object VodAvailabilityHelper {
         return clean > todayIsoDate()
     }
 
+    const val LEGACY_HEAT_VOD_PACKAGE = "com.heat.vod"
+    const val LEGACY_VOD_ULTRA_PACKAGE = "com.vod.ultra"
+
+    fun normalizePackageName(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        return when (trimmed.lowercase(java.util.Locale.US)) {
+            LEGACY_HEAT_VOD_PACKAGE -> VodAppTarget.HEAT_VOD.packageName
+            LEGACY_VOD_ULTRA_PACKAGE -> VodAppTarget.VOD_ULTRA.packageName
+            VodAppTarget.HEAT_VOD.packageName -> VodAppTarget.HEAT_VOD.packageName
+            VodAppTarget.VOD_ULTRA.packageName -> VodAppTarget.VOD_ULTRA.packageName
+            else -> trimmed
+        }
+    }
+
+    fun normalizePackageNames(rawApps: Collection<String>): List<String> {
+        val out = LinkedHashSet<String>()
+        rawApps.forEach { app ->
+            val norm = normalizePackageName(app)
+            if (norm.isNotBlank()) out.add(norm)
+        }
+        return out.toList()
+    }
+
     fun normalizeApps(rawApps: List<String>, hasHeatLink: Boolean = false, hasUltraLink: Boolean = false): List<String> {
         val out = LinkedHashSet<String>()
         rawApps.forEach { app ->
-            val lower = app.trim().lowercase()
-            if (lower.contains("ultra")) {
+            val lower = normalizePackageName(app).lowercase(java.util.Locale.US)
+            if (lower == VodAppTarget.VOD_ULTRA.packageName || lower.contains("ultra")) {
                 out.add(VodAppTarget.VOD_ULTRA.displayName)
-            } else if (lower.contains("heat")) {
+            } else if (lower == VodAppTarget.HEAT_VOD.packageName || lower.contains("heat")) {
                 out.add(VodAppTarget.HEAT_VOD.displayName)
             }
         }

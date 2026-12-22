@@ -79,7 +79,9 @@ data class CachedMediaEntity(
         runtimeMinutes = runtimeMinutes,
         totalSeasons = totalSeasons,
         totalEpisodes = totalEpisodes,
-        vodApps = vodAppsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+        vodApps = com.example.model.VodAvailabilityHelper.normalizePackageNames(
+            vodAppsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        ),
         qualityBadges = qualityBadgesCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
         networks = networksCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
         deepLinkUrl = deepLinkUrl,
@@ -112,7 +114,7 @@ data class CachedMediaEntity(
                 runtimeMinutes = title.runtimeMinutes,
                 totalSeasons = title.totalSeasons,
                 totalEpisodes = title.totalEpisodes,
-                vodAppsCsv = title.vodApps.joinToString(","),
+                vodAppsCsv = com.example.model.VodAvailabilityHelper.normalizePackageNames(title.vodApps).joinToString(","),
                 qualityBadgesCsv = title.qualityBadges.joinToString(","),
                 networksCsv = title.networks.joinToString(","),
                 deepLinkUrl = title.deepLinkUrl,

@@ -135,6 +135,8 @@ import com.example.ember.HomeRailConfigItem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
+import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
@@ -220,7 +222,8 @@ fun EmberHomeScreen(
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
-    onLoadMoreFullCatalog: () -> Unit = {}
+    onLoadMoreFullCatalog: () -> Unit = {},
+    onSetFullCatalogStreamingNow: (Boolean) -> Unit = {}
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val hostView = LocalView.current
@@ -401,7 +404,7 @@ fun EmberHomeScreen(
                         HomeRailConfigItem.isRailCompatibleWithMediaType(rail.watchlistId, activeMediaTypeKey)
                 }
                 .forEach { rail ->
-                    val filteredItems = EmberCardFilterEngine.filterAndSort(
+                    val baseFiltered = EmberCardFilterEngine.filterAndSort(
                         cards = rail.items,
                         query = state.query,
                         filters = homeFilters,
@@ -409,6 +412,17 @@ fun EmberHomeScreen(
                         watchlistedKeys = watchlistKeys,
                         serviceCacheByKey = state.serviceEnrichmentByKey
                     )
+                    val filteredItems = if (
+                        rail.watchlistId == HomeRailConfigItem.BUILTIN_FULL_CATALOG &&
+                        state.fullCatalogStreamingNowOnly
+                    ) {
+                        baseFiltered.filter { card ->
+                            card.availableOnVseeBox ||
+                                (card.tmdbId > 0 && (card.tmdbId to card.isShow) in state.roomVodAvailabilityKeys)
+                        }
+                    } else {
+                        baseFiltered
+                    }
                     if (rail.isBuiltinCurated || filteredItems.isNotEmpty() || state.query.isBlank()) {
                         add(
                             HomeRailTab(
@@ -452,7 +466,7 @@ fun EmberHomeScreen(
     val railTabKeys = remember(railTabs) { railTabs.map { it.key } }
     val railKeySignature = remember(railTabKeys) { railTabKeys.joinToString(",") }
     val railFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val cardFocusRequesters = remember { mutableMapOf<String, AttachedFocusRequester>() }
     val initialRailKey = remember(
         railTabKeys,
         state.lastViewedHomeRailId,
@@ -605,7 +619,7 @@ fun EmberHomeScreen(
                 onCardFocused(tab.cards[resolvedIdx])
             }
             runCatching { gridState.scrollToItem(resolvedIdx) }
-            val focused = cardFocusRequesters[resolvedKey].safeRequestFocusAfterFrame(retryNextFrame = true)
+            val focused = cardFocusRequesters[resolvedKey]?.safeRequestFocusAfterFrame(retryNextFrame = true) == true
             if (!focused) {
                 watchlistDropdownFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
@@ -843,7 +857,19 @@ fun EmberHomeScreen(
             searchMicTestTag = "ember_voice_search_button",
             isRefreshing = state.isCatalogLoading,
             refreshTestTag = "ember_refresh_button",
-            refreshContentDescription = "Refresh catalog"
+            refreshContentDescription = "Refresh catalog",
+            resolveDownFocusRequester = {
+                val targetKey = state.focusedHomeHero?.cardKey
+                    ?: state.focusedHomeCard?.key
+                    ?: activeTab?.let { tab ->
+                        if (tab.isContinueWatching) tab.continueWatchingItems.firstOrNull()?.card?.key
+                        else tab.cards.firstOrNull()?.key
+                    }
+                targetKey
+                    ?.let { cardFocusRequesters[it] }
+                    ?.takeIf { it.isAttached }
+                    ?.requester
+            }
         )
 
         if (isAdvancedFiltersExpanded) {
@@ -876,11 +902,77 @@ fun EmberHomeScreen(
             )
         }
 
+        val isActiveHomeFullCatalog = activeTab?.key == HomeRailConfigItem.BUILTIN_FULL_CATALOG
+        if (isActiveHomeFullCatalog) {
+            val visibleMatchCount = activeTab?.cards?.size ?: 0
+            val showRecoveryActions = com.example.data.repository.FullCatalogStreamingNowController
+                .shouldShowManualRecoveryActions(
+                    streamingNowOnly = state.fullCatalogStreamingNowOnly,
+                    visibleMatchCount = visibleMatchCount,
+                    autoStopped = state.fullCatalogStreamingAutoStopped,
+                    hasMore = state.fullCatalogHasMore
+                )
+            UnscaledChipScope {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup()
+                        .testTag("home_full_catalog_streaming_bar"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    com.example.ui.components.TvSelectableChip(
+                        label = "Streaming Now",
+                        selected = state.fullCatalogStreamingNowOnly,
+                        onClick = { onSetFullCatalogStreamingNow(!state.fullCatalogStreamingNowOnly) },
+                        modifier = Modifier.testTag("home_full_catalog_streaming_now_chip")
+                    )
+                    if (showRecoveryActions) {
+                        if (state.fullCatalogHasMore && !state.isFullCatalogLoadingMore) {
+                            OutlinedButton(
+                                onClick = onLoadMoreFullCatalog,
+                                shape = TrakrStyle.PillShape,
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                                    .testTag("home_full_catalog_load_next_page_button")
+                            ) {
+                                Text("Load Next Page", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { onSetFullCatalogStreamingNow(false) },
+                            shape = TrakrStyle.PillShape,
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
+                                .testTag("home_full_catalog_clear_streaming_filter_button")
+                        ) {
+                            Text("Clear Filter", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = if (state.fullCatalogStreamingNowOnly) {
+                            "$visibleMatchCount streaming now"
+                        } else {
+                            "$visibleMatchCount loaded"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
         // 4. Filtered Multi-Row Wrapped 2:3 Poster Grid (strictly capped at max 10 columns across)
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .focusGroup()
         ) {
             val currentTab = activeTab
             val posterScale = LocalPosterScale.current
@@ -946,21 +1038,51 @@ fun EmberHomeScreen(
                     }
                 }
                 !currentTab.isContinueWatching && !state.isCatalogLoading && currentTab.cards.isEmpty() -> {
+                    val emptyFullCatalogStreaming = currentTab.key == HomeRailConfigItem.BUILTIN_FULL_CATALOG &&
+                        state.fullCatalogStreamingNowOnly
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = if (state.query.isNotBlank() || state.filters.advancedFilterCount > 0) {
-                                    "No titles matched your search or filters in ${currentTab.title}."
-                                } else {
-                                    "No titles currently in ${currentTab.title}."
+                                text = when {
+                                    emptyFullCatalogStreaming ->
+                                        "No Streaming Now titles found in the loaded Full Catalog pages."
+                                    state.query.isNotBlank() || state.filters.advancedFilterCount > 0 ->
+                                        "No titles matched your search or filters in ${currentTab.title}."
+                                    else ->
+                                        "No titles currently in ${currentTab.title}."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (state.query.isNotBlank() || state.filters.advancedFilterCount > 0) {
+                            if (emptyFullCatalogStreaming) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (state.fullCatalogHasMore) {
+                                        Button(
+                                            onClick = onLoadMoreFullCatalog,
+                                            shape = RoundedCornerShape(20.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 42.dp)
+                                                .tvSelectionOutline(shape = RoundedCornerShape(20.dp), focusScale = 1.0f)
+                                                .testTag("home_full_catalog_empty_load_next_page")
+                                        ) {
+                                            Text("Load Next Page", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onSetFullCatalogStreamingNow(false) },
+                                        shape = RoundedCornerShape(20.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 42.dp)
+                                            .tvSelectionOutline(shape = RoundedCornerShape(20.dp), focusScale = 1.0f)
+                                            .testTag("home_full_catalog_empty_clear_filter")
+                                    ) {
+                                        Text("Clear Filter", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            } else if (state.query.isNotBlank() || state.filters.advancedFilterCount > 0) {
                                 OutlinedButton(
                                     onClick = onResetFilters,
                                     shape = RoundedCornerShape(20.dp),
@@ -1077,12 +1199,12 @@ fun EmberHomeScreen(
                             ) { prepared ->
                                 val item = prepared.item
                                 val cardRequester = remember(item.card.key) {
-                                    cardFocusRequesters.getOrPut(item.card.key) { FocusRequester() }
+                                    cardFocusRequesters.getOrPut(item.card.key) { AttachedFocusRequester() }
                                 }
                                 Box(modifier = Modifier.testTag("cw_item_${item.card.key}")) {
                                     EmberPosterCard(
                                         card = item.card,
-                                        modifier = Modifier.focusRequester(cardRequester),
+                                        modifier = Modifier.attachSafeFocusRequester(cardRequester),
                                         subtitleOverride = prepared.subtitleOverride,
                                         unwatchedCount = prepared.unwatchedCount,
                                         progressFraction = prepared.progressFraction,
@@ -1115,11 +1237,11 @@ fun EmberHomeScreen(
                             ) { prepared ->
                                 val card = prepared.card
                                 val cardRequester = remember(card.key) {
-                                    cardFocusRequesters.getOrPut(card.key) { FocusRequester() }
+                                    cardFocusRequesters.getOrPut(card.key) { AttachedFocusRequester() }
                                 }
                                 EmberPosterCard(
                                     card = card,
-                                    modifier = Modifier.focusRequester(cardRequester),
+                                    modifier = Modifier.attachSafeFocusRequester(cardRequester),
                                     subtitleOverride = prepared.subtitleOverride,
                                     unwatchedCount = prepared.unwatchedCount,
                                     progressFraction = prepared.progressFraction,

@@ -189,9 +189,22 @@ object VSeeBoxCatalogCrossReferencer {
 
     const val HEAT_VOD_PACKAGE = "com.google.heatvod"
     const val VOD_ULTRA_PACKAGE = "com.google.heatvodultra"
+    const val LEGACY_HEAT_VOD_PACKAGE = "com.heat.vod"
+    const val LEGACY_VOD_ULTRA_PACKAGE = "com.vod.ultra"
+
+    /**
+     * Normalizes legacy vSeeBox package aliases before writing or querying Room:
+     * - `com.heat.vod` -> `com.google.heatvod`
+     * - `com.vod.ultra` -> `com.google.heatvodultra`
+     */
+    fun normalizeVodPackageName(raw: String): String =
+        com.example.model.VodAvailabilityHelper.normalizePackageName(raw)
+
+    fun normalizeVodPackages(rawApps: Collection<String>): List<String> =
+        com.example.model.VodAvailabilityHelper.normalizePackageNames(rawApps)
 
     fun isHeatOrUltraVodApp(raw: String): Boolean {
-        val norm = raw.trim().lowercase(Locale.US)
+        val norm = normalizeVodPackageName(raw).lowercase(Locale.US)
         if (norm.isBlank()) return false
         return norm == HEAT_VOD_PACKAGE ||
             norm == VOD_ULTRA_PACKAGE ||
@@ -201,6 +214,110 @@ object VSeeBoxCatalogCrossReferencer {
             norm.contains("vodultra") ||
             norm.contains("vod ultra") ||
             norm == "ultra"
+    }
+
+    /**
+     * Reactive Room availability record indexed strictly by composite `(tmdbId, isTvShow)` key
+     * so movies and TV shows sharing a numeric TMDB ID never collide.
+     */
+    data class RoomVodAvailability(
+        val tmdbId: Int,
+        val isTvShow: Boolean,
+        val normalizedPackages: Set<String>,
+        val hasHeatVod: Boolean,
+        val hasVodUltra: Boolean
+    ) {
+        val isStreamingNow: Boolean get() = hasHeatVod || hasVodUltra
+    }
+
+    fun buildRoomAvailabilityIndex(
+        cachedMedia: Collection<com.example.data.local.CachedMediaEntity>
+    ): Map<Pair<Int, Boolean>, RoomVodAvailability> {
+        if (cachedMedia.isEmpty()) return emptyMap()
+        val map = LinkedHashMap<Pair<Int, Boolean>, RoomVodAvailability>(cachedMedia.size)
+        cachedMedia.forEach { entity ->
+            if (entity.tmdbId <= 0) return@forEach
+            val isTvShow = entity.mediaType.equals("show", ignoreCase = true) ||
+                entity.mediaType.equals("tv", ignoreCase = true) ||
+                entity.mediaKey.startsWith("tv_", ignoreCase = true) ||
+                entity.mediaKey.startsWith("show/", ignoreCase = true)
+            val normalizedApps = normalizeVodPackages(
+                entity.vodAppsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            )
+            var hasHeat = false
+            var hasUltra = false
+            val canonicalPackages = LinkedHashSet<String>()
+            normalizedApps.forEach { entry ->
+                val lower = entry.lowercase(Locale.US)
+                when {
+                    lower == VOD_ULTRA_PACKAGE || lower.contains("vodultra") || lower.contains("vod ultra") || lower == "ultra" -> {
+                        hasUltra = true
+                        canonicalPackages += VOD_ULTRA_PACKAGE
+                    }
+                    lower == HEAT_VOD_PACKAGE || lower.contains("heatvod") || lower.contains("heat vod") || lower == "heat" -> {
+                        hasHeat = true
+                        canonicalPackages += HEAT_VOD_PACKAGE
+                    }
+                }
+            }
+            val deepLinkLower = entity.deepLinkUrl?.lowercase(Locale.US).orEmpty()
+            if (deepLinkLower.contains("vodultra") || deepLinkLower.contains(LEGACY_VOD_ULTRA_PACKAGE)) {
+                hasUltra = true
+                canonicalPackages += VOD_ULTRA_PACKAGE
+            }
+            if (deepLinkLower.contains("heatvod") || deepLinkLower.contains(LEGACY_HEAT_VOD_PACKAGE)) {
+                hasHeat = true
+                canonicalPackages += HEAT_VOD_PACKAGE
+            }
+            if (!hasHeat && !hasUltra) return@forEach
+
+            val compositeKey = entity.tmdbId to isTvShow
+            val existing = map[compositeKey]
+            map[compositeKey] = if (existing == null) {
+                RoomVodAvailability(
+                    tmdbId = entity.tmdbId,
+                    isTvShow = isTvShow,
+                    normalizedPackages = canonicalPackages,
+                    hasHeatVod = hasHeat,
+                    hasVodUltra = hasUltra
+                )
+            } else {
+                existing.copy(
+                    normalizedPackages = existing.normalizedPackages + canonicalPackages,
+                    hasHeatVod = existing.hasHeatVod || hasHeat,
+                    hasVodUltra = existing.hasVodUltra || hasUltra
+                )
+            }
+        }
+        return map
+    }
+
+    /**
+     * Reactively joins Room VOD availability onto paged TMDB catalog cards using composite
+     * `(tmdbId, isTvShow)` keys without removing non-streaming items from the paged catalog list.
+     */
+    fun joinRoomAvailability(
+        cards: List<EmberCard>,
+        availabilityIndex: Map<Pair<Int, Boolean>, RoomVodAvailability>,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): List<EmberCard> {
+        if (cards.isEmpty() || availabilityIndex.isEmpty()) return cards
+        return cards.map { card ->
+            val tmdbId = card.tmdbId
+            if (tmdbId <= 0) return@map card
+            val avail = availabilityIndex[tmdbId to card.isShow] ?: return@map card
+            if (!avail.isStreamingNow) return@map card
+            val status = computeDynamicStatus(
+                availableOnVseeBox = true,
+                releaseDateIso = card.releaseDate,
+                year = card.year,
+                todayIso = todayIso
+            )
+            card.copy(
+                availableOnVseeBox = true,
+                catalogStatus = status
+            )
+        }
     }
 
     /**
@@ -215,10 +332,13 @@ object VSeeBoxCatalogCrossReferencer {
         val combined = ArrayList<EmberCard>(catalogCards.size + cachedMedia.size)
         combined.addAll(catalogCards)
         cachedMedia.forEach { entity ->
-            val apps = entity.vodAppsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            val apps = normalizeVodPackages(
+                entity.vodAppsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            )
             val hasHeatOrUltra = apps.any { isHeatOrUltraVodApp(it) } ||
                 entity.deepLinkUrl?.lowercase(Locale.US)?.let { url ->
-                    url.contains("heatvod") || url.contains("vodultra") || url.contains("vseebox")
+                    url.contains("heatvod") || url.contains("vodultra") || url.contains("vseebox") ||
+                        url.contains(LEGACY_HEAT_VOD_PACKAGE) || url.contains(LEGACY_VOD_ULTRA_PACKAGE)
                 } == true
             if (hasHeatOrUltra) {
                 val isShow = entity.mediaType.equals("show", ignoreCase = true) ||

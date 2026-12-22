@@ -385,3 +385,131 @@ class CatalogPaginationManager(
         const val DEFAULT_STALE_TTL_MS: Long = 30 * 60_000L
     }
 }
+
+/**
+ * Outcome of a bounded single-flight Streaming Now background fill pass.
+ */
+data class StreamingNowAutoFillOutcome(
+    val pagesFetched: Int,
+    val totalSessionPagesUsed: Int,
+    val stoppedOnZeroMatchPage: Boolean,
+    val stoppedOnSessionBudget: Boolean,
+    val remoteExhausted: Boolean
+)
+
+/**
+ * Coordinates bounded, single-flight, cancellable background page fetches when the Full Catalog
+ * "Streaming Now" filter is active:
+ * - Single-flight: any new fill request or filter-off/media-switch immediately cancels the prior Job.
+ * - Zero-match stop: if a newly fetched page yields 0 Streaming Now matches, auto-fetching halts
+ *   immediately rather than paging endlessly through non-matching TMDB pages.
+ * - Per-session budget: caps extra background pages fetched per session to [maxAutoPagesPerSession].
+ * - Never clears already-loaded items when the filter is toggled off.
+ */
+class FullCatalogStreamingNowController(
+    val maxAutoPagesPerSession: Int = MAX_AUTO_PAGES_PER_SESSION,
+    val sparseResultsThreshold: Int = SPARSE_RESULTS_THRESHOLD
+) {
+    private var activeFillJob: kotlinx.coroutines.Job? = null
+    private val sessionPagesUsed = java.util.concurrent.atomic.AtomicInteger(0)
+
+    val pagesUsedThisSession: Int
+        get() = sessionPagesUsed.get()
+
+    val isBudgetExhausted: Boolean
+        get() = sessionPagesUsed.get() >= maxAutoPagesPerSession
+
+    fun cancelActiveFill() {
+        activeFillJob?.cancel()
+        activeFillJob = null
+    }
+
+    fun resetSessionBudget() {
+        cancelActiveFill()
+        sessionPagesUsed.set(0)
+    }
+
+    /**
+     * Launches a single-flight bounded auto-fill loop on [scope]. Cancels any previous in-flight
+     * fill job before starting.
+     */
+    fun launchSingleFlightFill(
+        scope: kotlinx.coroutines.CoroutineScope,
+        initialMatchingCount: Int,
+        hasMoreProvider: () -> Boolean,
+        fetchNextPageAndCountNewMatches: suspend () -> Pair<Int, Boolean>,
+        onCompleted: (StreamingNowAutoFillOutcome) -> Unit
+    ): kotlinx.coroutines.Job {
+        cancelActiveFill()
+        val job = scope.launch {
+            val outcome = runBoundedAutoFill(
+                initialMatchingCount = initialMatchingCount,
+                hasMoreProvider = hasMoreProvider,
+                fetchNextPageAndCountNewMatches = fetchNextPageAndCountNewMatches
+            )
+            onCompleted(outcome)
+        }
+        activeFillJob = job
+        return job
+    }
+
+    /**
+     * Deterministic suspend execution of the bounded auto-fill policy (directly testable).
+     */
+    suspend fun runBoundedAutoFill(
+        initialMatchingCount: Int,
+        hasMoreProvider: () -> Boolean,
+        fetchNextPageAndCountNewMatches: suspend () -> Pair<Int, Boolean>
+    ): StreamingNowAutoFillOutcome {
+        var matchingCount = initialMatchingCount
+        var pagesFetchedThisRun = 0
+        var stoppedOnZeroMatch = false
+        var stoppedOnBudget = false
+        var remoteExhausted = !hasMoreProvider()
+
+        while (matchingCount < sparseResultsThreshold && !remoteExhausted) {
+            if (sessionPagesUsed.get() >= maxAutoPagesPerSession) {
+                stoppedOnBudget = true
+                break
+            }
+            val (newMatches, hasMoreAfterPage) = fetchNextPageAndCountNewMatches()
+            pagesFetchedThisRun++
+            val totalUsed = sessionPagesUsed.incrementAndGet()
+            remoteExhausted = !hasMoreAfterPage
+            if (newMatches <= 0) {
+                stoppedOnZeroMatch = true
+                break
+            }
+            matchingCount += newMatches
+            if (totalUsed >= maxAutoPagesPerSession && matchingCount < sparseResultsThreshold) {
+                stoppedOnBudget = true
+                break
+            }
+        }
+
+        return StreamingNowAutoFillOutcome(
+            pagesFetched = pagesFetchedThisRun,
+            totalSessionPagesUsed = sessionPagesUsed.get(),
+            stoppedOnZeroMatchPage = stoppedOnZeroMatch,
+            stoppedOnSessionBudget = stoppedOnBudget,
+            remoteExhausted = remoteExhausted
+        )
+    }
+
+    companion object {
+        const val MAX_AUTO_PAGES_PER_SESSION: Int = 5
+        const val SPARSE_RESULTS_THRESHOLD: Int = 8
+
+        fun shouldShowManualRecoveryActions(
+            streamingNowOnly: Boolean,
+            visibleMatchCount: Int,
+            autoStopped: Boolean,
+            hasMore: Boolean
+        ): Boolean {
+            if (!streamingNowOnly) return false
+            return visibleMatchCount == 0 ||
+                visibleMatchCount < SPARSE_RESULTS_THRESHOLD ||
+                (autoStopped && hasMore)
+        }
+    }
+}
