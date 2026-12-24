@@ -128,7 +128,9 @@ object StartupCrashStore {
             redactSecrets(sw.toString()).take(MAX_STACK_CHARS)
         }.getOrDefault(throwable.stackTrace.joinToString("\n") { it.toString() }.take(MAX_STACK_CHARS))
 
-        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date(nowMs))
+        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(Date(nowMs))
         val entry = CrashLogEntry(
             timestampMs = nowMs,
             timestampIso = iso,

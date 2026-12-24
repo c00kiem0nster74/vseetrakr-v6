@@ -358,7 +358,7 @@ class HeatVodLaunchActivity : ComponentActivity() {
         // to select that exact Season tab and Episode number and click Play automatically.
         val first = when {
             hasDirectEpisodePlayPayload -> {
-                Log.i(TAG, "Launching Heat VOD episode: showId=$id epHeatId=${ids!![index]} S${reqSeason ?: 0}E${reqEpisode ?: 0} idx=$index/${ids.size}")
+                Log.i(TAG, "Launching Heat VOD episode: showId=$id epHeatId=${ids[index]} S${reqSeason ?: 0}E${reqEpisode ?: 0} idx=$index/${ids.size}")
                 HeatVodLauncher.heatVodEpisode(
                     showId = id,
                     showTitle = title,
@@ -366,7 +366,7 @@ class HeatVodLaunchActivity : ComponentActivity() {
                     episode = reqEpisode ?: 0,
                     index = index,
                     ids = ids,
-                    titles = titles!!
+                    titles = titles
                 )
             }
             show -> {

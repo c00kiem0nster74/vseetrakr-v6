@@ -124,6 +124,20 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+internal fun resolveDefaultWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    if (resId == 0) return null
+    val raw = runCatching { context.getString(resId).trim() }.getOrDefault("")
+    if (raw.isBlank() ||
+        raw.startsWith("placeholder", ignoreCase = true) ||
+        raw.startsWith("MY_", ignoreCase = true) ||
+        raw.startsWith("YOUR_", ignoreCase = true)
+    ) {
+        return null
+    }
+    return raw
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -131,14 +145,19 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
+    val firebaseAuth = com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(context)
+    if (firebaseAuth == null) {
+        onUnauthenticated()
+        return
+    }
+    if (firebaseAuth.currentUser != null) {
         onAuthSuccess()
         return
     }
     scope.launch {
         try {
-            val pending = Firebase.auth.pendingAuthResult?.await()
-            if (pending?.user != null || Firebase.auth.currentUser != null) {
+            val pending = firebaseAuth.pendingAuthResult?.await()
+            if (pending?.user != null || firebaseAuth.currentUser != null) {
                 onAuthSuccess()
                 return@launch
             }
@@ -148,9 +167,8 @@ fun attemptAutoSignIn(
             Log.w("Auth", "Pending auth check did not complete: ${e.message}")
         }
 
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (_: Exception) {
+        val clientId = resolveDefaultWebClientId(context)
+        if (clientId == null) {
             onUnauthenticated()
             return@launch
         }
@@ -166,7 +184,7 @@ fun attemptAutoSignIn(
             val cred = credentialManager.getCredential(context, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
                 onUnauthenticated()
@@ -187,9 +205,13 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
+    val firebaseAuth = com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(context)
+    if (firebaseAuth == null) {
+        onAuthError("Firebase Authentication is not configured in this build (missing google-services.json).")
+        return
+    }
+    val clientId = resolveDefaultWebClientId(context)
+    if (clientId == null) {
         onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
         return
     }
@@ -202,14 +224,14 @@ fun onGoogleSignInClicked(
             val cred = credentialManager.getCredential(activityContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
                 onAuthError("Unexpected credential type")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            if (Firebase.auth.currentUser != null) {
+            if (firebaseAuth.currentUser != null) {
                 onAuthSuccess()
             } else {
                 onAuthCancelled()
@@ -254,6 +276,11 @@ fun launchGoogleWebOAuth(
         onAuthError("Please enter a valid Google email address (e.g. name@gmail.com) or leave it blank.")
         return
     }
+    val firebaseAuth = com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(context)
+    if (firebaseAuth == null) {
+        onAuthError("Firebase Authentication is not configured in this build (missing google-services.json).")
+        return
+    }
     val activity = context.findActivity()
     if (activity == null) {
         onAuthError("Unable to locate Activity to open Google browser sign-in.")
@@ -268,15 +295,15 @@ fun launchGoogleWebOAuth(
 
     scope.launch {
         try {
-            val pending = runCatching { Firebase.auth.pendingAuthResult?.await() }.getOrNull()
-            if (pending?.user != null || Firebase.auth.currentUser != null) {
+            val pending = runCatching { firebaseAuth.pendingAuthResult?.await() }.getOrNull()
+            if (pending?.user != null || firebaseAuth.currentUser != null) {
                 onAuthSuccess()
                 return@launch
             }
-            val result = Firebase.auth
+            val result = firebaseAuth
                 .startActivityForSignInWithProvider(activity, provider)
                 .await()
-            if (result.user != null || Firebase.auth.currentUser != null) {
+            if (result.user != null || firebaseAuth.currentUser != null) {
                 onAuthSuccess()
             } else {
                 onAuthError("Google browser sign-in finished without an active session.")
@@ -309,7 +336,7 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth()?.signOut() }
                 onSignOutComplete()
             }
         }

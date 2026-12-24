@@ -9,6 +9,9 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
+desktop.ini
+Thumbs.db
+/.idea/
 /build
 /captures
 .externalNativeBuild

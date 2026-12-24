@@ -234,8 +234,7 @@ class GoogleAuthManager(
      */
     suspend fun trySilentSignIn(activityContext: Context): GoogleUserSummary? {
         checkPendingWebAuthResult()?.let { return it }
-        val webClientId = runCatching { activityContext.getString(R.string.default_web_client_id).trim() }
-            .getOrDefault("")
+        val webClientId = com.example.auth.resolveDefaultWebClientId(activityContext).orEmpty()
         if (webClientId.isBlank()) return null
 
         return try {
@@ -268,8 +267,7 @@ class GoogleAuthManager(
         checkPendingWebAuthResult()?.let { return GoogleSignInResult.Success(it) }
 
         val playLimited = isPlayServicesLimited(activityContext)
-        val webClientId = runCatching { activityContext.getString(R.string.default_web_client_id).trim() }
-            .getOrDefault("")
+        val webClientId = com.example.auth.resolveDefaultWebClientId(activityContext).orEmpty()
         if (webClientId.isBlank()) {
             return buildFallbackResult(
                 reason = "Play Services sign-in is not available on this TV box. Sign in manually via Google Browser or TV QR below.",
@@ -586,7 +584,7 @@ class GoogleAuthManager(
 private suspend fun <T> com.google.android.gms.tasks.Task<T>.awaitResult(): T? =
     kotlinx.coroutines.suspendCancellableCoroutine { cont ->
         addOnSuccessListener { res ->
-            if (cont.isActive) cont.resume(res) {}
+            if (cont.isActive) cont.resume(res) { _, _, _ -> }
         }.addOnFailureListener { exc ->
             if (cont.isActive) cont.resumeWith(Result.failure(exc))
         }.addOnCanceledListener {

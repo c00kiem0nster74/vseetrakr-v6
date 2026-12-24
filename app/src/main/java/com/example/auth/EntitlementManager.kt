@@ -199,8 +199,8 @@ class EntitlementManager(
             val uid = firebaseUser?.uid
             val email = emailOverride?.trim().takeIf { !it.isNullOrBlank() }
                 ?: firebaseUser?.email?.trim().orEmpty()
-            val displayName = displayNameOverride?.trim().takeIf { !it.isNullOrBlank() }
-                ?: firebaseUser?.displayName?.trim().orEmpty()
+            val displayName = displayNameOverride?.trim()?.takeIf { it.isNotBlank() }
+                ?: firebaseUser?.displayName?.trim()?.takeIf { it.isNotBlank() }
                 ?: "vSeeBox Viewer"
 
             if (!uid.isNullOrBlank()) {

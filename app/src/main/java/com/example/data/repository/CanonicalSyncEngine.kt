@@ -19,7 +19,8 @@ object FirebaseRuntimeGuard {
         if (context != null) {
             FirebaseApp.getApps(context.applicationContext).isNotEmpty()
         } else {
-            FirebaseApp.getInstance() != null
+            FirebaseApp.getInstance()
+            true
         }
     }.getOrDefault(false)
 

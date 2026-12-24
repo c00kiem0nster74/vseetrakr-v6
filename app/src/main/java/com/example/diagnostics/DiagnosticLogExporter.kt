@@ -94,7 +94,9 @@ class DiagnosticLogExporter(
         traktVip: Boolean = false
     ): DiagnosticSnapshot = withContext(Dispatchers.IO) {
         val nowMs = nowProvider()
-        val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date(nowMs))
+        val nowIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(Date(nowMs))
 
         val signing = runCatching { readAppSigningDiagnostics(appContext) }.getOrNull()
         val installedApps = runCatching {

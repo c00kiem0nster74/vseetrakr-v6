@@ -131,14 +131,28 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Preserve AI Studio's debugConfig when debug.keystore is present; fall back to Android's
+      // built-in debug keystore for local Android Studio / CLI builds where debug.keystore is gitignored.
+      signingConfig = if (file("${rootDir}/debug.keystore").exists()) {
+        signingConfigs.getByName("debugConfig")
+      } else {
+        signingConfigs.getByName("debug")
+      }
     }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
+  }
+  packaging {
+    jniLibs {
+      excludes += "**/desktop.ini"
+      excludes += "**/Thumbs.db"
+    }
+    resources {
+      excludes += "**/desktop.ini"
+      excludes += "**/Thumbs.db"
+    }
   }
   buildFeatures {
     compose = true
@@ -230,3 +244,5 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }
+
+

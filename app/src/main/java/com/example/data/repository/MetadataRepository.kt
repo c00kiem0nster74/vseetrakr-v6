@@ -2967,7 +2967,7 @@ class MetadataRepository(
 
         val dtos = response?.results.orEmpty()
         val cards = dtos.mapNotNull { dto ->
-            val id = dto.id ?: return@mapNotNull null
+            val id = dto.id
             if (id <= 0) return@mapNotNull null
             val item = mapTmdbSearchItemToCurated(
                 dto = dto,
