@@ -137,6 +137,7 @@ import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
 import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
@@ -219,6 +220,7 @@ fun EmberHomeScreen(
     onLongPressCardWithContext: ((railKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     onSelectHomeRail: (String) -> Unit = {},
     onOpenTitleFromRail: ((railKey: String, card: EmberCard) -> Unit)? = null,
+    onOpenTitleFromRailWithIndex: ((railKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
@@ -230,7 +232,6 @@ fun EmberHomeScreen(
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
     var quickMenuCard by remember { mutableStateOf<EmberCard?>(null) }
     val searchFocusRequester = remember { FocusRequester() }
-    val railStripListState = rememberLazyListState()
 
     val showTvKeyboard = remember(hostView, keyboardController) {
         {
@@ -547,10 +548,6 @@ fun EmberHomeScreen(
                 hasManualRailChoiceForType = true
                 programmaticTargetKey = restoredRail
                 selectedRailKey = restoredRail
-                val targetIdx = railTabs.indexOfFirst { it.key == restoredRail }
-                if (targetIdx >= 0) {
-                    runCatching { railStripListState.scrollToItem(targetIdx) }
-                }
             }
             return@LaunchedEffect
         }
@@ -569,13 +566,6 @@ fun EmberHomeScreen(
         if (desired != null) {
             programmaticTargetKey = desired
             selectedRailKey = desired
-            val targetIdx = railTabs.indexOfFirst { it.key == desired }
-            if (targetIdx >= 0) {
-                runCatching { railStripListState.scrollToItem(targetIdx) }
-            }
-            if (!hasManualRailChoiceForType) {
-                watchlistDropdownFocusRequester.safeRequestFocusAfterFrame()
-            }
         }
     }
 
@@ -594,10 +584,6 @@ fun EmberHomeScreen(
             hasManualRailChoiceForType = true
             selectedRailKey = desiredRail
             return@LaunchedEffect
-        }
-        val railIdx = railTabs.indexOfFirst { it.key == tab.key }
-        if (railIdx >= 0) {
-            runCatching { railStripListState.scrollToItem(railIdx) }
         }
         val cardKeys = if (tab.isContinueWatching) {
             tab.continueWatchingItems.map { it.card.key }
@@ -619,7 +605,11 @@ fun EmberHomeScreen(
                 onCardFocused(tab.cards[resolvedIdx])
             }
             runCatching { gridState.scrollToItem(resolvedIdx) }
-            val focused = cardFocusRequesters[resolvedKey]?.safeRequestFocusAfterFrame(retryNextFrame = true) == true
+            val focused = requestAttachedFocusForKey(
+                key = resolvedKey,
+                requesters = cardFocusRequesters,
+                maxFrames = 8
+            )
             if (!focused) {
                 watchlistDropdownFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
@@ -1215,8 +1205,13 @@ fun EmberHomeScreen(
                                         onFocused = { onContinueWatchingFocused(item) },
                                         onClick = {
                                             lastOpenedCardIndex = prepared.index
-                                            if (onOpenTitleFromRail != null) onOpenTitleFromRail(currentTab.key, item.card)
-                                            else onOpenTitle(item.card)
+                                            when {
+                                                onOpenTitleFromRailWithIndex != null ->
+                                                    onOpenTitleFromRailWithIndex(currentTab.key, prepared.index, item.card)
+                                                onOpenTitleFromRail != null ->
+                                                    onOpenTitleFromRail(currentTab.key, item.card)
+                                                else -> onOpenTitle(item.card)
+                                            }
                                         },
                                         onLongPress = {
                                             lastOpenedCardIndex = prepared.index
@@ -1252,8 +1247,13 @@ fun EmberHomeScreen(
                                     onFocused = { onCardFocused(card) },
                                     onClick = {
                                         lastOpenedCardIndex = prepared.index
-                                        if (onOpenTitleFromRail != null) onOpenTitleFromRail(currentTab.key, card)
-                                        else onOpenTitle(card)
+                                        when {
+                                            onOpenTitleFromRailWithIndex != null ->
+                                                onOpenTitleFromRailWithIndex(currentTab.key, prepared.index, card)
+                                            onOpenTitleFromRail != null ->
+                                                onOpenTitleFromRail(currentTab.key, card)
+                                            else -> onOpenTitle(card)
+                                        }
                                     },
                                     onLongPress = {
                                         lastOpenedCardIndex = prepared.index

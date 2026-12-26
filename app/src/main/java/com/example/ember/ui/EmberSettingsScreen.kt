@@ -79,6 +79,7 @@ import com.example.ui.BrandEmblemRole
 import com.example.ui.StyleKitEmblem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
+import com.example.ui.components.attachMainPaneEntryFocus
 import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
@@ -241,6 +242,7 @@ fun EmberSettingsScreen(
                     shape = checkUpdateBtnShape,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .attachMainPaneEntryFocus()
                         .focusRequester(checkUpdatesFocusRequester)
                         .tvSelectionOutline(shape = checkUpdateBtnShape, focusScale = 1.0f)
                         .testTag("settings_check_updates_button")

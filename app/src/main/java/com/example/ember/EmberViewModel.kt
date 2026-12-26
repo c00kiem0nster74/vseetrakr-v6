@@ -1989,7 +1989,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         activeEpisodesObserveJob?.cancel()
         activeMetadataJob?.cancel()
         val currentBeforeOpen = _uiState.value
-        if (activeDrillDownOrigin == null || activeDrillDownOrigin?.cardKey != card.key) {
+        val preserveCalendarOrigin = activeDrillDownOrigin?.screen == EmberScreen.Calendar
+        if (!preserveCalendarOrigin && (activeDrillDownOrigin == null || activeDrillDownOrigin?.cardKey != card.key)) {
             activeDrillDownOrigin = DrillDownReturnTarget(
                 screen = currentBeforeOpen.currentScreen,
                 listKey = when (currentBeforeOpen.currentScreen) {
@@ -4063,7 +4064,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }.awaitAll()
     }
 
-    fun openCalendarEntry(entry: CalendarEntry) {
+    fun openCalendarEntry(entry: CalendarEntry, itemIndex: Int = -1) {
+        val current = _uiState.value
+        activeDrillDownOrigin = DrillDownReturnTarget(
+            screen = EmberScreen.Calendar,
+            listKey = current.calendarWeekStartIso,
+            cardKey = entry.id,
+            mediaType = current.calendarMediaType,
+            itemIndex = itemIndex
+        )
         viewModelScope.launch {
             val isShow = entry.mediaType == MediaType.SHOW
             val kind = if (isShow) "show" else "movie"

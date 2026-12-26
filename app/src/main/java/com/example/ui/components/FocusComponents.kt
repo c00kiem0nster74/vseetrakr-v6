@@ -54,19 +54,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import com.example.ui.theme.FocusGoldDark
-import com.example.ui.theme.FocusGoldLight
+import androidx.compose.runtime.compositionLocalOf
+import com.example.ui.theme.FocusBrightGreen
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Returns the high-contrast warm gold TV focus ring color (`#FFD54F` on dark surfaces,
- * `#D97706` on light surfaces) so D-pad focus outlines stay visually distinct from
- * emerald green (`#34D399`) "watched" status badges.
+ * Returns the high-contrast bright green TV focus ring color (`#00E676`), visually distinct from
+ * muted emerald (`#34D399`) watched badges and consistent across pills, circles, cards, and chips.
  */
 @Composable
-fun tvFocusYellow(): Color {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return if (isDark) FocusGoldDark else FocusGoldLight
-}
+fun tvFocusGreen(): Color = FocusBrightGreen
+
+/**
+ * Backward-compatible alias retained for callers migrating from legacy focus highlight helpers.
+ * Always resolves to bright green (`#00E676`) so no yellow selector ever overrides the focus ring.
+ */
+@Composable
+fun tvFocusYellow(): Color = tvFocusGreen()
 
 /**
  * Safely draws a focus outline matching [shape] inside the current [DrawScope] bounds.
@@ -111,7 +115,7 @@ internal fun DrawScope.drawSafeFocusOutline(
 }
 
 /**
- * Exact-shape, zero-shift TV focus outline: draws a crisp high-contrast gold (`#FFD54F`)
+ * Exact-shape, zero-shift TV focus outline: draws a crisp high-contrast bright green (`#00E676`)
  * outline strictly matching the focused item's exact shape, corner radius, and bounds without
  * scaling overflow, clipping, or layout shift during D-pad navigation.
  */
@@ -124,7 +128,7 @@ fun Modifier.tvSelectionOutline(
     focusScale: Float = 1.0f
 ): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
-    val focusRingColor = tvFocusYellow()
+    val focusRingColor = tvFocusGreen()
     val targetColor = if (isFocused) focusRingColor else Color.Transparent
     val animatedColor by animateColorAsState(
         targetValue = targetColor,
@@ -176,7 +180,7 @@ fun Modifier.tvFocusBorderOverlay(
     selectedStrokeWidth: Dp = 2.dp,
     focusScale: Float = 1.0f
 ): Modifier = composed {
-    val focusRingColor = tvFocusYellow()
+    val focusRingColor = tvFocusGreen()
     val targetColor = if (focused) focusRingColor else Color.Transparent
     val animatedColor by animateColorAsState(
         targetValue = targetColor,
@@ -333,9 +337,18 @@ suspend fun FocusRequester?.safeRequestFocusAfterFrame(retryNextFrame: Boolean =
 class AttachedFocusRequester(
     val requester: FocusRequester = FocusRequester()
 ) {
-    @Volatile
-    var isAttached: Boolean = false
-        internal set
+    private val attachCount = AtomicInteger(0)
+
+    val isAttached: Boolean
+        get() = attachCount.get() > 0
+
+    internal fun markAttached() {
+        attachCount.incrementAndGet()
+    }
+
+    internal fun markDetached() {
+        attachCount.updateAndGet { current -> (current - 1).coerceAtLeast(0) }
+    }
 
     fun safeTargetOrDefault(): FocusRequester =
         if (isAttached) requester else FocusRequester.Default
@@ -352,18 +365,72 @@ class AttachedFocusRequester(
     }
 }
 
+/**
+ * CompositionLocal carrying the current screen's primary main-pane entry focus requester
+ * (attached to the top/left-most live chip or pill) so D-pad Right from the sidebar lands
+ * deterministically on a live, attached leaf control with zero extra OK press.
+ */
+val LocalMainPaneEntryRequester = compositionLocalOf<AttachedFocusRequester?> { null }
+
 @Composable
 fun rememberAttachedFocusRequester(vararg keys: Any?): AttachedFocusRequester =
     remember(*keys) { AttachedFocusRequester() }
 
 fun Modifier.attachSafeFocusRequester(holder: AttachedFocusRequester): Modifier = composed {
     DisposableEffect(holder) {
-        holder.isAttached = true
+        holder.markAttached()
         onDispose {
-            holder.isAttached = false
+            holder.markDetached()
         }
     }
     this.focusRequester(holder.requester)
+}
+
+fun Modifier.attachMainPaneEntryFocus(): Modifier = composed {
+    val holder = LocalMainPaneEntryRequester.current
+    if (holder != null) {
+        this.attachSafeFocusRequester(holder)
+    } else {
+        this
+    }
+}
+
+/**
+ * Waits frame-by-frame (up to [maxFrames]) for the [AttachedFocusRequester] mapped to [key]
+ * to compose and attach (for instance after `gridState.scrollToItem(...)` or re-mounting a screen
+ * on detail overlay dismissal), then requests focus safely without throwing.
+ */
+suspend fun requestAttachedFocusForKey(
+    key: String,
+    requesters: Map<String, AttachedFocusRequester>,
+    maxFrames: Int = 8
+): Boolean {
+    repeat(maxFrames) {
+        withFrameNanos { }
+        val target = requesters[key]
+        if (target != null && target.isAttached && target.safeRequestFocus()) {
+            return true
+        }
+    }
+    return false
+}
+
+/**
+ * Overload for legacy `Map<String, FocusRequester>` grids/lists (such as Calendar) that waits
+ * frame-by-frame for composition/attachment after scrolling before requesting focus.
+ */
+suspend fun requestFocusForKeyAfterFrames(
+    key: String,
+    requesters: Map<String, FocusRequester>,
+    maxFrames: Int = 8
+): Boolean {
+    repeat(maxFrames) {
+        withFrameNanos { }
+        if (requesters[key].safeRequestFocus()) {
+            return true
+        }
+    }
+    return false
 }
 
 /**

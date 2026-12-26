@@ -76,6 +76,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -121,6 +122,8 @@ import com.example.ui.StyleKitEmblem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
+import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.LocalMainPaneEntryRequester
 import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
@@ -147,6 +150,9 @@ fun EmberAppRoot(
     val homeGridState = rememberLazyGridState()
     val discoverGridState = rememberLazyGridState()
     var isSidebarExpanded by rememberSaveable { mutableStateOf(false) }
+    val homeNavRequester = remember { AttachedFocusRequester() }
+    var hasAppliedColdStartFocus by rememberSaveable { mutableStateOf(false) }
+    val mainPaneEntryRequester = remember(state.currentScreen) { AttachedFocusRequester() }
 
     LaunchedEffect(state.showTraktFiltersDrawer) {
         if (state.showTraktFiltersDrawer) {
@@ -383,10 +389,42 @@ fun EmberAppRoot(
                     state.pendingVodUltraLaunch != null ||
                     state.showManageListsOverlay ||
                     state.showImportOverlay
-                val backgroundFocusBlockModifier = Modifier.focusProperties {
-                    canFocus = !hasModalOverlayOpen
-                    enter = {
-                        if (hasModalOverlayOpen) FocusRequester.Cancel else FocusRequester.Default
+                // Block background focus strictly while a modal overlay is open; when idle, leave
+                // Modifier untouched so .focusGroup() keeps non-focusable container semantics and
+                // D-pad movement lands directly on live leaf controls with zero extra OK press.
+                val backgroundFocusBlockModifier = if (hasModalOverlayOpen) {
+                    Modifier.focusProperties {
+                        canFocus = false
+                        enter = { FocusRequester.Cancel }
+                    }
+                } else {
+                    Modifier
+                }
+
+                // Deterministic cold-start focus onto HOME (nav_home) once composed & attached.
+                LaunchedEffect(
+                    isWide,
+                    noOverlayActive,
+                    state.activeCard == null,
+                    state.pendingDrillDownReturn,
+                    hasAppliedColdStartFocus
+                ) {
+                    if (
+                        isWide &&
+                        !hasAppliedColdStartFocus &&
+                        noOverlayActive &&
+                        state.activeCard == null &&
+                        state.pendingDrillDownReturn == null
+                    ) {
+                        var focused = false
+                        repeat(8) {
+                            if (!focused) {
+                                focused = homeNavRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
+                            }
+                        }
+                        if (focused) {
+                            hasAppliedColdStartFocus = true
+                        }
                     }
                 }
 
@@ -421,7 +459,9 @@ fun EmberAppRoot(
                             onSelectSmartList = viewModel::openSmartList,
                             onSelectDiscover = viewModel::openDiscover,
                             activeProfile = state.activeProfile,
-                            onOpenProfilePicker = viewModel::openProfilePicker
+                            onOpenProfilePicker = viewModel::openProfilePicker,
+                            homeNavRequester = homeNavRequester,
+                            mainPaneEntryRequester = mainPaneEntryRequester
                         )
                         Box(
                             modifier = Modifier
@@ -433,17 +473,30 @@ fun EmberAppRoot(
                                     }
                                 }
                                 .then(backgroundFocusBlockModifier)
+                                .focusProperties {
+                                    enter = {
+                                        when {
+                                            hasModalOverlayOpen -> FocusRequester.Cancel
+                                            mainPaneEntryRequester.isAttached -> mainPaneEntryRequester.requester
+                                            else -> FocusRequester.Default
+                                        }
+                                    }
+                                }
                                 .focusGroup()
                                 .testTag("ember_main_content_pane")
                         ) {
-                            EmberScreenHost(
-                                state = state,
-                                viewModel = viewModel,
-                                homeGridState = homeGridState,
-                                discoverGridState = discoverGridState,
-                                onLongPressCard = { openGlobalQuickAction(it, state.currentScreen, null, null, -1) },
-                                onLongPressCardWithContext = openGlobalQuickAction
-                            )
+                            CompositionLocalProvider(
+                                LocalMainPaneEntryRequester provides mainPaneEntryRequester
+                            ) {
+                                EmberScreenHost(
+                                    state = state,
+                                    viewModel = viewModel,
+                                    homeGridState = homeGridState,
+                                    discoverGridState = discoverGridState,
+                                    onLongPressCard = { openGlobalQuickAction(it, state.currentScreen, null, null, -1) },
+                                    onLongPressCardWithContext = openGlobalQuickAction
+                                )
+                            }
                         }
                     }
                 } else {
@@ -973,6 +1026,9 @@ private fun EmberScreenHost(
             onOpenTitleFromRail = { railKey, card ->
                 viewModel.openTitleFromList(card = card, listKey = railKey)
             },
+            onOpenTitleFromRailWithIndex = { railKey, itemIdx, card ->
+                viewModel.openTitleFromList(card = card, listKey = railKey, itemIndex = itemIdx)
+            },
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
             onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
@@ -1042,6 +1098,17 @@ private fun EmberScreenHost(
             onOpenTitleFromWatchlist = { mode, listKey, card ->
                 viewModel.openTitleFromList(card = card, listKey = listKey, selectionMode = mode)
             },
+            onOpenTitleFromWatchlistWithIndex = { mode, listKey, itemIdx, card ->
+                viewModel.openTitleFromList(card = card, listKey = listKey, selectionMode = mode, itemIndex = itemIdx)
+            },
+            onOpenTitleFromSmartListWithIndex = { smartListId, itemIdx, card ->
+                viewModel.openTitleFromList(
+                    card = card,
+                    listKey = smartListId,
+                    selectionMode = "smart_lists",
+                    itemIndex = itemIdx
+                )
+            },
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("watchlists") },
             onSelectGlobalMediaType = viewModel::setGlobalMediaType
@@ -1053,6 +1120,9 @@ private fun EmberScreenHost(
             onOpenSettings = { viewModel.navigateTo(EmberScreen.Settings) },
             onRefreshTrakt = viewModel::refreshCalendarWeek,
             onOpenCalendarEntry = viewModel::openCalendarEntry,
+            onOpenCalendarEntryWithIndex = { entry, itemIdx ->
+                viewModel.openCalendarEntry(entry = entry, itemIndex = itemIdx)
+            },
             onPreviousWeek = viewModel::previousCalendarWeek,
             onToday = viewModel::jumpCalendarToToday,
             onNextWeek = viewModel::nextCalendarWeek,
@@ -1102,6 +1172,9 @@ private fun EmberScreenHost(
             },
             onOpenTitleFromCategory = { catKey, card ->
                 viewModel.openTitleFromList(card = card, listKey = catKey)
+            },
+            onOpenTitleFromCategoryWithIndex = { catKey, itemIdx, card ->
+                viewModel.openTitleFromList(card = card, listKey = catKey, itemIndex = itemIdx)
             },
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("discover") },
@@ -1161,6 +1234,9 @@ private fun EmberScreenHost(
                 onSelectHomeRail = viewModel::recordLastViewedHomeRail,
                 onOpenTitleFromRail = { railKey, card ->
                     viewModel.openTitleFromList(card = card, listKey = railKey)
+                },
+                onOpenTitleFromRailWithIndex = { railKey, itemIdx, card ->
+                    viewModel.openTitleFromList(card = card, listKey = railKey, itemIndex = itemIdx)
                 },
                 onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
                 onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
@@ -1243,13 +1319,15 @@ internal fun EmberSidebar(
     activeProfile: UserProfileEntity = UserProfileEntity.defaultPrimaryProfile(),
     onOpenProfilePicker: () -> Unit = {},
     onAutoExpand: () -> Unit = {},
-    onAutoCollapse: () -> Unit = {}
+    onAutoCollapse: () -> Unit = {},
+    homeNavRequester: AttachedFocusRequester? = null,
+    mainPaneEntryRequester: AttachedFocusRequester? = null
 ) {
     // Icon-only fixed-width left navigation rail matching the Home Screen design:
     // Glossy V emblem at top -> Home, Discover (sparkles), Calendar, Lists -> Profile badge & Settings gear at bottom.
     val sidebarWidth = UiScalingConfig.SIDEBAR_COLLAPSED_WIDTH_DP
-    val navLeafRequesters = remember { mutableMapOf<EmberScreen, com.example.ui.components.AttachedFocusRequester>() }
-    val settingsLeafRequester = remember { com.example.ui.components.AttachedFocusRequester() }
+    val navLeafRequesters = remember { mutableMapOf<EmberScreen, AttachedFocusRequester>() }
+    val settingsLeafRequester = remember { AttachedFocusRequester() }
     val activeSidebarScreen = when (current) {
         EmberScreen.Trakt, EmberScreen.Watchlists -> EmberScreen.Lists
         else -> current
@@ -1263,13 +1341,26 @@ internal fun EmberSidebar(
             .padding(horizontal = 6.dp, vertical = 10.dp)
             .focusProperties {
                 enter = {
-                    val target = if (activeSidebarScreen == EmberScreen.Settings) {
-                        settingsLeafRequester
+                    val homeTarget = (homeNavRequester ?: navLeafRequesters[EmberScreen.Home])
+                        ?.takeIf { it.isAttached }
+                    val activeTarget = if (activeSidebarScreen == EmberScreen.Settings) {
+                        settingsLeafRequester.takeIf { it.isAttached }
                     } else {
-                        navLeafRequesters[activeSidebarScreen]
-                            ?: screens.firstNotNullOfOrNull { navLeafRequesters[it]?.takeIf { r -> r.isAttached } }
+                        navLeafRequesters[activeSidebarScreen]?.takeIf { it.isAttached }
                     }
-                    if (target != null && target.isAttached) target.requester else FocusRequester.Default
+                    val firstAttached = screens.firstNotNullOfOrNull {
+                        navLeafRequesters[it]?.takeIf { r -> r.isAttached }
+                    } ?: settingsLeafRequester.takeIf { it.isAttached }
+                    (homeTarget ?: activeTarget ?: firstAttached)?.requester ?: FocusRequester.Default
+                }
+                if (mainPaneEntryRequester != null) {
+                    exit = { direction ->
+                        if (direction == FocusDirection.Right && mainPaneEntryRequester.isAttached) {
+                            mainPaneEntryRequester.requester
+                        } else {
+                            FocusRequester.Default
+                        }
+                    }
                 }
             }
             .focusGroup()
@@ -1315,8 +1406,13 @@ internal fun EmberSidebar(
                 val interaction = remember { MutableInteractionSource() }
                 val focused by interaction.collectIsFocusedAsState()
                 val shape = RoundedCornerShape(12.dp)
-                val leafRequester = remember(screen) {
-                    navLeafRequesters.getOrPut(screen) { com.example.ui.components.AttachedFocusRequester() }
+                val leafRequester = remember(screen, homeNavRequester) {
+                    if (screen == EmberScreen.Home && homeNavRequester != null) {
+                        navLeafRequesters[screen] = homeNavRequester
+                        homeNavRequester
+                    } else {
+                        navLeafRequesters.getOrPut(screen) { AttachedFocusRequester() }
+                    }
                 }
                 Surface(
                     onClick = { onSelect(screen) },

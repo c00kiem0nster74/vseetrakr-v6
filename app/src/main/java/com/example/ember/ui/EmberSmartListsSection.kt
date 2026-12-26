@@ -57,6 +57,9 @@ import com.example.ember.EmberCardFilterEngine
 import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.SmartFilterList
+import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import kotlinx.coroutines.yield
@@ -76,6 +79,7 @@ fun EmberSmartListsSection(
     onDeleteSmartList: (String) -> Unit,
     onOpenTraktFilters: () -> Unit,
     onOpenTitle: (EmberCard) -> Unit,
+    onOpenTitleWithIndex: ((smartListId: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     onLongPressCard: (EmberCard) -> Unit = {},
     onLongPressCardWithContext: ((listKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
@@ -129,7 +133,7 @@ fun EmberSmartListsSection(
             serviceCacheByKey = state.serviceEnrichmentByKey
         )
     }
-    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val cardFocusRequesters = remember { mutableMapOf<String, AttachedFocusRequester>() }
     val fallbackControlFocusRequester = remember { FocusRequester() }
     var lastOpenedCardIndex by remember { mutableIntStateOf(-1) }
     val activeSmartReturnTarget = remember(pendingReturnTarget) {
@@ -154,7 +158,11 @@ fun EmberSmartListsSection(
         if (resolvedIdx >= 0) {
             val resolvedKey = cardKeys[resolvedIdx]
             runCatching { gridState.scrollToItem(resolvedIdx) }
-            val focused = cardFocusRequesters[resolvedKey].safeRequestFocusAfterFrame(retryNextFrame = true)
+            val focused = requestAttachedFocusForKey(
+                key = resolvedKey,
+                requesters = cardFocusRequesters,
+                maxFrames = 8
+            )
             if (!focused) {
                 fallbackControlFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
@@ -477,11 +485,11 @@ fun EmberSmartListsSection(
                         items(preparedSmartCards, key = { it.gridKey }) { prepared ->
                             val card = prepared.card
                             val cardRequester = remember(card.key) {
-                                cardFocusRequesters.getOrPut(card.key) { FocusRequester() }
+                                cardFocusRequesters.getOrPut(card.key) { AttachedFocusRequester() }
                             }
                             EmberPosterCard(
                                 card = card,
-                                modifier = Modifier.focusRequester(cardRequester),
+                                modifier = Modifier.attachSafeFocusRequester(cardRequester),
                                 unwatchedCount = prepared.unwatchedCount,
                                 progressFraction = prepared.progressFraction,
                                 isWatched = prepared.isWatched,
@@ -489,7 +497,11 @@ fun EmberSmartListsSection(
                                 compact = true,
                                 onClick = {
                                     lastOpenedCardIndex = prepared.index
-                                    onOpenTitle(card)
+                                    if (onOpenTitleWithIndex != null) {
+                                        onOpenTitleWithIndex(current.id, prepared.index, card)
+                                    } else {
+                                        onOpenTitle(card)
+                                    }
                                 },
                                 onLongPress = {
                                     lastOpenedCardIndex = prepared.index

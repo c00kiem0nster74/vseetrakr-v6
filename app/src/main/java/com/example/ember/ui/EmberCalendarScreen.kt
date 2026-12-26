@@ -115,7 +115,9 @@ import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
 import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.TvSelectableChip
+import com.example.ui.components.attachMainPaneEntryFocus
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.requestFocusForKeyAfterFrames
 import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
@@ -480,6 +482,7 @@ internal fun EmberCalendarSection(
     onOpenSettings: () -> Unit = {},
     onRefreshTrakt: () -> Unit,
     onOpenCalendarEntry: (CalendarEntry) -> Unit = {},
+    onOpenCalendarEntryWithIndex: ((CalendarEntry, Int) -> Unit)? = null,
     onLongPressCard: (EmberCard) -> Unit = {},
     onLongPressEntryWithContext: ((entryKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
@@ -710,13 +713,11 @@ internal fun EmberCalendarSection(
         if (resolvedIdx >= 0 && resolvedIdx < visibleOrderedEntries.size) {
             val resolvedId = visibleOrderedEntries[resolvedIdx].id
             focusedEntryId = resolvedId
-            var focused = false
-            repeat(6) {
-                if (!focused) {
-                    focused = entryFocusRequesters[resolvedId].safeRequestFocus()
-                    if (!focused) delay(30)
-                }
-            }
+            val focused = requestFocusForKeyAfterFrames(
+                key = resolvedId,
+                requesters = entryFocusRequesters,
+                maxFrames = 8
+            )
             if (!focused) {
                 todayButtonFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
@@ -866,7 +867,14 @@ internal fun EmberCalendarSection(
                     traktWatchlistKeys = traktWatchlistKeys,
                     entryFocusRequesters = entryFocusRequesters,
                     onFocusEntry = { entry -> focusedEntryId = entry.id },
-                    onOpenEntry = onOpenCalendarEntry,
+                    onOpenEntry = { entry ->
+                        val idx = visibleOrderedEntries.indexOfFirst { it.id == entry.id }
+                        if (onOpenCalendarEntryWithIndex != null) {
+                            onOpenCalendarEntryWithIndex(entry, idx)
+                        } else {
+                            onOpenCalendarEntry(entry)
+                        }
+                    },
                     onLongPressEntry = handleLongPressEntry
                 )
             } else {
@@ -884,7 +892,14 @@ internal fun EmberCalendarSection(
                     traktWatchlistKeys = traktWatchlistKeys,
                     entryFocusRequesters = entryFocusRequesters,
                     onFocusEntry = { entry -> focusedEntryId = entry.id },
-                    onOpenEntry = onOpenCalendarEntry,
+                    onOpenEntry = { entry ->
+                        val idx = visibleOrderedEntries.indexOfFirst { it.id == entry.id }
+                        if (onOpenCalendarEntryWithIndex != null) {
+                            onOpenCalendarEntryWithIndex(entry, idx)
+                        } else {
+                            onOpenCalendarEntry(entry)
+                        }
+                    },
                     onLongPressEntry = handleLongPressEntry
                 )
             }
@@ -1332,6 +1347,7 @@ private fun CalendarControlStrip(
                     onClick = onToday,
                     iconSize = 16.dp,
                     modifier = Modifier
+                        .attachMainPaneEntryFocus()
                         .attachSafeFocusRequester(todayAttachedRequester)
                         .focusRequester(todayFocusRequester)
                 )

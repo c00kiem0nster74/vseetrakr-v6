@@ -67,6 +67,8 @@ import com.example.ember.TraktFilterOptions
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.theme.TrakrStyle
@@ -80,7 +82,9 @@ fun MediaTypeSegmentedPills(
     selectedType: String?,
     onSelectType: (String?) -> Unit,
     modifier: Modifier = Modifier,
-    iconOnly: Boolean = false
+    iconOnly: Boolean = false,
+    firstPillFocusRequester: AttachedFocusRequester? = null,
+    pillDownModifier: Modifier = Modifier
 ) {
     val isMovieSelected = selectedType.equals("movie", ignoreCase = true) ||
         selectedType.equals("movies", ignoreCase = true)
@@ -102,14 +106,20 @@ fun MediaTypeSegmentedPills(
                 selected = !isMovieSelected,
                 onClick = { onSelectType("show") },
                 testTag = "filter_pill_shows",
-                iconToken = if (iconOnly) StyleKitIconToken.TV_SHOW else null
+                iconToken = if (iconOnly) StyleKitIconToken.TV_SHOW else null,
+                modifier = (if (firstPillFocusRequester != null) {
+                    Modifier.attachSafeFocusRequester(firstPillFocusRequester)
+                } else {
+                    Modifier
+                }).then(pillDownModifier)
             )
             BasicFilterSegmentPill(
                 label = "Movies",
                 selected = isMovieSelected,
                 onClick = { onSelectType("movie") },
                 testTag = "filter_pill_movies",
-                iconToken = if (iconOnly) StyleKitIconToken.MOVIE else null
+                iconToken = if (iconOnly) StyleKitIconToken.MOVIE else null,
+                modifier = pillDownModifier
             )
         }
     }
@@ -697,7 +707,8 @@ private fun BasicFilterSegmentPill(
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
-    iconToken: StyleKitIconToken? = null
+    iconToken: StyleKitIconToken? = null,
+    modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -713,7 +724,7 @@ private fun BasicFilterSegmentPill(
         } else {
             BorderStroke(1.dp, Color.Transparent)
         },
-        modifier = Modifier
+        modifier = modifier
             .height(28.dp)
             .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
             .testTag(testTag)

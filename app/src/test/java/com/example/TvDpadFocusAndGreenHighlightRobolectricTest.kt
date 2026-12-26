@@ -1,0 +1,437 @@
+package com.example
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.isNotFocusable
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
+import com.example.data.local.SyncedWatchlistEntity
+import com.example.ember.DrillDownReturnTarget
+import com.example.ember.EmberCard
+import com.example.ember.EmberFilters
+import com.example.ember.EmberHomeWatchlistRail
+import com.example.ember.EmberScreen
+import com.example.ember.EmberUiState
+import com.example.ember.resolveReturnFocusIndex
+import com.example.ember.ui.EmberHomeScreen
+import com.example.ember.ui.EmberSidebar
+import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.LocalMainPaneEntryRequester
+import com.example.ui.components.drawSafeFocusOutline
+import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.tvFocusGreen
+import com.example.ui.components.tvFocusYellow
+import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.EmeraldWatched
+import com.example.ui.theme.FocusBrightGreen
+import com.example.ui.theme.FocusYellowDark
+import com.example.ui.theme.FocusYellowLight
+import com.example.ui.theme.VSeeTrakrTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], qualifiers = "w1280dp-h720dp-land-tvdpi")
+class TvDpadFocusAndGreenHighlightRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun focusHighlightUsesBrightGreenAndClampsCollapsingBoundsSafely() {
+        var darkGreen = Color.Unspecified
+        var lightGreen = Color.Unspecified
+        var legacyAlias = Color.Unspecified
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                darkGreen = tvFocusGreen()
+                legacyAlias = tvFocusYellow()
+                Box(
+                    modifier = Modifier
+                        .size(0.dp)
+                        .tvSelectionOutline(selected = true, shape = RoundedCornerShape(50))
+                )
+                Box(
+                    modifier = Modifier
+                        .size(1.dp)
+                        .tvFocusBorderOverlay(focused = true, shape = RoundedCornerShape(14.dp), focusedStrokeWidth = 4.dp)
+                )
+                Canvas(modifier = Modifier.size(0.dp)) {
+                    drawSafeFocusOutline(shape = CircleShape, color = FocusBrightGreen, strokeWidth = 3.dp)
+                }
+                Canvas(modifier = Modifier.size(2.dp)) {
+                    drawSafeFocusOutline(shape = RoundedCornerShape(50), color = FocusBrightGreen, strokeWidth = 6.dp)
+                }
+            }
+            VSeeTrakrTheme(darkTheme = false) {
+                lightGreen = tvFocusGreen()
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(Color(0xFF00E676), darkGreen)
+        assertEquals(Color(0xFF00E676), lightGreen)
+        assertEquals(Color(0xFF00E676), legacyAlias)
+        assertEquals(Color(0xFF00E676), FocusYellowDark)
+        assertEquals(Color(0xFF00E676), FocusYellowLight)
+        assertNotEquals(EmeraldWatched, darkGreen)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class, ExperimentalTestApi::class)
+    @Test
+    fun coldStartFocusesHomeAndDpadMovesBetweenSidebarAndTopLeftPillWithoutExtraOk() {
+        val sampleCards = listOf(
+            EmberCard(key = "show/101", type = "show", title = "Alpha Show"),
+            EmberCard(key = "show/102", type = "show", title = "Beta Show"),
+            EmberCard(key = "show/103", type = "show", title = "Gamma Show")
+        )
+        val homeState = EmberUiState(
+            currentScreen = EmberScreen.Home,
+            filters = EmberFilters(type = "show"),
+            lastViewedHomeRailId = "wl_main",
+            homeWatchlistRails = listOf(
+                EmberHomeWatchlistRail(
+                    watchlistId = "wl_main",
+                    name = "My Shows",
+                    source = SyncedWatchlistEntity.SOURCE_CUSTOM,
+                    items = sampleCards
+                )
+            )
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                val homeNavRequester = remember { AttachedFocusRequester() }
+                val mainPaneEntryRequester = remember { AttachedFocusRequester() }
+                var currentScreen by remember { mutableStateOf(EmberScreen.Home) }
+
+                LaunchedEffect(Unit) {
+                    homeNavRequester.safeRequestFocusAfterFrame(retryNextFrame = true)
+                }
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    EmberSidebar(
+                        screens = listOf(
+                            EmberScreen.Home,
+                            EmberScreen.Lists,
+                            EmberScreen.Calendar,
+                            EmberScreen.Discover
+                        ),
+                        current = currentScreen,
+                        isExpanded = false,
+                        onToggleExpanded = {},
+                        googleUser = null,
+                        traktUsername = null,
+                        vseeEmail = null,
+                        onSelect = { currentScreen = it },
+                        onOpenSettings = { currentScreen = EmberScreen.Settings },
+                        homeNavRequester = homeNavRequester,
+                        mainPaneEntryRequester = mainPaneEntryRequester
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .focusProperties {
+                                enter = {
+                                    if (mainPaneEntryRequester.isAttached) {
+                                        mainPaneEntryRequester.requester
+                                    } else {
+                                        FocusRequester.Default
+                                    }
+                                }
+                            }
+                            .focusGroup()
+                            .testTag("ember_main_content_pane")
+                    ) {
+                        CompositionLocalProvider(LocalMainPaneEntryRequester provides mainPaneEntryRequester) {
+                            EmberHomeScreen(
+                                state = homeState.copy(currentScreen = currentScreen),
+                                onQueryChange = {},
+                                onUpdateFilters = {},
+                                onResetFilters = {},
+                                onRefresh = {},
+                                onLoadMore = {},
+                                onOpenTitle = {},
+                                onShowMessage = {}
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Cold start lands deterministically on HOME (nav_home)
+        composeRule.onNodeWithTag("nav_home").assertIsFocused()
+
+        // 2. Single D-pad Right leaves sidebar directly onto the top/left-most live pill (filter_pill_shows)
+        composeRule.onNodeWithTag("nav_home").performKeyInput {
+            pressKey(Key.DirectionRight)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("filter_pill_shows").assertIsFocused()
+        composeRule.onNodeWithTag("ember_main_content_pane").assert(isNotFocusable())
+
+        // 3. Single D-pad Down from top bar lands directly on a live poster card without an extra OK press
+        composeRule.onNodeWithTag("filter_pill_shows").performKeyInput {
+            pressKey(Key.DirectionDown)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("poster_card_show/101").assertIsFocused()
+
+        // 4. Single D-pad Up returns to top bar live leaf pill, and single D-pad Left returns to HOME (nav_home)
+        composeRule.onNodeWithTag("poster_card_show/101").performKeyInput {
+            pressKey(Key.DirectionUp)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("filter_pill_shows").assertIsFocused()
+
+        composeRule.onNodeWithTag("filter_pill_shows").performKeyInput {
+            pressKey(Key.DirectionLeft)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_home").assertIsFocused()
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class, ExperimentalTestApi::class)
+    @Test
+    fun enteringSidebarFromNonHomeScreenStillDefaultsToHome() {
+        val sampleCards = listOf(
+            EmberCard(key = "show/201", type = "show", title = "Delta Show")
+        )
+        val stateOnDiscover = EmberUiState(
+            currentScreen = EmberScreen.Discover,
+            filters = EmberFilters(type = "show"),
+            homeWatchlistRails = listOf(
+                EmberHomeWatchlistRail(
+                    watchlistId = "wl_1",
+                    name = "My Shows",
+                    source = SyncedWatchlistEntity.SOURCE_CUSTOM,
+                    items = sampleCards
+                )
+            )
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                val homeNavRequester = remember { AttachedFocusRequester() }
+                val mainPaneEntryRequester = remember { AttachedFocusRequester() }
+
+                LaunchedEffect(Unit) {
+                    mainPaneEntryRequester.safeRequestFocusAfterFrame(retryNextFrame = true)
+                }
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    EmberSidebar(
+                        screens = listOf(
+                            EmberScreen.Home,
+                            EmberScreen.Lists,
+                            EmberScreen.Calendar,
+                            EmberScreen.Discover
+                        ),
+                        current = EmberScreen.Discover,
+                        isExpanded = false,
+                        onToggleExpanded = {},
+                        googleUser = null,
+                        traktUsername = null,
+                        vseeEmail = null,
+                        onSelect = {},
+                        onOpenSettings = {},
+                        homeNavRequester = homeNavRequester,
+                        mainPaneEntryRequester = mainPaneEntryRequester
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .focusGroup()
+                            .testTag("ember_main_content_pane")
+                    ) {
+                        CompositionLocalProvider(LocalMainPaneEntryRequester provides mainPaneEntryRequester) {
+                            EmberHomeScreen(
+                                state = stateOnDiscover,
+                                onQueryChange = {},
+                                onUpdateFilters = {},
+                                onResetFilters = {},
+                                onRefresh = {},
+                                onLoadMore = {},
+                                onOpenTitle = {},
+                                onShowMessage = {}
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("filter_pill_shows").assertIsFocused()
+        composeRule.onNodeWithTag("filter_pill_shows").performKeyInput {
+            pressKey(Key.DirectionLeft)
+        }
+        composeRule.waitForIdle()
+        // Even while current == Discover, entering sidebar defaults to HOME
+        composeRule.onNodeWithTag("nav_home").assertIsFocused()
+    }
+
+    @Test
+    fun postDetailCloseRestoresExactPosterOrLeftNeighborWhenRemoved() {
+        val allCards = listOf(
+            EmberCard(key = "show/1", type = "show", title = "Show One"),
+            EmberCard(key = "show/2", type = "show", title = "Show Two"),
+            EmberCard(key = "show/3", type = "show", title = "Show Three"),
+            EmberCard(key = "show/4", type = "show", title = "Show Four")
+        )
+
+        // Verify left-neighbor resolution helper directly
+        assertEquals(
+            2,
+            resolveReturnFocusIndex(
+                cardKeys = listOf("show/1", "show/2", "show/3", "show/4"),
+                targetCardKey = "show/3",
+                previousIndex = 2,
+                preferNextOnRemoval = false
+            )
+        )
+        assertEquals(
+            1, // Removed show/3 (index 2) -> moves to left neighbor show/2 (index 1)
+            resolveReturnFocusIndex(
+                cardKeys = listOf("show/1", "show/2", "show/4"),
+                targetCardKey = "show/3",
+                previousIndex = 2,
+                preferNextOnRemoval = false
+            )
+        )
+        assertEquals(
+            0, // Removed show/1 (index 0) -> clamped to 0 (show/2)
+            resolveReturnFocusIndex(
+                cardKeys = listOf("show/2", "show/3", "show/4"),
+                targetCardKey = "show/1",
+                previousIndex = 0,
+                preferNextOnRemoval = false
+            )
+        )
+
+        // End-to-end Compose test: click poster at index 2 ("show/3"), open detail overlay (unmounting Home),
+        // remove "show/3" while in detail, then close detail -> Home re-mounts and restores focus to left neighbor "show/2"!
+        var openedRail by mutableStateOf<String?>(null)
+        var openedIndex by mutableStateOf(-1)
+        var openedKey by mutableStateOf<String?>(null)
+        var showDetailOverlay by mutableStateOf(false)
+        var currentCards by mutableStateOf(allCards)
+        var pendingReturn by mutableStateOf<DrillDownReturnTarget?>(null)
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                if (showDetailOverlay) {
+                    Box(modifier = Modifier.fillMaxSize().testTag("mock_detail_overlay"))
+                } else {
+                    EmberHomeScreen(
+                        state = EmberUiState(
+                            currentScreen = EmberScreen.Home,
+                            filters = EmberFilters(type = "show"),
+                            lastViewedHomeRailId = "wl_shows",
+                            homeWatchlistRails = listOf(
+                                EmberHomeWatchlistRail(
+                                    watchlistId = "wl_shows",
+                                    name = "Shows",
+                                    source = SyncedWatchlistEntity.SOURCE_CUSTOM,
+                                    items = currentCards
+                                )
+                            ),
+                            pendingDrillDownReturn = pendingReturn
+                        ),
+                        onQueryChange = {},
+                        onUpdateFilters = {},
+                        onResetFilters = {},
+                        onRefresh = {},
+                        onLoadMore = {},
+                        onOpenTitle = {},
+                        onOpenTitleFromRailWithIndex = { railKey, itemIdx, card ->
+                            openedRail = railKey
+                            openedIndex = itemIdx
+                            openedKey = card.key
+                            showDetailOverlay = true
+                        },
+                        pendingReturnTarget = pendingReturn,
+                        onConsumeReturnTarget = { pendingReturn = null },
+                        onShowMessage = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Click poster #3 (index 2)
+        composeRule.onNodeWithTag("poster_card_show/3").performClick()
+        composeRule.waitForIdle()
+        assertEquals("wl_shows", openedRail)
+        assertEquals(2, openedIndex)
+        assertEquals("show/3", openedKey)
+
+        // Case A: Close detail while show/3 is still present -> restores focus directly onto show/3
+        composeRule.runOnIdle {
+            pendingReturn = DrillDownReturnTarget(
+                screen = EmberScreen.Home,
+                listKey = openedRail,
+                cardKey = openedKey!!,
+                itemIndex = openedIndex,
+                preferNextOnRemoval = false
+            )
+            showDetailOverlay = false
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("poster_card_show/3").assertIsFocused()
+
+        // Case B: Open show/3 again, remove show/3 while in detail, close detail -> restores focus to LEFT neighbor (show/2)!
+        composeRule.onNodeWithTag("poster_card_show/3").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            currentCards = allCards.filterNot { it.key == "show/3" }
+            pendingReturn = DrillDownReturnTarget(
+                screen = EmberScreen.Home,
+                listKey = openedRail,
+                cardKey = openedKey!!,
+                itemIndex = openedIndex,
+                preferNextOnRemoval = false
+            )
+            showDetailOverlay = false
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("poster_card_show/2").assertIsFocused()
+    }
+}

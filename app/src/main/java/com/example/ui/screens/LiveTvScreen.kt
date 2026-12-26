@@ -80,6 +80,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.LiveSlot
+import com.example.ui.components.attachMainPaneEntryFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
@@ -230,6 +231,7 @@ fun LiveTvScreen(
                     ),
                     modifier = Modifier
                         .width(280.dp)
+                        .attachMainPaneEntryFocus()
                         .focusRequester(searchFocusRequester)
                         .onFocusChanged { if (!it.hasFocus) isSearchEditing = false }
                         .onPreviewKeyEvent { ev ->
@@ -253,6 +255,7 @@ fun LiveTvScreen(
                     modifier = Modifier
                         .width(240.dp)
                         .heightIn(min = 48.dp)
+                        .attachMainPaneEntryFocus()
                         .tvFocusBorderOverlay(focused = searchFocused, shape = RoundedCornerShape(12.dp))
                         .testTag("live_search_trigger")
                 ) {

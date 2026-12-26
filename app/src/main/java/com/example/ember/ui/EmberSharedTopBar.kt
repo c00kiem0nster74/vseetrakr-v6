@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ember.EmberFilters
 import com.example.ember.EmberSortOption
 import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.LocalMainPaneEntryRequester
 import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.safeDirectionalFocus
 import com.example.ui.components.tvFocusBorderOverlay
@@ -103,8 +104,9 @@ fun EmberSharedTopBar(
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
     val pillShape = TrakrStyle.PillShape
+    val mainPaneEntry = LocalMainPaneEntryRequester.current
     val internalEntryLeaf = remember { AttachedFocusRequester() }
-    val activeEntryLeaf = entryLeafRequester ?: internalEntryLeaf
+    val activeEntryLeaf = entryLeafRequester ?: mainPaneEntry ?: internalEntryLeaf
     val downModifier = if (resolveDownFocusRequester != null || downFocusRequester != null) {
         Modifier.safeDirectionalFocus(
             downTarget = { resolveDownFocusRequester?.invoke() ?: downFocusRequester }
@@ -134,14 +136,13 @@ fun EmberSharedTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // [TV Show Icon | Movie Icon] segmented toggle
+            // [TV Show Icon | Movie Icon] segmented toggle — attach entry requester directly to live Shows leaf pill
             MediaTypeSegmentedPills(
                 selectedType = selectedMediaType,
                 onSelectType = onSelectMediaType,
                 iconOnly = true,
-                modifier = Modifier
-                    .attachSafeFocusRequester(activeEntryLeaf)
-                    .then(downModifier)
+                firstPillFocusRequester = activeEntryLeaf,
+                pillDownModifier = downModifier
             )
 
             // Optional leading dropdown / selector (Watchlist selector on Home; omitted on Discover)

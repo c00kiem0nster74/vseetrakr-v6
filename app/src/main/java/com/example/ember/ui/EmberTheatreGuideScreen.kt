@@ -105,6 +105,7 @@ import com.example.data.repository.CuratedDiscoverItem
 import com.example.data.repository.TheatreAvailabilityStatus
 import com.example.ember.EmberCard
 import com.example.ember.EmberUiState
+import com.example.ui.components.requestFocusForKeyAfterFrames
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
@@ -128,6 +129,7 @@ fun EmberTheatreGuideScreen(
     onQueryChange: (String) -> Unit,
     onRefresh: () -> Unit,
     onOpenTitle: (EmberCard) -> Unit,
+    onOpenTitleWithIndex: ((itemIndex: Int, card: EmberCard) -> Unit)? = null,
     onItemFocused: (CuratedDiscoverItem) -> Unit,
     onQuickToggleWatchlist: (EmberCard) -> Unit,
     onToggleReleaseReminder: (CuratedDiscoverItem) -> Unit,
@@ -377,7 +379,11 @@ fun EmberTheatreGuideScreen(
                             val resolvedKey = cardKeys[resolvedIdx]
                             onItemFocused(filteredItems[resolvedIdx])
                             runCatching { theatreGridState.scrollToItem(resolvedIdx) }
-                            cardFocusRequesters[resolvedKey].safeRequestFocusAfterFrame()
+                            requestFocusForKeyAfterFrames(
+                                key = resolvedKey,
+                                requesters = cardFocusRequesters,
+                                maxFrames = 8
+                            )
                         }
                         onConsumeReturnTarget()
                     }
@@ -410,7 +416,13 @@ fun EmberTheatreGuideScreen(
                                     isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
                                     isWatched = mediaKey in watchedKeys || item.card.key in watchedKeys,
                                     onFocused = { onItemFocused(item) },
-                                    onClick = { onOpenTitle(item.card) },
+                                    onClick = {
+                                        if (onOpenTitleWithIndex != null) {
+                                            onOpenTitleWithIndex(idx, item.card)
+                                        } else {
+                                            onOpenTitle(item.card)
+                                        }
+                                    },
                                     onLongPress = {
                                         if (onLongPressCardWithContext != null) {
                                             onLongPressCardWithContext(state.discoverCategory.key, idx, item.card)

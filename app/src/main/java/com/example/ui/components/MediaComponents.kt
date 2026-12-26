@@ -121,10 +121,10 @@ fun MediaPosterCard(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isFocused by interactionSource.collectIsFocusedAsState()
-    val focusYellow = tvFocusYellow()
+    val focusGreen = tvFocusGreen()
     val borderColor by animateColorAsState(
         targetValue = when {
-            isFocused -> focusYellow
+            isFocused -> focusGreen
             removeMode -> MaterialTheme.colorScheme.error.copy(alpha = 0.75f)
             else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
         },

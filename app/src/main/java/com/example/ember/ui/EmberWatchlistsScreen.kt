@@ -74,7 +74,10 @@ import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.HomeRailConfigItem
 import com.example.ember.UnifiedWatchlistSummary
+import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.TvSelectableChip
+import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import kotlinx.coroutines.yield
@@ -113,6 +116,7 @@ fun EmberWatchlistsScreen(
     onLongPressCard: (EmberCard) -> Unit = {},
     onLongPressCardWithContext: ((selectionMode: String, listKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     onOpenTitleFromWatchlist: ((selectionMode: String, listKey: String, card: EmberCard) -> Unit)? = null,
+    onOpenTitleFromWatchlistWithIndex: ((selectionMode: String, listKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
@@ -297,7 +301,7 @@ fun EmberWatchlistsScreen(
             it.screen == EmberScreen.Lists || it.screen == EmberScreen.Watchlists
         }
     }
-    val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    val cardFocusRequesters = remember { mutableMapOf<String, AttachedFocusRequester>() }
     var lastOpenedCardIndex by remember { mutableStateOf(-1) }
 
     // Default curated chip: Continue Watching (or restored selection mode when returning from a title drill-down)
@@ -477,7 +481,11 @@ fun EmberWatchlistsScreen(
         if (resolvedIdx >= 0) {
             val resolvedKey = cardKeys[resolvedIdx]
             runCatching { gridState.scrollToItem(resolvedIdx) }
-            cardFocusRequesters[resolvedKey].safeRequestFocusAfterFrame(retryNextFrame = true)
+            requestAttachedFocusForKey(
+                key = resolvedKey,
+                requesters = cardFocusRequesters,
+                maxFrames = 8
+            )
         }
         onConsumeReturnTarget()
     }
@@ -848,11 +856,11 @@ fun EmberWatchlistsScreen(
                     items(preparedWatchlistItems, key = { it.gridKey }) { prepared ->
                         val card = prepared.card
                         val cardRequester = remember(card.key) {
-                            cardFocusRequesters.getOrPut(card.key) { FocusRequester() }
+                            cardFocusRequesters.getOrPut(card.key) { AttachedFocusRequester() }
                         }
                         EmberPosterCard(
                             card = card,
-                            modifier = Modifier.focusRequester(cardRequester),
+                            modifier = Modifier.attachSafeFocusRequester(cardRequester),
                             badgeText = prepared.badgeText,
                             subtitleOverride = prepared.subtitleOverride,
                             unwatchedCount = prepared.unwatchedCount,
@@ -862,10 +870,12 @@ fun EmberWatchlistsScreen(
                             compact = true,
                             onClick = {
                                 lastOpenedCardIndex = prepared.index
-                                if (onOpenTitleFromWatchlist != null) {
-                                    onOpenTitleFromWatchlist(activeSelectionMode, activeListKey, card)
-                                } else {
-                                    onOpenTitle(card)
+                                when {
+                                    onOpenTitleFromWatchlistWithIndex != null ->
+                                        onOpenTitleFromWatchlistWithIndex(activeSelectionMode, activeListKey, prepared.index, card)
+                                    onOpenTitleFromWatchlist != null ->
+                                        onOpenTitleFromWatchlist(activeSelectionMode, activeListKey, card)
+                                    else -> onOpenTitle(card)
                                 }
                             },
                             onLongPress = {

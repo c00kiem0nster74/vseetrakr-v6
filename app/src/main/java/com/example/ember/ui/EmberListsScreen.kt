@@ -78,6 +78,7 @@ import com.example.ember.SmartFilterList
 import com.example.ember.TraktUpNextCard
 import com.example.model.CalendarEntry
 import com.example.ui.components.TvSelectableChip
+import com.example.ui.components.attachMainPaneEntryFocus
 import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
@@ -144,6 +145,8 @@ fun EmberListsScreen(
     onLongPressCard: (EmberCard) -> Unit = {},
     onLongPressCardWithContext: ((screen: com.example.ember.EmberScreen, listKey: String?, selectionMode: String?, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     onOpenTitleFromWatchlist: ((selectionMode: String, listKey: String, card: EmberCard) -> Unit)? = null,
+    onOpenTitleFromWatchlistWithIndex: ((selectionMode: String, listKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
+    onOpenTitleFromSmartListWithIndex: ((smartListId: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
@@ -190,7 +193,9 @@ fun EmberListsScreen(
                         modifier = Modifier.size(14.dp)
                     )
                 },
-                modifier = Modifier.testTag("lists_section_watchlists")
+                modifier = Modifier
+                    .attachMainPaneEntryFocus()
+                    .testTag("lists_section_watchlists")
             )
             TvSelectableChip(
                 label = if (state.smartLists.isNotEmpty()) "Smart Lists (${state.smartLists.size})"
@@ -319,6 +324,7 @@ fun EmberListsScreen(
                             }
                         },
                         onOpenTitleFromWatchlist = onOpenTitleFromWatchlist,
+                        onOpenTitleFromWatchlistWithIndex = onOpenTitleFromWatchlistWithIndex,
                         pendingReturnTarget = pendingReturnTarget,
                         onConsumeReturnTarget = onConsumeReturnTarget,
                         onAutoRefreshLists = onAutoRefreshLists,
@@ -333,6 +339,7 @@ fun EmberListsScreen(
                     onDeleteSmartList = onDeleteSmartList,
                     onOpenTraktFilters = { onOpenTraktFilters?.invoke() },
                     onOpenTitle = onOpenTitle,
+                    onOpenTitleWithIndex = onOpenTitleFromSmartListWithIndex,
                     onLongPressCard = onLongPressCard,
                     onLongPressCardWithContext = onLongPressCardWithContext?.let { cb ->
                         { listKey, itemIdx, card ->
@@ -366,6 +373,7 @@ fun EmberListsScreen(
                         }
                     },
                     onOpenTitleFromWatchlist = onOpenTitleFromWatchlist,
+                    onOpenTitleFromWatchlistWithIndex = onOpenTitleFromWatchlistWithIndex,
                     pendingReturnTarget = pendingReturnTarget,
                     onConsumeReturnTarget = onConsumeReturnTarget,
                     onAutoRefreshLists = onAutoRefreshLists,

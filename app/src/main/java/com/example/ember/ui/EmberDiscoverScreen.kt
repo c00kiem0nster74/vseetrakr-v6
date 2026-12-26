@@ -112,6 +112,7 @@ import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.rememberAttachedFocusRequester
 import com.example.ui.components.safeDirectionalFocus
 import com.example.ui.theme.TrakrIconOnlyChip
+import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrStyle
 import com.example.ui.theme.TrakrStyleIcon
@@ -149,6 +150,7 @@ fun EmberDiscoverScreen(
     onLongPressCard: (EmberCard) -> Unit = {},
     onLongPressCardWithContext: ((categoryKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     onOpenTitleFromCategory: ((categoryKey: String, card: EmberCard) -> Unit)? = null,
+    onOpenTitleFromCategoryWithIndex: ((categoryKey: String, itemIndex: Int, card: EmberCard) -> Unit)? = null,
     pendingReturnTarget: DrillDownReturnTarget? = state.pendingDrillDownReturn,
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
@@ -376,7 +378,11 @@ fun EmberDiscoverScreen(
             val resolvedKey = cardKeys[resolvedIdx]
             onItemFocused(filteredItems[resolvedIdx])
             runCatching { gridState.scrollToItem(resolvedIdx) }
-            val focused = cardFocusRequesters[resolvedKey]?.safeRequestFocusAfterFrame(retryNextFrame = true) == true
+            val focused = requestAttachedFocusForKey(
+                key = resolvedKey,
+                requesters = cardFocusRequesters,
+                maxFrames = 8
+            )
             if (!focused) {
                 filterButtonFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
@@ -556,6 +562,9 @@ fun EmberDiscoverScreen(
                 onQueryChange = onQueryChange,
                 onRefresh = onRefresh,
                 onOpenTitle = onOpenTitle,
+                onOpenTitleWithIndex = onOpenTitleFromCategoryWithIndex?.let { cb ->
+                    { itemIdx, card -> cb(state.discoverCategory.key, itemIdx, card) }
+                },
                 onItemFocused = onItemFocused,
                 onQuickToggleWatchlist = onQuickToggleWatchlist,
                 onToggleReleaseReminder = onToggleReleaseReminder,
@@ -1014,10 +1023,12 @@ fun EmberDiscoverScreen(
                                 onFocused = { onItemFocused(item) },
                                 onClick = {
                                     lastOpenedCardIndex = prepared.index
-                                    if (onOpenTitleFromCategory != null) {
-                                        onOpenTitleFromCategory(state.discoverCategory.key, item.card)
-                                    } else {
-                                        onOpenTitle(item.card)
+                                    when {
+                                        onOpenTitleFromCategoryWithIndex != null ->
+                                            onOpenTitleFromCategoryWithIndex(state.discoverCategory.key, prepared.index, item.card)
+                                        onOpenTitleFromCategory != null ->
+                                            onOpenTitleFromCategory(state.discoverCategory.key, item.card)
+                                        else -> onOpenTitle(item.card)
                                     }
                                 },
                                 onLongPress = {

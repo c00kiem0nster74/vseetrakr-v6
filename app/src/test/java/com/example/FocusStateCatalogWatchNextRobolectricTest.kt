@@ -40,6 +40,7 @@ import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvFocusYellow
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.EmeraldWatched
+import com.example.ui.theme.FocusBrightGreen
 import com.example.ui.theme.FocusGoldDark
 import com.example.ui.theme.VSeeTrakrTheme
 import kotlinx.coroutines.async
@@ -109,7 +110,7 @@ class FocusStateCatalogWatchNextRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        assertEquals(FocusGoldDark, resolvedDarkFocus)
+        assertEquals(FocusBrightGreen, resolvedDarkFocus)
         assertNotEquals(EmeraldWatched, resolvedDarkFocus)
     }
 
