@@ -288,16 +288,22 @@ fun EmberHomeScreen(
         watchlistKeys,
         state.serviceEnrichmentByKey
     ) {
-        val cwFilters = homeFilters.copy(watchedFilter = com.example.ember.WatchedFilterMode.SHOW_WATCHED)
-        state.continueWatchingItems.filter { item ->
-            EmberCardFilterEngine.filterAndSort(
-                cards = listOf(item.card),
-                query = state.query,
-                filters = cwFilters,
-                watchedKeys = emptySet(),
-                watchlistedKeys = watchlistKeys,
-                serviceCacheByKey = state.serviceEnrichmentByKey
-            ).isNotEmpty()
+        if (state.continueWatchingItems.isEmpty()) {
+            emptyList()
+        } else {
+            val cwFilters = homeFilters.copy(watchedFilter = com.example.ember.WatchedFilterMode.SHOW_WATCHED)
+            val todayIso = com.example.ember.TraktFilterOptions.todayIsoDate()
+            state.continueWatchingItems.filter { item ->
+                EmberCardFilterEngine.matches(
+                    card = item.card,
+                    query = state.query,
+                    filters = cwFilters,
+                    watchedKeys = emptySet(),
+                    watchlistedKeys = watchlistKeys,
+                    todayIso = todayIso,
+                    serviceCacheByKey = state.serviceEnrichmentByKey
+                )
+            }
         }
     }
 
@@ -347,18 +353,23 @@ fun EmberHomeScreen(
             filters = homeFilters,
             watchedKeys = watchedKeys,
             watchlistedKeys = watchlistKeys,
+            todayIso = com.example.ember.TraktFilterOptions.todayIsoDate(),
             serviceCacheByKey = state.serviceEnrichmentByKey
         )
     }
 
+    val pinnedHomeSmartLists = remember(state.smartLists) {
+        state.smartLists.filter { it.showOnHome }
+    }
     val allSmartListCandidateCards = remember(
+        pinnedHomeSmartLists,
         state.cards,
         state.homeWatchlistRails,
         state.discoverItems,
         state.selectedUnifiedWatchlistCards,
         state.selectedSyncedWatchlistCards
     ) {
-        state.allKnownCardsForSmartLists()
+        if (pinnedHomeSmartLists.isEmpty()) emptyList() else state.allKnownCardsForSmartLists()
     }
 
     // Build ordered horizontal rail selector tabs strictly scoped to the active global media type:
@@ -367,7 +378,7 @@ fun EmberHomeScreen(
         filteredContinueWatching,
         resolvedHomeWatchlistRails,
         visibleCatalogCards,
-        state.smartLists,
+        pinnedHomeSmartLists,
         allSmartListCandidateCards,
         state.query,
         homeFilters,
@@ -375,9 +386,10 @@ fun EmberHomeScreen(
         watchedKeys,
         watchlistKeys,
         state.serviceEnrichmentByKey,
-        state.isCatalogLoading,
-        state.catalogError
+        state.fullCatalogStreamingNowOnly,
+        state.roomVodAvailabilityKeys
     ) {
+        val todayIso = com.example.ember.TraktFilterOptions.todayIsoDate()
         buildList {
             if (state.query.isNotBlank()) {
                 add(
@@ -411,6 +423,7 @@ fun EmberHomeScreen(
                         filters = homeFilters,
                         watchedKeys = watchedKeys,
                         watchlistedKeys = watchlistKeys,
+                        todayIso = todayIso,
                         serviceCacheByKey = state.serviceEnrichmentByKey
                     )
                     val filteredItems = if (
@@ -437,26 +450,25 @@ fun EmberHomeScreen(
                     }
                 }
             // Opt-in pinned Smart Lists (always scoped strictly to active global media type — never combined)
-            state.smartLists
-                .filter { it.showOnHome }
-                .forEach { smartList ->
-                    val effectiveFilters = smartList.filters.copy(type = activeMediaTypeKey)
-                    val matchingSmartCards = EmberCardFilterEngine.filterAndSort(
-                        cards = allSmartListCandidateCards,
-                        query = state.query,
-                        filters = effectiveFilters,
-                        watchedKeys = watchedKeys,
-                        watchlistedKeys = watchlistKeys,
-                        serviceCacheByKey = state.serviceEnrichmentByKey
+            pinnedHomeSmartLists.forEach { smartList ->
+                val effectiveFilters = smartList.filters.copy(type = activeMediaTypeKey)
+                val matchingSmartCards = EmberCardFilterEngine.filterAndSort(
+                    cards = allSmartListCandidateCards,
+                    query = state.query,
+                    filters = effectiveFilters,
+                    watchedKeys = watchedKeys,
+                    watchlistedKeys = watchlistKeys,
+                    todayIso = todayIso,
+                    serviceCacheByKey = state.serviceEnrichmentByKey
+                )
+                add(
+                    HomeRailTab(
+                        key = smartList.homeRailId,
+                        title = smartList.name,
+                        cards = matchingSmartCards
                     )
-                    add(
-                        HomeRailTab(
-                            key = smartList.homeRailId,
-                            title = smartList.name,
-                            cards = matchingSmartCards
-                        )
-                    )
-                }
+                )
+            }
         }.filter { HomeRailConfigItem.isHomeEligibleRailId(it.key) }
     }
 

@@ -21,6 +21,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
@@ -42,15 +43,19 @@ import com.example.data.repository.ImdbHeaderBarUiModel
 import com.example.data.repository.UserReviewItem
 import com.example.ember.DrillDownReturnTarget
 import com.example.ember.EmberCard
+import com.example.ember.EmberCardFilterEngine
 import com.example.ember.EmberEpisode
 import com.example.ember.EmberFilters
 import com.example.ember.EmberHomeWatchlistRail
 import com.example.ember.EmberScreen
 import com.example.ember.EmberSeason
+import com.example.ember.EmberSortDirection
+import com.example.ember.EmberTitleDetail
 import com.example.ember.EmberUiState
 import com.example.ember.resolveReturnFocusIndex
 import com.example.ember.ui.EmberDiscoverScreen
 import com.example.ember.ui.EmberHomeScreen
+import com.example.ember.ui.EmberPosterCard
 import com.example.ember.ui.EmberSidebar
 import com.example.ember.ui.EmberTitleOverlay
 import com.example.ui.components.AttachedFocusRequester
@@ -69,6 +74,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -815,4 +821,117 @@ class TvDpadFocusAndGreenHighlightRobolectricTest {
         assertEquals(1, consumeCalls)
         assertNull(pendingReturn)
     }
+
+    @Test
+    fun tvShowDetailOpensDirectlyInShowLayoutWithInPaneLoaderAndNoLayoutSwapFlash() {
+        val showCard = EmberCard(key = "show/777", type = "show", title = "Andor", year = 2022)
+        val loadedSeasons = listOf(
+            EmberSeason(
+                number = 1,
+                episodes = listOf(
+                    EmberEpisode(episode = 1, title = "Kassa", airDate = "2022-09-21")
+                )
+            )
+        )
+        var isLoading by mutableStateOf(true)
+        var seasons by mutableStateOf<List<EmberSeason>>(emptyList())
+        var selectedSeason by mutableStateOf<Int?>(null)
+        var closedCount = 0
+        var backDispatcher: OnBackPressedDispatcher? = null
+
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberTitleOverlay(
+                    state = EmberUiState(
+                        activeCard = showCard,
+                        activeDetail = EmberTitleDetail(card = showCard, overview = "Rebellion rises."),
+                        activeSeasons = seasons,
+                        selectedSeasonNumber = selectedSeason,
+                        isDetailLoading = isLoading
+                    ),
+                    onClose = { closedCount += 1 },
+                    onRetry = {},
+                    onSelectSeason = { selectedSeason = it },
+                    onLaunchHeatVod = { _, _, _ -> },
+                    onSearchHeatVod = {},
+                    onLaunchVodUltra = { _, _, _ -> },
+                    onPlayTrailer = {},
+                    onToggleMovieWatched = {},
+                    onToggleEpisodeWatched = { _, _, _ -> },
+                    onToggleTraktWatchlist = {},
+                    onToggleVseeList = { _, _ -> }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Immediately renders TvShowReferenceDetailLayout with in-pane episode loader (no legacy layout swap)
+        composeRule.onNodeWithTag("show_overview_info_button").assertExists()
+        composeRule.onNodeWithTag("show_episodes_loading_indicator").assertExists()
+        composeRule.onNodeWithTag("episodes_lazy_list").assertDoesNotExist()
+
+        // Once seasons arrive, episode list appears in-place inside the exact same layout
+        composeRule.runOnIdle {
+            seasons = loadedSeasons
+            selectedSeason = 1
+            isLoading = false
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_episodes_loading_indicator").assertDoesNotExist()
+        composeRule.onNodeWithTag("episodes_lazy_list").assertExists()
+        composeRule.onNodeWithTag("season_tabs_row").assertExists()
+
+        // Single Back press closes overlay cleanly
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(1, closedCount)
+    }
+
+    @Test
+    fun filterEnginePrecomputedSortingAndPosterClickFocusDeduplicationWorkCleanly() {
+        val cards = listOf(
+            EmberCard(key = "movie/1", type = "movie", title = "The Matrix", year = 1999, imdb = 8.7, genres = listOf("Sci-Fi")),
+            EmberCard(key = "movie/2", type = "movie", title = "Alpha Protocol", year = 2020, imdb = 6.2, genres = listOf("Action")),
+            EmberCard(key = "movie/3", type = "movie", title = "Interstellar", year = 2014, imdb = 8.9, genres = listOf("Sci-Fi"))
+        )
+        val filtered = EmberCardFilterEngine.filterAndSort(
+            cards = cards,
+            filters = EmberFilters(
+                type = "movie",
+                genres = listOf("Sci-Fi"),
+                sort = "imdb",
+                sortDirection = EmberSortDirection.DESC
+            ),
+            todayIso = "2026-01-01"
+        )
+        assertEquals(listOf("movie/3", "movie/1"), filtered.map { it.key })
+
+        // EmberPosterCard should not redundantly re-invoke onFocused on click when already focused
+        var focusCallbacks = 0
+        var clickCallbacks = 0
+        val card = cards.first()
+        val requester = FocusRequester()
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberPosterCard(
+                    card = card,
+                    onClick = { clickCallbacks += 1 },
+                    onFocused = { focusCallbacks += 1 },
+                    modifier = Modifier.focusRequester(requester)
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { requester.requestFocus() }
+        composeRule.waitForIdle()
+        val focusCountBeforeClick = focusCallbacks
+        assertTrue("Expected focus callback when card gained focus", focusCountBeforeClick >= 1)
+
+        composeRule.onNodeWithTag("poster_card_movie/1").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, clickCallbacks)
+        assertEquals(focusCountBeforeClick, focusCallbacks)
+    }
 }
+

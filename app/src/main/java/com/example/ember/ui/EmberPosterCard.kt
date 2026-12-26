@@ -132,7 +132,9 @@ fun EmberPosterCard(
                         false
                     } else if (!okLongPressFired && (nativeRepeat >= 2 || (System.currentTimeMillis() - okDownTimeMs) >= OK_LONG_PRESS_THRESHOLD_MS)) {
                         okLongPressFired = true
-                        onFocused?.invoke()
+                        if (!wasFocused && !isFocused) {
+                            onFocused?.invoke()
+                        }
                         onLongPress()
                         true
                     } else {
@@ -181,12 +183,16 @@ fun EmberPosterCard(
                 indication = LocalIndication.current,
                 role = Role.Button,
                 onClick = {
-                    onFocused?.invoke()
+                    if (!wasFocused && !isFocused) {
+                        onFocused?.invoke()
+                    }
                     onClick()
                 },
                 onLongClick = onLongPress?.let { handler ->
                     {
-                        onFocused?.invoke()
+                        if (!wasFocused && !isFocused) {
+                            onFocused?.invoke()
+                        }
                         handler()
                     }
                 }

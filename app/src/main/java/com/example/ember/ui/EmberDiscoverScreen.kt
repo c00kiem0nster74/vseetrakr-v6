@@ -243,21 +243,27 @@ fun EmberDiscoverScreen(
         watchlistKeys,
         state.serviceEnrichmentByKey
     ) {
-        val baseFiltered = com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
-            items = state.discoverItems,
-            query = state.discoverQuery,
-            filters = scopedDiscoverFilters,
-            watchedKeys = watchedKeys,
-            watchlistedKeys = watchlistKeys,
-            serviceCacheByKey = state.serviceEnrichmentByKey
-        )
-        if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && state.fullCatalogStreamingNowOnly) {
-            baseFiltered.filter { item ->
-                item.card.availableOnVseeBox ||
-                    (item.card.tmdbId > 0 && (item.card.tmdbId to item.card.isShow) in state.roomVodAvailabilityKeys)
-            }
+        if (state.discoverItems.isEmpty()) {
+            emptyList()
         } else {
-            baseFiltered
+            val todayIso = com.example.ember.TraktFilterOptions.todayIsoDate()
+            val baseFiltered = com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
+                items = state.discoverItems,
+                query = state.discoverQuery,
+                filters = scopedDiscoverFilters,
+                watchedKeys = watchedKeys,
+                watchlistedKeys = watchlistKeys,
+                todayIso = todayIso,
+                serviceCacheByKey = state.serviceEnrichmentByKey
+            )
+            if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && state.fullCatalogStreamingNowOnly) {
+                baseFiltered.filter { item ->
+                    item.card.availableOnVseeBox ||
+                        (item.card.tmdbId > 0 && (item.card.tmdbId to item.card.isShow) in state.roomVodAvailabilityKeys)
+                }
+            } else {
+                baseFiltered
+            }
         }
     }
 

@@ -75,6 +75,7 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -86,8 +87,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -399,36 +402,40 @@ data class EmberUiState(
     val activeCalendarMediaTypeKey: String
         get() = if (activeMediaType == MediaType.MOVIE) "movies" else "shows"
 
-    fun watchedMediaKeys(): Set<String> = buildSet {
-        val explicitlyUnwatchedMovieAliases = buildSet {
+    private val cachedWatchedMediaKeys: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        buildSet {
+            val explicitlyUnwatchedMovieAliases = buildSet {
+                movieWatchedMap.forEach { (key, watched) ->
+                    if (!watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+                }
+            }
+            val explicitlyUnwatchedShowAliases = buildSet {
+                showWatchedMap.forEach { (key, watched) ->
+                    if (!watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+                }
+            }
             movieWatchedMap.forEach { (key, watched) ->
-                if (!watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+                if (watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
             }
-        }
-        val explicitlyUnwatchedShowAliases = buildSet {
             showWatchedMap.forEach { (key, watched) ->
-                if (!watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+                if (watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
             }
-        }
-        movieWatchedMap.forEach { (key, watched) ->
-            if (watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
-        }
-        showWatchedMap.forEach { (key, watched) ->
-            if (watched) addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
-        }
-        traktWatchedMovieKeys.forEach { key ->
-            val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(key)
-            if (aliases.none { it in explicitlyUnwatchedMovieAliases }) {
-                addAll(aliases)
+            traktWatchedMovieKeys.forEach { key ->
+                val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(key)
+                if (aliases.none { it in explicitlyUnwatchedMovieAliases }) {
+                    addAll(aliases)
+                }
             }
-        }
-        traktWatchedShowKeys.forEach { key ->
-            val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(key)
-            if (aliases.none { it in explicitlyUnwatchedShowAliases }) {
-                addAll(aliases)
+            traktWatchedShowKeys.forEach { key ->
+                val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(key)
+                if (aliases.none { it in explicitlyUnwatchedShowAliases }) {
+                    addAll(aliases)
+                }
             }
         }
     }
+
+    fun watchedMediaKeys(): Set<String> = cachedWatchedMediaKeys
 
     fun isCardWatched(card: EmberCard): Boolean {
         val mediaKey = card.toProgressMediaKey()
@@ -441,33 +448,37 @@ data class EmberUiState(
         return personalRatings[mediaKey] ?: personalRatings[card.key]
     }
 
+    private val cachedAllWatchlistMediaKeys: Set<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        buildSet {
+            watchlistMediaKeys.forEach { key ->
+                addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+            }
+            watchlistMembershipByKey.keys.forEach { key ->
+                addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
+            }
+            vseeLists.forEach { wl ->
+                wl.items.forEach { rawKey ->
+                    addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(rawKey))
+                }
+            }
+            traktWatchlist.forEach { item ->
+                addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(item.emberCard.toProgressMediaKey()))
+                addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(item.emberCard.key))
+            }
+            traktCustomLists.forEach { list ->
+                list.items.forEach { item ->
+                    addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(item.emberCard.toProgressMediaKey()))
+                    addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(item.emberCard.key))
+                }
+            }
+        }
+    }
+
     /**
      * Returns canonical + aliased media keys across ALL local, synced, Trakt, and vSeeBox watchlists
      * so every poster card can reliably display a clean Watchlist badge.
      */
-    fun allWatchlistMediaKeys(): Set<String> = buildSet {
-        watchlistMediaKeys.forEach { key ->
-            addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
-        }
-        watchlistMembershipByKey.keys.forEach { key ->
-            addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(key))
-        }
-        vseeLists.forEach { wl ->
-            wl.items.forEach { rawKey ->
-                addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(rawKey))
-            }
-        }
-        traktWatchlist.forEach { item ->
-            addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(item.emberCard.toProgressMediaKey()))
-            addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(item.emberCard.key))
-        }
-        traktCustomLists.forEach { list ->
-            list.items.forEach { item ->
-                addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(item.emberCard.toProgressMediaKey()))
-                addAll(WatchProgressRepository.expandWatchedMediaKeyAliases(item.emberCard.key))
-            }
-        }
-    }
+    fun allWatchlistMediaKeys(): Set<String> = cachedAllWatchlistMediaKeys
 
     fun isCardInWatchlist(card: EmberCard): Boolean {
         val mediaKey = card.toProgressMediaKey()
@@ -642,8 +653,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private var cloudPersonalRatingsJob: Job? = null
     private var localImportServer: LocalImportHttpServer? = null
     private var calendarLoadJob: Job? = null
+    private var activeCalendarLoadMonday: String? = null
     private var calendarPreviewHydrationJob: Job? = null
     private var detailEpisodeHydrationJob: Job? = null
+    private var openTitleJob: Job? = null
+    private var traktRefreshJob: Job? = null
+    private var manualSyncJob: Job? = null
+    private var appOpenSyncJob: Job? = null
     private val calendarWeekCache = java.util.concurrent.ConcurrentHashMap<String, List<CalendarEntry>>()
     private val discoverCategoryCache = java.util.concurrent.ConcurrentHashMap<String, List<CuratedDiscoverItem>>()
     private val attemptedPreviewCastKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
@@ -678,7 +694,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private var activeDrillDownOrigin: DrillDownReturnTarget? = null
     private var activeLongPressOrigin: DrillDownReturnTarget? = null
     private val autoRefreshThrottle = AutoRefreshThrottle()
-    private var listsAutoRefreshJob: Job? = null
+    private val listsAutoRefreshJobs = mutableMapOf<String, Job>()
     private var calendarAutoRefreshJob: Job? = null
     private val roomAvailabilityByCompositeKeyFlow =
         MutableStateFlow<Map<Pair<Int, Boolean>, VSeeBoxCatalogCrossReferencer.RoomVodAvailability>>(emptyMap())
@@ -1351,8 +1367,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun autoRefreshListsOnAppear(surface: String = "lists", force: Boolean = false) {
         val cacheKey = "lists_$surface"
-        listsAutoRefreshJob?.cancel()
-        listsAutoRefreshJob = viewModelScope.launch {
+        if (!force && listsAutoRefreshJobs[surface]?.isActive == true) return
+        if (force) {
+            listsAutoRefreshJobs[surface]?.cancel()
+        }
+        listsAutoRefreshJobs[surface] = viewModelScope.launch {
             if (!force) {
                 delay(AutoRefreshThrottle.DEBOUNCE_MS)
             }
@@ -1375,7 +1394,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             if (!isStale) return@launch
             var succeeded = false
             try {
-                if (current.isTraktActive) {
+                val traktActive = current.isTraktActive &&
+                    runCatching { prefs.isTraktActive() }.getOrDefault(false)
+                if (traktActive) {
                     refreshTraktAll()
                     runCatching {
                         withContext(Dispatchers.IO) {
@@ -2076,22 +2097,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        viewModelScope.launch {
-            val detailDeferred = async { runCatching { api.detail(card) } }
-            val episodesDeferred = async {
+        openTitleJob?.cancel()
+        openTitleJob = viewModelScope.launch {
+            val detailDeferred = async(Dispatchers.IO) { runCatching { api.detail(card) } }
+            val episodesDeferred = async(Dispatchers.IO) {
                 if (card.isShow) runCatching { api.episodes(card) }.getOrDefault(emptyList()) else emptyList()
             }
-            val traktWatchedDeferred = async {
-                if (_uiState.value.isTraktActive && card.isShow) {
-                    runCatching { traktHub.fetchWatchedShowEpisodes(knownTraktId, card.tmdbId) }.getOrDefault(emptySet())
-                } else emptySet()
-            }
-            val emberWatchedDeferred = async {
-                if (session.token != null && card.isShow) {
-                    runCatching { api.watched(card).map { it.season to it.episode }.toSet() }.getOrDefault(emptySet())
-                } else emptySet()
-            }
-            val roomWatchedDeferred = async {
+            val roomWatchedDeferred = async(Dispatchers.IO) {
                 if (card.isShow) {
                     runCatching {
                         db.watchProgressDao().getShowEpisodes(mediaKey)
@@ -2101,6 +2113,18 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrDefault(emptySet())
                 } else emptySet()
             }
+            val shouldFetchTraktWatched = _uiState.value.isTraktActive && card.isShow
+            val traktWatchedDeferred = if (shouldFetchTraktWatched) {
+                async(Dispatchers.IO) {
+                    runCatching { traktHub.fetchWatchedShowEpisodes(knownTraktId, card.tmdbId) }.getOrDefault(emptySet())
+                }
+            } else null
+            val shouldFetchEmberWatched = session.token != null && card.isShow
+            val emberWatchedDeferred = if (shouldFetchEmberWatched) {
+                async(Dispatchers.IO) {
+                    runCatching { api.watched(card).map { it.season to it.episode }.toSet() }.getOrDefault(emptySet())
+                }
+            } else null
 
             val detailResult = detailDeferred.await()
             val detail = detailResult.getOrNull()
@@ -2127,11 +2151,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 )
             }
-            val traktWatched = traktWatchedDeferred.await()
-            val emberWatched = emberWatchedDeferred.await()
             val roomWatched = roomWatchedDeferred.await()
             val localWatched = EmberWatchedStore.loadLocal(appContext, card.key).keys
-            val mergedWatched = localWatched + emberWatched + traktWatched + roomWatched
+            val immediateWatched = localWatched + roomWatched
 
             val chosenSeason = when {
                 initialSeason != null && seasons.any { it.number == initialSeason } -> initialSeason
@@ -2151,50 +2173,65 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     detailError = if (detail == null) {
                         detailFailure ?: "Could not verify Heat / Ultra availability for this title."
                     } else null,
-                    watchedEpisodes = mergedWatched,
+                    watchedEpisodes = it.watchedEpisodes + immediateWatched,
                     activeImdbHeaderBar = it.activeImdbHeaderBar ?: buildFallbackImdbHeader(resolvedCard, detail)
                 )
             }
 
-            // Persist Ember episode catalog into Room with strict aired + platform availability & premiere/finale flags
-            if (resolvedCard.isShow && seasons.isNotEmpty()) {
-                val todayIso = WatchProgressRepository.todayIsoDate()
-                val seeds = seasons.flatMap { s ->
-                    val seasonHasVodUltra = EmberAvailability.episodeAvailableOnVodUltra(detail, s)
-                    s.episodes.map { ep ->
-                        val cleanAirDate = ep.airDate.takeIf { it.isNotBlank() }
-                        val availableOnPlatform = ep.heatId.isNotBlank() || seasonHasVodUltra
-                        EpisodeMetadataSeed(
-                            seasonNumber = s.number,
-                            episodeNumber = ep.episode,
-                            title = ep.title,
-                            airDate = cleanAirDate,
-                            isAvailable = WatchProgressRepository.isAiredAndAvailable(
-                                airDate = cleanAirDate,
-                                isAvailable = availableOnPlatform,
-                                todayIso = todayIso
-                            ),
-                            runtimeMinutes = ep.minutes ?: 0,
-                            stillUrl = ep.image.takeIf { it.isNotBlank() },
-                            isSeasonPremiere = ep.isSeasonPremiere,
-                            isSeriesPremiere = ep.isSeriesPremiere,
-                            isSeasonFinale = ep.isSeasonFinale,
-                            isSeriesFinale = ep.isSeriesFinale
-                        )
-                    }
-                }
-                runCatching {
-                    watchProgressRepo.syncShowEpisodesMetadata(
-                        showMediaKey = mediaKey,
-                        showTmdbId = resolvedCard.tmdbId,
-                        showImdbId = resolvedCard.imdbId.orEmpty(),
-                        episodes = seeds,
-                        preWatchedKeys = mergedWatched
-                    )
+            // Merge remote Trakt / Ember watched sets after detail+episodes are already rendered
+            val remoteWatched = buildSet {
+                traktWatchedDeferred?.let { addAll(it.await()) }
+                emberWatchedDeferred?.let { addAll(it.await()) }
+            }
+            val mergedWatched = immediateWatched + remoteWatched
+            if (remoteWatched.isNotEmpty()) {
+                _uiState.update { state ->
+                    if (state.activeCard?.key != card.key) state
+                    else state.copy(watchedEpisodes = state.watchedEpisodes + remoteWatched)
                 }
             }
 
-            // Enrich Top IMDb Header Bar (TMDB external_ids + 7-day cached OMDb) & TMDB seasons (incl. Season 0)
+            // Persist Ember episode catalog into Room with strict aired + platform availability & premiere/finale flags
+            if (resolvedCard.isShow && seasons.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    val todayIso = WatchProgressRepository.todayIsoDate()
+                    val seeds = seasons.flatMap { s ->
+                        val seasonHasVodUltra = EmberAvailability.episodeAvailableOnVodUltra(detail, s)
+                        s.episodes.map { ep ->
+                            val cleanAirDate = ep.airDate.takeIf { it.isNotBlank() }
+                            val availableOnPlatform = ep.heatId.isNotBlank() || seasonHasVodUltra
+                            EpisodeMetadataSeed(
+                                seasonNumber = s.number,
+                                episodeNumber = ep.episode,
+                                title = ep.title,
+                                airDate = cleanAirDate,
+                                isAvailable = WatchProgressRepository.isAiredAndAvailable(
+                                    airDate = cleanAirDate,
+                                    isAvailable = availableOnPlatform,
+                                    todayIso = todayIso
+                                ),
+                                runtimeMinutes = ep.minutes ?: 0,
+                                stillUrl = ep.image.takeIf { it.isNotBlank() },
+                                isSeasonPremiere = ep.isSeasonPremiere,
+                                isSeriesPremiere = ep.isSeriesPremiere,
+                                isSeasonFinale = ep.isSeasonFinale,
+                                isSeriesFinale = ep.isSeriesFinale
+                            )
+                        }
+                    }
+                    runCatching {
+                        watchProgressRepo.syncShowEpisodesMetadata(
+                            showMediaKey = mediaKey,
+                            showTmdbId = resolvedCard.tmdbId,
+                            showImdbId = resolvedCard.imdbId.orEmpty(),
+                            episodes = seeds,
+                            preWatchedKeys = mergedWatched
+                        )
+                    }
+                }
+            }
+
+            // Enrich Top IMDb Header Bar (TMDB external_ids + 7-day cached OMDb) & defer full TMDB season sync
             activeMetadataJob = viewModelScope.launch {
                 val header = runCatching {
                     metadataRepo.fetchImdbHeaderBar(
@@ -2223,6 +2260,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 if (resolvedCard.isShow && resolvedCard.tmdbId > 0) {
+                    delay(450L)
+                    if (_uiState.value.activeCard?.key != card.key) return@launch
                     runCatching {
                         metadataRepo.syncAllShowSeasons(
                             showMediaKey = mediaKey,
@@ -2247,6 +2286,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeTitle() {
+        openTitleJob?.cancel()
         activeWatchSummaryJob?.cancel()
         activeEpisodesObserveJob?.cancel()
         activeMetadataJob?.cancel()
@@ -3229,7 +3269,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshTraktAll() {
         if (!_uiState.value.isTraktActive) return
-        viewModelScope.launch {
+        if (traktRefreshJob?.isActive == true) return
+        traktRefreshJob = viewModelScope.launch {
+            val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(_uiState.value.isTraktActive)
+            if (!traktActive) return@launch
             val activeMonday = activeCalendarWeekMondayIso()
             _uiState.update {
                 it.copy(
@@ -3828,8 +3871,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         if (useCacheWithoutFetch) return
+        if (!forceRefresh && calendarLoadJob?.isActive == true && activeCalendarLoadMonday == normalizedMonday) {
+            return
+        }
 
         calendarLoadJob?.cancel()
+        activeCalendarLoadMonday = normalizedMonday
         calendarLoadJob = viewModelScope.launch {
             autoRefreshThrottle.tryBegin(cacheKey, force = true)
             if (!silent) {
@@ -5057,9 +5104,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 roomPosterMapFlow.value = map
             }
         }
+        @OptIn(FlowPreview::class)
         viewModelScope.launch {
-            db.dao().observeAllCachedMedia().collectLatest { cachedRows ->
-                val availabilityIndex = VSeeBoxCatalogCrossReferencer.buildRoomAvailabilityIndex(cachedRows)
+            db.dao().observeAllCachedMedia()
+                .debounce(300L)
+                .flowOn(Dispatchers.Default)
+                .collectLatest { cachedRows ->
+                val availabilityIndex = withContext(Dispatchers.Default) {
+                    VSeeBoxCatalogCrossReferencer.buildRoomAvailabilityIndex(cachedRows)
+                }
                 roomAvailabilityByCompositeKeyFlow.value = availabilityIndex
                 val existingFullCatalog = builtinRailCardsFlow.value[HomeRailConfigItem.BUILTIN_FULL_CATALOG].orEmpty()
                 if (existingFullCatalog.isNotEmpty() && availabilityIndex.isNotEmpty()) {
@@ -5455,11 +5508,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     vseeCardsMap = vseeCardsMap
                 )
             }
+            @OptIn(FlowPreview::class)
             val localDataFlow = combine(
                 userListsFlow,
                 builtinRailCardsFlow,
                 vseeCatalogCardsFlow,
-                db.dao().observeAllCachedMedia(),
+                db.dao().observeAllCachedMedia().debounce(300L),
                 prefs.combinedWatchlistsFlow
             ) { snap, builtinMap, catalogCards, cachedMedia, combinedDefs ->
                 Triple(
@@ -6255,11 +6309,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun backfillMissingPosters(cards: List<EmberCard>) {
+        if (_uiState.value.activeCard != null) return
         val toFetch = mutableListOf<EmberCard>()
         val roomPosterSnapshot = roomPosterMapFlow.value
         synchronized(inFlightPosterKeys) {
             cards.forEach { card ->
-                if (toFetch.size >= 24) return@forEach
+                if (toFetch.size >= 12) return@forEach
                 val progressKey = card.toProgressMediaKey()
                 val tmdbKey = if (card.tmdbId > 0) {
                     TmdbPosterCacheEntity.buildKey(card.tmdbId, card.kind)
@@ -7647,72 +7702,85 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncAllCloudAndTraktNow() {
-        viewModelScope.launch {
+        if (manualSyncJob?.isActive == true) return
+        refreshBoxStatus()
+        manualSyncJob = viewModelScope.launch {
             _uiState.update { it.copy(isCloudSyncing = true) }
-            if (_uiState.value.isTraktActive) {
-                runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
-            }
-            val activeProfile = _uiState.value.activeProfileId
-            val activeEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
-                _uiState.value.activeAccountEmail.ifBlank { _uiState.value.googleUser?.email.orEmpty() }
-            )
-            val allLists = runCatching {
-                db.syncedWatchlistDao().getWatchlistsForProfileAndEmail(activeProfile, activeEmail)
-            }.getOrDefault(emptyList())
-            allLists.forEach { wl ->
-                val items = runCatching { db.syncedWatchlistDao().getWatchlistItems(wl.watchlistId) }.getOrDefault(emptyList())
-                runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items) }
-            }
-            // Pull structured profile progress & ratings from Firestore when signed in
-            if (isFirebaseSignedIn()) {
-                val remoteProgress = runCatching { firestoreRepo?.fetchProfileProgress(activeProfile).orEmpty() }.getOrDefault(emptyList())
-                remoteProgress.forEach { p ->
-                    val fraction = (p.progressPct / 100.0).toFloat().coerceIn(0f, 1f)
-                    if (p.mediaType.equals("movie", ignoreCase = true) && p.tmdbId > 0) {
-                        runCatching {
-                            watchProgressRepo.reconcileRemoteMovieProgress(
-                                com.example.data.local.MovieWatchProgressEntity(
-                                    mediaKey = com.example.data.local.UserProfileEntity.scopeKey(activeProfile, "movie_${p.tmdbId}"),
-                                    profileId = activeProfile,
-                                    tmdbId = p.tmdbId,
-                                    progress = fraction,
-                                    isWatched = p.isWatched,
-                                    lastWatchedAtMs = p.lastWatchedAtMs,
-                                    unwatchedAtMs = p.unwatchedAtMs,
-                                    updatedAtMs = p.updatedAtMs
-                                )
-                            )
+            try {
+                val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(_uiState.value.isTraktActive)
+                if (traktActive) {
+                    refreshTraktAll()
+                    withContext(Dispatchers.IO) {
+                        runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
+                    }
+                }
+                if (session.token != null) {
+                    refreshVseeAccountAndLists()
+                }
+                val activeProfile = _uiState.value.activeProfileId
+                val activeEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
+                    _uiState.value.activeAccountEmail.ifBlank { _uiState.value.googleUser?.email.orEmpty() }
+                )
+                if (isFirebaseSignedIn()) {
+                    withContext(Dispatchers.IO) {
+                        val allLists = runCatching {
+                            db.syncedWatchlistDao().getWatchlistsForProfileAndEmail(activeProfile, activeEmail)
+                        }.getOrDefault(emptyList())
+                        allLists.forEach { wl ->
+                            val items = runCatching { db.syncedWatchlistDao().getWatchlistItems(wl.watchlistId) }.getOrDefault(emptyList())
+                            runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items) }
                         }
-                    } else if (p.tmdbId > 0 && p.season >= 0 && p.episode > 0) {
-                        runCatching {
-                            val showKey = com.example.data.local.UserProfileEntity.scopeKey(activeProfile, "tv_${p.tmdbId}")
-                            watchProgressRepo.reconcileRemoteEpisodeProgress(
-                                com.example.data.local.EpisodeWatchProgressEntity(
-                                    episodeKey = com.example.data.local.EpisodeWatchProgressEntity.buildKey(showKey, p.season, p.episode),
-                                    profileId = activeProfile,
-                                    showMediaKey = showKey,
-                                    showTmdbId = p.tmdbId,
-                                    seasonNumber = p.season,
-                                    episodeNumber = p.episode,
-                                    progress = fraction,
-                                    isWatched = p.isWatched,
-                                    lastWatchedAtMs = p.lastWatchedAtMs,
-                                    unwatchedAtMs = p.unwatchedAtMs,
-                                    updatedAtMs = p.updatedAtMs
-                                )
-                            )
+                        val remoteProgress = runCatching { firestoreRepo?.fetchProfileProgress(activeProfile).orEmpty() }.getOrDefault(emptyList())
+                        remoteProgress.forEach { p ->
+                            val fraction = (p.progressPct / 100.0).toFloat().coerceIn(0f, 1f)
+                            if (p.mediaType.equals("movie", ignoreCase = true) && p.tmdbId > 0) {
+                                runCatching {
+                                    watchProgressRepo.reconcileRemoteMovieProgress(
+                                        com.example.data.local.MovieWatchProgressEntity(
+                                            mediaKey = com.example.data.local.UserProfileEntity.scopeKey(activeProfile, "movie_${p.tmdbId}"),
+                                            profileId = activeProfile,
+                                            tmdbId = p.tmdbId,
+                                            progress = fraction,
+                                            isWatched = p.isWatched,
+                                            lastWatchedAtMs = p.lastWatchedAtMs,
+                                            unwatchedAtMs = p.unwatchedAtMs,
+                                            updatedAtMs = p.updatedAtMs
+                                        )
+                                    )
+                                }
+                            } else if (p.tmdbId > 0 && p.season >= 0 && p.episode > 0) {
+                                runCatching {
+                                    val showKey = com.example.data.local.UserProfileEntity.scopeKey(activeProfile, "tv_${p.tmdbId}")
+                                    watchProgressRepo.reconcileRemoteEpisodeProgress(
+                                        com.example.data.local.EpisodeWatchProgressEntity(
+                                            episodeKey = com.example.data.local.EpisodeWatchProgressEntity.buildKey(showKey, p.season, p.episode),
+                                            profileId = activeProfile,
+                                            showMediaKey = showKey,
+                                            showTmdbId = p.tmdbId,
+                                            seasonNumber = p.season,
+                                            episodeNumber = p.episode,
+                                            progress = fraction,
+                                            isWatched = p.isWatched,
+                                            lastWatchedAtMs = p.lastWatchedAtMs,
+                                            unwatchedAtMs = p.unwatchedAtMs,
+                                            updatedAtMs = p.updatedAtMs
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+                syncActiveProfileToCloudIfNonKidsInternal()
+                CloudTraktSyncWorker.enqueueNow(appContext)
+                com.example.worker.OfflineSyncWorker.enqueueNow(appContext)
+                showMessage(
+                    if (traktActive) "Synced Room, Cloud & Trakt"
+                    else "Synced watchlists & progress"
+                )
+            } finally {
+                _uiState.update { it.copy(isCloudSyncing = false) }
             }
-            syncActiveProfileToCloudIfNonKidsInternal()
-            CloudTraktSyncWorker.enqueueNow(appContext)
-            com.example.worker.OfflineSyncWorker.enqueueNow(appContext)
-            _uiState.update { it.copy(isCloudSyncing = false) }
-            showMessage(
-                if (_uiState.value.isTraktActive) "Synced Room, Cloud & Trakt"
-                else "Synced watchlists & progress"
-            )
         }
     }
 
@@ -7721,29 +7789,42 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
      * Watch on vSeeBox lists, and optional Trakt sync (only when isTraktActive == true).
      */
     fun syncAllSyncedDataOnAppOpen(force: Boolean = false) {
+        if (appOpenSyncJob?.isActive == true || manualSyncJob?.isActive == true) return
         val now = System.currentTimeMillis()
         if (!force && (now - lastAppOpenSyncMs) < 15_000L) return
+        val cacheKey = "app_open_sync"
+        if (!force && !autoRefreshThrottle.shouldRefresh(cacheKey)) return
         lastAppOpenSyncMs = now
         refreshBoxStatus()
-        viewModelScope.launch {
+        appOpenSyncJob = viewModelScope.launch {
+            if (!autoRefreshThrottle.tryBegin(cacheKey, force = force)) return@launch
             _uiState.update { it.copy(isCloudSyncing = true) }
+            var succeeded = false
             try {
                 val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(_uiState.value.isTraktActive)
                 if (traktActive) {
                     refreshTraktAll()
-                    runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
+                    withContext(Dispatchers.IO) {
+                        runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
+                    }
                 }
                 if (session.token != null) {
                     refreshVseeAccountAndLists()
                 }
-                val allLists = runCatching { db.syncedWatchlistDao().getAllWatchlists() }.getOrDefault(emptyList())
-                allLists.forEach { wl ->
-                    val items = runCatching { db.syncedWatchlistDao().getWatchlistItems(wl.watchlistId) }.getOrDefault(emptyList())
-                    runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items) }
+                if (isFirebaseSignedIn()) {
+                    withContext(Dispatchers.IO) {
+                        val allLists = runCatching { db.syncedWatchlistDao().getAllWatchlists() }.getOrDefault(emptyList())
+                        allLists.forEach { wl ->
+                            val items = runCatching { db.syncedWatchlistDao().getWatchlistItems(wl.watchlistId) }.getOrDefault(emptyList())
+                            runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items) }
+                        }
+                    }
                 }
                 runCatching { CloudTraktSyncWorker.enqueueNow(appContext) }
                 runCatching { com.example.worker.OfflineSyncWorker.enqueueNow(appContext) }
+                succeeded = true
             } finally {
+                autoRefreshThrottle.markCompleted(cacheKey, success = succeeded)
                 _uiState.update { it.copy(isCloudSyncing = false) }
             }
         }
@@ -9894,9 +9975,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     internal fun hydrateMissingStreamingServicesForActiveLists(
         extraCards: List<EmberCard> = emptyList(),
         extraCalendarEntries: List<CalendarEntry> = emptyList(),
-        maxItemsPerWave: Int = 48
+        maxItemsPerWave: Int = 16
     ) {
         val state = _uiState.value
+        if (state.activeCard != null) return
         if (!hasActiveStreamingServiceFilter(state)) return
 
         val orderedCards = buildList {

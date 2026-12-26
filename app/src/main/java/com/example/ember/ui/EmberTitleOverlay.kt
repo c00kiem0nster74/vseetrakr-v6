@@ -52,6 +52,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
@@ -315,11 +316,11 @@ fun EmberTitleOverlay(
     val seasonNumbersKey = remember(state.activeSeasons) { state.activeSeasons.map { it.number } }
     val seasonDropdownFocusRequester = remember(card.key) { FocusRequester() }
 
-    val isShowWithEpisodes = card.isShow && state.activeSeasons.isNotEmpty()
+    val isTvShow = card.isShow
     val hasVisibleInlineTrailer = showInlineTrailer && !resolvedTrailerKey.isNullOrBlank()
     val hasVisibleSeasonBatchDialog = showSeasonBatchDialog && activeSeason != null
     val hasVisibleShowOverview = showShowOverviewPage && card.isShow
-    val hasVisibleExtendedInfo = showExtendedInfoModal && card.isShow && !isShowWithEpisodes
+    val hasVisibleExtendedInfo = showExtendedInfoModal && !card.isShow
 
     // Single authoritative BackHandler for EmberTitleOverlay:
     // Closes any visibly open sub-dialog/overlay cleanly on Back; otherwise immediately
@@ -360,7 +361,7 @@ fun EmberTitleOverlay(
         showMovieInfoDialog
     LaunchedEffect(anySubOverlayOpen) {
         if (wasSubOverlayOpen && !anySubOverlayOpen) {
-            val restored = if (isShowWithEpisodes) {
+            val restored = if (isTvShow) {
                 infoActionFocusRequester.safeRequestFocusAfterFrame() ||
                     seasonDropdownFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false) ||
                     backFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
@@ -387,9 +388,15 @@ fun EmberTitleOverlay(
         selectedMovieReview = null
         showMovieInfoDialog = false
         appliedInitialSeasonFocus = false
-        if (isShowWithEpisodes) {
+        if (isTvShow) {
             showHeaderScrollState.scrollTo(0)
             episodeListState.scrollToItem(0)
+            if (state.activeSeasons.isEmpty()) {
+                val focusedInfo = infoActionFocusRequester.safeRequestFocusAfterFrame()
+                if (!focusedInfo) {
+                    backFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
+                }
+            }
         } else {
             movieScrollState.scrollTo(0)
             val focusedInfo = infoActionFocusRequester.safeRequestFocusAfterFrame()
@@ -417,14 +424,14 @@ fun EmberTitleOverlay(
     }
 
     LaunchedEffect(card.key, state.selectedSeasonNumber) {
-        if (isShowWithEpisodes) {
+        if (isTvShow) {
             episodeListState.scrollToItem(0)
         } else if (!state.isDetailLoading) {
             infoActionFocusRequester.safeRequestFocusAfterFrame()
         }
     }
     LaunchedEffect(card.key, state.isDetailLoading) {
-        if (!state.isDetailLoading && !isShowWithEpisodes) {
+        if (!state.isDetailLoading && !isTvShow) {
             val focusedInfo = infoActionFocusRequester.safeRequestFocusAfterFrame()
             if (!focusedInfo) {
                 backFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
@@ -432,7 +439,7 @@ fun EmberTitleOverlay(
         }
     }
     LaunchedEffect(showInlineTrailer) {
-        if (showInlineTrailer && !isShowWithEpisodes) {
+        if (showInlineTrailer && !isTvShow) {
             withFrameNanos { }
             movieScrollState.animateScrollTo(movieScrollState.maxValue)
         }
@@ -485,7 +492,7 @@ fun EmberTitleOverlay(
             .focusGroup()
             .testTag("ember_title_overlay")
     ) {
-        if (isShowWithEpisodes) {
+        if (isTvShow) {
             TvShowReferenceDetailLayout(
                 card = card,
                 detail = detail,
@@ -509,6 +516,7 @@ fun EmberTitleOverlay(
                 primaryActionFocusRequester = infoActionFocusRequester,
                 seasonDropdownFocusRequester = seasonDropdownFocusRequester,
                 onClose = onClose,
+                onRetry = onRetry,
                 onClearFocusedEpisode = { focusedEpisodePair = null },
                 onSelectSeason = { seasonNum ->
                     focusedEpisodePair = null
@@ -542,7 +550,7 @@ fun EmberTitleOverlay(
                 selectedShowReview = selectedShowReview,
                 onSelectShowReview = { selectedShowReview = it }
             )
-        } else if (!card.isShow) {
+        } else {
             MovieReferenceDetailLayout(
                 card = card,
                 detail = detail,
@@ -578,54 +586,6 @@ fun EmberTitleOverlay(
                 showMovieInfoDialog = showMovieInfoDialog,
                 onSetShowMovieInfoDialog = { showMovieInfoDialog = it }
             )
-        } else {
-            // TV Show while seasons are still loading
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(movieScrollState)
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                TitleFrozenHeaderSection(
-                    card = card,
-                    detail = detail,
-                    state = state,
-                    isCompactForShow = false,
-                    isCamRelease = isCamRelease,
-                    isShowAllCaughtUp = isShowAllCaughtUp,
-                    hasHeatVod = hasHeatVod,
-                    hasVodUltra = hasVodUltra,
-                    heatQuality = heatQuality,
-                    ultraQuality = ultraQuality,
-                    canShowHeatButton = canShowHeatButton,
-                    canShowUltraButton = canShowUltraButton,
-                    heatWatchNextEnabled = heatWatchNextEnabled,
-                    ultraWatchNextEnabled = ultraWatchNextEnabled,
-                    missingBoxAppsLabel = missingBoxAppsLabel,
-                    containingWatchlistCount = containingWatchlistIds.size,
-                    focusedEpisode = null,
-                    focusedEpisodeEntity = null,
-                    resolvedTrailerKey = resolvedTrailerKey,
-                    showInlineTrailer = showInlineTrailer,
-                    showExtendedInfoBanner = showExtendedInfoModal,
-                    backFocusRequester = backFocusRequester,
-                    infoActionFocusRequester = infoActionFocusRequester,
-                    onHeaderFocused = {},
-                    onClose = onClose,
-                    onRetry = onRetry,
-                    onInfoClick = onInfoChipClick,
-                    onWatchNextHeat = { onLaunchHeatVod(card, null, null) },
-                    onWatchNextUltra = { onLaunchVodUltra(card, null, null) },
-                    onToggleInlineTrailer = { showInlineTrailer = !showInlineTrailer },
-                    onOpenExternalTrailer = onPlayTrailer,
-                    onToggleMovieWatched = { onToggleMovieWatched(card) },
-                    onOpenWatchlistModal = handleWatchlistActionClick,
-                    onOpenPersonProfile = onOpenPersonProfile,
-                    isInContinueWatching = isInContinueWatching,
-                    onRemoveFromContinueWatching = onRemoveFromContinueWatching
-                )
-            }
         }
     }
 
@@ -811,6 +771,7 @@ private fun TvShowReferenceDetailLayout(
     primaryActionFocusRequester: FocusRequester,
     seasonDropdownFocusRequester: FocusRequester,
     onClose: () -> Unit,
+    onRetry: () -> Unit = {},
     onClearFocusedEpisode: () -> Unit,
     onSelectSeason: (Int) -> Unit,
     onOpenSeasonBatch: () -> Unit,
@@ -1386,74 +1347,76 @@ private fun TvShowReferenceDetailLayout(
                                         testTag = "show_detail_personal_rating_chip"
                                     )
 
-                                    // Season Dropdown Selector
-                                    val seasonOptions = remember(state.activeSeasons, state.watchedEpisodes) {
-                                        state.activeSeasons.map { season ->
-                                            val label = if (season.number == 0) "Specials" else "Season ${season.number}"
-                                            val watchedInSeason = season.episodes.count { (season.number to it.episode) in state.watchedEpisodes }
-                                            val totalInSeason = season.episodes.size
-                                            val subtitle = if (totalInSeason > 0) "$watchedInSeason / $totalInSeason watched" else null
-                                            TrakrDropdownOption(
-                                                id = season.number.toString(),
-                                                label = label,
-                                                subtitle = subtitle,
-                                                count = totalInSeason.takeIf { it > 0 }
+                                    // Season Dropdown Selector & Mark Season As (shown once seasons are loaded)
+                                    if (state.activeSeasons.isNotEmpty()) {
+                                        val seasonOptions = remember(state.activeSeasons, state.watchedEpisodes) {
+                                            state.activeSeasons.map { season ->
+                                                val label = if (season.number == 0) "Specials" else "Season ${season.number}"
+                                                val watchedInSeason = season.episodes.count { (season.number to it.episode) in state.watchedEpisodes }
+                                                val totalInSeason = season.episodes.size
+                                                val subtitle = if (totalInSeason > 0) "$watchedInSeason / $totalInSeason watched" else null
+                                                TrakrDropdownOption(
+                                                    id = season.number.toString(),
+                                                    label = label,
+                                                    subtitle = subtitle,
+                                                    count = totalInSeason.takeIf { it > 0 }
+                                                )
+                                            }
+                                        }
+                                        val activeSeasonLabel = activeSeason?.let { s ->
+                                            if (s.number == 0) "Specials" else "Season ${s.number}"
+                                        } ?: "Season 1"
+
+                                        Box(modifier = Modifier.testTag("season_tabs_row")) {
+                                            TrakrDropdownSelector(
+                                                dialogTitle = "Select Season",
+                                                selectedLabel = activeSeasonLabel,
+                                                options = seasonOptions,
+                                                selectedId = activeSeason?.number?.toString(),
+                                                onSelect = { chosen ->
+                                                    chosen.id.toIntOrNull()?.let { onSelectSeason(it) }
+                                                },
+                                                isHighlighted = true,
+                                                height = UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP,
+                                                shape = TrakrStyle.ChipShape,
+                                                triggerTestTag = "season_dropdown_trigger",
+                                                dialogTestTag = "season_dropdown_dialog",
+                                                optionTestTagPrefix = "season_chip",
+                                                focusRequester = seasonDropdownFocusRequester
                                             )
                                         }
-                                    }
-                                    val activeSeasonLabel = activeSeason?.let { s ->
-                                        if (s.number == 0) "Specials" else "Season ${s.number}"
-                                    } ?: "Season 1"
 
-                                    Box(modifier = Modifier.testTag("season_tabs_row")) {
-                                        TrakrDropdownSelector(
-                                            dialogTitle = "Select Season",
-                                            selectedLabel = activeSeasonLabel,
-                                            options = seasonOptions,
-                                            selectedId = activeSeason?.number?.toString(),
-                                            onSelect = { chosen ->
-                                                chosen.id.toIntOrNull()?.let { onSelectSeason(it) }
-                                            },
-                                            isHighlighted = true,
-                                            height = UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP,
-                                            shape = TrakrStyle.ChipShape,
-                                            triggerTestTag = "season_dropdown_trigger",
-                                            dialogTestTag = "season_dropdown_dialog",
-                                            optionTestTagPrefix = "season_chip",
-                                            focusRequester = seasonDropdownFocusRequester
-                                        )
-                                    }
-
-                                    // Mark Season As immediately after Season Selector
-                                    OutlinedButton(
-                                        onClick = onOpenSeasonBatch,
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            containerColor = MaterialTheme.colorScheme.surface,
-                                            contentColor = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                                        shape = showActionShape,
-                                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .height(UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP)
-                                            .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
-                                            .testTag("mark_season_batch_button")
-                                    ) {
-                                        StyleKitIcon(
-                                            token = StyleKitIconToken.CHECK,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            text = "Mark Season As",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        // Mark Season As immediately after Season Selector
+                                        OutlinedButton(
+                                            onClick = onOpenSeasonBatch,
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = MaterialTheme.colorScheme.surface,
+                                                contentColor = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                                            shape = showActionShape,
+                                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .height(UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP)
+                                                .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
+                                                .testTag("mark_season_batch_button")
+                                        ) {
+                                            StyleKitIcon(
+                                                token = StyleKitIconToken.CHECK,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = "Mark Season As",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1532,6 +1495,71 @@ private fun TvShowReferenceDetailLayout(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        } else {
+            // In-pane loading / error / empty state so TV Show detail never flashes a different root layout
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .heightIn(min = 160.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    state.isDetailLoading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.testTag("show_episodes_loading_indicator")
+                        ) {
+                            CircularProgressIndicator(
+                                color = MaterialTheme.colorScheme.primary,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "Loading seasons & episodes…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    !state.detailError.isNullOrBlank() -> {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.testTag("show_episodes_error_state")
+                        ) {
+                            Text(
+                                text = state.detailError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = onRetry,
+                                shape = showActionShape,
+                                modifier = Modifier
+                                    .height(UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP)
+                                    .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
+                                    .testTag("show_episodes_retry_button")
+                            ) {
+                                Text(
+                                    text = "Retry",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = "No episodes available for this show yet.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("show_episodes_empty_state")
+                        )
                     }
                 }
             }

@@ -12,6 +12,8 @@ import com.example.data.remote.TraktHubManager
 import com.example.data.remote.TraktMediaItem
 import com.example.ember.EmberCard
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -354,57 +356,68 @@ class TraktListSyncRepository(
     ) {
         val repo = firestoreRepo ?: return
         if (FirebaseRuntimeGuard.safeFirebaseAuth()?.currentUser == null) return
-        repo.upsertCloudWatchlist(
-            CloudWatchlistDoc(
-                watchlistId = entity.watchlistId,
-                name = entity.name,
-                description = entity.description,
-                source = entity.source,
-                traktListId = entity.traktListId,
-                traktSlug = entity.traktSlug,
-                isVipList = entity.isVipList,
-                showOnHome = entity.showOnHome,
-                homeOrder = entity.homeOrder,
-                itemCount = items.count { !it.isRemoved },
-                itemsJson = serializeItems(items.filterNot { it.isRemoved }),
-                updatedAtMs = entity.updatedAtMs
-            )
-        )
         val sourceListIds = com.example.data.local.UserPreferencesDataStore.decodeIdListJson(entity.sourceListIdsJson)
-        repo.upsertProfileWatchlist(
-            profileId = entity.profileId,
-            listId = entity.watchlistId,
-            name = entity.name,
-            type = entity.source,
-            ownerEmail = entity.ownerEmail,
-            sourceListIds = sourceListIds,
-            isRailEnabled = entity.showOnHome,
-            isDeleted = entity.isDeleted,
-            updatedAtMs = entity.updatedAtMs
-        )
-        items.forEach { item ->
+        val syncRecords = items.map { item ->
             val canonicalKey = CanonicalSyncEngine.canonicalKeyFor(
                 mediaType = item.mediaType,
                 tmdbId = item.tmdbId,
                 title = item.title,
                 year = item.year
             )
-            repo.upsertProfileWatchlistItem(
-                profileId = entity.profileId,
-                listId = entity.watchlistId,
-                item = WatchlistItemSyncRecord(
-                    itemKey = canonicalKey,
-                    canonicalKey = canonicalKey,
-                    tmdbId = item.tmdbId,
-                    imdbId = item.imdbId,
-                    mediaType = item.mediaType,
-                    title = item.title,
-                    year = item.year,
-                    addedAtMs = item.addedAtMs,
-                    updatedAtMs = item.updatedAtMs.takeIf { it > 0L } ?: item.addedAtMs,
-                    isRemoved = item.isRemoved
-                )
+            WatchlistItemSyncRecord(
+                itemKey = canonicalKey,
+                canonicalKey = canonicalKey,
+                tmdbId = item.tmdbId,
+                imdbId = item.imdbId,
+                mediaType = item.mediaType,
+                title = item.title,
+                year = item.year,
+                addedAtMs = item.addedAtMs,
+                updatedAtMs = item.updatedAtMs.takeIf { it > 0L } ?: item.addedAtMs,
+                isRemoved = item.isRemoved
             )
+        }
+        coroutineScope {
+            launch {
+                repo.upsertCloudWatchlist(
+                    CloudWatchlistDoc(
+                        watchlistId = entity.watchlistId,
+                        name = entity.name,
+                        description = entity.description,
+                        source = entity.source,
+                        traktListId = entity.traktListId,
+                        traktSlug = entity.traktSlug,
+                        isVipList = entity.isVipList,
+                        showOnHome = entity.showOnHome,
+                        homeOrder = entity.homeOrder,
+                        itemCount = items.count { !it.isRemoved },
+                        itemsJson = serializeItems(items.filterNot { it.isRemoved }),
+                        updatedAtMs = entity.updatedAtMs
+                    )
+                )
+            }
+            launch {
+                repo.upsertProfileWatchlist(
+                    profileId = entity.profileId,
+                    listId = entity.watchlistId,
+                    name = entity.name,
+                    type = entity.source,
+                    ownerEmail = entity.ownerEmail,
+                    sourceListIds = sourceListIds,
+                    isRailEnabled = entity.showOnHome,
+                    isDeleted = entity.isDeleted,
+                    updatedAtMs = entity.updatedAtMs
+                )
+            }
+            if (syncRecords.isNotEmpty()) {
+                launch {
+                    repo.upsertProfileWatchlistItemsBatch(
+                        profileId = entity.profileId,
+                        listId = entity.watchlistId,
+                        items = syncRecords
+                    )
+                }
+            }
         }
     }
 

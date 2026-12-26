@@ -2813,24 +2813,49 @@ data class SmartFilterList(
  * consistently across the 11 curated home rails, Smart Lists, watchlists, and catalog results.
  */
 object EmberCardFilterEngine {
+    private fun parseDigitsDoubleOrNull(raw: String): Double? {
+        if (raw.isEmpty()) return null
+        var value = 0L
+        var foundDigit = false
+        for (i in raw.indices) {
+            val ch = raw[i]
+            if (ch in '0'..'9') {
+                foundDigit = true
+                value = value * 10L + (ch - '0')
+            }
+        }
+        return if (foundDigit) value.toDouble() else null
+    }
+
     fun resolveCachedServiceInfo(
         card: EmberCard,
         serviceCacheByKey: Map<String, CachedCardServiceInfo>
     ): CachedCardServiceInfo? {
         if (serviceCacheByKey.isEmpty()) return null
-        val mediaKey = card.toProgressMediaKey()
         var merged: CachedCardServiceInfo? = null
-        val keys = buildList {
-            if (card.key.isNotBlank()) add(card.key)
-            if (mediaKey.isNotBlank()) add(mediaKey)
-            if (card.tmdbId > 0) {
-                add(if (card.isShow) "tv_${card.tmdbId}" else "movie_${card.tmdbId}")
-                add(if (card.isShow) "show/${card.tmdbId}" else "movie/${card.tmdbId}")
+        if (card.key.isNotBlank()) {
+            serviceCacheByKey[card.key]?.let { merged = it }
+        }
+        val mediaKey = card.toProgressMediaKey()
+        if (mediaKey.isNotBlank() && mediaKey != card.key) {
+            serviceCacheByKey[mediaKey]?.let { hit ->
+                merged = if (merged == null) hit else merged!!.mergedWith(hit)
             }
         }
-        for (k in keys) {
-            val hit = serviceCacheByKey[k] ?: continue
-            merged = if (merged == null) hit else merged.mergedWith(hit)
+        val tmdbId = card.tmdbId
+        if (tmdbId > 0) {
+            val k1 = if (card.isShow) "tv_$tmdbId" else "movie_$tmdbId"
+            if (k1 != card.key && k1 != mediaKey) {
+                serviceCacheByKey[k1]?.let { hit ->
+                    merged = if (merged == null) hit else merged!!.mergedWith(hit)
+                }
+            }
+            val k2 = if (card.isShow) "show/$tmdbId" else "movie/$tmdbId"
+            if (k2 != card.key && k2 != mediaKey && k2 != k1) {
+                serviceCacheByKey[k2]?.let { hit ->
+                    merged = if (merged == null) hit else merged!!.mergedWith(hit)
+                }
+            }
         }
         return merged
     }
@@ -2844,6 +2869,45 @@ object EmberCardFilterEngine {
         todayIso: String = TraktFilterOptions.todayIsoDate(),
         serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap()
     ): Boolean {
+        val cleanQuery = if (query.isBlank()) "" else query.trim().lowercase(Locale.US)
+        val normalizedLangs = if (filters.langs.isEmpty()) emptySet() else {
+            filters.langs.mapTo(HashSet(filters.langs.size)) { it.trim().lowercase(Locale.US) }
+        }
+        val yearBounds = if (filters.decade == "recent" && filters.yearMin == null && filters.yearMax == null) {
+            null
+        } else {
+            filters.effectiveYearBounds()
+        }
+        return matchesPrecomputed(
+            card = card,
+            cleanQuery = cleanQuery,
+            filters = filters,
+            watchedKeys = watchedKeys,
+            watchlistedKeys = watchlistedKeys,
+            todayIso = todayIso,
+            serviceCacheByKey = serviceCacheByKey,
+            normalizedLangs = normalizedLangs,
+            effYearMin = yearBounds?.first,
+            effYearMax = yearBounds?.second,
+            tmdbMin = filters.effectiveTmdbRatingMin,
+            tmdbMax = filters.effectiveTmdbRatingMax
+        )
+    }
+
+    private fun matchesPrecomputed(
+        card: EmberCard,
+        cleanQuery: String,
+        filters: EmberFilters,
+        watchedKeys: Set<String>,
+        watchlistedKeys: Set<String>,
+        todayIso: String,
+        serviceCacheByKey: Map<String, CachedCardServiceInfo>,
+        normalizedLangs: Set<String>,
+        effYearMin: Int?,
+        effYearMax: Int?,
+        tmdbMin: Double?,
+        tmdbMax: Double?
+    ): Boolean {
         if (!filters.matchesCamPolicy(card)) return false
 
         when (filters.type) {
@@ -2852,23 +2916,27 @@ object EmberCardFilterEngine {
         }
 
         // Top Watched 3-option filter (Hide Watched / Show Watched / Show Only Watched) & Watchlisted toggle
-        val mediaKey = card.toProgressMediaKey()
-        val isCardWatched = mediaKey in watchedKeys || card.key in watchedKeys
-        when (filters.effectiveWatchedFilter) {
-            WatchedFilterMode.HIDE_WATCHED -> if (isCardWatched) return false
-            WatchedFilterMode.SHOW_ONLY_WATCHED -> if (!isCardWatched) return false
-            WatchedFilterMode.SHOW_WATCHED -> Unit
+        val effectiveWatchedFilter = filters.effectiveWatchedFilter
+        val needMediaKey = effectiveWatchedFilter != WatchedFilterMode.SHOW_WATCHED || !filters.showWatchlisted
+        val mediaKey = if (needMediaKey) card.toProgressMediaKey() else ""
+        if (effectiveWatchedFilter != WatchedFilterMode.SHOW_WATCHED) {
+            val isCardWatched = mediaKey in watchedKeys || card.key in watchedKeys
+            when (effectiveWatchedFilter) {
+                WatchedFilterMode.HIDE_WATCHED -> if (isCardWatched) return false
+                WatchedFilterMode.SHOW_ONLY_WATCHED -> if (!isCardWatched) return false
+                WatchedFilterMode.SHOW_WATCHED -> Unit
+            }
         }
         if (!filters.showWatchlisted && (mediaKey in watchlistedKeys || card.key in watchlistedKeys)) {
             return false
         }
 
-        val cleanQuery = query.trim().lowercase(Locale.US)
         if (cleanQuery.isNotEmpty()) {
-            val matchesTitle = card.title.lowercase(Locale.US).contains(cleanQuery)
-            val matchesGenre = card.genres.any { it.lowercase(Locale.US).contains(cleanQuery) }
-            val matchesYear = card.year?.toString()?.contains(cleanQuery) == true
-            val matchesStatus = card.catalogStatus?.lowercase(Locale.US)?.contains(cleanQuery) == true
+            val matchesTitle = card.title.contains(cleanQuery, ignoreCase = true)
+            val matchesGenre = !matchesTitle && card.genres.any { it.contains(cleanQuery, ignoreCase = true) }
+            val matchesYear = !matchesTitle && !matchesGenre && card.year?.toString()?.contains(cleanQuery) == true
+            val matchesStatus = !matchesTitle && !matchesGenre && !matchesYear &&
+                card.catalogStatus?.contains(cleanQuery, ignoreCase = true) == true
             if (!matchesTitle && !matchesGenre && !matchesYear && !matchesStatus) {
                 return false
             }
@@ -2876,9 +2944,15 @@ object EmberCardFilterEngine {
 
         if (filters.services.isNotEmpty()) {
             val cachedServiceInfo = resolveCachedServiceInfo(card, serviceCacheByKey)
-            val combinedServices = buildList {
-                addAll(card.services)
-                if (cachedServiceInfo != null) addAll(cachedServiceInfo.usStreamingServices)
+            val combinedServices = if (cachedServiceInfo == null || cachedServiceInfo.usStreamingServices.isEmpty()) {
+                card.services
+            } else if (card.services.isEmpty()) {
+                cachedServiceInfo.usStreamingServices
+            } else {
+                ArrayList<String>(card.services.size + cachedServiceInfo.usStreamingServices.size).apply {
+                    addAll(card.services)
+                    addAll(cachedServiceInfo.usStreamingServices)
+                }
             }
             val resolvedOriginating = card.originatingService().ifBlank {
                 cachedServiceInfo?.originatingService.orEmpty()
@@ -2917,9 +2991,9 @@ object EmberCardFilterEngine {
             }
         }
 
-        if (filters.langs.isNotEmpty() && !card.lang.isNullOrBlank()) {
+        if (normalizedLangs.isNotEmpty() && !card.lang.isNullOrBlank()) {
             val langNorm = card.lang.trim().lowercase(Locale.US)
-            if (filters.langs.none { it.trim().lowercase(Locale.US) == langNorm }) {
+            if (langNorm !in normalizedLangs) {
                 return false
             }
         }
@@ -2929,16 +3003,10 @@ object EmberCardFilterEngine {
             if (!TraktFilterOptions.isWithinRecent24Months(card.releaseDate, card.year, todayIso)) {
                 return false
             }
-        } else {
-            val (effYearMin, effYearMax) = filters.effectiveYearBounds()
-            effYearMin?.let { minY ->
-                val y = card.year ?: card.releaseDate?.take(4)?.toIntOrNull() ?: return false
-                if (y < minY) return false
-            }
-            effYearMax?.let { maxY ->
-                val y = card.year ?: card.releaseDate?.take(4)?.toIntOrNull() ?: return false
-                if (y > maxY) return false
-            }
+        } else if (effYearMin != null || effYearMax != null) {
+            val y = card.year ?: card.releaseDate?.take(4)?.toIntOrNull() ?: return false
+            if (effYearMin != null && y < effYearMin) return false
+            if (effYearMax != null && y > effYearMax) return false
         }
 
         // Runtime range (minutes)
@@ -2964,30 +3032,19 @@ object EmberCardFilterEngine {
         }
 
         // 0–10 TMDB Ratings filter (uses TMDB rating, falling back to card.imdb only when tmdbRating is absent)
-        val tmdbMin = filters.effectiveTmdbRatingMin
-        val tmdbMax = filters.effectiveTmdbRatingMax
-        val cardTmdbRating = card.tmdbRating?.takeIf { it > 0.0 } ?: card.imdb?.takeIf { it > 0.0 }
-        tmdbMin?.let { minRating ->
-            val rating = cardTmdbRating ?: return false
-            if (rating < minRating) return false
-        }
-        tmdbMax?.let { maxRating ->
-            if (maxRating < 10.0) {
-                val rating = cardTmdbRating ?: return false
-                if (rating > maxRating) return false
-            }
+        if (tmdbMin != null || (tmdbMax != null && tmdbMax < 10.0)) {
+            val rating = card.tmdbRating?.takeIf { it > 0.0 } ?: card.imdb?.takeIf { it > 0.0 } ?: return false
+            if (tmdbMin != null && rating < tmdbMin) return false
+            if (tmdbMax != null && tmdbMax < 10.0 && rating > tmdbMax) return false
         }
 
         // Explicit IMDb range if set separately
-        filters.imdbMin?.let { minRating ->
+        val imdbMin = filters.imdbMin
+        val imdbMax = filters.imdbMax
+        if (imdbMin != null || (imdbMax != null && imdbMax < 10.0)) {
             val rating = card.imdb?.takeIf { it > 0.0 } ?: return false
-            if (rating < minRating) return false
-        }
-        filters.imdbMax?.let { maxRating ->
-            if (maxRating < 10.0) {
-                val rating = card.imdb?.takeIf { it > 0.0 } ?: return false
-                if (rating > maxRating) return false
-            }
+            if (imdbMin != null && rating < imdbMin) return false
+            if (imdbMax != null && imdbMax < 10.0 && rating > imdbMax) return false
         }
 
         filters.rtMin?.let { minRt ->
@@ -2999,8 +3056,11 @@ object EmberCardFilterEngine {
             if (votes < minVotes) return false
         }
         if (filters.fourK) {
-            val q = card.quality.orEmpty().uppercase(Locale.US)
-            if (!q.contains("4K") && !q.contains("2160") && !q.contains("UHD")) {
+            val q = card.quality.orEmpty()
+            if (!q.contains("4K", ignoreCase = true) &&
+                !q.contains("2160", ignoreCase = true) &&
+                !q.contains("UHD", ignoreCase = true)
+            ) {
                 return false
             }
         }
@@ -3009,10 +3069,18 @@ object EmberCardFilterEngine {
     }
 
     private fun normalizedReleaseDateKey(releaseDate: String?, year: Int?): String? {
-        val clean = releaseDate?.trim()?.take(10).orEmpty()
-        if (clean.length == 10 && clean[4] == '-' && clean[7] == '-') return clean
-        if (clean.length >= 4 && clean.take(4).all { it.isDigit() }) return "${clean.take(4)}-01-01"
-        return year?.takeIf { it > 0 }?.let { String.format(Locale.US, "%04d-01-01", it) }
+        val raw = releaseDate?.trim().orEmpty()
+        if (raw.length >= 10 && raw[4] == '-' && raw[7] == '-') return raw.substring(0, 10)
+        if (raw.length >= 4 && raw[0].isDigit() && raw[1].isDigit() && raw[2].isDigit() && raw[3].isDigit()) {
+            return "${raw.substring(0, 4)}-01-01"
+        }
+        val y = year?.takeIf { it > 0 } ?: return null
+        return when {
+            y >= 1000 -> "$y-01-01"
+            y >= 100 -> "0$y-01-01"
+            y >= 10 -> "00$y-01-01"
+            else -> "000$y-01-01"
+        }
     }
 
     /**
@@ -3037,47 +3105,86 @@ object EmberCardFilterEngine {
         }
     }
 
+    private class CardSortEntry(
+        val card: EmberCard,
+        val titleKey: String,
+        val dateKey: String?,
+        val scoreKey: Double?
+    )
+
+    private class DiscoverSortEntry(
+        val item: com.example.data.repository.CuratedDiscoverItem,
+        val titleKey: String,
+        val dateKey: String?,
+        val scoreKey: Double?
+    )
+
     fun sortCards(
         cards: List<EmberCard>,
         option: EmberSortOption?,
         direction: EmberSortDirection = option?.defaultDirection ?: EmberSortDirection.DESC
     ): List<EmberCard> {
         if (option == null || cards.size <= 1) return cards
-        val comparator: Comparator<EmberCard> = when (option) {
-            EmberSortOption.ALPHABETICAL -> {
-                val base = compareBy<EmberCard> { it.title.trim().lowercase(Locale.US) }
-                if (direction == EmberSortDirection.ASC) base else base.reversed()
+        val asc = direction == EmberSortDirection.ASC
+        val entries = ArrayList<CardSortEntry>(cards.size)
+        for (c in cards) {
+            entries.add(
+                CardSortEntry(
+                    card = c,
+                    titleKey = if (option == EmberSortOption.ALPHABETICAL) {
+                        c.title.trim().lowercase(Locale.US)
+                    } else {
+                        c.title.lowercase(Locale.US)
+                    },
+                    dateKey = if (option == EmberSortOption.RELEASE_DATE) {
+                        normalizedReleaseDateKey(c.releaseDate, c.year)
+                    } else null,
+                    scoreKey = when (option) {
+                        EmberSortOption.IMDB_RATING,
+                        EmberSortOption.ROTTEN_TOMATOES,
+                        EmberSortOption.META_RATING -> resolveRatingScoreWithTraktFallback(
+                            option, c.imdb, c.rt, c.mc, c.traktRating
+                        )
+                        else -> null
+                    }
+                )
+            )
+        }
+        val comparator: Comparator<CardSortEntry> = when (option) {
+            EmberSortOption.ALPHABETICAL -> Comparator { a, b ->
+                if (asc) a.titleKey.compareTo(b.titleKey) else b.titleKey.compareTo(a.titleKey)
             }
             EmberSortOption.RELEASE_DATE -> Comparator { a, b ->
-                val da = normalizedReleaseDateKey(a.releaseDate, a.year)
-                val db = normalizedReleaseDateKey(b.releaseDate, b.year)
+                val da = a.dateKey
+                val db = b.dateKey
                 when {
-                    da == null && db == null -> a.title.lowercase(Locale.US).compareTo(b.title.lowercase(Locale.US))
+                    da == null && db == null -> a.titleKey.compareTo(b.titleKey)
                     da == null -> 1
                     db == null -> -1
                     else -> {
-                        val cmp = if (direction == EmberSortDirection.ASC) da.compareTo(db) else db.compareTo(da)
-                        if (cmp != 0) cmp else a.title.lowercase(Locale.US).compareTo(b.title.lowercase(Locale.US))
+                        val cmp = if (asc) da.compareTo(db) else db.compareTo(da)
+                        if (cmp != 0) cmp else a.titleKey.compareTo(b.titleKey)
                     }
                 }
             }
             EmberSortOption.IMDB_RATING,
             EmberSortOption.ROTTEN_TOMATOES,
             EmberSortOption.META_RATING -> Comparator { a, b ->
-                val sa = resolveRatingScoreWithTraktFallback(option, a.imdb, a.rt, a.mc, a.traktRating)
-                val sb = resolveRatingScoreWithTraktFallback(option, b.imdb, b.rt, b.mc, b.traktRating)
+                val sa = a.scoreKey
+                val sb = b.scoreKey
                 when {
-                    sa == null && sb == null -> a.title.lowercase(Locale.US).compareTo(b.title.lowercase(Locale.US))
+                    sa == null && sb == null -> a.titleKey.compareTo(b.titleKey)
                     sa == null -> 1
                     sb == null -> -1
                     else -> {
-                        val cmp = if (direction == EmberSortDirection.ASC) sa.compareTo(sb) else sb.compareTo(sa)
-                        if (cmp != 0) cmp else a.title.lowercase(Locale.US).compareTo(b.title.lowercase(Locale.US))
+                        val cmp = if (asc) sa.compareTo(sb) else sb.compareTo(sa)
+                        if (cmp != 0) cmp else a.titleKey.compareTo(b.titleKey)
                     }
                 }
             }
         }
-        return cards.sortedWith(comparator)
+        entries.sortWith(comparator)
+        return List(entries.size) { entries[it].card }
     }
 
     fun filterAndSort(
@@ -3089,16 +3196,38 @@ object EmberCardFilterEngine {
         todayIso: String = TraktFilterOptions.todayIsoDate(),
         serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap()
     ): List<EmberCard> {
-        val filtered = cards.filter {
-            matches(
-                card = it,
-                query = query,
-                filters = filters,
-                watchedKeys = watchedKeys,
-                watchlistedKeys = watchlistedKeys,
-                todayIso = todayIso,
-                serviceCacheByKey = serviceCacheByKey
-            )
+        if (cards.isEmpty()) return emptyList()
+        val resolvedTodayIso = todayIso.ifBlank { TraktFilterOptions.todayIsoDate() }
+        val cleanQuery = if (query.isBlank()) "" else query.trim().lowercase(Locale.US)
+        val normalizedLangs = if (filters.langs.isEmpty()) emptySet() else {
+            filters.langs.mapTo(HashSet(filters.langs.size)) { it.trim().lowercase(Locale.US) }
+        }
+        val yearBounds = if (filters.decade == "recent" && filters.yearMin == null && filters.yearMax == null) {
+            null
+        } else {
+            filters.effectiveYearBounds()
+        }
+        val tmdbMin = filters.effectiveTmdbRatingMin
+        val tmdbMax = filters.effectiveTmdbRatingMax
+        val filtered = ArrayList<EmberCard>(cards.size)
+        for (card in cards) {
+            if (matchesPrecomputed(
+                    card = card,
+                    cleanQuery = cleanQuery,
+                    filters = filters,
+                    watchedKeys = watchedKeys,
+                    watchlistedKeys = watchlistedKeys,
+                    todayIso = resolvedTodayIso,
+                    serviceCacheByKey = serviceCacheByKey,
+                    normalizedLangs = normalizedLangs,
+                    effYearMin = yearBounds?.first,
+                    effYearMax = yearBounds?.second,
+                    tmdbMin = tmdbMin,
+                    tmdbMax = tmdbMax
+                )
+            ) {
+                filtered.add(card)
+            }
         }
         val sortOpt = filters.activeSortOption
         return sortCards(filtered, sortOpt, filters.effectiveSortDirection)
@@ -3118,107 +3247,153 @@ object EmberCardFilterEngine {
         todayIso: String = TraktFilterOptions.todayIsoDate(),
         serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap()
     ): List<com.example.data.repository.CuratedDiscoverItem> {
-        val cleanQuery = query.trim().lowercase(Locale.US)
-        val filtered = items.filter { item ->
+        if (items.isEmpty()) return emptyList()
+        val resolvedTodayIso = todayIso.ifBlank { TraktFilterOptions.todayIsoDate() }
+        val cleanQuery = if (query.isBlank()) "" else query.trim().lowercase(Locale.US)
+        val normalizedLangs = if (filters.langs.isEmpty()) emptySet() else {
+            filters.langs.mapTo(HashSet(filters.langs.size)) { it.trim().lowercase(Locale.US) }
+        }
+        val yearBounds = if (filters.decade == "recent" && filters.yearMin == null && filters.yearMax == null) {
+            null
+        } else {
+            filters.effectiveYearBounds()
+        }
+        val tmdbMin = filters.effectiveTmdbRatingMin
+        val tmdbMax = filters.effectiveTmdbRatingMax
+        val effectiveCamFilter = filters.effectiveCamFilter
+        val filtered = ArrayList<com.example.data.repository.CuratedDiscoverItem>(items.size)
+        for (item in items) {
             val card = item.card
             val itemIsCam = item.isCam || card.isCamRelease
-            when (filters.effectiveCamFilter) {
-                CamFilterMode.HIDE_CAM -> if (itemIsCam) return@filter false
-                CamFilterMode.CAM_ONLY -> if (!itemIsCam) return@filter false
+            when (effectiveCamFilter) {
+                CamFilterMode.HIDE_CAM -> if (itemIsCam) continue
+                CamFilterMode.CAM_ONLY -> if (!itemIsCam) continue
                 CamFilterMode.SHOW_ALL -> Unit
             }
-            val mergedNetworks = if (item.networks.isNotEmpty()) {
-                (card.networks + item.networks).distinct()
+            val needsCopy = (itemIsCam && !card.isCam) ||
+                item.networks.isNotEmpty() ||
+                (card.releaseDate.isNullOrBlank() && item.releaseDate.isNotBlank()) ||
+                (card.imdb == null && item.imdbRating.isNotBlank()) ||
+                (card.rt == null && item.rottenTomatoes.isNotBlank()) ||
+                (card.mc == null && item.metascore.isNotBlank()) ||
+                (card.rated.isNullOrBlank() && item.mpaaRating.isNotBlank())
+            val effectiveCard = if (!needsCopy) {
+                card
             } else {
-                card.networks
+                val mergedNetworks = if (item.networks.isNotEmpty()) {
+                    if (card.networks.isEmpty()) item.networks else (card.networks + item.networks).distinct()
+                } else {
+                    card.networks
+                }
+                card.copy(
+                    isCam = itemIsCam || card.isCam,
+                    networks = mergedNetworks,
+                    releaseDate = card.releaseDate?.takeIf { it.isNotBlank() } ?: item.releaseDate.takeIf { it.isNotBlank() },
+                    imdb = card.imdb ?: item.imdbRating.toDoubleOrNull(),
+                    rt = card.rt ?: parseDigitsDoubleOrNull(item.rottenTomatoes),
+                    mc = card.mc ?: parseDigitsDoubleOrNull(item.metascore),
+                    rated = card.rated?.takeIf { it.isNotBlank() } ?: item.mpaaRating.takeIf { it.isNotBlank() }
+                )
             }
-            val effectiveCard = card.copy(
-                isCam = itemIsCam || card.isCam,
-                networks = mergedNetworks,
-                releaseDate = card.releaseDate?.takeIf { it.isNotBlank() } ?: item.releaseDate.takeIf { it.isNotBlank() },
-                imdb = card.imdb ?: item.imdbRating.toDoubleOrNull(),
-                rt = card.rt ?: item.rottenTomatoes.filter { it.isDigit() }.toDoubleOrNull(),
-                mc = card.mc ?: item.metascore.filter { it.isDigit() }.toDoubleOrNull(),
-                rated = card.rated?.takeIf { it.isNotBlank() } ?: item.mpaaRating.takeIf { it.isNotBlank() }
-            )
-            if (!matches(
+            if (!matchesPrecomputed(
                     card = effectiveCard,
-                    query = "",
+                    cleanQuery = "",
                     filters = filters,
                     watchedKeys = watchedKeys,
                     watchlistedKeys = watchlistedKeys,
-                    todayIso = todayIso,
-                    serviceCacheByKey = serviceCacheByKey
+                    todayIso = resolvedTodayIso,
+                    serviceCacheByKey = serviceCacheByKey,
+                    normalizedLangs = normalizedLangs,
+                    effYearMin = yearBounds?.first,
+                    effYearMax = yearBounds?.second,
+                    tmdbMin = tmdbMin,
+                    tmdbMax = tmdbMax
                 )
             ) {
-                return@filter false
+                continue
             }
             if (cleanQuery.isNotEmpty()) {
                 val matchesText =
-                    card.title.lowercase(Locale.US).contains(cleanQuery) ||
-                        item.overview.lowercase(Locale.US).contains(cleanQuery) ||
-                        card.genres.any { it.lowercase(Locale.US).contains(cleanQuery) } ||
-                        item.networks.any { it.lowercase(Locale.US).contains(cleanQuery) } ||
-                        item.sourceReason.lowercase(Locale.US).contains(cleanQuery) ||
-                        item.director.lowercase(Locale.US).contains(cleanQuery) ||
-                        item.topCast.any { it.lowercase(Locale.US).contains(cleanQuery) } ||
+                    card.title.contains(cleanQuery, ignoreCase = true) ||
+                        item.overview.contains(cleanQuery, ignoreCase = true) ||
+                        card.genres.any { it.contains(cleanQuery, ignoreCase = true) } ||
+                        item.networks.any { it.contains(cleanQuery, ignoreCase = true) } ||
+                        item.sourceReason.contains(cleanQuery, ignoreCase = true) ||
+                        item.director.contains(cleanQuery, ignoreCase = true) ||
+                        item.topCast.any { it.contains(cleanQuery, ignoreCase = true) } ||
                         card.year?.toString()?.contains(cleanQuery) == true
-                if (!matchesText) return@filter false
+                if (!matchesText) continue
             }
-            true
+            filtered.add(item)
         }
 
         val sortOpt = filters.activeSortOption ?: return filtered
-        val direction = filters.effectiveSortDirection
-        val comparator: Comparator<com.example.data.repository.CuratedDiscoverItem> = when (sortOpt) {
-            EmberSortOption.ALPHABETICAL -> {
-                val base = compareBy<com.example.data.repository.CuratedDiscoverItem> {
-                    it.card.title.trim().lowercase(Locale.US)
-                }
-                if (direction == EmberSortDirection.ASC) base else base.reversed()
+        if (filtered.size <= 1) return filtered
+        val asc = filters.effectiveSortDirection == EmberSortDirection.ASC
+        val entries = ArrayList<DiscoverSortEntry>(filtered.size)
+        for (item in filtered) {
+            val card = item.card
+            entries.add(
+                DiscoverSortEntry(
+                    item = item,
+                    titleKey = if (sortOpt == EmberSortOption.ALPHABETICAL) {
+                        card.title.trim().lowercase(Locale.US)
+                    } else {
+                        card.title.lowercase(Locale.US)
+                    },
+                    dateKey = if (sortOpt == EmberSortOption.RELEASE_DATE) {
+                        normalizedReleaseDateKey(card.releaseDate ?: item.releaseDate, card.year)
+                    } else null,
+                    scoreKey = when (sortOpt) {
+                        EmberSortOption.IMDB_RATING,
+                        EmberSortOption.ROTTEN_TOMATOES,
+                        EmberSortOption.META_RATING -> resolveRatingScoreWithTraktFallback(
+                            option = sortOpt,
+                            imdb = card.imdb ?: item.imdbRating.toDoubleOrNull(),
+                            rt = card.rt ?: parseDigitsDoubleOrNull(item.rottenTomatoes),
+                            meta = card.mc ?: parseDigitsDoubleOrNull(item.metascore),
+                            trakt = card.traktRating
+                        )
+                        else -> null
+                    }
+                )
+            )
+        }
+        val comparator: Comparator<DiscoverSortEntry> = when (sortOpt) {
+            EmberSortOption.ALPHABETICAL -> Comparator { a, b ->
+                if (asc) a.titleKey.compareTo(b.titleKey) else b.titleKey.compareTo(a.titleKey)
             }
             EmberSortOption.RELEASE_DATE -> Comparator { a, b ->
-                val da = normalizedReleaseDateKey(a.card.releaseDate ?: a.releaseDate, a.card.year)
-                val db = normalizedReleaseDateKey(b.card.releaseDate ?: b.releaseDate, b.card.year)
+                val da = a.dateKey
+                val db = b.dateKey
                 when {
-                    da == null && db == null -> a.card.title.lowercase(Locale.US).compareTo(b.card.title.lowercase(Locale.US))
+                    da == null && db == null -> a.titleKey.compareTo(b.titleKey)
                     da == null -> 1
                     db == null -> -1
                     else -> {
-                        val cmp = if (direction == EmberSortDirection.ASC) da.compareTo(db) else db.compareTo(da)
-                        if (cmp != 0) cmp else a.card.title.lowercase(Locale.US).compareTo(b.card.title.lowercase(Locale.US))
+                        val cmp = if (asc) da.compareTo(db) else db.compareTo(da)
+                        if (cmp != 0) cmp else a.titleKey.compareTo(b.titleKey)
                     }
                 }
             }
             EmberSortOption.IMDB_RATING,
             EmberSortOption.ROTTEN_TOMATOES,
             EmberSortOption.META_RATING -> Comparator { a, b ->
-                val sa = resolveRatingScoreWithTraktFallback(
-                    option = sortOpt,
-                    imdb = a.card.imdb ?: a.imdbRating.toDoubleOrNull(),
-                    rt = a.card.rt ?: a.rottenTomatoes.filter { it.isDigit() }.toDoubleOrNull(),
-                    meta = a.card.mc ?: a.metascore.filter { it.isDigit() }.toDoubleOrNull(),
-                    trakt = a.card.traktRating
-                )
-                val sb = resolveRatingScoreWithTraktFallback(
-                    option = sortOpt,
-                    imdb = b.card.imdb ?: b.imdbRating.toDoubleOrNull(),
-                    rt = b.card.rt ?: b.rottenTomatoes.filter { it.isDigit() }.toDoubleOrNull(),
-                    meta = b.card.mc ?: b.metascore.filter { it.isDigit() }.toDoubleOrNull(),
-                    trakt = b.card.traktRating
-                )
+                val sa = a.scoreKey
+                val sb = b.scoreKey
                 when {
-                    sa == null && sb == null -> a.card.title.lowercase(Locale.US).compareTo(b.card.title.lowercase(Locale.US))
+                    sa == null && sb == null -> a.titleKey.compareTo(b.titleKey)
                     sa == null -> 1
                     sb == null -> -1
                     else -> {
-                        val cmp = if (direction == EmberSortDirection.ASC) sa.compareTo(sb) else sb.compareTo(sa)
-                        if (cmp != 0) cmp else a.card.title.lowercase(Locale.US).compareTo(b.card.title.lowercase(Locale.US))
+                        val cmp = if (asc) sa.compareTo(sb) else sb.compareTo(sa)
+                        if (cmp != 0) cmp else a.titleKey.compareTo(b.titleKey)
                     }
                 }
             }
         }
-        return filtered.sortedWith(comparator)
+        entries.sortWith(comparator)
+        return List(entries.size) { entries[it].item }
     }
 }
 

@@ -1157,18 +1157,27 @@ class MetadataRepository(
             .filter { it.seasonNumber > 0 && it.episodeCount > 0 }
             .maxOfOrNull { it.seasonNumber } ?: 0
 
-        seasonsToSync.forEach { season ->
-            fetchAndSyncSeasonEpisodes(
-                showMediaKey = showMediaKey,
-                tmdbId = tmdbId,
-                seasonNumber = season.seasonNumber,
-                showImdbId = imdbId,
-                watchProgressRepo = watchProgressRepo,
-                preWatchedKeys = preWatchedKeys,
-                showStatus = tv.status,
-                lastMainSeasonNumber = lastMainSeasonNumber,
-                todayIso = todayIso
-            )
+        val seasonSyncSemaphore = Semaphore(3)
+        coroutineScope {
+            seasonsToSync.map { season ->
+                async {
+                    if (!isActive) return@async
+                    seasonSyncSemaphore.withPermit {
+                        if (!isActive) return@withPermit
+                        fetchAndSyncSeasonEpisodes(
+                            showMediaKey = showMediaKey,
+                            tmdbId = tmdbId,
+                            seasonNumber = season.seasonNumber,
+                            showImdbId = imdbId,
+                            watchProgressRepo = watchProgressRepo,
+                            preWatchedKeys = preWatchedKeys,
+                            showStatus = tv.status,
+                            lastMainSeasonNumber = lastMainSeasonNumber,
+                            todayIso = todayIso
+                        )
+                    }
+                }
+            }.awaitAll()
         }
         imdbId
     }

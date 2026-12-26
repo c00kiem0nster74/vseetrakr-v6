@@ -214,31 +214,33 @@ class FirestoreSyncRepository(
             val safeMediaType = if (mediaType.equals("SHOW", true) || mediaType.equals("tv", true)) "SHOW" else "MOVIE"
             val safeTitle = title.trim().take(200).ifBlank { "Untitled" }
             val nowMs = System.currentTimeMillis()
-            val exists = ref.get().await().exists()
-            if (exists) {
-                ref.update(
-                    mapOf(
-                        "rating" to rating.toLong(),
-                        "title" to safeTitle,
-                        "updatedAtMs" to nowMs,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                ref.set(
-                    mapOf(
-                        "userId" to uid,
-                        "profileId" to safeProfile,
-                        "mediaKey" to safeKey,
-                        "mediaType" to safeMediaType,
-                        "tmdbId" to tmdbId.coerceAtLeast(0).toLong(),
-                        "title" to safeTitle,
-                        "rating" to rating.toLong(),
-                        "updatedAtMs" to nowMs,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val updatePayload = mapOf(
+                "rating" to rating.toLong(),
+                "title" to safeTitle,
+                "updatedAtMs" to nowMs,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            try {
+                ref.update(updatePayload).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    ref.set(
+                        mapOf(
+                            "userId" to uid,
+                            "profileId" to safeProfile,
+                            "mediaKey" to safeKey,
+                            "mediaType" to safeMediaType,
+                            "tmdbId" to tmdbId.coerceAtLeast(0).toLong(),
+                            "title" to safeTitle,
+                            "rating" to rating.toLong(),
+                            "updatedAtMs" to nowMs,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    throw e
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -944,47 +946,39 @@ class FirestoreSyncRepository(
             val safeId = sanitizeDocId(doc.watchlistId)
             val ref = db.collection("users").document(uid).collection("watchlists").document(safeId)
             path = ref.path
-            val exists = ref.get().await().exists()
             val safeItemsJson = doc.itemsJson.take(195_000)
-            if (exists) {
-                ref.update(
-                    mapOf(
-                        "name" to doc.name.trim().take(80).ifBlank { "Watchlist" },
-                        "description" to doc.description.trim().take(300),
-                        "iconKey" to "bookmark",
-                        "itemCount" to doc.itemCount.coerceIn(0, 10_000).toLong(),
-                        "showOnHome" to doc.showOnHome,
-                        "homeOrder" to doc.homeOrder.coerceIn(0, 1000).toLong(),
-                        "source" to doc.source.take(32).ifBlank { "local" },
-                        "traktListId" to doc.traktListId.take(80),
-                        "traktSlug" to doc.traktSlug.take(120),
-                        "isVipList" to doc.isVipList,
-                        "itemsJson" to safeItemsJson,
-                        "updatedAtMs" to doc.updatedAtMs.coerceAtLeast(0L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                ref.set(
-                    mapOf(
-                        "userId" to uid,
-                        "profileId" to profileId.take(64).ifBlank { "prof_main" },
-                        "name" to doc.name.trim().take(80).ifBlank { "Watchlist" },
-                        "description" to doc.description.trim().take(300),
-                        "iconKey" to "bookmark",
-                        "itemCount" to doc.itemCount.coerceIn(0, 10_000).toLong(),
-                        "showOnHome" to doc.showOnHome,
-                        "homeOrder" to doc.homeOrder.coerceIn(0, 1000).toLong(),
-                        "source" to doc.source.take(32).ifBlank { "local" },
-                        "traktListId" to doc.traktListId.take(80),
-                        "traktSlug" to doc.traktSlug.take(120),
-                        "isVipList" to doc.isVipList,
-                        "itemsJson" to safeItemsJson,
-                        "updatedAtMs" to doc.updatedAtMs.coerceAtLeast(0L),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val safeName = doc.name.trim().take(80).ifBlank { "Watchlist" }
+            val safeDesc = doc.description.trim().take(300)
+            val safeSource = doc.source.take(32).ifBlank { "local" }
+            val updatePayload = mapOf(
+                "name" to safeName,
+                "description" to safeDesc,
+                "iconKey" to "bookmark",
+                "itemCount" to doc.itemCount.coerceIn(0, 10_000).toLong(),
+                "showOnHome" to doc.showOnHome,
+                "homeOrder" to doc.homeOrder.coerceIn(0, 1000).toLong(),
+                "source" to safeSource,
+                "traktListId" to doc.traktListId.take(80),
+                "traktSlug" to doc.traktSlug.take(120),
+                "isVipList" to doc.isVipList,
+                "itemsJson" to safeItemsJson,
+                "updatedAtMs" to doc.updatedAtMs.coerceAtLeast(0L),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            try {
+                ref.update(updatePayload).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    ref.set(
+                        updatePayload + mapOf(
+                            "userId" to uid,
+                            "profileId" to profileId.take(64).ifBlank { "prof_main" },
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    throw e
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1033,7 +1027,6 @@ class FirestoreSyncRepository(
             val safeKey = sanitizeDocId(doc.mediaKey)
             val ref = db.collection("users").document(uid).collection("progress").document(safeKey)
             path = ref.path
-            val exists = ref.get().await().exists()
             val safeMediaType = if (doc.mediaType.equals("SHOW", true) || doc.mediaType.equals("tv", true)) "SHOW" else "MOVIE"
             val baseMap = mutableMapOf<String, Any>(
                 "mediaType" to safeMediaType,
@@ -1050,13 +1043,17 @@ class FirestoreSyncRepository(
             )
             doc.lastWatchedAtMs?.takeIf { it >= 0L }?.let { baseMap["lastWatchedAtMs"] = it }
 
-            if (exists) {
+            try {
                 ref.update(baseMap).await()
-            } else {
-                baseMap["userId"] = uid
-                baseMap["mediaKey"] = safeKey.take(100)
-                baseMap["createdAt"] = FieldValue.serverTimestamp()
-                ref.set(baseMap).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    baseMap["userId"] = uid
+                    baseMap["mediaKey"] = safeKey.take(100)
+                    baseMap["createdAt"] = FieldValue.serverTimestamp()
+                    ref.set(baseMap).await()
+                } else {
+                    throw e
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1797,6 +1794,51 @@ class FirestoreSyncRepository(
                     ),
                     SetOptions.merge()
                 ).await()
+            true
+        }.getOrDefault(false)
+    }
+
+    suspend fun upsertProfileWatchlistItemsBatch(
+        profileId: String,
+        listId: String,
+        items: List<WatchlistItemSyncRecord>
+    ): Boolean {
+        if (items.isEmpty()) return true
+        val firestore = dbOrNull ?: return false
+        val uid = auth?.currentUser?.uid ?: return false
+        val safeProfile = sanitizeDocId(profileId)
+        val safeListId = sanitizeDocId(listId)
+        val itemsCollection = firestore.collection("users").document(uid)
+            .collection("profiles").document(safeProfile)
+            .collection("watchlists").document(safeListId)
+            .collection("items")
+        return runCatching {
+            items.chunked(400).forEach { chunk ->
+                val batch = firestore.batch()
+                chunk.forEach { item ->
+                    val safeItemKey = sanitizeDocId(item.itemKey.ifBlank { item.canonicalKey })
+                    val docRef = itemsCollection.document(safeItemKey)
+                    batch.set(
+                        docRef,
+                        mapOf(
+                            "userId" to uid,
+                            "profileId" to safeProfile,
+                            "listId" to safeListId,
+                            "canonicalKey" to item.canonicalKey.ifBlank { safeItemKey }.take(120),
+                            "tmdbId" to item.tmdbId.coerceAtLeast(0).toLong(),
+                            "imdbId" to item.imdbId.trim().take(32),
+                            "mediaType" to item.mediaType.trim().lowercase().take(16).ifBlank { "movie" },
+                            "title" to item.title.trim().take(200),
+                            "year" to item.year.coerceIn(0, 3000).toLong(),
+                            "addedAtMs" to item.addedAtMs,
+                            "updatedAtMs" to item.updatedAtMs,
+                            "isRemoved" to item.isRemoved
+                        ),
+                        SetOptions.merge()
+                    )
+                }
+                batch.commit().await()
+            }
             true
         }.getOrDefault(false)
     }

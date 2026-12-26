@@ -1011,7 +1011,6 @@ private fun EmberScreenHost(
             onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
             onOpenManageLists = viewModel::openConfigureHomeWatchlists,
             onSyncNow = {
-                viewModel.syncAllSyncedDataOnAppOpen(force = true)
                 viewModel.syncAllCloudAndTraktNow()
                 viewModel.loadCatalog(reset = true)
             },

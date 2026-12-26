@@ -135,27 +135,26 @@ fun Modifier.tvSelectionOutline(
         animationSpec = tween(durationMillis = 110),
         label = "tvSelectionOutlineColor"
     )
-    val animatedScale by animateFloatAsState(
-        targetValue = if (isFocused) focusScale else 1.0f,
-        animationSpec = tween(durationMillis = 110),
-        label = "tvSelectionOutlineScale"
-    )
+    val scaleModifier = if (focusScale != 1.0f) {
+        val animatedScale by animateFloatAsState(
+            targetValue = if (isFocused) focusScale else 1.0f,
+            animationSpec = tween(durationMillis = 110),
+            label = "tvSelectionOutlineScale"
+        )
+        Modifier.graphicsLayer {
+            scaleX = animatedScale
+            scaleY = animatedScale
+        }
+    } else {
+        Modifier
+    }
 
     this
         .zIndex(if (isFocused) 2f else 0f)
         .onFocusChanged { state ->
             isFocused = if (observeChildFocus) state.hasFocus else state.isFocused
         }
-        .then(
-            if (focusScale != 1.0f || animatedScale != 1.0f) {
-                Modifier.graphicsLayer {
-                    scaleX = animatedScale
-                    scaleY = animatedScale
-                }
-            } else {
-                Modifier
-            }
-        )
+        .then(scaleModifier)
         .drawWithContent {
             drawContent()
             drawSafeFocusOutline(
@@ -187,24 +186,23 @@ fun Modifier.tvFocusBorderOverlay(
         animationSpec = tween(durationMillis = 110),
         label = "tvFocusBorderOverlayColor"
     )
-    val animatedScale by animateFloatAsState(
-        targetValue = if (focused) focusScale else 1.0f,
-        animationSpec = tween(durationMillis = 110),
-        label = "tvFocusBorderOverlayScale"
-    )
+    val scaleModifier = if (focusScale != 1.0f) {
+        val animatedScale by animateFloatAsState(
+            targetValue = if (focused) focusScale else 1.0f,
+            animationSpec = tween(durationMillis = 110),
+            label = "tvFocusBorderOverlayScale"
+        )
+        Modifier.graphicsLayer {
+            scaleX = animatedScale
+            scaleY = animatedScale
+        }
+    } else {
+        Modifier
+    }
 
     this
         .zIndex(if (focused) 2f else 0f)
-        .then(
-            if (focusScale != 1.0f || animatedScale != 1.0f) {
-                Modifier.graphicsLayer {
-                    scaleX = animatedScale
-                    scaleY = animatedScale
-                }
-            } else {
-                Modifier
-            }
-        )
+        .then(scaleModifier)
         .drawWithContent {
             drawContent()
             drawSafeFocusOutline(
