@@ -64,8 +64,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -178,7 +180,7 @@ fun EmberDiscoverScreen(
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
     val filterButtonFocusRequester = rememberAttachedFocusRequester()
     val cardFocusRequesters = remember { mutableMapOf<String, AttachedFocusRequester>() }
-    var lastOpenedCardIndex by remember { mutableStateOf(-1) }
+    var lastOpenedCardIndex by rememberSaveable { mutableIntStateOf(-1) }
     var wasFiltersDrawerOpen by remember { mutableStateOf(state.showTraktFiltersDrawer) }
     val activeDiscoverReturnTarget = remember(pendingReturnTarget) {
         pendingReturnTarget?.takeIf { it.screen == EmberScreen.Discover }
@@ -363,10 +365,19 @@ fun EmberDiscoverScreen(
         }
     }
 
-    // Restore focus directly back to the previously opened/long-pressed card (or next/preceding/fallback)
-    LaunchedEffect(activeDiscoverReturnTarget?.token, filteredItems.size) {
+    // Restore focus directly back to the previously opened/long-pressed card (or left-neighbor/fallback)
+    LaunchedEffect(activeDiscoverReturnTarget?.token, filteredItems.size, state.isDiscoverLoading) {
         val target = activeDiscoverReturnTarget ?: return@LaunchedEffect
         val cardKeys = filteredItems.map { it.card.key }
+        if (cardKeys.isEmpty()) {
+            if (state.isDiscoverLoading) {
+                return@LaunchedEffect
+            }
+            repeat(4) { withFrameNanos { } }
+            onConsumeReturnTarget()
+            filterButtonFocusRequester.safeRequestFocusAfterFrame()
+            return@LaunchedEffect
+        }
         val prevIdx = if (target.itemIndex >= 0) target.itemIndex else lastOpenedCardIndex
         val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
             cardKeys = cardKeys,
@@ -378,18 +389,23 @@ fun EmberDiscoverScreen(
             val resolvedKey = cardKeys[resolvedIdx]
             onItemFocused(filteredItems[resolvedIdx])
             runCatching { gridState.scrollToItem(resolvedIdx) }
-            val focused = requestAttachedFocusForKey(
+            var focused = requestAttachedFocusForKey(
                 key = resolvedKey,
                 requesters = cardFocusRequesters,
                 maxFrames = 8
             )
             if (!focused) {
-                filterButtonFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
+                runCatching { gridState.scrollToItem(resolvedIdx) }
+                focused = requestAttachedFocusForKey(
+                    key = resolvedKey,
+                    requesters = cardFocusRequesters,
+                    maxFrames = 8
+                )
             }
-        } else {
-            filterButtonFocusRequester.safeRequestFocusAfterFrame()
+            if (focused) {
+                onConsumeReturnTarget()
+            }
         }
-        onConsumeReturnTarget()
     }
 
     Column(
@@ -493,7 +509,8 @@ fun EmberDiscoverScreen(
             refreshTestTag = "discover_refresh_button",
             refreshContentDescription = "Refresh",
             filterButtonAttachedRequester = filterButtonFocusRequester,
-            resolveDownFocusRequester = resolveTopBarDownTarget
+            resolveDownFocusRequester = resolveTopBarDownTarget,
+            suppressEntryFocus = activeDiscoverReturnTarget != null
         )
 
         if (isAdvancedFiltersExpanded && !isTheatreGuideMode) {

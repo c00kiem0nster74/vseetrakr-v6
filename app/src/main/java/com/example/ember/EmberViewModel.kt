@@ -1186,6 +1186,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         searchJob?.cancel()
         searchJob = null
         streamingNowController.cancelActiveFill()
+        activeDrillDownOrigin = null
         _uiState.update { state ->
             state.copy(
                 query = "",
@@ -1989,8 +1990,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         activeEpisodesObserveJob?.cancel()
         activeMetadataJob?.cancel()
         val currentBeforeOpen = _uiState.value
-        val preserveCalendarOrigin = activeDrillDownOrigin?.screen == EmberScreen.Calendar
-        if (!preserveCalendarOrigin && (activeDrillDownOrigin == null || activeDrillDownOrigin?.cardKey != card.key)) {
+        val preserveExistingOrigin = activeDrillDownOrigin != null && (
+            activeDrillDownOrigin?.screen == EmberScreen.Calendar ||
+                activeDrillDownOrigin?.cardKey == card.key ||
+                currentBeforeOpen.activeCard != null
+            )
+        if (!preserveExistingOrigin) {
             activeDrillDownOrigin = DrillDownReturnTarget(
                 screen = currentBeforeOpen.currentScreen,
                 listKey = when (currentBeforeOpen.currentScreen) {
@@ -2246,7 +2251,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         activeEpisodesObserveJob?.cancel()
         activeMetadataJob?.cancel()
         personProfileJob?.cancel()
-        val returnTarget = activeDrillDownOrigin?.copy(token = System.nanoTime())
+        val returnTarget = (activeDrillDownOrigin ?: _uiState.value.pendingDrillDownReturn)
+            ?.copy(token = System.nanoTime())
         activeDrillDownOrigin = null
         _uiState.update {
             it.copy(

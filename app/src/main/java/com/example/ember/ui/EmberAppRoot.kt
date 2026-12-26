@@ -477,6 +477,7 @@ fun EmberAppRoot(
                                     enter = {
                                         when {
                                             hasModalOverlayOpen -> FocusRequester.Cancel
+                                            state.pendingDrillDownReturn != null -> FocusRequester.Default
                                             mainPaneEntryRequester.isAttached -> mainPaneEntryRequester.requester
                                             else -> FocusRequester.Default
                                         }

@@ -3497,11 +3497,11 @@ fun resolveReturnFocusIndex(
     if (cardKeys.isEmpty()) return -1
     val exactIdx = cardKeys.indexOf(targetCardKey)
     if (exactIdx >= 0) return exactIdx
-    if (previousIndex < 0) return 0
+    val clampedPrev = previousIndex.coerceAtLeast(0)
     return if (preferNextOnRemoval) {
-        previousIndex.coerceIn(0, cardKeys.lastIndex)
+        clampedPrev.coerceIn(0, cardKeys.lastIndex)
     } else {
-        (previousIndex - 1).coerceIn(0, cardKeys.lastIndex)
+        (clampedPrev - 1).coerceIn(0, cardKeys.lastIndex)
     }
 }
 

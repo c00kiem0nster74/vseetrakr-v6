@@ -138,6 +138,7 @@ fun PersonalRatingChip(
     }
 
     if (showPicker) {
+        BackHandler(enabled = true) { showPicker = false }
         PersonalRatingPickerDialog(
             title = title,
             currentScore = currentScore,

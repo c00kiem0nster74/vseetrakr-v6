@@ -187,12 +187,10 @@ fun EmberTitleOverlay(
     var showExtendedInfoModal by remember(card.key) { mutableStateOf(false) }
     var showInlineTrailer by remember(card.key) { mutableStateOf(false) }
     var showSeasonBatchDialog by remember(card.key) { mutableStateOf(false) }
+    var selectedShowReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
+    var selectedMovieReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
+    var showMovieInfoDialog by remember(card.key) { mutableStateOf(false) }
     var focusedEpisodePair by remember(card.key) { mutableStateOf<Pair<Int, Int>?>(null) }
-
-    BackHandler(
-        enabled = !showInlineTrailer && !showExtendedInfoModal && !showWatchlistModal && !showSeasonBatchDialog,
-        onBack = onClose
-    )
 
     val episodeListState = rememberLazyListState()
     val showHeaderScrollState = rememberScrollState()
@@ -318,10 +316,48 @@ fun EmberTitleOverlay(
     val seasonDropdownFocusRequester = remember(card.key) { FocusRequester() }
 
     val isShowWithEpisodes = card.isShow && state.activeSeasons.isNotEmpty()
+    val hasVisibleInlineTrailer = showInlineTrailer && !resolvedTrailerKey.isNullOrBlank()
+    val hasVisibleSeasonBatchDialog = showSeasonBatchDialog && activeSeason != null
+    val hasVisibleShowOverview = showShowOverviewPage && card.isShow
+    val hasVisibleExtendedInfo = showExtendedInfoModal && card.isShow && !isShowWithEpisodes
+
+    // Single authoritative BackHandler for EmberTitleOverlay:
+    // Closes any visibly open sub-dialog/overlay cleanly on Back; otherwise immediately
+    // dismisses EmberTitleOverlay on a single Back press.
+    BackHandler(enabled = true) {
+        when {
+            hasVisibleInlineTrailer -> showInlineTrailer = false
+            hasVisibleSeasonBatchDialog -> showSeasonBatchDialog = false
+            showWatchlistModal -> showWatchlistModal = false
+            selectedShowReview != null -> selectedShowReview = null
+            selectedMovieReview != null -> selectedMovieReview = null
+            showMovieInfoDialog -> showMovieInfoDialog = false
+            hasVisibleShowOverview -> showShowOverviewPage = false
+            hasVisibleExtendedInfo -> showExtendedInfoModal = false
+            else -> {
+                showInlineTrailer = false
+                showExtendedInfoModal = false
+                showShowOverviewPage = false
+                showWatchlistModal = false
+                showSeasonBatchDialog = false
+                selectedShowReview = null
+                selectedMovieReview = null
+                showMovieInfoDialog = false
+                onClose()
+            }
+        }
+    }
 
     // Track overlay/dialog dismissals so focus is cleanly restored one frame later without crashing
     var wasSubOverlayOpen by remember(card.key) { mutableStateOf(false) }
-    val anySubOverlayOpen = showInlineTrailer || showShowOverviewPage || showWatchlistModal || showSeasonBatchDialog
+    val anySubOverlayOpen = hasVisibleInlineTrailer ||
+        hasVisibleShowOverview ||
+        showWatchlistModal ||
+        hasVisibleSeasonBatchDialog ||
+        hasVisibleExtendedInfo ||
+        selectedShowReview != null ||
+        selectedMovieReview != null ||
+        showMovieInfoDialog
     LaunchedEffect(anySubOverlayOpen) {
         if (wasSubOverlayOpen && !anySubOverlayOpen) {
             val restored = if (isShowWithEpisodes) {
@@ -345,6 +381,11 @@ fun EmberTitleOverlay(
         showInlineTrailer = false
         showExtendedInfoModal = false
         showShowOverviewPage = false
+        showWatchlistModal = false
+        showSeasonBatchDialog = false
+        selectedShowReview = null
+        selectedMovieReview = null
+        showMovieInfoDialog = false
         appliedInitialSeasonFocus = false
         if (isShowWithEpisodes) {
             showHeaderScrollState.scrollTo(0)
@@ -497,7 +538,9 @@ fun EmberTitleOverlay(
                 onLaunchEpisodeVodUltra = { s, e -> onLaunchVodUltra(card, s, e) },
                 onToggleEpisodeWatched = { sNum, eNum -> onToggleEpisodeWatched(card, sNum, eNum) },
                 personalRating = state.personalRatingFor(card),
-                onSetPersonalRating = { score -> onSetPersonalRating(card, score) }
+                onSetPersonalRating = { score -> onSetPersonalRating(card, score) },
+                selectedShowReview = selectedShowReview,
+                onSelectShowReview = { selectedShowReview = it }
             )
         } else if (!card.isShow) {
             MovieReferenceDetailLayout(
@@ -529,7 +572,11 @@ fun EmberTitleOverlay(
                 onRemoveFromContinueWatching = onRemoveFromContinueWatching,
                 onOpenPersonProfile = onOpenPersonProfile,
                 personalRating = state.personalRatingFor(card),
-                onSetPersonalRating = { score -> onSetPersonalRating(card, score) }
+                onSetPersonalRating = { score -> onSetPersonalRating(card, score) },
+                selectedReviewForDialog = selectedMovieReview,
+                onSelectReviewForDialog = { selectedMovieReview = it },
+                showMovieInfoDialog = showMovieInfoDialog,
+                onSetShowMovieInfoDialog = { showMovieInfoDialog = it }
             )
         } else {
             // TV Show while seasons are still loading
@@ -608,7 +655,6 @@ fun EmberTitleOverlay(
     // Uses a strictly opaque black backing beneath the player (no semi-transparent scrim or Surface clip)
     // so hardware-accelerated WebView video frames composite reliably on Android 14 TV boxes.
     if (showInlineTrailer && !resolvedTrailerKey.isNullOrBlank()) {
-        BackHandler(enabled = true) { showInlineTrailer = false }
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -778,10 +824,11 @@ private fun TvShowReferenceDetailLayout(
     onLaunchEpisodeVodUltra: (EmberSeason, EmberEpisode) -> Unit,
     onToggleEpisodeWatched: (Int, Int) -> Unit,
     personalRating: Int? = null,
-    onSetPersonalRating: (Int?) -> Unit = {}
+    onSetPersonalRating: (Int?) -> Unit = {},
+    selectedShowReview: com.example.data.repository.UserReviewItem? = null,
+    onSelectShowReview: (com.example.data.repository.UserReviewItem?) -> Unit = {}
 ) {
     val header = state.activeImdbHeaderBar
-    var selectedShowReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
     val showReviews = remember(header?.reviews) {
         header?.reviews.orEmpty().filter { it.content.isNotBlank() }
     }
@@ -1480,7 +1527,7 @@ private fun TvShowReferenceDetailLayout(
                                 ) { review ->
                                     MovieReviewSnippetCard(
                                         review = review,
-                                        onClick = { selectedShowReview = review }
+                                        onClick = { onSelectShowReview(review) }
                                     )
                                 }
                             }
@@ -1495,7 +1542,7 @@ private fun TvShowReferenceDetailLayout(
         MovieReviewReaderDialog(
             review = review,
             movieTitle = card.title,
-            onDismiss = { selectedShowReview = null }
+            onDismiss = { onSelectShowReview(null) }
         )
     }
 }

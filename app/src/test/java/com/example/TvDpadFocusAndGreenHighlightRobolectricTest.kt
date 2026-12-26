@@ -1,5 +1,7 @@
 package com.example
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.isNotFocusable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -33,15 +36,23 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
 import com.example.data.local.SyncedWatchlistEntity
+import com.example.data.repository.CuratedDiscoverItem
+import com.example.data.repository.DiscoverCategory
+import com.example.data.repository.ImdbHeaderBarUiModel
+import com.example.data.repository.UserReviewItem
 import com.example.ember.DrillDownReturnTarget
 import com.example.ember.EmberCard
+import com.example.ember.EmberEpisode
 import com.example.ember.EmberFilters
 import com.example.ember.EmberHomeWatchlistRail
 import com.example.ember.EmberScreen
+import com.example.ember.EmberSeason
 import com.example.ember.EmberUiState
 import com.example.ember.resolveReturnFocusIndex
+import com.example.ember.ui.EmberDiscoverScreen
 import com.example.ember.ui.EmberHomeScreen
 import com.example.ember.ui.EmberSidebar
+import com.example.ember.ui.EmberTitleOverlay
 import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.LocalMainPaneEntryRequester
 import com.example.ui.components.drawSafeFocusOutline
@@ -56,6 +67,8 @@ import com.example.ui.theme.FocusYellowLight
 import com.example.ui.theme.VSeeTrakrTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -433,5 +446,373 @@ class TvDpadFocusAndGreenHighlightRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("poster_card_show/2").assertIsFocused()
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun singleBackPressClosesEmberTitleOverlayAndSubDialogsAndRestoresHomePosterWithoutStealingToShowToggle() {
+        val allCards = listOf(
+            EmberCard(key = "show/1", type = "show", title = "Show One"),
+            EmberCard(key = "show/2", type = "show", title = "Show Two"),
+            EmberCard(key = "show/3", type = "show", title = "Show Three"),
+            EmberCard(key = "show/4", type = "show", title = "Show Four")
+        )
+        val sampleSeasons = listOf(
+            EmberSeason(
+                number = 1,
+                episodes = listOf(EmberEpisode(episode = 1, title = "Pilot", airDate = "2024-01-01"))
+            )
+        )
+        val sampleReview = UserReviewItem(
+            id = "rev_1",
+            author = "Critic One",
+            rating = "9/10",
+            content = "Great pilot episode.",
+            createdAt = "2024-01-02"
+        )
+
+        var activeCard by mutableStateOf<EmberCard?>(null)
+        var originTarget by mutableStateOf<DrillDownReturnTarget?>(null)
+        var pendingReturn by mutableStateOf<DrillDownReturnTarget?>(null)
+        var currentCards by mutableStateOf(allCards)
+        var backDispatcher: OnBackPressedDispatcher? = null
+
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            VSeeTrakrTheme(darkTheme = true) {
+                val homeNavRequester = remember { AttachedFocusRequester() }
+                val mainPaneEntryRequester = remember { AttachedFocusRequester() }
+                val uiState = EmberUiState(
+                    currentScreen = EmberScreen.Home,
+                    filters = EmberFilters(type = "show"),
+                    lastViewedHomeRailId = "wl_shows",
+                    homeWatchlistRails = listOf(
+                        EmberHomeWatchlistRail(
+                            watchlistId = "wl_shows",
+                            name = "Shows",
+                            source = SyncedWatchlistEntity.SOURCE_CUSTOM,
+                            items = currentCards
+                        )
+                    ),
+                    activeCard = activeCard,
+                    activeSeasons = if (activeCard != null) sampleSeasons else emptyList(),
+                    selectedSeasonNumber = if (activeCard != null) 1 else null,
+                    activeImdbHeaderBar = if (activeCard != null) {
+                        ImdbHeaderBarUiModel(reviews = listOf(sampleReview))
+                    } else null,
+                    pendingDrillDownReturn = pendingReturn
+                )
+
+                if (uiState.activeCard != null) {
+                    EmberTitleOverlay(
+                        state = uiState,
+                        onClose = {
+                            val returnTarget = originTarget?.copy(token = System.nanoTime())
+                            originTarget = null
+                            activeCard = null
+                            pendingReturn = returnTarget
+                        },
+                        onRetry = {},
+                        onSelectSeason = {},
+                        onLaunchHeatVod = { _, _, _ -> },
+                        onSearchHeatVod = {},
+                        onLaunchVodUltra = { _, _, _ -> },
+                        onPlayTrailer = {},
+                        onToggleMovieWatched = {},
+                        onToggleEpisodeWatched = { _, _, _ -> },
+                        onToggleTraktWatchlist = {},
+                        onToggleVseeList = { _, _ -> }
+                    )
+                } else {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        EmberSidebar(
+                            screens = listOf(EmberScreen.Home, EmberScreen.Lists, EmberScreen.Calendar, EmberScreen.Discover),
+                            current = EmberScreen.Home,
+                            isExpanded = false,
+                            onToggleExpanded = {},
+                            googleUser = null,
+                            traktUsername = null,
+                            vseeEmail = null,
+                            onSelect = {},
+                            onOpenSettings = {},
+                            homeNavRequester = homeNavRequester,
+                            mainPaneEntryRequester = mainPaneEntryRequester
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .focusProperties {
+                                    enter = {
+                                        when {
+                                            uiState.pendingDrillDownReturn != null -> FocusRequester.Default
+                                            mainPaneEntryRequester.isAttached -> mainPaneEntryRequester.requester
+                                            else -> FocusRequester.Default
+                                        }
+                                    }
+                                }
+                                .focusGroup()
+                                .testTag("ember_main_content_pane")
+                        ) {
+                            CompositionLocalProvider(LocalMainPaneEntryRequester provides mainPaneEntryRequester) {
+                                EmberHomeScreen(
+                                    state = uiState,
+                                    onQueryChange = {},
+                                    onUpdateFilters = {},
+                                    onResetFilters = {},
+                                    onRefresh = {},
+                                    onLoadMore = {},
+                                    onOpenTitle = {},
+                                    onOpenTitleFromRailWithIndex = { railKey, itemIdx, card ->
+                                        originTarget = DrillDownReturnTarget(
+                                            screen = EmberScreen.Home,
+                                            listKey = railKey,
+                                            cardKey = card.key,
+                                            itemIndex = itemIdx,
+                                            preferNextOnRemoval = false
+                                        )
+                                        pendingReturn = null
+                                        activeCard = card
+                                    },
+                                    pendingReturnTarget = uiState.pendingDrillDownReturn,
+                                    onConsumeReturnTarget = { pendingReturn = null },
+                                    onShowMessage = {}
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertNotNull(backDispatcher)
+
+        // 1. Open Show Three (index 2) -> EmberTitleOverlay mounts
+        composeRule.onNodeWithTag("poster_card_show/3").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ember_title_overlay").assertExists()
+
+        // 2. Single Back press immediately dismisses EmberTitleOverlay and restores focus to Show Three (NOT SHOW toggle)
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ember_title_overlay").assertDoesNotExist()
+        composeRule.onNodeWithTag("poster_card_show/3").assertIsFocused()
+        composeRule.onNodeWithTag("filter_pill_shows").assertIsNotFocused()
+        assertNull(pendingReturn)
+
+        // 3. Re-open Show Three, open Show Overview sub-overlay -> 1 Back closes Show Overview, next 1 Back dismisses TitleOverlay
+        composeRule.onNodeWithTag("poster_card_show/3").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_overview_info_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_overview_overlay").assertExists()
+
+        // First Back closes sub-overlay only
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_overview_overlay").assertDoesNotExist()
+        composeRule.onNodeWithTag("ember_title_overlay").assertExists()
+
+        // Remove Show Three while in detail, then single Back immediately dismisses TitleOverlay -> focus lands on left neighbor Show Two
+        composeRule.runOnIdle {
+            currentCards = allCards.filterNot { it.key == "show/3" }
+            backDispatcher!!.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ember_title_overlay").assertDoesNotExist()
+        composeRule.onNodeWithTag("poster_card_show/2").assertIsFocused()
+        composeRule.onNodeWithTag("filter_pill_shows").assertIsNotFocused()
+        assertNull(pendingReturn)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun discoverReturnRestoresExactPosterOrLeftNeighborWithoutStealingToShowToggle() {
+        val allItems = listOf(
+            CuratedDiscoverItem(card = EmberCard(key = "show/301", type = "show", title = "Discover One")),
+            CuratedDiscoverItem(card = EmberCard(key = "show/302", type = "show", title = "Discover Two")),
+            CuratedDiscoverItem(card = EmberCard(key = "show/303", type = "show", title = "Discover Three")),
+            CuratedDiscoverItem(card = EmberCard(key = "show/304", type = "show", title = "Discover Four"))
+        )
+        var activeCard by mutableStateOf<EmberCard?>(null)
+        var originTarget by mutableStateOf<DrillDownReturnTarget?>(null)
+        var pendingReturn by mutableStateOf<DrillDownReturnTarget?>(null)
+        var currentItems by mutableStateOf(allItems)
+        var backDispatcher: OnBackPressedDispatcher? = null
+
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            VSeeTrakrTheme(darkTheme = true) {
+                val mainPaneEntryRequester = remember { AttachedFocusRequester() }
+                val uiState = EmberUiState(
+                    currentScreen = EmberScreen.Discover,
+                    discoverMediaType = "show",
+                    discoverCategory = DiscoverCategory.RECOMMENDED_FOR_YOU,
+                    discoverFilters = EmberFilters(type = "show"),
+                    discoverItems = currentItems,
+                    activeCard = activeCard,
+                    pendingDrillDownReturn = pendingReturn
+                )
+
+                if (uiState.activeCard != null) {
+                    EmberTitleOverlay(
+                        state = uiState,
+                        onClose = {
+                            val returnTarget = originTarget?.copy(token = System.nanoTime())
+                            originTarget = null
+                            activeCard = null
+                            pendingReturn = returnTarget
+                        },
+                        onRetry = {},
+                        onSelectSeason = {},
+                        onLaunchHeatVod = { _, _, _ -> },
+                        onSearchHeatVod = {},
+                        onLaunchVodUltra = { _, _, _ -> },
+                        onPlayTrailer = {},
+                        onToggleMovieWatched = {},
+                        onToggleEpisodeWatched = { _, _, _ -> },
+                        onToggleTraktWatchlist = {},
+                        onToggleVseeList = { _, _ -> }
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusProperties {
+                                enter = {
+                                    when {
+                                        uiState.pendingDrillDownReturn != null -> FocusRequester.Default
+                                        mainPaneEntryRequester.isAttached -> mainPaneEntryRequester.requester
+                                        else -> FocusRequester.Default
+                                    }
+                                }
+                            }
+                            .focusGroup()
+                            .testTag("ember_main_content_pane")
+                    ) {
+                        CompositionLocalProvider(LocalMainPaneEntryRequester provides mainPaneEntryRequester) {
+                            EmberDiscoverScreen(
+                                state = uiState,
+                                onSelectCategory = { _, _ -> },
+                                onQueryChange = {},
+                                onUpdateFilters = {},
+                                onResetFilters = {},
+                                onRefresh = {},
+                                onOpenTitle = {},
+                                onOpenTitleFromCategoryWithIndex = { catKey, itemIdx, card ->
+                                    originTarget = DrillDownReturnTarget(
+                                        screen = EmberScreen.Discover,
+                                        listKey = catKey,
+                                        cardKey = card.key,
+                                        itemIndex = itemIdx,
+                                        preferNextOnRemoval = false
+                                    )
+                                    pendingReturn = null
+                                    activeCard = card
+                                },
+                                onItemFocused = {},
+                                onQuickToggleWatchlist = {},
+                                onPlayTrailer = {},
+                                onShowMessage = {},
+                                pendingReturnTarget = uiState.pendingDrillDownReturn,
+                                onConsumeReturnTarget = { pendingReturn = null }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Open Discover Three (index 2) and press Back once -> focus returns to exact poster (NOT SHOW toggle)
+        composeRule.onNodeWithTag("poster_card_show/303").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ember_title_overlay").assertExists()
+
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ember_title_overlay").assertDoesNotExist()
+        composeRule.onNodeWithTag("poster_card_show/303").assertIsFocused()
+        composeRule.onNodeWithTag("filter_pill_shows").assertIsNotFocused()
+
+        // 2. Open Discover Three again, remove it, press Back once -> focus lands on left neighbor Discover Two
+        composeRule.onNodeWithTag("poster_card_show/303").performClick()
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            currentItems = allItems.filterNot { it.card.key == "show/303" }
+            backDispatcher!!.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("poster_card_show/302").assertIsFocused()
+        composeRule.onNodeWithTag("filter_pill_shows").assertIsNotFocused()
+    }
+
+    @Test
+    fun homeDoesNotConsumePendingReturnTargetWhileCatalogIsStillLoading() {
+        val loadedCards = listOf(
+            EmberCard(key = "show/501", type = "show", title = "Loaded One"),
+            EmberCard(key = "show/502", type = "show", title = "Loaded Two")
+        )
+        var isLoading by mutableStateOf(true)
+        var currentCards by mutableStateOf<List<EmberCard>>(emptyList())
+        var consumeCalls = 0
+        var pendingReturn by mutableStateOf<DrillDownReturnTarget?>(
+            DrillDownReturnTarget(
+                screen = EmberScreen.Home,
+                listKey = "wl_shows",
+                cardKey = "show/502",
+                itemIndex = 1,
+                preferNextOnRemoval = false
+            )
+        )
+
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberHomeScreen(
+                    state = EmberUiState(
+                        currentScreen = EmberScreen.Home,
+                        filters = EmberFilters(type = "show"),
+                        lastViewedHomeRailId = "wl_shows",
+                        isCatalogLoading = isLoading,
+                        homeWatchlistRails = listOf(
+                            EmberHomeWatchlistRail(
+                                watchlistId = "wl_shows",
+                                name = "Shows",
+                                source = SyncedWatchlistEntity.SOURCE_CUSTOM,
+                                items = currentCards
+                            )
+                        ),
+                        pendingDrillDownReturn = pendingReturn
+                    ),
+                    onQueryChange = {},
+                    onUpdateFilters = {},
+                    onResetFilters = {},
+                    onRefresh = {},
+                    onLoadMore = {},
+                    onOpenTitle = {},
+                    pendingReturnTarget = pendingReturn,
+                    onConsumeReturnTarget = {
+                        consumeCalls += 1
+                        pendingReturn = null
+                    },
+                    onShowMessage = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // While loading with empty list, return target MUST NOT be consumed prematurely
+        assertEquals(0, consumeCalls)
+        assertNotNull(pendingReturn)
+
+        // Once cards arrive, exact poster receives focus and return target is consumed
+        composeRule.runOnIdle {
+            currentCards = loadedCards
+            isLoading = false
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("poster_card_show/502").assertIsFocused()
+        assertEquals(1, consumeCalls)
+        assertNull(pendingReturn)
     }
 }

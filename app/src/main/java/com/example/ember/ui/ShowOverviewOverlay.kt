@@ -90,15 +90,21 @@ fun ShowOverviewOverlay(
     ultraWatchNextEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    BackHandler(enabled = true, onBack = onClose)
+    val header = state.activeImdbHeaderBar
+    var selectedReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
+
+    BackHandler(enabled = true) {
+        if (selectedReview != null) {
+            selectedReview = null
+        } else {
+            onClose()
+        }
+    }
 
     val backFocusRequester = remember(card.key) { FocusRequester() }
     LaunchedEffect(card.key) {
         backFocusRequester.safeRequestFocusAfterFrame()
     }
-
-    val header = state.activeImdbHeaderBar
-    var selectedReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
     val yearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
     val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
         ?: detail?.rated?.takeIf { it.isNotBlank() }

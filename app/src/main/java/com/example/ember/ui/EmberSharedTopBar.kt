@@ -100,7 +100,8 @@ fun EmberSharedTopBar(
     filterButtonAttachedRequester: AttachedFocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
     resolveDownFocusRequester: (() -> FocusRequester?)? = null,
-    entryLeafRequester: AttachedFocusRequester? = null
+    entryLeafRequester: AttachedFocusRequester? = null,
+    suppressEntryFocus: Boolean = false
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
     val pillShape = TrakrStyle.PillShape
@@ -125,6 +126,7 @@ fun EmberSharedTopBar(
                 .focusProperties {
                     enter = {
                         when {
+                            suppressEntryFocus -> FocusRequester.Cancel
                             activeEntryLeaf.isAttached -> activeEntryLeaf.requester
                             filterButtonAttachedRequester?.isAttached == true -> filterButtonAttachedRequester.requester
                             else -> FocusRequester.Default

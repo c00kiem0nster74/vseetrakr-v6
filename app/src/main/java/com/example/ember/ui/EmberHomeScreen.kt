@@ -576,7 +576,7 @@ fun EmberHomeScreen(
     }
 
     // Restore both the previously selected list/rail and exact card focus after returning from EmberTitleOverlay
-    LaunchedEffect(activeHomeReturnTarget?.token, activeTab?.key, activeTab?.count) {
+    LaunchedEffect(activeHomeReturnTarget?.token, activeTab?.key, activeTab?.count, state.isCatalogLoading) {
         val returnTarget = activeHomeReturnTarget ?: return@LaunchedEffect
         val tab = activeTab ?: return@LaunchedEffect
         val desiredRail = returnTarget.listKey?.takeIf { it in railTabKeys }
@@ -589,6 +589,15 @@ fun EmberHomeScreen(
             tab.continueWatchingItems.map { it.card.key }
         } else {
             tab.cards.map { it.key }
+        }
+        if (cardKeys.isEmpty()) {
+            if (!tab.isContinueWatching && state.isCatalogLoading) {
+                return@LaunchedEffect
+            }
+            repeat(4) { withFrameNanos { } }
+            onConsumeReturnTarget()
+            watchlistDropdownFocusRequester.safeRequestFocusAfterFrame()
+            return@LaunchedEffect
         }
         val prevIdx = if (returnTarget.itemIndex >= 0) returnTarget.itemIndex else lastOpenedCardIndex
         val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
@@ -605,18 +614,23 @@ fun EmberHomeScreen(
                 onCardFocused(tab.cards[resolvedIdx])
             }
             runCatching { gridState.scrollToItem(resolvedIdx) }
-            val focused = requestAttachedFocusForKey(
+            var focused = requestAttachedFocusForKey(
                 key = resolvedKey,
                 requesters = cardFocusRequesters,
                 maxFrames = 8
             )
             if (!focused) {
-                watchlistDropdownFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
+                runCatching { gridState.scrollToItem(resolvedIdx) }
+                focused = requestAttachedFocusForKey(
+                    key = resolvedKey,
+                    requesters = cardFocusRequesters,
+                    maxFrames = 8
+                )
             }
-        } else {
-            watchlistDropdownFocusRequester.safeRequestFocusAfterFrame()
+            if (focused) {
+                onConsumeReturnTarget()
+            }
         }
-        onConsumeReturnTarget()
     }
 
     // Reset grid scroll & preview first item in hero whenever the selected rail, filters, or search query change
@@ -859,7 +873,8 @@ fun EmberHomeScreen(
                     ?.let { cardFocusRequesters[it] }
                     ?.takeIf { it.isAttached }
                     ?.requester
-            }
+            },
+            suppressEntryFocus = activeHomeReturnTarget != null
         )
 
         if (isAdvancedFiltersExpanded) {

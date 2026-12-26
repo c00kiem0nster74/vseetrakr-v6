@@ -127,12 +127,24 @@ internal fun MovieReferenceDetailLayout(
     onRemoveFromContinueWatching: () -> Unit,
     onOpenPersonProfile: (Int, String, String?) -> Unit,
     personalRating: Int? = null,
-    onSetPersonalRating: (Int?) -> Unit = {}
+    onSetPersonalRating: (Int?) -> Unit = {},
+    selectedReviewForDialog: UserReviewItem? = null,
+    onSelectReviewForDialog: ((UserReviewItem?) -> Unit)? = null,
+    showMovieInfoDialog: Boolean = false,
+    onSetShowMovieInfoDialog: ((Boolean) -> Unit)? = null
 ) {
     val header = state.activeImdbHeaderBar
     val summary = state.activeWatchSummary
-    var selectedReviewForDialog by remember(card.key) { mutableStateOf<UserReviewItem?>(null) }
-    var showMovieInfoDialog by remember(card.key) { mutableStateOf(false) }
+    var localSelectedReview by remember(card.key) { mutableStateOf<UserReviewItem?>(null) }
+    var localShowMovieInfo by remember(card.key) { mutableStateOf(false) }
+    val activeSelectedReview = if (onSelectReviewForDialog != null) selectedReviewForDialog else localSelectedReview
+    val updateSelectedReview: (UserReviewItem?) -> Unit = { next ->
+        if (onSelectReviewForDialog != null) onSelectReviewForDialog(next) else localSelectedReview = next
+    }
+    val activeShowMovieInfo = if (onSetShowMovieInfoDialog != null) showMovieInfoDialog else localShowMovieInfo
+    val updateShowMovieInfo: (Boolean) -> Unit = { next ->
+        if (onSetShowMovieInfoDialog != null) onSetShowMovieInfoDialog(next) else localShowMovieInfo = next
+    }
 
     val yearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
     val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
@@ -575,7 +587,7 @@ internal fun MovieReferenceDetailLayout(
                                 TrakrIconOnlyChip(
                                     iconToken = TrakrIconToken.INFO,
                                     contentDescription = "Movie Info",
-                                    onClick = { showMovieInfoDialog = true },
+                                    onClick = { updateShowMovieInfo(true) },
                                     testTag = "movie_overview_info_button",
                                     size = chipHeight,
                                     iconSize = 18.dp,
@@ -829,7 +841,7 @@ internal fun MovieReferenceDetailLayout(
                     ) { review ->
                         MovieReviewSnippetCard(
                             review = review,
-                            onClick = { selectedReviewForDialog = review }
+                            onClick = { updateSelectedReview(review) }
                         )
                     }
                 }
@@ -838,7 +850,7 @@ internal fun MovieReferenceDetailLayout(
     }
 
     // Full-Text D-Pad Scrollable Movie Info / Overview Dialog (opened from the Info pill)
-    if (showMovieInfoDialog) {
+    if (activeShowMovieInfo) {
         MovieOverviewDialog(
             title = card.title,
             yearText = yearText,
@@ -856,16 +868,16 @@ internal fun MovieReferenceDetailLayout(
                 ?: detail?.blurb?.takeIf { it.isNotBlank() }
                 ?: "No movie overview available yet.",
             castNames = orderedMainCast.take(8).map { it.name },
-            onDismiss = { showMovieInfoDialog = false }
+            onDismiss = { updateShowMovieInfo(false) }
         )
     }
 
     // Full-Text D-Pad Scrollable Review Reader Dialog
-    selectedReviewForDialog?.let { review ->
+    activeSelectedReview?.let { review ->
         MovieReviewReaderDialog(
             review = review,
             movieTitle = card.title,
-            onDismiss = { selectedReviewForDialog = null }
+            onDismiss = { updateSelectedReview(null) }
         )
     }
 }

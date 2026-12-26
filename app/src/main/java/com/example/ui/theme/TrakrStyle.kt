@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
 import android.view.inputmethod.InputMethodManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -825,6 +826,7 @@ fun TrakrDropdownSelector(
     }
 
     if (expanded) {
+        BackHandler(enabled = true) { expanded = false }
         val optionFocusRequesters = remember(options) {
             options.associate { it.id to FocusRequester() }
         }
