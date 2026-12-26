@@ -933,5 +933,85 @@ class TvDpadFocusAndGreenHighlightRobolectricTest {
         assertEquals(1, clickCallbacks)
         assertEquals(focusCountBeforeClick, focusCallbacks)
     }
+
+    @Test
+    fun consolidatedTitleOverlayBackHandlingClosesTopSubDialogOrExitsInOnePress() {
+        val showCard = EmberCard(key = "show/888", type = "show", title = "Severance", year = 2022)
+        val seasons = listOf(
+            EmberSeason(
+                number = 1,
+                episodes = listOf(EmberEpisode(episode = 1, title = "Good News About Hell", airDate = "2022-02-18"))
+            )
+        )
+        var backHandlingEnabled by mutableStateOf(true)
+        var rootBackHandledCount = 0
+        var closeTitleCount = 0
+        var backDispatcher: OnBackPressedDispatcher? = null
+
+        composeRule.setContent {
+            backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+            VSeeTrakrTheme(darkTheme = true) {
+                androidx.activity.compose.BackHandler(enabled = !backHandlingEnabled) {
+                    rootBackHandledCount += 1
+                }
+                EmberTitleOverlay(
+                    state = EmberUiState(
+                        activeCard = showCard,
+                        activeDetail = EmberTitleDetail(card = showCard, overview = "Lumon Industries."),
+                        activeSeasons = seasons,
+                        selectedSeasonNumber = 1,
+                        isDetailLoading = false
+                    ),
+                    onClose = { closeTitleCount += 1 },
+                    onRetry = {},
+                    onSelectSeason = {},
+                    onLaunchHeatVod = { _, _, _ -> },
+                    onSearchHeatVod = {},
+                    onLaunchVodUltra = { _, _, _ -> },
+                    onPlayTrailer = {},
+                    onToggleMovieWatched = {},
+                    onToggleEpisodeWatched = { _, _, _ -> },
+                    onToggleTraktWatchlist = {},
+                    onToggleVseeList = { _, _ -> },
+                    backHandlingEnabled = backHandlingEnabled
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Open Season Batch dialog -> 1 Back closes dialog only (overlay stays open)
+        composeRule.onNodeWithTag("mark_season_batch_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("season_batch_close_button").assertExists()
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("season_batch_close_button").assertDoesNotExist()
+        assertEquals(0, closeTitleCount)
+
+        // 2. Open ShowOverviewOverlay (delegating Back to EmberTitleOverlay) -> 1 Back closes overview only
+        composeRule.onNodeWithTag("show_overview_info_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_overview_overlay").assertExists()
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("show_overview_overlay").assertDoesNotExist()
+        assertEquals(0, closeTitleCount)
+
+        // 3. When a higher-priority root overlay is open (backHandlingEnabled = false), Back routes to root, not closeTitle
+        composeRule.runOnIdle { backHandlingEnabled = false }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(1, rootBackHandledCount)
+        assertEquals(0, closeTitleCount)
+
+        // 4. Back on main detail view (backHandlingEnabled = true) -> 1 Back immediately invokes closeTitle()
+        composeRule.runOnIdle { backHandlingEnabled = true }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { backDispatcher!!.onBackPressed() }
+        composeRule.waitForIdle()
+        assertEquals(1, closeTitleCount)
+    }
 }
+
 

@@ -88,14 +88,21 @@ fun ShowOverviewOverlay(
     onWatchNextUltra: (() -> Unit)? = null,
     heatWatchNextEnabled: Boolean = true,
     ultraWatchNextEnabled: Boolean = true,
+    selectedReview: com.example.data.repository.UserReviewItem? = null,
+    onSelectReview: ((com.example.data.repository.UserReviewItem?) -> Unit)? = null,
+    handleBack: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val header = state.activeImdbHeaderBar
-    var selectedReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
+    var localSelectedReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
+    val activeSelectedReview = if (onSelectReview != null) selectedReview else localSelectedReview
+    val setActiveSelectedReview: (com.example.data.repository.UserReviewItem?) -> Unit = { review ->
+        if (onSelectReview != null) onSelectReview(review) else localSelectedReview = review
+    }
 
-    BackHandler(enabled = true) {
-        if (selectedReview != null) {
-            selectedReview = null
+    BackHandler(enabled = handleBack) {
+        if (activeSelectedReview != null) {
+            setActiveSelectedReview(null)
         } else {
             onClose()
         }
@@ -574,7 +581,7 @@ fun ShowOverviewOverlay(
                         ) { review ->
                             MovieReviewSnippetCard(
                                 review = review,
-                                onClick = { selectedReview = review }
+                                onClick = { setActiveSelectedReview(review) }
                             )
                         }
                     }
@@ -583,11 +590,11 @@ fun ShowOverviewOverlay(
         }
     }
 
-    selectedReview?.let { review ->
+    activeSelectedReview?.let { review ->
         MovieReviewReaderDialog(
             review = review,
             movieTitle = card.title,
-            onDismiss = { selectedReview = null }
+            onDismiss = { setActiveSelectedReview(null) }
         )
     }
 }

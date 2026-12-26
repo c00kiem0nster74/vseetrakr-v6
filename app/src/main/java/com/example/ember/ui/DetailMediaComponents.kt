@@ -664,6 +664,7 @@ fun EmbeddedInlineTrailerPlayer(
     onClose: () -> Unit,
     onOpenExternalYouTube: (String) -> Unit,
     fallbackTrailerKeys: List<String> = emptyList(),
+    handleBack: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val candidateKeys = remember(youtubeKey, fallbackTrailerKeys) {
@@ -714,7 +715,7 @@ fun EmbeddedInlineTrailerPlayer(
         }
     }
 
-    BackHandler(onBack = onClose)
+    BackHandler(enabled = handleBack, onBack = onClose)
 
     // Unclipped opaque container so hardware WebView video surfaces composite directly on Android 14 TV.
     Column(

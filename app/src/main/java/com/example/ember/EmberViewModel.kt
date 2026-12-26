@@ -2287,10 +2287,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeTitle() {
         openTitleJob?.cancel()
+        openTitleJob = null
         activeWatchSummaryJob?.cancel()
+        activeWatchSummaryJob = null
         activeEpisodesObserveJob?.cancel()
+        activeEpisodesObserveJob = null
         activeMetadataJob?.cancel()
+        activeMetadataJob = null
+        detailEpisodeHydrationJob?.cancel()
+        detailEpisodeHydrationJob = null
         personProfileJob?.cancel()
+        personProfileJob = null
         val returnTarget = (activeDrillDownOrigin ?: _uiState.value.pendingDrillDownReturn)
             ?.copy(token = System.nanoTime())
         activeDrillDownOrigin = null
@@ -2301,6 +2308,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 activeDetail = null,
                 activeSeasons = emptyList(),
                 selectedSeasonNumber = null,
+                isDetailLoading = false,
                 detailError = null,
                 activeImdbHeaderBar = null,
                 activeWatchSummary = null,

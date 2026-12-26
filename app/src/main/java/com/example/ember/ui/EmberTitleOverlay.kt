@@ -180,7 +180,8 @@ fun EmberTitleOverlay(
     onFocusEpisode: (Int, Int, Int) -> Unit = { _, _, _ -> },
     isInContinueWatching: Boolean = false,
     onRemoveFromContinueWatching: () -> Unit = {},
-    onSetPersonalRating: (EmberCard, Int?) -> Unit = { _, _ -> }
+    onSetPersonalRating: (EmberCard, Int?) -> Unit = { _, _ -> },
+    backHandlingEnabled: Boolean = true
 ) {
     val card = state.activeCard ?: return
     val detail = state.activeDetail
@@ -189,6 +190,7 @@ fun EmberTitleOverlay(
     var showInlineTrailer by remember(card.key) { mutableStateOf(false) }
     var showSeasonBatchDialog by remember(card.key) { mutableStateOf(false) }
     var selectedShowReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
+    var selectedShowOverviewReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
     var selectedMovieReview by remember(card.key) { mutableStateOf<com.example.data.repository.UserReviewItem?>(null) }
     var showMovieInfoDialog by remember(card.key) { mutableStateOf(false) }
     var focusedEpisodePair by remember(card.key) { mutableStateOf<Pair<Int, Int>?>(null) }
@@ -251,13 +253,15 @@ fun EmberTitleOverlay(
         if (!card.isShow || state.activeSeasons.isEmpty()) {
             false
         } else {
+            val todayIso = WatchProgressRepository.todayIsoDate()
             state.activeSeasons.any { s ->
                 val seasonUltra = EmberAvailability.episodeAvailableOnVodUltra(detail, s)
                 s.episodes.any { ep ->
                     val availableOnPlatform = ep.heatId.isNotBlank() || seasonUltra
                     WatchProgressRepository.isAiredAndAvailable(
                         airDate = ep.airDate.takeIf { it.isNotBlank() },
-                        isAvailable = availableOnPlatform
+                        isAvailable = availableOnPlatform,
+                        todayIso = todayIso
                     )
                 }
             }
@@ -322,10 +326,11 @@ fun EmberTitleOverlay(
     val hasVisibleShowOverview = showShowOverviewPage && card.isShow
     val hasVisibleExtendedInfo = showExtendedInfoModal && !card.isShow
 
-    // Single authoritative BackHandler for EmberTitleOverlay:
-    // Closes any visibly open sub-dialog/overlay cleanly on Back; otherwise immediately
-    // dismisses EmberTitleOverlay on a single Back press.
-    BackHandler(enabled = true) {
+    // Single authoritative BackHandler for EmberTitleOverlay and all its child sub-overlays:
+    // Nested child overlays (ShowOverviewOverlay, EmbeddedInlineTrailerPlayer) delegate Back here
+    // so there is never a competing BackHandler stack; top-most sub-dialog closes on 1 press,
+    // and main detail view dismisses immediately via onClose() on 1 press.
+    BackHandler(enabled = backHandlingEnabled) {
         when {
             hasVisibleInlineTrailer -> showInlineTrailer = false
             hasVisibleSeasonBatchDialog -> showSeasonBatchDialog = false
@@ -333,7 +338,11 @@ fun EmberTitleOverlay(
             selectedShowReview != null -> selectedShowReview = null
             selectedMovieReview != null -> selectedMovieReview = null
             showMovieInfoDialog -> showMovieInfoDialog = false
-            hasVisibleShowOverview -> showShowOverviewPage = false
+            hasVisibleShowOverview && selectedShowOverviewReview != null -> selectedShowOverviewReview = null
+            hasVisibleShowOverview -> {
+                selectedShowOverviewReview = null
+                showShowOverviewPage = false
+            }
             hasVisibleExtendedInfo -> showExtendedInfoModal = false
             else -> {
                 showInlineTrailer = false
@@ -342,6 +351,7 @@ fun EmberTitleOverlay(
                 showWatchlistModal = false
                 showSeasonBatchDialog = false
                 selectedShowReview = null
+                selectedShowOverviewReview = null
                 selectedMovieReview = null
                 showMovieInfoDialog = false
                 onClose()
@@ -357,6 +367,7 @@ fun EmberTitleOverlay(
         hasVisibleSeasonBatchDialog ||
         hasVisibleExtendedInfo ||
         selectedShowReview != null ||
+        selectedShowOverviewReview != null ||
         selectedMovieReview != null ||
         showMovieInfoDialog
     LaunchedEffect(anySubOverlayOpen) {
@@ -385,6 +396,7 @@ fun EmberTitleOverlay(
         showWatchlistModal = false
         showSeasonBatchDialog = false
         selectedShowReview = null
+        selectedShowOverviewReview = null
         selectedMovieReview = null
         showMovieInfoDialog = false
         appliedInitialSeasonFocus = false
@@ -597,7 +609,10 @@ fun EmberTitleOverlay(
             state = state,
             orderedMainCast = showOverviewMainCast,
             onOpenPersonProfile = onOpenPersonProfile,
-            onClose = { showShowOverviewPage = false },
+            onClose = {
+                selectedShowOverviewReview = null
+                showShowOverviewPage = false
+            },
             personalRating = state.personalRatingFor(card),
             onSetPersonalRating = { score -> onSetPersonalRating(card, score) },
             onWatchNextHeat = if (canShowHeatButton) {
@@ -607,7 +622,10 @@ fun EmberTitleOverlay(
                 { onLaunchVodUltra(card, nextUltraEpisode?.first, nextUltraEpisode?.second) }
             } else null,
             heatWatchNextEnabled = heatWatchNextEnabled,
-            ultraWatchNextEnabled = ultraWatchNextEnabled
+            ultraWatchNextEnabled = ultraWatchNextEnabled,
+            selectedReview = selectedShowOverviewReview,
+            onSelectReview = { selectedShowOverviewReview = it },
+            handleBack = false
         )
     }
 
@@ -628,7 +646,8 @@ fun EmberTitleOverlay(
                 youtubeKey = resolvedTrailerKey,
                 backdropUrl = card.posterAt(500),
                 onClose = { showInlineTrailer = false },
-                onOpenExternalYouTube = onPlayTrailer
+                onOpenExternalYouTube = onPlayTrailer,
+                handleBack = false
             )
         }
     }

@@ -202,16 +202,30 @@ fun EmberAppRoot(
         viewModel.clearMessage()
     }
 
-    val noOverlayActive = !state.showTraktFiltersDrawer &&
+    val isInlineTraktVisible = state.currentScreen == EmberScreen.Calendar ||
+        (state.currentScreen == EmberScreen.Lists && state.selectedListsSection == "trakt") ||
+        state.currentScreen == EmberScreen.Trakt
+    val showTraktPairingDialog = !isInlineTraktVisible &&
+        (state.isTraktPairingLoading || state.traktDeviceCode != null || state.traktPairingError != null)
+
+    val hasHigherPriorityRootOverlay = state.showTraktFiltersDrawer ||
+        state.showProfilePickerOverlay ||
+        state.pendingPinProfile != null ||
+        globalQuickActionCard != null ||
+        globalWatchlistPickerCard != null ||
+        showHomeExitDialog ||
+        state.showVseeSignInDialog ||
+        state.showGoogleSignInDialog ||
+        state.pendingVodUltraLaunch != null ||
+        state.autopilotFallbackGuidance != null ||
+        showTraktPairingDialog
+
+    val noOverlayActive = !hasHigherPriorityRootOverlay &&
         !state.showManageListsOverlay &&
         !state.showImportOverlay &&
         state.selectedPersonProfile == null &&
         state.selectedEpisodeDetail == null &&
-        state.activeCard == null &&
-        globalQuickActionCard == null &&
-        globalWatchlistPickerCard == null &&
-        !state.showProfilePickerOverlay &&
-        state.pendingPinProfile == null
+        state.activeCard == null
 
     LaunchedEffect(state.currentScreen, noOverlayActive) {
         if (state.currentScreen != EmberScreen.Home || !noOverlayActive) {
@@ -226,7 +240,7 @@ fun EmberAppRoot(
     }
 
     BackHandler(
-        enabled = noOverlayActive && state.currentScreen == EmberScreen.Home && !showHomeExitDialog
+        enabled = noOverlayActive && state.currentScreen == EmberScreen.Home
     ) {
         if (homeDoubleBackTracker.onBackPressed(android.os.SystemClock.elapsedRealtime())) {
             showHomeExitDialog = true
@@ -359,7 +373,8 @@ fun EmberAppRoot(
                             it.card.toProgressMediaKey() == currentActiveCard.toProgressMediaKey()
                     },
                     onRemoveFromContinueWatching = { viewModel.removeFromContinueWatching(currentActiveCard) },
-                    onSetPersonalRating = viewModel::setPersonalRating
+                    onSetPersonalRating = viewModel::setPersonalRating,
+                    backHandlingEnabled = !hasHigherPriorityRootOverlay
                 )
             }
         } else {
@@ -605,13 +620,7 @@ fun EmberAppRoot(
     }
 
     // Trakt Device Code + QR Pairing Dialog (suppressed when inline Trakt QR is visible in Calendar or Lists -> Trakt)
-    val isInlineTraktVisible = state.currentScreen == EmberScreen.Calendar ||
-        (state.currentScreen == EmberScreen.Lists && state.selectedListsSection == "trakt") ||
-        state.currentScreen == EmberScreen.Trakt
-    if (
-        !isInlineTraktVisible &&
-        (state.isTraktPairingLoading || state.traktDeviceCode != null || state.traktPairingError != null)
-    ) {
+    if (showTraktPairingDialog) {
         TraktPairingDialog(
             isLoading = state.isTraktPairingLoading,
             deviceCode = state.traktDeviceCode,
