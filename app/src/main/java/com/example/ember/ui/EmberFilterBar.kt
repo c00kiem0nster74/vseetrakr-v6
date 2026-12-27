@@ -88,39 +88,42 @@ fun MediaTypeSegmentedPills(
 ) {
     val isMovieSelected = selectedType.equals("movie", ignoreCase = true) ||
         selectedType.equals("movies", ignoreCase = true)
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = modifier
-            .height(34.dp)
-            .testTag("basic_filter_pills")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+    UnscaledChipScope {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = modifier
+                .width(if (iconOnly) 86.dp else 158.dp)
+                .height(34.dp)
+                .testTag("basic_filter_pills")
         ) {
-            BasicFilterSegmentPill(
-                label = "Shows",
-                selected = !isMovieSelected,
-                onClick = { onSelectType("show") },
-                testTag = "filter_pill_shows",
-                iconToken = if (iconOnly) StyleKitIconToken.TV_SHOW else null,
-                modifier = (if (firstPillFocusRequester != null) {
-                    Modifier.attachSafeFocusRequester(firstPillFocusRequester)
-                } else {
-                    Modifier
-                }).then(pillDownModifier)
-            )
-            BasicFilterSegmentPill(
-                label = "Movies",
-                selected = isMovieSelected,
-                onClick = { onSelectType("movie") },
-                testTag = "filter_pill_movies",
-                iconToken = if (iconOnly) StyleKitIconToken.MOVIE else null,
-                modifier = pillDownModifier
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
+            ) {
+                BasicFilterSegmentPill(
+                    label = "Shows",
+                    selected = !isMovieSelected,
+                    onClick = { onSelectType("show") },
+                    testTag = "filter_pill_shows",
+                    iconToken = if (iconOnly) StyleKitIconToken.TV_SHOW else null,
+                    modifier = (if (firstPillFocusRequester != null) {
+                        Modifier.attachSafeFocusRequester(firstPillFocusRequester)
+                    } else {
+                        Modifier
+                    }).then(pillDownModifier)
+                )
+                BasicFilterSegmentPill(
+                    label = "Movies",
+                    selected = isMovieSelected,
+                    onClick = { onSelectType("movie") },
+                    testTag = "filter_pill_movies",
+                    iconToken = if (iconOnly) StyleKitIconToken.MOVIE else null,
+                    modifier = pillDownModifier
+                )
+            }
         }
     }
 }
@@ -146,56 +149,63 @@ fun EmberSortPickerButton(
     val focused by interaction.collectIsFocusedAsState()
     val pillShape = RoundedCornerShape(50)
 
-    Surface(
-        onClick = { showDialog = true },
-        interactionSource = interaction,
-        shape = pillShape,
-        color = if (activeOption != null) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (activeOption != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-        ),
-        modifier = modifier
-            .height(34.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = pillShape, focusScale = 1.0f)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+    UnscaledChipScope {
+        Surface(
+            onClick = { showDialog = true },
+            interactionSource = interaction,
+            shape = pillShape,
+            color = if (activeOption != null) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (activeOption != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+            ),
+            modifier = modifier
+                .width(102.dp)
+                .height(34.dp)
+                .tvFocusBorderOverlay(focused = focused, shape = pillShape, focusScale = 1.0f)
+                .testTag(testTag)
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Sort,
-                contentDescription = "Sort list",
-                tint = if (activeOption != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(15.dp)
-            )
-            Text(
-                text = activeOption?.shortLabel ?: "Sort",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false
-            )
-            if (activeOption != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+            ) {
                 Icon(
-                    imageVector = if (activeDir == EmberSortDirection.ASC) {
-                        Icons.Default.ArrowUpward
-                    } else {
-                        Icons.Default.ArrowDownward
-                    },
-                    contentDescription = activeDir.label,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .size(14.dp)
-                        .testTag("${testTag}_direction_${activeDir.key}")
+                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                    contentDescription = "Sort list",
+                    tint = if (activeOption != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(15.dp)
                 )
+                Text(
+                    text = activeOption?.shortLabel ?: "Sort",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (activeOption != null) {
+                    Icon(
+                        imageVector = if (activeDir == EmberSortDirection.ASC) {
+                            Icons.Default.ArrowUpward
+                        } else {
+                            Icons.Default.ArrowDownward
+                        },
+                        contentDescription = activeDir.label,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .testTag("${testTag}_direction_${activeDir.key}")
+                    )
+                }
             }
         }
     }
@@ -725,16 +735,14 @@ private fun BasicFilterSegmentPill(
             BorderStroke(1.dp, Color.Transparent)
         },
         modifier = modifier
+            .width(if (iconToken != null) 38.dp else 74.dp)
             .height(28.dp)
             .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
             .testTag(testTag)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(
-                horizontal = if (iconToken != null) 11.dp else 12.dp,
-                vertical = 3.dp
-            )
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
         ) {
             if (iconToken != null) {
                 StyleKitIcon(
@@ -750,7 +758,8 @@ private fun BasicFilterSegmentPill(
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

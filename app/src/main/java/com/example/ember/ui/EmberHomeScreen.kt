@@ -107,6 +107,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -741,6 +742,26 @@ fun EmberHomeScreen(
                 isCwEpisodeFallback -> FocusedMediaFocusMode.SPECIFIC_EPISODE
                 else -> FocusedMediaFocusMode.TOP_LEVEL_SHOW
             }
+            val fallbackRuntimeMin = if (isCwEpisodeFallback && firstCw != null && firstCw.episodeRuntimeMinutes > 0) {
+                firstCw.episodeRuntimeMinutes
+            } else {
+                card.runtime ?: 0
+            }
+            val fallbackUnwatched = if (card.isShow) {
+                summary?.unwatchedAiredCount
+                    ?: state.unwatchedEpisodeCounts[mediaKey]
+                    ?: firstCw?.unwatchedCount
+                    ?: 0
+            } else 0
+            val fallbackNextEp = if (card.isShow) {
+                when {
+                    isCwEpisodeFallback && firstCw != null ->
+                        EpisodeCodeFormatter.format(firstCw.seasonNumber ?: 1, firstCw.episodeNumber ?: 1)
+                    summary != null && !summary.isCaughtUp && summary.currentSeasonNumber > 0 && summary.currentEpisodeNumber > 0 ->
+                        WatchProgressRepository.formatEpisodeCode(summary.currentSeasonNumber, summary.currentEpisodeNumber)
+                    else -> ""
+                }
+            } else ""
             FocusedMediaHeroUiModel(
                 cardKey = card.key,
                 title = card.title,
@@ -754,24 +775,35 @@ fun EmberHomeScreen(
                     firstCw.episodeTitle.ifBlank { firstCw.subtitle.orEmpty() }
                 } else "",
                 description = if (isCwEpisodeFallback && firstCw != null) firstCw.episodeOverview else "",
-                runtimeDisplay = MetadataRepository.formatRuntimeCompact(
-                    if (isCwEpisodeFallback && firstCw != null && firstCw.episodeRuntimeMinutes > 0) firstCw.episodeRuntimeMinutes
-                    else (card.runtime ?: 0)
-                ),
+                runtimeDisplay = if (card.isShow) {
+                    MetadataRepository.formatRuntimeCompact(fallbackRuntimeMin)
+                } else {
+                    MetadataRepository.formatMovieRuntimeStrict(fallbackRuntimeMin)
+                },
                 originalAirDate = if (isCwEpisodeFallback && firstCw != null && firstCw.episodeAirDate.isNotBlank()) {
                     WatchProgressRepository.formatIsoAirDate(firstCw.episodeAirDate)
                 } else {
                     summary?.originalAirDate.orEmpty()
                 },
                 lastWatchedDate = summary?.lastWatchedDate.orEmpty(),
-                watchedEpisodes = summary?.watchedCount ?: 0,
-                totalAiredEpisodes = summary?.totalAiredCount ?: 0,
+                watchedEpisodes = if (card.isShow) (summary?.watchedCount ?: 0) else 0,
+                totalAiredEpisodes = if (card.isShow) (summary?.totalAiredCount ?: 0) else 0,
                 progressPercent = pct,
                 progressFraction = fraction,
                 posterUrl = card.posterAt(342),
                 focusMode = focusMode,
                 originatingService = card.originatingService(),
-                genres = card.genres
+                genres = card.genres,
+                airedSeasonsCount = 0,
+                nextEpisodeCode = fallbackNextEp,
+                unwatchedAvailableCount = fallbackUnwatched,
+                movieStatus = if (!card.isShow) {
+                    com.example.data.repository.ShowStatusFormatter.resolveMovieReleaseStatusBadge(
+                        movieStatus = null,
+                        releaseDateIso = card.year?.let { "$it-01-01" }
+                    )
+                } else "",
+                runtimeMinutes = fallbackRuntimeMin
             )
         }
     }
@@ -799,6 +831,22 @@ fun EmberHomeScreen(
             .testTag("ember_home_screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // 1. Top Header Row: Left-aligned bold focused title on one horizontal row with right-pinned Clock/Date pill
+        FocusedTitleTopHeaderRow(
+            title = resolvedHero?.title.orEmpty(),
+            fallbackTitle = if (activeMediaTypeKey == "movie") "Movies" else "Shows",
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // 2. Fixed Ambient Hero Info Zone (flush with poster bottom edge; identical geometry across Shows/Movies/Discover)
+        NaboFocusedHeroBanner(
+            hero = resolvedHero,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(TrakrStyle.HeroBannerFixedHeight)
+        )
+
+        // 3. Single-Row Action / Filter Control Bar directly BELOW the Hero Zone
         EmberSharedTopBar(
             selectedMediaType = activeMediaTypeKey,
             onSelectMediaType = { chosen ->
@@ -826,6 +874,7 @@ fun EmberHomeScreen(
             },
             onRefresh = onRefresh,
             topBarTestTag = "ember_home_top_bar",
+            applyClockSafeArea = false,
             leadingSlot = {
                 if (watchlistDropdownOptions.isNotEmpty()) {
                     val activeLabel = activeTab?.let { tab ->
@@ -853,7 +902,7 @@ fun EmberHomeScreen(
                         optionTestTagPrefix = "home_rail_pill",
                         focusRequester = watchlistDropdownFocusRequester,
                         modifier = Modifier
-                            .widthIn(min = 128.dp, max = 230.dp)
+                            .width(188.dp)
                             .testTag("home_rail_selector_strip")
                     )
                 }
@@ -861,7 +910,7 @@ fun EmberHomeScreen(
             showManageLists = false,
             onOpenManageLists = onOpenManageLists,
             manageListsTestTag = "home_manage_lists_button",
-            onSyncNow = onSyncNow,
+            onSyncNow = null,
             isSyncing = state.isCloudSyncing,
             syncTestTag = "home_sync_now_button",
             filterBadgeTestTag = "home_filter_count_badge",
@@ -871,6 +920,7 @@ fun EmberHomeScreen(
             searchInputTestTag = "ember_search_input",
             searchClearTestTag = "ember_search_clear_button",
             searchMicTestTag = "ember_voice_search_button",
+            showRefreshButton = true,
             isRefreshing = state.isCatalogLoading,
             refreshTestTag = "ember_refresh_button",
             refreshContentDescription = "Refresh catalog",
@@ -902,14 +952,6 @@ fun EmberHomeScreen(
                 showResetAction = false
             )
         }
-
-        // 2. Fixed Ambient Hero Info Zone (fixed height so description length never shifts grid)
-        NaboFocusedHeroBanner(
-            hero = resolvedHero,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(TrakrStyle.HeroBannerFixedHeight)
-        )
 
         if (state.isCatalogLoading) {
             LinearProgressIndicator(
@@ -1394,31 +1436,18 @@ fun EmberHomeScreen(
 
 /**
  * Resolves Line 2 under each 2:3 Home poster card:
- * - Dynamically displays the queued next episode title when an episode is queued.
- * - Falls back to the category or release year for movies and unstarted shows.
+ * - Displays `"Continue Watching"` for active Continue Watching cards.
+ * - Otherwise displays the release Year (falling back cleanly if year is unavailable).
  */
 internal fun resolvePosterLine2Subtitle(
     card: EmberCard,
     queuedContinueWatching: ContinueWatchingRailItem?,
     fallbackCategory: String
 ): String {
-    if (card.isShow && queuedContinueWatching != null) {
-        val rawEpisodeTitle = queuedContinueWatching.episodeTitle.trim()
-        if (rawEpisodeTitle.isNotEmpty()) return rawEpisodeTitle
-
-        val rawSub = queuedContinueWatching.subtitle?.trim().orEmpty()
-        if (rawSub.isNotEmpty()) {
-            // Strip any leading episode code prefix like "S1E2 • " or "S01E02 - " when present
-            val cleaned = rawSub.replace(Regex("^S\\d+\\s*E\\d+\\s*[•\\-:]\\s*", RegexOption.IGNORE_CASE), "").trim()
-            if (cleaned.isNotEmpty() && !cleaned.matches(Regex("^S\\d+\\s*E\\d+$", RegexOption.IGNORE_CASE))) {
-                return cleaned
-            }
-            return rawSub
-        }
-        return fallbackCategory.ifBlank { "Continue Watching" }
+    if (fallbackCategory.equals("Continue Watching", ignoreCase = true) || queuedContinueWatching != null) {
+        return "Continue Watching"
     }
-    return card.genres.firstOrNull()?.takeIf { it.isNotBlank() }
-        ?: card.year?.toString()?.takeIf { it.isNotBlank() }
+    return card.year?.toString()?.takeIf { it.isNotBlank() }
         ?: fallbackCategory.ifBlank { if (card.isShow) "TV Show" else "Movie" }
 }
 
@@ -1600,13 +1629,106 @@ private fun QuickActionMenuRow(
 }
 
 /**
- * Fixed Ambient Hero Info Zone:
- * Displays the focused/featured item's 2:3 poster thumbnail on the left alongside its Title,
- * Year span, maturity rating badge, star rating, multi-line synopsis, and right-aligned
- * air date / last watched / episode progress summary over a darkened backdrop scrim.
- * Pressing OK when [onClick] is provided opens EmberTitleOverlay for that title.
+ * Shared Top Header Row across Shows Home, Movies Home, and Discover:
+ * Displays the focused title (bold, left-aligned) on one horizontal row aligned with the
+ * right-pinned Clock/Date pill (`NaboClockDateOverlay`) with guaranteed zero overlap.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FocusedTitleTopHeaderRow(
+    title: String,
+    fallbackTitle: String = "",
+    modifier: Modifier = Modifier
+) {
+    val displayTitle = title.trim().ifBlank { fallbackTitle.trim() }
+    Box(
+        modifier = modifier
+            .height(TrakrStyle.TopBarHeight)
+            .tvTopBarClockSafeArea()
+            .testTag("unified_top_header_row"),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            text = displayTitle,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("hero_title")
+        )
+    }
+}
+
+/**
+ * Fixed-dimension, non-scaling metadata chip used in the Hero Zone across Shows Home,
+ * Movies Home, and Discover. Strictly locked to fixed [width] and [height] bounds with
+ * centered single-line ellipsis text inside [UnscaledChipScope].
+ */
+@Composable
+internal fun FixedHeroMetaChip(
+    text: String,
+    width: Dp,
+    testTag: String,
+    height: Dp = 26.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.72f),
+    leadingIconToken: StyleKitIconToken? = null,
+    leadingIconTint: Color = contentColor,
+    fontWeight: FontWeight = FontWeight.Bold
+) {
+    UnscaledChipScope {
+        Surface(
+            color = containerColor,
+            shape = TrakrStyle.BadgeShape,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier
+                .width(width)
+                .height(height)
+                .semantics(mergeDescendants = true) {}
+                .testTag(testTag)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+            ) {
+                if (leadingIconToken != null) {
+                    StyleKitIcon(
+                        token = leadingIconToken,
+                        contentDescription = null,
+                        tint = leadingIconTint,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = fontWeight,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Unified Ambient Hero Info Zone shared by Shows Home, Movies Home, and Discover:
+ * - Left: 2:3 vertical poster card sized to TV Show detail hero dimensions (`128.dp x 192.dp`, 100% scale).
+ * - Right (exact `192.dp` height, `Arrangement.SpaceBetween`):
+ *   - Row 1: Fixed-size metadata chips in exact Shows or Movies order (exempt from scaling).
+ *   - Row 2: 2-line synopsis with ellipsis overflow.
+ *   - Row 3: Compact progress/status card anchored flush with the poster bottom edge.
+ */
 @Composable
 internal fun NaboFocusedHeroBanner(
     hero: FocusedMediaHeroUiModel?,
@@ -1618,7 +1740,7 @@ internal fun NaboFocusedHeroBanner(
     val heroShape = RoundedCornerShape(10.dp)
 
     // Hero display banner is intentionally non-focusable and non-selectable so D-pad navigation
-    // flows smoothly between controls/rail pills and poster grids without trapping focus here.
+    // flows smoothly between controls and poster grids without trapping focus here.
     Box(
         modifier = modifier
             .clip(heroShape)
@@ -1639,7 +1761,7 @@ internal fun NaboFocusedHeroBanner(
                         color = Color.White
                     )
                     Text(
-                        text = "Ratings, episode info, air dates, runtime, and watch progress appear here as you browse.",
+                        text = "Ratings, status, release dates, runtime, and watch progress appear here as you browse.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1648,7 +1770,7 @@ internal fun NaboFocusedHeroBanner(
             return
         }
 
-        // Seamless ambient backdrop fading directly into #0E1014 canvas
+        // Seamless ambient backdrop fading directly into canvas background
         val backdropUrl = remember(hero.backdropUrl, hero.posterUrl) {
             EmberCard.resolvePosterUrl(hero.backdropUrl?.takeIf { it.isNotBlank() } ?: hero.posterUrl, width = 780)
         }
@@ -1667,7 +1789,7 @@ internal fun NaboFocusedHeroBanner(
                 modifier = Modifier.fillMaxSize()
             )
         }
-        // Horizontal scrim from solid #0E1014 on left for crisp text contrast
+        // Horizontal scrim for crisp text contrast
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1682,7 +1804,7 @@ internal fun NaboFocusedHeroBanner(
                     )
                 )
         )
-        // Bottom vertical scrim seamlessly melting hero into the poster grid below
+        // Bottom vertical scrim seamlessly melting hero into the control bar below
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1704,9 +1826,9 @@ internal fun NaboFocusedHeroBanner(
                 .fillMaxSize()
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = if (isMovieHero) Alignment.Top else Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
-            // Left: Crisp 2:3 poster thumbnail matching TV Show Detail parity (128dp x 192dp at 100% scale)
+            // Left: Crisp 2:3 vertical poster sized to TV Show Detail hero dimensions (128dp x 192dp at 100% scale)
             val posterUrl = remember(hero.posterUrl) {
                 EmberCard.resolvePosterUrl(hero.posterUrl, width = 342)
             }
@@ -1736,7 +1858,7 @@ internal fun NaboFocusedHeroBanner(
                     )
                 } else {
                     StyleKitIcon(
-                        token = if (hero.isShow) StyleKitIconToken.TV_SHOW else StyleKitIconToken.MOVIE,
+                        token = if (isMovieHero) StyleKitIconToken.MOVIE else StyleKitIconToken.TV_SHOW,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(28.dp)
@@ -1744,300 +1866,193 @@ internal fun NaboFocusedHeroBanner(
                 }
             }
 
-            // Center: For Movies, title sits flush with poster top edge followed by full metadata details
-            // before description; for TV Shows, preserves existing vertical-center layout.
+            // Right: Exact height of poster (192dp) with SpaceBetween so Row 3 sits dead-flush with poster bottom edge
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = UiScalingConfig.HERO_POSTER_HEIGHT_DP),
-                verticalArrangement = if (isMovieHero) {
-                    Arrangement.Top
-                } else {
-                    Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
-                }
+                    .height(UiScalingConfig.HERO_POSTER_HEIGHT_DP),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
+                // Row 1: Fixed-size Metadata Chips (exact Shows or Movies order, strictly exempt from scaling)
                 if (isMovieHero) {
-                    Text(
-                        text = hero.title,
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("hero_title")
-                    )
-
-                    val hasMovieMeta = hero.genres.isNotEmpty() ||
-                        hero.yearDisplay.isNotBlank() ||
-                        hero.contentRating.isNotBlank() ||
-                        hero.runtimeDisplay.isNotBlank() ||
-                        hero.originatingService.isNotBlank() ||
-                        hero.imdbRating.isNotBlank()
-                    if (hasMovieMeta) {
-                        UnscaledChipScope {
-                            FlowRow(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 5.dp, bottom = 7.dp)
-                                    .testTag("hero_movie_metadata_row"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (hero.genres.isNotEmpty()) {
-                                    Text(
-                                        text = hero.genres.take(3).joinToString(" • "),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier
-                                            .align(Alignment.CenterVertically)
-                                            .testTag("hero_genres")
-                                    )
+                    val resolvedMovieRuntime = remember(hero.runtimeMinutes, hero.runtimeDisplay) {
+                        MetadataRepository.formatMovieRuntimeStrict(hero.runtimeMinutes, hero.runtimeDisplay)
+                    }
+                    val resolvedMovieStatus = remember(hero.movieStatus, hero.originalAirDate) {
+                        hero.movieStatus.trim().ifBlank {
+                            com.example.data.repository.ShowStatusFormatter.resolveMovieReleaseStatusBadge(
+                                movieStatus = null,
+                                releaseDateIso = hero.originalAirDate
+                            )
+                        }.ifBlank { "RELEASED" }
+                    }
+                    UnscaledChipScope {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("hero_movie_metadata_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // 1. MPAA rating
+                            if (hero.contentRating.isNotBlank()) {
+                                FixedHeroMetaChip(
+                                    text = hero.contentRating,
+                                    width = 64.dp,
+                                    testTag = "hero_content_rating"
+                                )
+                            }
+                            // 2. Studio / source badge
+                            if (hero.originatingService.isNotBlank()) {
+                                FixedHeroMetaChip(
+                                    text = hero.originatingService,
+                                    width = 104.dp,
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f),
+                                    leadingIconToken = StyleKitIconToken.SERVICE,
+                                    testTag = "hero_originating_service_badge"
+                                )
+                            }
+                            // 3. Runtime chip (Xh Ym or N/A)
+                            FixedHeroMetaChip(
+                                text = resolvedMovieRuntime,
+                                width = 76.dp,
+                                leadingIconToken = StyleKitIconToken.SCHEDULE,
+                                testTag = "hero_movie_runtime"
+                            )
+                            // 4. Release status chip
+                            if (resolvedMovieStatus.isNotBlank()) {
+                                val isUpcoming = resolvedMovieStatus.equals("UPCOMING", ignoreCase = true) ||
+                                    resolvedMovieStatus.contains("PROD", ignoreCase = true)
+                                val statusAccent = if (isUpcoming) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
                                 }
-                                if (hero.yearDisplay.isNotBlank()) {
-                                    Text(
-                                        text = hero.yearDisplay,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        modifier = Modifier
-                                            .align(Alignment.CenterVertically)
-                                            .testTag("hero_year")
-                                    )
-                                }
-                                if (hero.contentRating.isNotBlank()) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        shape = RoundedCornerShape(4.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                                        modifier = Modifier
-                                            .align(Alignment.CenterVertically)
-                                            .testTag("hero_content_rating")
-                                    ) {
-                                        Text(
-                                            text = hero.contentRating,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                if (hero.runtimeDisplay.isNotBlank()) {
-                                    Text(
-                                        text = hero.runtimeDisplay,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        modifier = Modifier
-                                            .align(Alignment.CenterVertically)
-                                            .testTag("hero_movie_runtime")
-                                    )
-                                }
-                                if (hero.originatingService.isNotBlank()) {
-                                    Box(modifier = Modifier.align(Alignment.CenterVertically)) {
-                                        TrakrOriginatingServiceBadge(
-                                            serviceName = hero.originatingService,
-                                            testTag = "hero_originating_service_badge"
-                                        )
-                                    }
-                                }
-                                if (hero.imdbRating.isNotBlank()) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                        modifier = Modifier
-                                            .align(Alignment.CenterVertically)
-                                            .testTag("hero_imdb_rating")
-                                    ) {
-                                        StyleKitIcon(
-                                            token = StyleKitIconToken.STAR,
-                                            contentDescription = "IMDb rating",
-                                            tint = HeroImdbGold,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = hero.imdbRating,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
+                                FixedHeroMetaChip(
+                                    text = resolvedMovieStatus,
+                                    width = 104.dp,
+                                    containerColor = statusAccent.copy(alpha = 0.22f),
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    borderColor = statusAccent.copy(alpha = 0.72f),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    testTag = "hero_movie_status_badge"
+                                )
+                            }
+                            // 5. Star rating
+                            if (hero.imdbRating.isNotBlank()) {
+                                FixedHeroMetaChip(
+                                    text = hero.imdbRating,
+                                    width = 68.dp,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    borderColor = HeroImdbGold.copy(alpha = 0.65f),
+                                    leadingIconToken = StyleKitIconToken.STAR,
+                                    leadingIconTint = HeroImdbGold,
+                                    testTag = "hero_imdb_rating"
+                                )
                             }
                         }
-                    } else {
-                        Spacer(modifier = Modifier.height(6.dp))
                     }
                 } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = hero.title,
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    val airedSeasonsLabel = remember(hero.airedSeasonsCount) {
+                        com.example.data.repository.ShowStatusFormatter.formatAiredSeasonsLabel(hero.airedSeasonsCount)
+                    }
+                    val endedOrCanceledBadge = remember(hero.showStatus) {
+                        com.example.data.repository.EpisodeMilestoneTagger
+                            .resolveShowEndedOrCanceledBadge(hero.showStatus)
+                    }
+                    val returningStatusBadge = remember(hero.showStatus, hero.expectedReturnDateIso, endedOrCanceledBadge) {
+                        if (endedOrCanceledBadge == null) {
+                            com.example.data.repository.ShowStatusFormatter.resolveReturningStatusLabel(
+                                showStatus = hero.showStatus,
+                                expectedReturnDateIso = hero.expectedReturnDateIso
+                            )
+                        } else null
+                    }
+                    val showStatusBadge = remember(endedOrCanceledBadge, returningStatusBadge) {
+                        val raw = endedOrCanceledBadge ?: returningStatusBadge ?: return@remember null
+                        if (raw.equals("Returning", ignoreCase = true)) "RETURNING" else raw.uppercase(Locale.US)
+                    }
+
+                    UnscaledChipScope {
+                        Row(
                             modifier = Modifier
-                                .weight(1f, fill = false)
-                                .testTag("hero_title")
-                        )
-                        if (hero.yearDisplay.isNotBlank()) {
-                            Text(
-                                text = hero.yearDisplay,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                modifier = Modifier.testTag("hero_year")
-                            )
-                        }
-                        if (hero.contentRating.isNotBlank()) {
-                            UnscaledChipScope {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(4.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-                                    modifier = Modifier.testTag("hero_content_rating")
-                                ) {
-                                    Text(
-                                        text = hero.contentRating,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                        if (hero.originatingService.isNotBlank()) {
-                            TrakrOriginatingServiceBadge(
-                                serviceName = hero.originatingService,
-                                testTag = "hero_originating_service_badge"
-                            )
-                        }
-                        val endedOrCanceledBadge = remember(hero.isShow, hero.showStatus) {
-                            if (hero.isShow) {
-                                com.example.data.repository.EpisodeMilestoneTagger
-                                    .resolveShowEndedOrCanceledBadge(hero.showStatus)
-                            } else null
-                        }
-                        val returningStatusBadge = remember(hero.isShow, hero.showStatus, hero.expectedReturnDateIso, endedOrCanceledBadge) {
-                            if (hero.isShow && endedOrCanceledBadge == null) {
-                                com.example.data.repository.ShowStatusFormatter.resolveReturningStatusLabel(
-                                    showStatus = hero.showStatus,
-                                    expectedReturnDateIso = hero.expectedReturnDateIso
+                                .fillMaxWidth()
+                                .testTag("hero_show_metadata_row"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // 1. Content rating (TV-14)
+                            if (hero.contentRating.isNotBlank()) {
+                                FixedHeroMetaChip(
+                                    text = hero.contentRating,
+                                    width = 64.dp,
+                                    testTag = "hero_content_rating"
                                 )
-                            } else null
-                        }
-                        val showStatusBadge = endedOrCanceledBadge ?: returningStatusBadge
-                        if (showStatusBadge != null) {
-                            val isCanceled = showStatusBadge == "CANCELED"
-                            val isReturning = endedOrCanceledBadge == null
-                            val badgeColor = when {
-                                isCanceled -> MaterialTheme.colorScheme.error
-                                isReturning -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
-                            UnscaledChipScope {
-                                Surface(
-                                    color = badgeColor.copy(alpha = 0.22f),
-                                    shape = RoundedCornerShape(4.dp),
-                                    border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.72f)),
-                                    modifier = Modifier
-                                        .semantics(mergeDescendants = true) {}
-                                        .testTag("hero_show_status_badge")
-                                ) {
-                                    Text(
-                                        text = showStatusBadge,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            letterSpacing = 0.5.sp
-                                        ),
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (isCanceled) Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                        if (hero.imdbRating.isNotBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                modifier = Modifier.testTag("hero_imdb_rating")
-                            ) {
-                                StyleKitIcon(
-                                    token = StyleKitIconToken.STAR,
-                                    contentDescription = "IMDb rating",
-                                    tint = HeroImdbGold,
-                                    modifier = Modifier.size(15.dp)
+                            // 2. Network / source badge (NBC)
+                            if (hero.originatingService.isNotBlank()) {
+                                FixedHeroMetaChip(
+                                    text = hero.originatingService,
+                                    width = 96.dp,
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.72f),
+                                    leadingIconToken = StyleKitIconToken.SERVICE,
+                                    testTag = "hero_originating_service_badge"
                                 )
-                                Text(
+                            }
+                            // 3. Aired Seasons Count chip (9 SEASONS / 1 SEASON; omitted if 0/unavailable)
+                            if (!airedSeasonsLabel.isNullOrBlank()) {
+                                FixedHeroMetaChip(
+                                    text = airedSeasonsLabel,
+                                    width = 96.dp,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.72f),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    testTag = "hero_aired_seasons_badge"
+                                )
+                            }
+                            // 4. Status chip (ENDED / CANCELED / RETURNING + optional return date)
+                            if (showStatusBadge != null) {
+                                val isCanceled = showStatusBadge == "CANCELED"
+                                val isReturning = endedOrCanceledBadge == null
+                                val badgeColor = when {
+                                    isCanceled -> MaterialTheme.colorScheme.error
+                                    isReturning -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                FixedHeroMetaChip(
+                                    text = showStatusBadge,
+                                    width = 136.dp,
+                                    containerColor = badgeColor.copy(alpha = 0.22f),
+                                    contentColor = if (isCanceled) Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurface,
+                                    borderColor = badgeColor.copy(alpha = 0.72f),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    testTag = "hero_show_status_badge"
+                                )
+                            }
+                            // 5. Star rating (★ 8.6)
+                            if (hero.imdbRating.isNotBlank()) {
+                                FixedHeroMetaChip(
                                     text = hero.imdbRating,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false
+                                    width = 68.dp,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
+                                    borderColor = HeroImdbGold.copy(alpha = 0.65f),
+                                    leadingIconToken = StyleKitIconToken.STAR,
+                                    leadingIconTint = HeroImdbGold,
+                                    testTag = "hero_imdb_rating"
                                 )
                             }
                         }
                     }
                 }
 
-                // Specific TV Episode ONLY (e.g., Continue Watching / Up Next): Episode badge ("S04 : E08") + Episode Name
-                val showEpisodeHeader = hero.focusMode == FocusedMediaFocusMode.SPECIFIC_EPISODE &&
-                    (hero.episodeCode.isNotBlank() || hero.episodeName.isNotBlank())
-                if (showEpisodeHeader) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("hero_episode_header")
-                    ) {
-                        if (hero.episodeCode.isNotBlank()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(5.dp)
-                            ) {
-                                Text(
-                                    text = hero.episodeCode,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        if (hero.episodeName.isNotBlank()) {
-                            Text(
-                                text = hero.episodeName,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
+                // Row 2: 2-line Synopsis with ellipsis overflow
                 val descText = hero.description.ifBlank {
                     if (hero.isLoadingDetails) "Loading description…" else "Select to view full details, cast, and streaming options."
                 }
@@ -2045,108 +2060,282 @@ internal fun NaboFocusedHeroBanner(
                     text = descText,
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 19.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (showEpisodeHeader || isMovieHero) 3 else 4,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("hero_description")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hero_description")
                 )
-            }
 
-            // Right: Runtime, Air/Release Date, Last Watched, and Episode Progress summary + bar
-            Column(
-                modifier = Modifier
-                    .width(236.dp)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Row 3: Compact Progress / Status Card anchored flush with the poster bottom edge
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hero_progress_card")
                 ) {
-                    if (hero.runtimeDisplay.isNotBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.testTag("hero_runtime")
+                    if (isMovieHero) {
+                        val resolvedMovieRuntimeEnd = remember(hero.runtimeMinutes, hero.runtimeDisplay) {
+                            MetadataRepository.formatMovieRuntimeStrict(hero.runtimeMinutes, hero.runtimeDisplay)
+                        }
+                        val hasRuntime = !resolvedMovieRuntimeEnd.equals("N/A", ignoreCase = true)
+                        val startBound = remember(hero.runtimeMinutes, hero.progressFraction, hasRuntime) {
+                            if (!hasRuntime) {
+                                "N/A"
+                            } else if (hero.runtimeMinutes > 0 && hero.progressFraction > 0.01f) {
+                                val elapsedMin = (hero.runtimeMinutes * hero.progressFraction.coerceIn(0f, 1f)).roundToInt()
+                                MetadataRepository.formatRuntimeCompact(elapsedMin).ifBlank { "0m" }
+                            } else {
+                                "0m"
+                            }
+                        }
+                        val movieStatusPillText = when {
+                            hero.progressPercent >= 100 || hero.progressFraction >= 0.995f -> "Watched"
+                            hero.progressPercent > 0 || hero.progressFraction > 0.01f -> "In Progress"
+                            else -> "Unwatched"
+                        }
+                        val movieStatusPillColor = when {
+                            hero.progressPercent >= 100 || hero.progressFraction >= 0.995f -> Color(0xFF10B981)
+                            hero.progressPercent > 0 || hero.progressFraction > 0.01f -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.outline
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            StyleKitIcon(
-                                token = StyleKitIconToken.SCHEDULE,
-                                contentDescription = "Runtime",
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = hero.runtimeDisplay,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                    if (hero.originalAirDate.isNotBlank()) {
-                        val datePrefix = if (hero.isShow) "Aired:" else "Released:"
-                        Text(
-                            text = "$datePrefix ${hero.originalAirDate}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("hero_original_date")
-                        )
-                    }
-                }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Watch Progress • ${hero.progressPercent}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("hero_progress_label")
+                                )
+                                FixedHeroMetaChip(
+                                    text = movieStatusPillText,
+                                    width = 96.dp,
+                                    height = 22.dp,
+                                    containerColor = movieStatusPillColor.copy(alpha = 0.24f),
+                                    contentColor = Color.White,
+                                    borderColor = movieStatusPillColor.copy(alpha = 0.78f),
+                                    testTag = "hero_movie_progress_status_pill"
+                                )
+                            }
 
-                Text(
-                    text = if (hero.lastWatchedDate.isNotBlank()) {
-                        "Last Watched: ${hero.lastWatchedDate}"
-                    } else {
-                        "Last Watched: Not yet"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag("hero_last_watched_date")
-                )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Text(
+                                    text = "Release Date: ${hero.originalAirDate.ifBlank { "TBA" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("hero_original_date")
+                                )
+                                Text(
+                                    text = "Last Watched: ${hero.lastWatchedDate.ifBlank { "Not yet" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("hero_last_watched_date")
+                                )
+                            }
 
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val progressLabel = if (hero.isShow) {
-                        if (hero.totalAiredEpisodes > 0) {
-                            "${hero.watchedEpisodes} / ${hero.totalAiredEpisodes} episodes • ${hero.progressPercent}%"
-                        } else {
-                            "${hero.progressPercent}% watched"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = startBound,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.testTag("hero_runtime_bound_start")
+                                )
+                                LinearProgressIndicator(
+                                    progress = { hero.progressFraction.coerceIn(0f, 1f) },
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .testTag("hero_progress_bar")
+                                )
+                                Text(
+                                    text = resolvedMovieRuntimeEnd,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.testTag("hero_runtime_bound_end")
+                                )
+                            }
                         }
                     } else {
-                        if (hero.progressPercent >= 100) {
-                            "Watched • 100%"
+                        val unwatchedCount = remember(
+                            hero.unwatchedAvailableCount,
+                            hero.totalAiredEpisodes,
+                            hero.watchedEpisodes
+                        ) {
+                            when {
+                                hero.unwatchedAvailableCount > 0 -> hero.unwatchedAvailableCount
+                                hero.totalAiredEpisodes > 0 -> (hero.totalAiredEpisodes - hero.watchedEpisodes).coerceAtLeast(0)
+                                else -> 0
+                            }
+                        }
+                        val nextEpCode = remember(hero.nextEpisodeCode, hero.episodeCode) {
+                            hero.nextEpisodeCode.trim().ifBlank { hero.episodeCode.trim() }
+                        }
+                        val progressLabel = if (hero.totalAiredEpisodes > 0) {
+                            "Watch Progress • ${hero.progressPercent}% (${hero.watchedEpisodes}/${hero.totalAiredEpisodes} available)"
                         } else {
-                            "${hero.progressPercent}% watched"
+                            "Watch Progress • ${hero.progressPercent}%"
+                        }
+                        val endBound = hero.runtimeDisplay.trim().ifBlank { "N/A" }
+                        val startBound = if (endBound.equals("N/A", ignoreCase = true)) {
+                            "N/A"
+                        } else if (hero.runtimeMinutes > 0 && hero.progressFraction > 0.01f) {
+                            val elapsed = (hero.runtimeMinutes * hero.progressFraction.coerceIn(0f, 1f)).roundToInt()
+                            MetadataRepository.formatRuntimeCompact(elapsed).ifBlank { "0m" }
+                        } else {
+                            "0m"
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = progressLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("hero_progress_label")
+                                )
+                                if (unwatchedCount > 0) {
+                                    FixedHeroMetaChip(
+                                        text = "$unwatchedCount unwatched",
+                                        width = 108.dp,
+                                        height = 22.dp,
+                                        containerColor = Color(0xFFF59E0B),
+                                        contentColor = Color(0xFF1A1200),
+                                        borderColor = Color(0xFFD97706),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        testTag = "hero_unwatched_pill"
+                                    )
+                                } else if (hero.totalAiredEpisodes > 0 && hero.watchedEpisodes >= hero.totalAiredEpisodes) {
+                                    FixedHeroMetaChip(
+                                        text = "Watched",
+                                        width = 96.dp,
+                                        height = 22.dp,
+                                        containerColor = Color(0xFF10B981).copy(alpha = 0.24f),
+                                        contentColor = Color.White,
+                                        borderColor = Color(0xFF10B981).copy(alpha = 0.78f),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        testTag = "hero_caught_up_pill"
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Text(
+                                    text = "Original Air: ${hero.originalAirDate.ifBlank { "TBA" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("hero_original_date")
+                                )
+                                Text(
+                                    text = "Last Watched: ${hero.lastWatchedDate.ifBlank { "Not yet" }}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("hero_last_watched_date")
+                                )
+                                if (nextEpCode.isNotBlank()) {
+                                    Text(
+                                        text = "Next Ep: $nextEpCode",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("hero_next_episode")
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = startBound,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.testTag("hero_runtime_bound_start")
+                                )
+                                LinearProgressIndicator(
+                                    progress = { hero.progressFraction.coerceIn(0f, 1f) },
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .testTag("hero_progress_bar")
+                                )
+                                Text(
+                                    text = endBound,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.testTag("hero_runtime_bound_end")
+                                )
+                            }
                         }
                     }
-                    Text(
-                        text = progressLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("hero_progress_label")
-                    )
-                    LinearProgressIndicator(
-                        progress = { hero.progressFraction.coerceIn(0f, 1f) },
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .testTag("hero_progress_bar")
-                    )
                 }
             }
         }

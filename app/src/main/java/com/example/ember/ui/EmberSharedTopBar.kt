@@ -79,6 +79,7 @@ fun EmberSharedTopBar(
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,
     topBarTestTag: String = "ember_shared_top_bar",
+    applyClockSafeArea: Boolean = false,
     leadingSlot: (@Composable RowScope.() -> Unit)? = null,
     showManageLists: Boolean = false,
     onOpenManageLists: () -> Unit = {},
@@ -93,6 +94,7 @@ fun EmberSharedTopBar(
     searchInputTestTag: String = "ember_search_input",
     searchClearTestTag: String = "ember_search_clear_button",
     searchMicTestTag: String = "ember_voice_search_button",
+    showRefreshButton: Boolean = true,
     isRefreshing: Boolean = false,
     refreshTestTag: String = "ember_refresh_button",
     refreshContentDescription: String = "Refresh",
@@ -122,7 +124,7 @@ fun EmberSharedTopBar(
             modifier = modifier
                 .fillMaxWidth()
                 .height(TrakrStyle.TopBarHeight)
-                .tvTopBarClockSafeArea()
+                .then(if (applyClockSafeArea) Modifier.tvTopBarClockSafeArea() else Modifier)
                 .focusProperties {
                     enter = {
                         when {
@@ -266,15 +268,17 @@ fun EmberSharedTopBar(
                 modifier = downModifier
             )
 
-            // Refresh circular icon button
-            TrakrIconOnlyChip(
-                iconToken = TrakrIconToken.REFRESH,
-                contentDescription = refreshContentDescription,
-                onClick = onRefresh,
-                isLoading = isRefreshing,
-                testTag = refreshTestTag,
-                modifier = downModifier
-            )
+            // Refresh circular icon button (shown on Home, omitted on Discover)
+            if (showRefreshButton) {
+                TrakrIconOnlyChip(
+                    iconToken = TrakrIconToken.REFRESH,
+                    contentDescription = refreshContentDescription,
+                    onClick = onRefresh,
+                    isLoading = isRefreshing,
+                    testTag = refreshTestTag,
+                    modifier = downModifier
+                )
+            }
         }
     }
     }

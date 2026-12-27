@@ -218,6 +218,62 @@ object ShowStatusFormatter {
             "Returning"
         }
     }
+
+    /**
+     * Counts strictly aired regular seasons (`seasonNumber > 0`, `episodeCount > 0`, and
+     * `airDate <= todayIso`). Excludes Season 0 (Specials) and unaired/future seasons.
+     */
+    fun countAiredSeasons(
+        seasons: List<com.example.data.remote.TmdbSeasonBriefDto>,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): Int {
+        val cleanToday = todayIso.trim().take(10)
+        return seasons.count { season ->
+            val airIso = season.airDate?.trim()?.take(10).orEmpty()
+            season.seasonNumber > 0 &&
+                season.episodeCount > 0 &&
+                airIso.length == 10 &&
+                airIso <= cleanToday
+        }
+    }
+
+    /**
+     * Formats an aired seasons count as `"1 SEASON"` or `"N SEASONS"`, or null when `<= 0`.
+     */
+    fun formatAiredSeasonsLabel(airedSeasonsCount: Int): String? = when {
+        airedSeasonsCount <= 0 -> null
+        airedSeasonsCount == 1 -> "1 SEASON"
+        else -> "$airedSeasonsCount SEASONS"
+    }
+
+    /**
+     * Resolves a concise uppercase movie release status chip label (`RELEASED`, `UPCOMING`,
+     * `IN PRODUCTION`, `POST PRODUCTION`, `CANCELED`) from TMDB status and/or release date.
+     */
+    fun resolveMovieReleaseStatusBadge(
+        movieStatus: String?,
+        releaseDateIso: String? = null,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): String {
+        val normalized = movieStatus?.trim()?.lowercase(Locale.US).orEmpty()
+        if (normalized.isNotBlank()) {
+            return when {
+                normalized.contains("cancel") -> "CANCELED"
+                normalized.contains("post production") -> "POST PROD"
+                normalized.contains("in production") -> "IN PROD"
+                normalized.contains("planned") || normalized.contains("rumored") -> "UPCOMING"
+                normalized.contains("released") -> "RELEASED"
+                else -> normalized.uppercase(Locale.US)
+            }
+        }
+        val cleanDate = releaseDateIso?.trim()?.take(10).orEmpty()
+        val cleanToday = todayIso.trim().take(10)
+        return when {
+            cleanDate.length == 10 && cleanDate > cleanToday -> "UPCOMING"
+            cleanDate.length == 10 -> "RELEASED"
+            else -> ""
+        }
+    }
 }
 
 /**

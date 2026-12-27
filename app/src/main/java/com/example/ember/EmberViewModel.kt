@@ -6757,6 +6757,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 summary?.progressFraction ?: 0f
             }
             val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
+            val mediaKey = card.toProgressMediaKey()
+            val unwatchedAvailable = when {
+                summary != null && summary.totalAiredCount > 0 -> summary.unwatchedAiredCount.coerceAtLeast(0)
+                else -> (_uiState.value.unwatchedEpisodeCounts[mediaKey] ?: (totalAired - watchedCount).coerceAtLeast(0))
+                    .coerceAtLeast(0)
+            }
+            val airedSeasons = enrichment?.airedSeasonsCount?.coerceAtLeast(0) ?: 0
 
             val isEpisodeFocus = focusedEpisode != null && focusedEpisode.episodeNumber > 0
             if (isEpisodeFocus) {
@@ -6822,7 +6829,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     originatingService = originatingService,
                     showStatus = enrichment?.showStatus.orEmpty(),
                     expectedReturnDateIso = enrichment?.expectedReturnDateIso.orEmpty(),
-                    genres = enrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres
+                    genres = enrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres,
+                    airedSeasonsCount = airedSeasons,
+                    nextEpisodeCode = epCode,
+                    unwatchedAvailableCount = unwatchedAvailable,
+                    movieStatus = "",
+                    runtimeMinutes = runtimeMin
                 )
             } else {
                 // Top-Level TV Show in focus (Watchlists, Search, Trending/Catalog rails):
@@ -6835,6 +6847,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val runtimeStr = MetadataRepository.formatRuntimeCompact(runtimeMin, enrichment?.runtimeText.orEmpty())
                 val origAirDisplay = WatchProgressRepository.formatIsoAirDate(enrichment?.originalAirDateIso)
                     .ifBlank { summary?.originalAirDate.orEmpty() }
+                val nextEpCode = if (
+                    summary != null &&
+                    !summary.isCaughtUp &&
+                    summary.currentSeasonNumber > 0 &&
+                    summary.currentEpisodeNumber > 0
+                ) {
+                    WatchProgressRepository.formatEpisodeCode(summary.currentSeasonNumber, summary.currentEpisodeNumber)
+                } else {
+                    ""
+                }
 
                 return FocusedMediaHeroUiModel(
                     cardKey = card.key,
@@ -6861,21 +6883,31 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     originatingService = originatingService,
                     showStatus = enrichment?.showStatus.orEmpty(),
                     expectedReturnDateIso = enrichment?.expectedReturnDateIso.orEmpty(),
-                    genres = enrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres
+                    genres = enrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres,
+                    airedSeasonsCount = airedSeasons,
+                    nextEpisodeCode = nextEpCode,
+                    unwatchedAvailableCount = unwatchedAvailable,
+                    movieStatus = "",
+                    runtimeMinutes = runtimeMin
                 )
             }
         } else {
-            // Movie in focus: display overall Movie overview from TMDB /movie/{movie_id}
+            // Movie in focus: strict movie-only hero metadata with zero episode/season elements
             val description = enrichment?.overview?.takeIf { it.isNotBlank() }
                 ?: fallbackDetail?.overview?.takeIf { it.isNotBlank() }
                 ?: fallbackDetail?.blurb?.takeIf { it.isNotBlank() }
                 ?: ""
             val runtimeMin = enrichment?.runtimeMinutes?.takeIf { it > 0 } ?: (card.runtime ?: 0)
-            val runtimeStr = MetadataRepository.formatRuntimeCompact(runtimeMin, enrichment?.runtimeText.orEmpty())
+            val runtimeStr = MetadataRepository.formatMovieRuntimeStrict(runtimeMin, enrichment?.runtimeText.orEmpty())
             val origReleaseDisplay = WatchProgressRepository.formatIsoAirDate(enrichment?.originalAirDateIso)
                 .ifBlank { summary?.originalAirDate.orEmpty() }
             val fraction = (summary?.progressFraction ?: fallbackMovieFraction).coerceIn(0f, 1f)
             val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
+            val resolvedMovieStatus = com.example.data.repository.ShowStatusFormatter.resolveMovieReleaseStatusBadge(
+                movieStatus = enrichment?.releaseStatus,
+                releaseDateIso = enrichment?.originalAirDateIso?.takeIf { it.isNotBlank() }
+                    ?: card.year?.let { "$it-01-01" }
+            )
 
             return FocusedMediaHeroUiModel(
                 cardKey = card.key,
@@ -6890,8 +6922,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 runtimeDisplay = runtimeStr,
                 originalAirDate = origReleaseDisplay,
                 lastWatchedDate = summary?.lastWatchedDate.orEmpty(),
-                watchedEpisodes = if (summary?.isWatched == true) 1 else 0,
-                totalAiredEpisodes = 1,
+                watchedEpisodes = 0,
+                totalAiredEpisodes = 0,
                 progressPercent = pct,
                 progressFraction = fraction,
                 posterUrl = posterUrl,
@@ -6900,7 +6932,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 focusMode = FocusedMediaFocusMode.MOVIE,
                 focusKey = focusKey,
                 originatingService = originatingService,
-                genres = enrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres
+                showStatus = "",
+                expectedReturnDateIso = "",
+                genres = enrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres,
+                airedSeasonsCount = 0,
+                nextEpisodeCode = "",
+                unwatchedAvailableCount = 0,
+                movieStatus = resolvedMovieStatus,
+                runtimeMinutes = runtimeMin
             )
         }
     }
@@ -9805,34 +9844,65 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         val mediaKey = card.toProgressMediaKey()
         val cachedEnrichment = heroMetadataCache[card.key]
+        val initialRuntimeMin = cachedEnrichment?.runtimeMinutes?.takeIf { it > 0 }
+            ?: item.runtimeMinutes.takeIf { it > 0 }
+            ?: (card.runtime ?: 0)
+        val initialMovieFraction = if (!card.isShow) {
+            if (_uiState.value.movieWatchedMap[mediaKey] == true) 1f
+            else (_uiState.value.movieProgressMap[mediaKey] ?: 0f).coerceIn(0f, 1f)
+        } else 0f
         val initialHero = FocusedMediaHeroUiModel(
             cardKey = card.key,
             title = card.title,
             isShow = card.isShow,
             yearDisplay = cachedEnrichment?.yearDisplay?.takeIf { it.isNotBlank() }
                 ?: card.year?.toString().orEmpty(),
-            contentRating = cachedEnrichment?.contentRating.orEmpty(),
+            contentRating = cachedEnrichment?.contentRating?.takeIf { it.isNotBlank() }
+                ?: item.mpaaRating.trim(),
             imdbRating = item.imdbRating.ifBlank {
                 cachedEnrichment?.imdbRating.orEmpty().ifBlank {
                     card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()
                 }
             },
             description = item.overview.ifBlank { cachedEnrichment?.overview.orEmpty() },
-            runtimeDisplay = cachedEnrichment?.runtimeText?.takeIf { it.isNotBlank() }
-                ?: MetadataRepository.formatRuntimeCompact(card.runtime ?: 0),
+            runtimeDisplay = if (card.isShow) {
+                cachedEnrichment?.runtimeText?.takeIf { it.isNotBlank() }
+                    ?: MetadataRepository.formatRuntimeCompact(initialRuntimeMin)
+            } else {
+                MetadataRepository.formatMovieRuntimeStrict(
+                    initialRuntimeMin,
+                    cachedEnrichment?.runtimeText.orEmpty()
+                )
+            },
             originalAirDate = item.expectedReleaseLabel.ifBlank {
                 WatchProgressRepository.formatIsoAirDate(item.releaseDate)
             },
             lastWatchedDate = "",
+            progressPercent = if (!card.isShow) (initialMovieFraction * 100f).roundToInt().coerceIn(0, 100) else 0,
+            progressFraction = initialMovieFraction,
             posterUrl = card.posterAt(342),
             backdropUrl = cachedEnrichment?.backdropUrl,
             isLoadingDetails = item.overview.isBlank() && cachedEnrichment == null,
             focusMode = if (card.isShow) FocusedMediaFocusMode.TOP_LEVEL_SHOW else FocusedMediaFocusMode.MOVIE,
             focusKey = focusKey,
-            originatingService = cachedEnrichment?.originatingService.orEmpty(),
-            showStatus = cachedEnrichment?.showStatus.orEmpty(),
-            expectedReturnDateIso = cachedEnrichment?.expectedReturnDateIso.orEmpty(),
-            genres = cachedEnrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres
+            originatingService = cachedEnrichment?.originatingService?.takeIf { it.isNotBlank() }
+                ?: StreamingServiceCatalog.resolveOriginatingService(
+                    services = card.services,
+                    networks = item.networks + card.networks
+                ),
+            showStatus = if (card.isShow) cachedEnrichment?.showStatus.orEmpty() else "",
+            expectedReturnDateIso = if (card.isShow) cachedEnrichment?.expectedReturnDateIso.orEmpty() else "",
+            genres = cachedEnrichment?.genres?.takeIf { it.isNotEmpty() } ?: card.genres,
+            airedSeasonsCount = if (card.isShow) (cachedEnrichment?.airedSeasonsCount ?: 0) else 0,
+            nextEpisodeCode = "",
+            unwatchedAvailableCount = if (card.isShow) (_uiState.value.unwatchedEpisodeCounts[mediaKey] ?: 0) else 0,
+            movieStatus = if (!card.isShow) {
+                com.example.data.repository.ShowStatusFormatter.resolveMovieReleaseStatusBadge(
+                    movieStatus = cachedEnrichment?.releaseStatus,
+                    releaseDateIso = item.releaseDate.ifBlank { card.year?.let { "$it-01-01" } }
+                )
+            } else "",
+            runtimeMinutes = initialRuntimeMin
         )
 
         _uiState.update {

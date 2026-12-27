@@ -273,10 +273,9 @@ fun EmberDiscoverScreen(
             val subtitleOverride = if (isComingSoonOrInTheatres) {
                 item.expectedReleaseLabel.ifBlank {
                     WatchProgressRepository.formatIsoAirDate(item.releaseDate)
-                }.ifBlank { null }
+                }.ifBlank { item.card.year?.toString() }
             } else {
-                item.card.genres.firstOrNull()?.takeIf { it.isNotBlank() }
-                    ?: item.card.year?.toString()
+                item.card.year?.toString()
             }
             PreparedDiscoverGridItem(
                 index = index,
@@ -335,13 +334,25 @@ fun EmberDiscoverScreen(
         }
     }
 
-    val resolvedHero: FocusedMediaHeroUiModel? = remember(state.focusedDiscoverHero, focusedItem) {
+    val resolvedHero: FocusedMediaHeroUiModel? = remember(
+        state.focusedDiscoverHero,
+        focusedItem,
+        state.unwatchedEpisodeCounts,
+        state.movieProgressMap,
+        state.movieWatchedMap
+    ) {
         val existing = state.focusedDiscoverHero
         if (existing != null && (focusedItem == null || existing.cardKey == focusedItem.card.key)) {
             existing
         } else {
             focusedItem?.let { item ->
                 val card = item.card
+                val mediaKey = card.toProgressMediaKey()
+                val runtimeMin = item.runtimeMinutes.takeIf { it > 0 } ?: (card.runtime ?: 0)
+                val movieFraction = if (!card.isShow) {
+                    if (state.movieWatchedMap[mediaKey] == true) 1f
+                    else (state.movieProgressMap[mediaKey] ?: 0f).coerceIn(0f, 1f)
+                } else 0f
                 FocusedMediaHeroUiModel(
                     cardKey = card.key,
                     title = card.title,
@@ -352,12 +363,16 @@ fun EmberDiscoverScreen(
                         card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()
                     },
                     description = item.overview,
-                    runtimeDisplay = MetadataRepository.formatRuntimeCompact(
-                        item.runtimeMinutes.takeIf { it > 0 } ?: (card.runtime ?: 0)
-                    ),
+                    runtimeDisplay = if (card.isShow) {
+                        MetadataRepository.formatRuntimeCompact(runtimeMin)
+                    } else {
+                        MetadataRepository.formatMovieRuntimeStrict(runtimeMin)
+                    },
                     originalAirDate = item.expectedReleaseLabel.ifBlank {
                         WatchProgressRepository.formatIsoAirDate(item.releaseDate)
                     },
+                    progressPercent = if (!card.isShow) kotlin.math.round(movieFraction * 100f).toInt().coerceIn(0, 100) else 0,
+                    progressFraction = movieFraction,
                     posterUrl = card.posterAt(342),
                     focusMode = if (card.isShow) FocusedMediaFocusMode.TOP_LEVEL_SHOW else FocusedMediaFocusMode.MOVIE,
                     focusKey = "discover:${card.key}",
@@ -365,7 +380,17 @@ fun EmberDiscoverScreen(
                         services = card.services,
                         networks = item.networks + card.networks
                     ),
-                    genres = card.genres
+                    genres = card.genres,
+                    airedSeasonsCount = 0,
+                    nextEpisodeCode = "",
+                    unwatchedAvailableCount = if (card.isShow) (state.unwatchedEpisodeCounts[mediaKey] ?: 0) else 0,
+                    movieStatus = if (!card.isShow) {
+                        com.example.data.repository.ShowStatusFormatter.resolveMovieReleaseStatusBadge(
+                            movieStatus = null,
+                            releaseDateIso = item.releaseDate.ifBlank { card.year?.let { "$it-01-01" } }
+                        )
+                    } else "",
+                    runtimeMinutes = runtimeMin
                 )
             }
         }
@@ -426,7 +451,6 @@ fun EmberDiscoverScreen(
             .testTag("ember_discover_screen"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Shared Home-aligned Single-Row Top Bar with Discover feed dropdown selector (omits "Manage Lists")
         val discoverDropdownOptions = remember(availableCategories, activeMediaType) {
             availableCategories.map { cat ->
                 TrakrDropdownOption(
@@ -449,6 +473,26 @@ fun EmberDiscoverScreen(
                     ?.requester
             }
         }
+
+        // 1. Top Header Row: Left-aligned bold focused title on one horizontal row with right-pinned Clock/Date pill
+        FocusedTitleTopHeaderRow(
+            title = if (isTheatreGuideMode) activeCategoryLabel else resolvedHero?.title.orEmpty(),
+            fallbackTitle = activeCategoryLabel,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // 2. Fixed Ambient Hero Info Zone (flush with poster bottom; identical geometry to Shows Home & Movies Home)
+        if (!isTheatreGuideMode) {
+            NaboFocusedHeroBanner(
+                hero = resolvedHero,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(TrakrStyle.HeroBannerFixedHeight)
+            )
+        }
+
+        // 3. Single-Row Action / Filter Control Bar directly BELOW the Hero Zone
+        //    Discover: [Shows|Movies] icon toggle, Category dropdown pill (omit "Manage Lists"), Filter icon with count, circular Search icon
         EmberSharedTopBar(
             selectedMediaType = selectedMediaPillType,
             onSelectMediaType = { chosen ->
@@ -481,6 +525,7 @@ fun EmberDiscoverScreen(
             },
             onRefresh = onRefresh,
             topBarTestTag = "discover_top_bar",
+            applyClockSafeArea = false,
             leadingSlot = {
                 TrakrDropdownSelector(
                     dialogTitle = "Discover Feed",
@@ -493,24 +538,25 @@ fun EmberDiscoverScreen(
                     },
                     isHighlighted = true,
                     height = TrakrStyle.TopBarControlHeight,
-                    shape = TrakrStyle.ChipShape,
+                    shape = TrakrStyle.PillShape,
                     triggerTestTag = "discover_category_dropdown_trigger",
                     dialogTestTag = "discover_category_dropdown_dialog",
                     optionTestTagPrefix = "discover_category_dropdown_option",
                     modifier = Modifier
-                        .widthIn(min = 128.dp, max = 200.dp)
+                        .width(188.dp)
                         .safeDirectionalFocus(downTarget = resolveTopBarDownTarget)
                 )
             },
             showManageLists = false,
             onSyncNow = null,
             filterBadgeTestTag = "discover_filter_count_badge",
-            showSortPicker = !isTheatreGuideMode,
+            showSortPicker = false,
             sortTestTag = "discover_sort_picker_button",
             searchTriggerTestTag = "discover_search_trigger",
             searchInputTestTag = "discover_search_input",
             searchClearTestTag = "discover_search_clear_button",
             searchMicTestTag = "discover_voice_search_button",
+            showRefreshButton = false,
             isRefreshing = state.isDiscoverLoading,
             refreshTestTag = "discover_refresh_button",
             refreshContentDescription = "Refresh",
@@ -531,50 +577,6 @@ fun EmberDiscoverScreen(
                 showSliderButton = false,
                 showResetAction = false
             )
-        }
-
-        if (!isTheatreGuideMode && (state.discoverQuery.isNotBlank() || state.discoverFilters.advancedFilterCount > 0)) {
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusGroup(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    val resetInteraction = remember { MutableInteractionSource() }
-                    val resetFocused by resetInteraction.collectIsFocusedAsState()
-                    val resetShape = RoundedCornerShape(10.dp)
-                    Surface(
-                        onClick = onResetFilters,
-                        interactionSource = resetInteraction,
-                        shape = resetShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .height(34.dp)
-                            .safeDirectionalFocus(
-                                upTarget = { filterButtonFocusRequester.takeIf { it.isAttached }?.requester }
-                            )
-                            .tvFocusBorderOverlay(focused = resetFocused, shape = resetShape, focusScale = 1.0f)
-                            .testTag("discover_reset_filters_button")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = "Reset",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
         }
 
         // Dedicated Theatre Guide content when "In Theatres" is active
@@ -602,240 +604,6 @@ fun EmberDiscoverScreen(
                 modifier = Modifier.weight(1f)
             )
             return
-        }
-
-        // 3. Fixed Ambient Hero Info Zone (fixed height matching Home Screen)
-        NaboFocusedHeroBanner(
-            hero = resolvedHero,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(TrakrStyle.HeroBannerFixedHeight)
-        )
-
-        // 4. Compact Focused-Item Quick Actions & Rating Badges Strip (actionable chips remain focusable)
-        focusedItem?.let { item ->
-            val mediaKey = item.card.toProgressMediaKey()
-            val isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys
-            val resolvedMilestone = item.milestoneBadgeLabel
-                ?: state.episodeMilestonesByShowKey[mediaKey]?.primaryLabel
-            val rtScoreText = item.rottenTomatoes.ifBlank {
-                item.card.rt?.takeIf { it > 0.0 }?.let { "${it.toInt()}%" }.orEmpty()
-            }
-            val metaScoreText = item.metascore.trim()
-            val showTrailerBtn = isComingSoonOrInTheatres || !item.youtubeTrailerKey.isNullOrBlank()
-
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .focusGroup()
-                    .testTag("discover_focused_action_bar"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                    val wlInteraction = remember { MutableInteractionSource() }
-                    val wlFocused by wlInteraction.collectIsFocusedAsState()
-                    val pillShape = TrakrStyle.PillShape
-                    Surface(
-                        onClick = { onQuickToggleWatchlist(item.card) },
-                        interactionSource = wlInteraction,
-                        shape = pillShape,
-                        color = if (isInWatchlist) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (wlFocused) Color.Transparent else MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier
-                            .height(32.dp)
-                            .tvFocusBorderOverlay(focused = wlFocused, shape = pillShape, focusScale = 1.0f)
-                            .testTag("discover_quick_watchlist_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            TrakrStyleIcon(
-                                token = if (isInWatchlist) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
-                                contentDescription = null,
-                                tint = if (isInWatchlist) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (isInWatchlist) "In Watchlist" else "+ Watchlist",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isInWatchlist) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    // Icon-only @info chip on Shows feed only (omitted on Movie Feed)
-                    if (activeMediaType != "movie" && item.card.isShow) {
-                        TrakrIconOnlyChip(
-                            iconToken = TrakrIconToken.INFO,
-                            contentDescription = "Info",
-                            onClick = { onOpenTitle(item.card) },
-                            size = TrakrStyle.CompactChipHeight,
-                            iconSize = 15.dp,
-                            testTag = "discover_open_details_button"
-                        )
-                    }
-
-                    // Icon-only @trailer chip (no text label)
-                    if (showTrailerBtn) {
-                        TrakrIconOnlyChip(
-                            iconToken = TrakrIconToken.TRAILER,
-                            contentDescription = "Trailer",
-                            onClick = { onPlayTrailer(item) },
-                            size = TrakrStyle.CompactChipHeight,
-                            iconSize = 16.dp,
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f),
-                            testTag = "discover_play_trailer_button"
-                        )
-                    }
-                }
-
-                if (rtScoreText.isNotBlank()) {
-                    RottenTomatoesBadge(
-                        scoreText = rtScoreText,
-                        compact = true
-                    )
-                }
-
-                if (metaScoreText.isNotBlank()) {
-                    MetacriticBadge(
-                        scoreText = metaScoreText,
-                        compact = true
-                    )
-                }
-
-                if (isComingSoonOrInTheatres) {
-                    val releaseLabel = item.expectedReleaseLabel.ifBlank {
-                        WatchProgressRepository.formatIsoAirDate(item.releaseDate)
-                    }.ifBlank { "TBA" }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                        modifier = Modifier.testTag("discover_release_date_pill")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            StyleKitIcon(
-                                token = StyleKitIconToken.CALENDAR,
-                                contentDescription = "Expected release date",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = "Expected: $releaseLabel",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    val imdbScore = item.imdbRating.ifBlank {
-                        item.card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()
-                    }
-                    if (imdbScore.isNotBlank() || item.imdbId.isNotBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, DiscoverImdbGold.copy(alpha = 0.55f)),
-                            modifier = Modifier.testTag("discover_imdb_info_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                StyleKitIcon(
-                                    token = StyleKitIconToken.STAR,
-                                    contentDescription = "IMDb rating",
-                                    tint = DiscoverImdbGold,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = buildString {
-                                        append("IMDb ")
-                                        if (imdbScore.isNotBlank()) append(imdbScore)
-                                        if (item.imdbId.isNotBlank()) {
-                                            if (imdbScore.isNotBlank()) append(" • ")
-                                            append(item.imdbId)
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (!resolvedMilestone.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.6f)),
-                        modifier = Modifier.testTag("discover_focused_milestone_pill")
-                    ) {
-                        Text(
-                            text = resolvedMilestone,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                if (state.discoverCategory == DiscoverCategory.SEASONAL_PICKS) {
-                    val activeHoliday = item.holidayTag ?: state.activeSeasonalHoliday
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
-                        modifier = Modifier.testTag("discover_active_seasonal_pill")
-                    ) {
-                        Text(
-                            text = "${activeHoliday.displayName} • ${activeHoliday.windowLabel}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = "${filteredItems.size} titles",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-            }
         }
 
         if (state.discoverCategory == DiscoverCategory.FULL_CATALOG) {
@@ -1035,13 +803,13 @@ fun EmberDiscoverScreen(
                             EmberPosterCard(
                                 card = item.card,
                                 modifier = Modifier.attachSafeFocusRequester(cardRequester),
-                                unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
-                                progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
+                                unwatchedCount = if (item.card.isShow) (state.unwatchedEpisodeCounts[mediaKey] ?: 0) else 0,
+                                progressFraction = if (!item.card.isShow) (state.movieProgressMap[mediaKey] ?: 0f) else 0f,
                                 isWatched = mediaKey in watchedKeys || item.card.key in watchedKeys,
                                 isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
                                 compact = true,
                                 landscapeMode = false,
-                                milestoneBadgeText = milestoneLabel,
+                                milestoneBadgeText = if (item.card.isShow) milestoneLabel else null,
                                 subtitleOverride = prepared.subtitleOverride,
                                 onFocused = { onItemFocused(item) },
                                 onClick = {

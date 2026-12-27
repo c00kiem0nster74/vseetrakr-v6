@@ -265,7 +265,9 @@ data class HeroMetadataEnrichment(
     val usStreamingServices: List<String> = emptyList(),
     val showStatus: String = "",
     val expectedReturnDateIso: String = "",
-    val genres: List<String> = emptyList()
+    val genres: List<String> = emptyList(),
+    val airedSeasonsCount: Int = 0,
+    val releaseStatus: String = ""
 )
 
 data class TmdbCalendarWeekResult(
@@ -471,6 +473,18 @@ class MetadataRepository(
             if (cleaned.isBlank()) return ""
             val parsedMin = Regex("(\\d+)").find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
             return if (parsedMin > 0) formatRuntimeCompact(parsedMin) else cleaned
+        }
+
+        /**
+         * Formats movie runtime strictly as `Xh Ym` (or `Xh`/`Ym` when exact) with a guaranteed
+         * `"N/A"` fallback whenever runtime is missing or `<= 0` in both TMDB and Trakt/OMDb.
+         */
+        fun formatMovieRuntimeStrict(minutes: Int, fallbackRaw: String = ""): String {
+            val formatted = formatRuntimeCompact(minutes, fallbackRaw).trim()
+            if (formatted.isBlank() || formatted.equals("0m", ignoreCase = true)) {
+                return "N/A"
+            }
+            return formatted
         }
 
         fun formatTvYearRange(firstAirDate: String?, lastAirDate: String?, status: String?): String {
@@ -1742,6 +1756,8 @@ class MetadataRepository(
                 watchProviders = tv.watchProviders
             )
 
+            val airedSeasonsCount = ShowStatusFormatter.countAiredSeasons(tv.seasons)
+
             HeroMetadataEnrichment(
                 yearDisplay = yearRange,
                 contentRating = usRating,
@@ -1764,7 +1780,8 @@ class MetadataRepository(
                 usStreamingServices = combinedUs,
                 showStatus = tv.status?.trim().orEmpty(),
                 expectedReturnDateIso = resolveExpectedReturnDateIso(tv),
-                genres = tv.genres.map { it.name.trim() }.filter { it.isNotBlank() }
+                genres = tv.genres.map { it.name.trim() }.filter { it.isNotBlank() },
+                airedSeasonsCount = airedSeasonsCount
             )
         } else {
             val movie = runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull() ?: return@withContext null
@@ -1789,10 +1806,13 @@ class MetadataRepository(
             if (!fullPoster.isNullOrBlank()) {
                 cachePoster(tmdbId, "movie", resolvedImdbId, fullPoster, fullBackdrop)
             }
-            val (originating, usProviders) = resolveServiceAndProviderInfo(
+            val (originatingRaw, usProviders) = resolveServiceAndProviderInfo(
                 networkNames = emptyList(),
                 watchProviders = movie.watchProviders
             )
+            val originating = originatingRaw.ifBlank {
+                movie.productionCompanies.firstOrNull { it.name.isNotBlank() }?.name?.trim().orEmpty()
+            }
             HeroMetadataEnrichment(
                 yearDisplay = movie.releaseDate?.take(4).orEmpty().ifBlank { cachedOmdb?.year.orEmpty() },
                 contentRating = usCert,
@@ -1800,13 +1820,14 @@ class MetadataRepository(
                     ?: formatRatingOneDecimal(movie.voteAverage),
                 overview = movie.overview.trim().ifBlank { cachedOmdb?.plot.orEmpty() },
                 runtimeMinutes = runMin,
-                runtimeText = formatRuntimeCompact(runMin, cachedOmdb?.runtime.orEmpty()),
+                runtimeText = formatMovieRuntimeStrict(runMin, cachedOmdb?.runtime.orEmpty()),
                 originalAirDateIso = movie.releaseDate.orEmpty(),
                 posterUrl = fullPoster,
                 backdropUrl = fullBackdrop,
                 originatingService = originating,
                 usStreamingServices = usProviders,
-                genres = movie.genres.map { it.name.trim() }.filter { it.isNotBlank() }
+                genres = movie.genres.map { it.name.trim() }.filter { it.isNotBlank() },
+                releaseStatus = movie.status?.trim().orEmpty()
             )
         }
     }

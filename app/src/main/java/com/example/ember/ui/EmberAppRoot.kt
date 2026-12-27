@@ -381,14 +381,14 @@ fun EmberAppRoot(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 720.dp
                 // Main icon-only sidebar navigation:
-                // House (Home) -> Stars (Smart Lists) -> Calendar -> Compass (Discover) -> optional Live TV.
+                // Home -> Discover -> Calendar -> Lists (-> optional Live TV).
                 // Profile badge and Settings gear sit at the bottom of the rail.
                 val sidebarScreens = remember(state.isLiveTvEnabled) {
                     buildList {
                         add(EmberScreen.Home)
-                        add(EmberScreen.Lists)
-                        add(EmberScreen.Calendar)
                         add(EmberScreen.Discover)
+                        add(EmberScreen.Calendar)
+                        add(EmberScreen.Lists)
                         if (state.isLiveTvEnabled) add(EmberScreen.Live)
                     }
                 }

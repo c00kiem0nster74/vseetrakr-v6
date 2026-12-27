@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -401,9 +402,12 @@ fun EmberPosterCard(
                     }
                 }
 
-                // Element 2: Top-Right Watchlist Icon Badge (icon only, no count) + Watched Checkmark / Unwatched Aired Pill
+                // Element 2: Top-Right Fixed-Bounds Watchlist Icon Badge + Watched Checkmark / Show-Only Unwatched Pill
                 val showUnwatchedPill = !isWatched && card.isShow && unwatchedCount > 0
                 if (isInWatchlist || isWatched || showUnwatchedPill) {
+                    val iconBadgeSize = if (compact) 18.dp else 24.dp
+                    val unwatchedPillWidth = if (compact) 26.dp else 32.dp
+                    val unwatchedPillHeight = if (compact) 18.dp else 22.dp
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -419,16 +423,18 @@ fun EmberPosterCard(
                                         color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
                                         shape = RoundedCornerShape(6.dp),
                                         shadowElevation = 2.dp,
-                                        modifier = Modifier.testTag("watchlist_badge_${card.key}")
+                                        modifier = Modifier
+                                            .size(iconBadgeSize)
+                                            .testTag("watchlist_badge_${card.key}")
                                     ) {
-                                        TrakrStyleIcon(
-                                            token = TrakrIconToken.WATCHLIST_FILLED,
-                                            contentDescription = "In Watchlist",
-                                            tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier
-                                                .padding(if (compact) 2.5.dp else 4.dp)
-                                                .size(if (compact) 10.dp else 14.dp)
-                                        )
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            TrakrStyleIcon(
+                                                token = TrakrIconToken.WATCHLIST_FILLED,
+                                                contentDescription = "In Watchlist",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(if (compact) 11.dp else 14.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 if (isWatched) {
@@ -436,33 +442,42 @@ fun EmberPosterCard(
                                         color = WatchedBadgeEmerald.copy(alpha = 0.94f),
                                         shape = RoundedCornerShape(6.dp),
                                         shadowElevation = 2.dp,
-                                        modifier = Modifier.testTag("watched_badge_${card.key}")
+                                        modifier = Modifier
+                                            .size(iconBadgeSize)
+                                            .testTag("watched_badge_${card.key}")
                                     ) {
-                                        TrakrStyleIcon(
-                                            token = TrakrIconToken.WATCHED,
-                                            contentDescription = "Watched",
-                                            tint = Color.White,
-                                            modifier = Modifier
-                                                .padding(if (compact) 2.5.dp else 4.dp)
-                                                .size(if (compact) 10.dp else 14.dp)
-                                        )
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            TrakrStyleIcon(
+                                                token = TrakrIconToken.WATCHED,
+                                                contentDescription = "Watched",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(if (compact) 11.dp else 14.dp)
+                                            )
+                                        }
                                     }
                                 } else if (showUnwatchedPill) {
                                     Surface(
                                         color = UnwatchedBadgeGold,
                                         shape = RoundedCornerShape(6.dp),
                                         shadowElevation = 2.dp,
-                                        modifier = Modifier.testTag("unwatched_badge_${card.key}")
+                                        modifier = Modifier
+                                            .width(unwatchedPillWidth)
+                                            .height(unwatchedPillHeight)
+                                            .testTag("unwatched_badge_${card.key}")
                                     ) {
-                                        Text(
-                                            text = if (unwatchedCount > 99) "99+" else unwatchedCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = if (compact) 8.5.sp else 10.sp,
-                                                fontWeight = FontWeight.ExtraBold
-                                            ),
-                                            color = UnwatchedBadgeInk,
-                                            modifier = Modifier.padding(horizontal = if (compact) 5.dp else 7.dp, vertical = 1.dp)
-                                        )
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                            Text(
+                                                text = if (unwatchedCount > 99) "99+" else unwatchedCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = if (compact) 8.5.sp else 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                ),
+                                                color = UnwatchedBadgeInk,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -509,10 +524,9 @@ fun EmberPosterCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 val meta = remember(subtitleOverride, card.year, card.isShow) {
-                    subtitleOverride ?: listOfNotNull(
-                        card.year?.toString(),
-                        if (card.isShow) "Show" else "Movie"
-                    ).joinToString(" • ")
+                    subtitleOverride?.takeIf { it.isNotBlank() }
+                        ?: card.year?.toString()?.takeIf { it.isNotBlank() }
+                        ?: if (card.isShow) "TV Show" else "Movie"
                 }
                 Text(
                     text = meta,

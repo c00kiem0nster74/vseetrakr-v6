@@ -162,7 +162,12 @@ data class FocusedMediaHeroUiModel(
     val originatingService: String = "",
     val showStatus: String = "",
     val expectedReturnDateIso: String = "",
-    val genres: List<String> = emptyList()
+    val genres: List<String> = emptyList(),
+    val airedSeasonsCount: Int = 0,
+    val nextEpisodeCode: String = "",
+    val unwatchedAvailableCount: Int = 0,
+    val movieStatus: String = "",
+    val runtimeMinutes: Int = 0
 )
 
 /**

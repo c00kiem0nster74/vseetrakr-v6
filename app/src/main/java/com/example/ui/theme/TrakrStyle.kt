@@ -793,9 +793,11 @@ fun TrakrDropdownSelector(
                     .testTag(triggerTestTag)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 11.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
                 ) {
                     if (leadingIcon != null) {
                         Icon(
@@ -812,7 +814,8 @@ fun TrakrDropdownSelector(
                         color = if (isHighlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Icon(
                         imageVector = TrakrIcons.Dropdown,
