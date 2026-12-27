@@ -469,9 +469,9 @@ fun TvBackButton(
     focusRequester: FocusRequester? = null,
     onFocusChanged: ((FocusState) -> Unit)? = null,
     tint: Color = MaterialTheme.colorScheme.onBackground,
-    buttonSize: Dp = 34.dp,
-    iconSize: Dp = 19.dp,
-    outerPadding: PaddingValues = PaddingValues(start = 5.dp, top = 4.dp, bottom = 4.dp, end = 2.dp),
+    buttonSize: Dp = 36.dp,
+    iconSize: Dp = 20.dp,
+    outerPadding: PaddingValues = PaddingValues(start = 6.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -487,10 +487,11 @@ fun TvBackButton(
                 onClick = onClick,
                 interactionSource = interactionSource,
                 shape = CircleShape,
-                color = if (isFocused) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f) else Color.Transparent,
+                color = if (isFocused) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f) else Color.Transparent,
                 contentColor = tint,
                 modifier = Modifier
                     .size(buttonSize)
+                    .focusProperties { canFocus = true }
                     .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                     .then(if (onFocusChanged != null) Modifier.onFocusChanged(onFocusChanged) else Modifier)
                     .tvFocusBorderOverlay(

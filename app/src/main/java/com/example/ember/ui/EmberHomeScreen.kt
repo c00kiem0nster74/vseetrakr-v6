@@ -1440,7 +1440,11 @@ fun EmberHomeScreen(
                 quickMenuCard = null
                 onQuickWatchVodUltra(selectedCard)
             },
-            onDismiss = { quickMenuCard = null }
+            onDismiss = { quickMenuCard = null },
+            onBlockedUnreleased = {
+                quickMenuCard = null
+                onQuickMarkWatched(selectedCard)
+            }
         )
     }
 }
@@ -1476,7 +1480,8 @@ internal fun PosterQuickActionsDialog(
     onWatchVodUltra: () -> Unit,
     onDismiss: () -> Unit,
     hasHeatVod: Boolean = card.availableOnVseeBox || !card.isCam,
-    hasVodUltra: Boolean = false
+    hasVodUltra: Boolean = false,
+    onBlockedUnreleased: (() -> Unit)? = null
 ) {
     val neutralFocusRequester = remember { FocusRequester() }
     val firstOptionFocusRequester = remember { FocusRequester() }
@@ -1551,13 +1556,30 @@ internal fun PosterQuickActionsDialog(
                     modifier = Modifier.focusRequester(firstOptionFocusRequester),
                     onClick = onToggleWatchlist
                 )
-                // 2nd Option: Smart Mark as Watched / Mark as Unwatched
+                // 2nd Option: Smart Mark as Watched / Mark as Unwatched (guarded for unreleased titles)
+                val isQuickActionUnreleased = remember(card.releaseDate, card.year) {
+                    com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(
+                        rawDate = card.releaseDate,
+                        fallbackYear = card.year
+                    )
+                }
+                val blockQuickWatched = isQuickActionUnreleased && !isWatched
                 QuickActionMenuRow(
-                    label = if (isWatched) "Mark as Unwatched" else "Mark as Watched",
+                    label = when {
+                        isWatched -> "Mark as Unwatched"
+                        blockQuickWatched -> "Not released yet"
+                        else -> "Mark as Watched"
+                    },
                     icon = if (isWatched) com.example.ui.theme.TrakrIcons.Watched else com.example.ui.theme.TrakrIcons.Unwatched,
                     showFocusHighlight = hasUserDpadInput,
                     testTag = "quick_action_mark_watched",
-                    onClick = onMarkWatched
+                    onClick = {
+                        if (blockQuickWatched) {
+                            onBlockedUnreleased?.invoke()
+                        } else {
+                            onMarkWatched()
+                        }
+                    }
                 )
                 val quickPlayTarget = remember(hasHeatVod, hasVodUltra) {
                     VodAvailability.resolvePlayTarget(
@@ -2118,9 +2140,9 @@ internal fun NaboFocusedHeroBanner(
                                 "N/A"
                             } else if (hero.runtimeMinutes > 0 && hero.progressFraction > 0.01f) {
                                 val elapsedMin = (hero.runtimeMinutes * hero.progressFraction.coerceIn(0f, 1f)).roundToInt()
-                                MetadataRepository.formatRuntimeCompact(elapsedMin).ifBlank { "0m" }
+                                MetadataRepository.formatRuntimeHrMin(elapsedMin, allowZero = true)
                             } else {
-                                "0m"
+                                "0 hr 00 min"
                             }
                         }
                         val movieStatusPillText = when {
@@ -2172,10 +2194,11 @@ internal fun NaboFocusedHeroBanner(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
+                                val isFutureMovieRelease = com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(hero.originalAirDate)
                                 Text(
                                     text = "Release Date: ${hero.originalAirDate.ifBlank { "TBA" }}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isFutureMovieRelease) com.example.ui.theme.FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.testTag("hero_original_date")
@@ -2248,9 +2271,9 @@ internal fun NaboFocusedHeroBanner(
                             "N/A"
                         } else if (hero.runtimeMinutes > 0 && hero.progressFraction > 0.01f) {
                             val elapsed = (hero.runtimeMinutes * hero.progressFraction.coerceIn(0f, 1f)).roundToInt()
-                            MetadataRepository.formatRuntimeCompact(elapsed).ifBlank { "0m" }
+                            MetadataRepository.formatRuntimeHrMin(elapsed, allowZero = true)
                         } else {
-                            "0m"
+                            "0 hr 00 min"
                         }
 
                         Column(
@@ -2305,10 +2328,11 @@ internal fun NaboFocusedHeroBanner(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
+                                val isFutureShowAir = com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(hero.originalAirDate)
                                 Text(
                                     text = "Original Air: ${hero.originalAirDate.ifBlank { "TBA" }}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (isFutureShowAir) com.example.ui.theme.FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.testTag("hero_original_date")

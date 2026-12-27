@@ -72,7 +72,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.repository.EpisodeCastMember
+import com.example.data.repository.MetadataRepository
 import com.example.data.repository.UserReviewItem
+import com.example.data.repository.WatchProgressRepository
 import com.example.ember.EmberCard
 import com.example.ember.EmberTitleDetail
 import com.example.ember.EmberUiState
@@ -83,6 +85,7 @@ import com.example.ui.components.TvBackButton
 import com.example.ui.components.VodPlayActionButton
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.FutureReleaseDateGold
 import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrOriginatingServiceBadge
@@ -134,7 +137,8 @@ internal fun MovieReferenceDetailLayout(
     selectedReviewForDialog: UserReviewItem? = null,
     onSelectReviewForDialog: ((UserReviewItem?) -> Unit)? = null,
     showMovieInfoDialog: Boolean = false,
-    onSetShowMovieInfoDialog: ((Boolean) -> Unit)? = null
+    onSetShowMovieInfoDialog: ((Boolean) -> Unit)? = null,
+    onBlockedUnreleased: (() -> Unit)? = null
 ) {
     val header = state.activeImdbHeaderBar
     val summary = state.activeWatchSummary
@@ -169,8 +173,10 @@ internal fun MovieReferenceDetailLayout(
         explicit ?: Regex("(\\d+)").find(header?.runtime.orEmpty())
             ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
     }
-    val runtimeText = header?.runtime?.takeIf { it.isNotBlank() }
-        ?: runtimeMinutes.takeIf { it > 0 }?.let { "$it min" }
+    val runtimeText = MetadataRepository.formatRuntimeHrMin(
+        minutes = runtimeMinutes,
+        fallbackRaw = header?.runtime.orEmpty()
+    ).takeUnless { it == "N/A" }
 
     val resolutionText = remember(card.quality, heatQuality, ultraQuality, isCamRelease) {
         if (isCamRelease) null
@@ -211,12 +217,21 @@ internal fun MovieReferenceDetailLayout(
     val elapsedMinutes = remember(runtimeMinutes, progressFraction) {
         if (runtimeMinutes <= 0) 0 else (runtimeMinutes * progressFraction).toInt().coerceIn(0, runtimeMinutes)
     }
-    val elapsedLabel = formatMinutesAsHhMm(elapsedMinutes)
-    val totalRuntimeLabel = formatMinutesAsHhMm(runtimeMinutes)
+    val elapsedLabel = MetadataRepository.formatRuntimeHrMin(elapsedMinutes, allowZero = true)
+    val totalRuntimeLabel = MetadataRepository.formatRuntimeHrMin(runtimeMinutes)
     val originalAirText = summary?.originalAirDate?.takeIf { it.isNotBlank() }
         ?: header?.releaseDateFormatted?.takeIf { it.isNotBlank() }
+        ?: card.releaseDate?.takeIf { it.isNotBlank() }
         ?: yearText?.let { "Jan 1, $it" }
         ?: "—"
+    val isUnreleasedMovie = remember(card.releaseDate, card.year, header?.releaseDateFormatted, summary?.originalAirDate) {
+        WatchProgressRepository.isFutureReleaseDate(
+            rawDate = card.releaseDate?.takeIf { it.isNotBlank() }
+                ?: header?.releaseDateFormatted?.takeIf { it.isNotBlank() }
+                ?: summary?.originalAirDate.orEmpty(),
+            fallbackYear = card.year
+        )
+    }
     val lastWatchedText = summary?.lastWatchedDate?.takeIf { it.isNotBlank() } ?: "Never"
 
     // Main Cast strictly sorted by TMDB billing order ascending; Crew completely excluded
@@ -399,7 +414,11 @@ internal fun MovieReferenceDetailLayout(
                             yearText?.let {
                                 if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
                                 Box(Modifier.align(Alignment.CenterVertically)) {
-                                    MetaBadge(text = it, testTag = "header_meta_year")
+                                    MetaBadge(
+                                        text = it,
+                                        textColor = if (isUnreleasedMovie) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        testTag = "header_meta_year"
+                                    )
                                 }
                                 addedMeta = true
                             }
@@ -657,17 +676,31 @@ internal fun MovieReferenceDetailLayout(
                                     testTag = "movie_personal_rating_chip"
                                 )
 
-                                // 5. Mark as Watched pill
+                                // 5. Mark as Watched pill (guarded against unreleased movies)
+                                val blockMovieWatched = isUnreleasedMovie && !isMovieWatched
                                 OutlinedButton(
-                                    onClick = onToggleMovieWatched,
+                                    onClick = {
+                                        if (blockMovieWatched) {
+                                            onBlockedUnreleased?.invoke()
+                                        } else {
+                                            onToggleMovieWatched()
+                                        }
+                                    },
                                     colors = ButtonDefaults.outlinedButtonColors(
                                         containerColor = if (isMovieWatched) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface,
-                                        contentColor = if (isMovieWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                                        contentColor = when {
+                                            isMovieWatched -> MaterialTheme.colorScheme.tertiary
+                                            blockMovieWatched -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                            else -> MaterialTheme.colorScheme.onSurface
+                                        }
                                     ),
                                     border = BorderStroke(
                                         1.dp,
-                                        if (isMovieWatched) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f)
-                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                        when {
+                                            isMovieWatched -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.75f)
+                                            blockMovieWatched -> MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+                                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                        }
                                     ),
                                     shape = actionPillShape,
                                     contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
@@ -679,12 +712,20 @@ internal fun MovieReferenceDetailLayout(
                                     TrakrStyleIcon(
                                         token = if (isMovieWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
                                         contentDescription = null,
-                                        tint = if (isMovieWatched) TitleWatchlistGreen else Color(0xFFC4B5FD),
+                                        tint = when {
+                                            isMovieWatched -> TitleWatchlistGreen
+                                            blockMovieWatched -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                            else -> Color(0xFFC4B5FD)
+                                        },
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = if (isMovieWatched) "Watched" else "Mark as Watched",
+                                        text = when {
+                                            isMovieWatched -> "Watched"
+                                            blockMovieWatched -> "Not released yet"
+                                            else -> "Mark as Watched"
+                                        },
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -1261,8 +1302,5 @@ internal fun MovieOverviewDialog(
 }
 
 internal fun formatMinutesAsHhMm(totalMinutes: Int): String {
-    val safe = totalMinutes.coerceAtLeast(0)
-    val hours = safe / 60
-    val mins = safe % 60
-    return String.format(Locale.US, "%02d:%02d", hours, mins)
+    return MetadataRepository.formatRuntimeHrMin(totalMinutes, allowZero = true)
 }

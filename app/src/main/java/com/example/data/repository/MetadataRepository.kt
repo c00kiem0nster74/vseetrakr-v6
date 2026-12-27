@@ -459,33 +459,71 @@ class MetadataRepository(
             return String.format(Locale.US, "%.1f", value)
         }
 
-        fun formatRuntimeCompact(minutes: Int, fallbackRaw: String = ""): String {
-            if (minutes > 0) {
-                val h = minutes / 60
-                val m = minutes % 60
-                return when {
-                    h > 0 && m > 0 -> "${h}h ${m}m"
-                    h > 0 -> "${h}h"
-                    else -> "${m}m"
-                }
+        /**
+         * Parses a runtime string in any common format (`"1 hr 42 min"`, `"1h 42m"`, `"102 min"`,
+         * `"01:42"`, `"95"`) into total minutes, returning `0` when missing or invalid.
+         */
+        fun parseRuntimeMinutes(raw: String?): Int {
+            val cleaned = cleanOmdbField(raw)
+            if (cleaned.isBlank()) return 0
+            val hrMinMatch = Regex("(\\d+)\\s*(?:hr|hrs|h)\\s*(\\d+)\\s*(?:min|mins|m)?", RegexOption.IGNORE_CASE)
+                .find(cleaned)
+            if (hrMinMatch != null) {
+                val h = hrMinMatch.groupValues[1].toIntOrNull() ?: 0
+                val m = hrMinMatch.groupValues[2].toIntOrNull() ?: 0
+                return (h * 60 + m).coerceAtLeast(0)
             }
-            val cleaned = cleanOmdbField(fallbackRaw)
-            if (cleaned.isBlank()) return ""
-            val parsedMin = Regex("(\\d+)").find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-            return if (parsedMin > 0) formatRuntimeCompact(parsedMin) else cleaned
+            val hrOnlyMatch = Regex("^(\\d+)\\s*(?:hr|hrs|h)$", RegexOption.IGNORE_CASE).find(cleaned)
+            if (hrOnlyMatch != null) {
+                val h = hrOnlyMatch.groupValues[1].toIntOrNull() ?: 0
+                return (h * 60).coerceAtLeast(0)
+            }
+            val colonMatch = Regex("^(\\d+):(\\d{2})$").find(cleaned)
+            if (colonMatch != null) {
+                val h = colonMatch.groupValues[1].toIntOrNull() ?: 0
+                val m = colonMatch.groupValues[2].toIntOrNull() ?: 0
+                return (h * 60 + m).coerceAtLeast(0)
+            }
+            return Regex("(\\d+)").find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceAtLeast(0) ?: 0
         }
 
         /**
-         * Formats movie runtime strictly as `Xh Ym` (or `Xh`/`Ym` when exact) with a guaranteed
-         * `"N/A"` fallback whenever runtime is missing or `<= 0` in both TMDB and Trakt/OMDb.
+         * Formats runtime consistently as `# hr ## min` (e.g. `1 hr 42 min`, `0 hr 59 min`,
+         * `2 hr 05 min`), returning `"N/A"` when missing or `<= 0` (or `"0 hr 00 min"` when
+         * [allowZero] is true for elapsed playback positions).
          */
-        fun formatMovieRuntimeStrict(minutes: Int, fallbackRaw: String = ""): String {
-            val formatted = formatRuntimeCompact(minutes, fallbackRaw).trim()
-            if (formatted.isBlank() || formatted.equals("0m", ignoreCase = true)) {
-                return "N/A"
+        fun formatRuntimeHrMin(
+            minutes: Int,
+            fallbackRaw: String = "",
+            allowZero: Boolean = false
+        ): String {
+            val resolvedMinutes = when {
+                minutes > 0 -> minutes
+                minutes == 0 && allowZero && fallbackRaw.isBlank() -> 0
+                else -> parseRuntimeMinutes(fallbackRaw)
             }
-            return formatted
+            if (resolvedMinutes <= 0) {
+                return if (allowZero) "0 hr 00 min" else "N/A"
+            }
+            val h = resolvedMinutes / 60
+            val m = resolvedMinutes % 60
+            return String.format(Locale.US, "%d hr %02d min", h, m)
         }
+
+        fun formatRuntimeCompact(minutes: Int, fallbackRaw: String = ""): String {
+            val resolvedMinutes = if (minutes > 0) minutes else parseRuntimeMinutes(fallbackRaw)
+            if (resolvedMinutes <= 0) return ""
+            val h = resolvedMinutes / 60
+            val m = resolvedMinutes % 60
+            return String.format(Locale.US, "%d hr %02d min", h, m)
+        }
+
+        /**
+         * Formats movie/show runtime strictly as `# hr ## min` with a guaranteed `"N/A"` fallback
+         * whenever runtime is missing or `<= 0` in both TMDB and Trakt/OMDb.
+         */
+        fun formatMovieRuntimeStrict(minutes: Int, fallbackRaw: String = ""): String =
+            formatRuntimeHrMin(minutes = minutes, fallbackRaw = fallbackRaw, allowZero = false)
 
         fun formatTvYearRange(firstAirDate: String?, lastAirDate: String?, status: String?): String {
             val start = firstAirDate?.trim()?.take(4)?.takeIf { it.length == 4 }.orEmpty()
@@ -948,7 +986,7 @@ class MetadataRepository(
         var resolvedImdbId = fallbackImdbId.trim()
         var resolvedYear = fallbackYear.trim()
         var resolvedContentRating = fallbackContentRating.trim()
-        var resolvedRuntime = if (fallbackRuntimeMinutes > 0) "${fallbackRuntimeMinutes} min" else ""
+        var resolvedRuntime = if (fallbackRuntimeMinutes > 0) formatRuntimeHrMin(fallbackRuntimeMinutes) else ""
         var resolvedRuntimeMinutes = fallbackRuntimeMinutes.coerceAtLeast(0)
         var resolvedTmdbRating = formatRatingOneDecimal(fallbackTmdbRating)
         var resolvedMpaaReason = ""
@@ -982,7 +1020,7 @@ class MetadataRepository(
                     val rtMin = tv.episodeRunTime.firstOrNull { it > 0 } ?: 0
                     if (rtMin > 0) {
                         resolvedRuntimeMinutes = rtMin
-                        if (resolvedRuntime.isBlank()) resolvedRuntime = "$rtMin min"
+                        if (resolvedRuntime.isBlank()) resolvedRuntime = formatRuntimeHrMin(rtMin)
                     }
                     if ((tv.voteAverage ?: 0.0) > 0.0) resolvedTmdbRating = formatRatingOneDecimal(tv.voteAverage)
                     resolvedMainCast = extractOrderedMainCast(tv.credits?.cast.orEmpty())
@@ -1022,7 +1060,7 @@ class MetadataRepository(
                     val rtMin = movie.runtime ?: 0
                     if (rtMin > 0) {
                         resolvedRuntimeMinutes = rtMin
-                        resolvedRuntime = "$rtMin min"
+                        resolvedRuntime = formatRuntimeHrMin(rtMin)
                     }
                     if ((movie.voteAverage ?: 0.0) > 0.0) resolvedTmdbRating = formatRatingOneDecimal(movie.voteAverage)
                     resolvedMainCast = extractOrderedMainCast(movie.credits?.cast.orEmpty())

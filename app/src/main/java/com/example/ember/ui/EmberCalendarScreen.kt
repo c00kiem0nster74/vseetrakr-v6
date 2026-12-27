@@ -1094,6 +1094,12 @@ private fun CalendarFocusedPreviewPanel(
                     )
 
                     if (formattedAirTime.isNotBlank()) {
+                        val isFutureAirDate = com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(entry.airDate)
+                        val airDateTint = if (isFutureAirDate) {
+                            com.example.ui.theme.FutureReleaseDateGold
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -1102,14 +1108,14 @@ private fun CalendarFocusedPreviewPanel(
                             StyleKitIcon(
                                 token = StyleKitIconToken.SCHEDULE,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = airDateTint,
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
                                 text = formattedAirTime,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = airDateTint,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -2429,7 +2435,7 @@ private fun AgendaTextOnlyCard(
                 AvailabilityBadgeRow(entry = entry)
                 if (entry.runtimeMinutes > 0) {
                     Text(
-                        text = "${entry.runtimeMinutes} min",
+                        text = com.example.data.repository.MetadataRepository.formatRuntimeHrMin(entry.runtimeMinutes),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

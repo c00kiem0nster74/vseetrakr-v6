@@ -14,6 +14,7 @@ import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -172,6 +173,71 @@ class WatchProgressRepository(
         fun todayIsoDate(): String = currentIsoDate()
 
         private val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+
+        const val UNRELEASED_WATCHED_MESSAGE = "Not released yet"
+
+        private val HUMAN_DATE_FORMATTERS: List<DateTimeFormatter> by lazy {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                listOf(
+                    DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US),
+                    DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.US),
+                    DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.US),
+                    DateTimeFormatter.ofPattern("d MMM yyyy", Locale.US),
+                    DateTimeFormatter.ofPattern("yyyy/MM/dd", Locale.US)
+                )
+            } else {
+                emptyList()
+            }
+        }
+
+        /**
+         * Parses an ISO (`yyyy-MM-dd` or ISO-8601 timestamp) or formatted release/air date
+         * (`MMM d, yyyy`, `MMMM d, yyyy`, `dd MMM yyyy`) into a [LocalDate], or returns null
+         * for blank/TBA/unknown values.
+         */
+        @RequiresApi(Build.VERSION_CODES.O)
+        fun parseFlexibleLocalDate(raw: String?): LocalDate? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isBlank() ||
+                trimmed.equals("null", ignoreCase = true) ||
+                trimmed.equals("N/A", ignoreCase = true) ||
+                trimmed.equals("TBA", ignoreCase = true) ||
+                trimmed == "—" || trimmed == "-"
+            ) {
+                return null
+            }
+            parseIsoLocalDate(trimmed)?.let { return it }
+            // Strip common prefixes like "Releases ", "Premieres ", "Original Air: ", "Airs "
+            val cleaned = trimmed
+                .replace(Regex("^(?:Releases|Premieres|Original Air:|Airs|Releasing)\\s*", RegexOption.IGNORE_CASE), "")
+                .trim()
+            parseIsoLocalDate(cleaned)?.let { return it }
+            for (fmt in HUMAN_DATE_FORMATTERS) {
+                val parsed = runCatching { LocalDate.parse(cleaned, fmt) }.getOrNull()
+                if (parsed != null) return parsed
+            }
+            return null
+        }
+
+        /**
+         * Returns true strictly when the parsed release/air date is AFTER [today] (unreleased),
+         * or when no full date is parseable and [fallbackYear] is strictly after `today.year`.
+         */
+        fun isFutureReleaseDate(
+            rawDate: String?,
+            today: LocalDate = LocalDate.now(),
+            fallbackYear: Int? = null
+        ): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val parsed = parseFlexibleLocalDate(rawDate)
+                if (parsed != null) return parsed.isAfter(today)
+                if (fallbackYear != null && fallbackYear > today.year) return true
+                return false
+            }
+            val clean = normalizeValidIsoDate(rawDate)
+            if (clean != null) return clean > currentIsoDate()
+            return fallbackYear != null && fallbackYear > today.year
+        }
 
         @RequiresApi(Build.VERSION_CODES.O)
         fun parseIsoLocalDate(raw: String?): LocalDate? {
@@ -450,9 +516,12 @@ class WatchProgressRepository(
     ): MovieWatchProgressEntity {
         val existing = dao.getMovieProgress(mediaKey)
         val now = nowProvider()
-        val newWatched = reachedThreshold || (existing?.isWatched == true)
-        val normalizedProgress = if (reachedThreshold) maxOf(clampedProgress, 1f) else clampedProgress
-        val newLastWatchedAt = if (reachedThreshold) now else existing?.lastWatchedAtMs
+        val effectiveReleaseDate = releaseDate?.takeIf { it.isNotBlank() } ?: existing?.releaseDate
+        val isUnreleased = isFutureReleaseDate(effectiveReleaseDate)
+        val effectiveReached = reachedThreshold && !isUnreleased
+        val newWatched = effectiveReached || (existing?.isWatched == true)
+        val normalizedProgress = if (effectiveReached) maxOf(clampedProgress, 1f) else clampedProgress
+        val newLastWatchedAt = if (effectiveReached) now else existing?.lastWatchedAtMs
 
         val entity = MovieWatchProgressEntity(
             mediaKey = mediaKey,
@@ -460,7 +529,7 @@ class WatchProgressRepository(
             traktId = if (traktId > 0) traktId else existing?.traktId ?: 0,
             imdbId = imdbId.ifBlank { existing?.imdbId.orEmpty() },
             title = title.ifBlank { existing?.title.orEmpty() },
-            releaseDate = releaseDate?.takeIf { it.isNotBlank() } ?: existing?.releaseDate,
+            releaseDate = effectiveReleaseDate,
             runtimeMinutes = if (runtimeMinutes > 0) runtimeMinutes else existing?.runtimeMinutes ?: 0,
             progress = normalizedProgress,
             isWatched = newWatched,
@@ -596,9 +665,12 @@ class WatchProgressRepository(
         val key = EpisodeWatchProgressEntity.buildKey(showMediaKey, seasonNumber, episodeNumber)
         val existing = dao.getEpisode(key)
         val now = nowProvider()
-        val newWatched = reachedThreshold || (existing?.isWatched == true)
-        val normalizedProgress = if (reachedThreshold) maxOf(clampedProgress, 1f) else clampedProgress
-        val newLastWatchedAt = if (reachedThreshold) now else existing?.lastWatchedAtMs
+        val effectiveAirDate = airDate?.takeIf { it.isNotBlank() } ?: existing?.airDate
+        val isUnreleased = isFutureReleaseDate(effectiveAirDate)
+        val effectiveReached = reachedThreshold && !isUnreleased
+        val newWatched = effectiveReached || (existing?.isWatched == true)
+        val normalizedProgress = if (effectiveReached) maxOf(clampedProgress, 1f) else clampedProgress
+        val newLastWatchedAt = if (effectiveReached) now else existing?.lastWatchedAtMs
 
         val entity = EpisodeWatchProgressEntity(
             episodeKey = key,
@@ -609,7 +681,7 @@ class WatchProgressRepository(
             episodeNumber = episodeNumber,
             title = title.ifBlank { existing?.title.orEmpty() },
             overview = overview.ifBlank { existing?.overview.orEmpty() },
-            airDate = airDate?.takeIf { it.isNotBlank() } ?: existing?.airDate,
+            airDate = effectiveAirDate,
             isAvailable = existing?.isAvailable ?: isAvailable,
             runtimeMinutes = if (runtimeMinutes > 0) runtimeMinutes else existing?.runtimeMinutes ?: 0,
             stillUrl = stillUrl ?: existing?.stillUrl,
@@ -658,13 +730,29 @@ class WatchProgressRepository(
     ): MovieWatchProgressEntity {
         val existing = dao.getMovieProgress(mediaKey)
         val now = nowProvider()
+        val effectiveReleaseDate = releaseDate?.takeIf { it.isNotBlank() } ?: existing?.releaseDate
+        if (watched && isFutureReleaseDate(effectiveReleaseDate)) {
+            return existing ?: MovieWatchProgressEntity(
+                mediaKey = mediaKey,
+                tmdbId = tmdbId,
+                traktId = traktId,
+                imdbId = imdbId,
+                title = title,
+                releaseDate = effectiveReleaseDate,
+                runtimeMinutes = runtimeMinutes,
+                progress = 0f,
+                isWatched = false,
+                lastWatchedAtMs = null,
+                updatedAtMs = now
+            )
+        }
         val entity = MovieWatchProgressEntity(
             mediaKey = mediaKey,
             tmdbId = if (tmdbId > 0) tmdbId else existing?.tmdbId ?: 0,
             traktId = if (traktId > 0) traktId else existing?.traktId ?: 0,
             imdbId = imdbId.ifBlank { existing?.imdbId.orEmpty() },
             title = title.ifBlank { existing?.title.orEmpty() },
-            releaseDate = releaseDate?.takeIf { it.isNotBlank() } ?: existing?.releaseDate,
+            releaseDate = effectiveReleaseDate,
             runtimeMinutes = if (runtimeMinutes > 0) runtimeMinutes else existing?.runtimeMinutes ?: 0,
             progress = if (watched) 1.0f else 0.0f,
             isWatched = watched,
@@ -689,7 +777,8 @@ class WatchProgressRepository(
     }
 
     /**
-     * Explicit single-episode watched toggle.
+     * Explicit single-episode watched toggle. Refuses to mark an unreleased episode (`airDate > today`)
+     * as watched while still allowing unmarking if previously marked.
      */
     suspend fun toggleEpisodeWatched(
         showMediaKey: String,
@@ -707,6 +796,24 @@ class WatchProgressRepository(
         val key = EpisodeWatchProgressEntity.buildKey(showMediaKey, seasonNumber, episodeNumber)
         val existing = dao.getEpisode(key)
         val now = nowProvider()
+        val effectiveAirDate = airDate?.takeIf { it.isNotBlank() } ?: existing?.airDate
+        if (watched && isFutureReleaseDate(effectiveAirDate)) {
+            return existing ?: EpisodeWatchProgressEntity(
+                episodeKey = key,
+                showMediaKey = showMediaKey,
+                showTmdbId = showTmdbId,
+                showImdbId = showImdbId,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                title = title.ifBlank { "Episode $episodeNumber" },
+                airDate = effectiveAirDate,
+                isAvailable = false,
+                progress = 0f,
+                isWatched = false,
+                lastWatchedAtMs = null,
+                updatedAtMs = now
+            )
+        }
         val entity = EpisodeWatchProgressEntity(
             episodeKey = key,
             showMediaKey = showMediaKey,
@@ -716,7 +823,7 @@ class WatchProgressRepository(
             episodeNumber = episodeNumber,
             title = title.ifBlank { existing?.title ?: "Episode $episodeNumber" },
             overview = existing?.overview.orEmpty(),
-            airDate = airDate?.takeIf { it.isNotBlank() } ?: existing?.airDate,
+            airDate = effectiveAirDate,
             isAvailable = existing?.isAvailable ?: true,
             runtimeMinutes = existing?.runtimeMinutes ?: 0,
             stillUrl = existing?.stillUrl,
@@ -779,8 +886,12 @@ class WatchProgressRepository(
             )
         }
         val seasonEps = dao.getSeasonEpisodes(showMediaKey, seasonNumber)
+        val hasAiredInSeason = seasonEps.any { isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
         if (seasonEps.isNotEmpty()) {
             if (watched) {
+                if (!hasAiredInSeason) {
+                    return seasonEps
+                }
                 dao.updateAiredSeasonWatchedState(
                     showMediaKey = showMediaKey,
                     seasonNumber = seasonNumber,
@@ -802,7 +913,7 @@ class WatchProgressRepository(
             }
         }
         val updated = dao.getSeasonEpisodes(showMediaKey, seasonNumber)
-        if (enqueueSync) {
+        if (enqueueSync && (!watched || hasAiredInSeason)) {
             triggerBackgroundSync(
                 mediaKey = showMediaKey,
                 isShow = true,
@@ -848,7 +959,10 @@ class WatchProgressRepository(
         val allExisting = dao.getShowEpisodes(showMediaKey)
         val allSeasons = (seasonNumbers + allExisting.map { it.seasonNumber }).distinct().sorted()
         allSeasons.forEach { seasonNum ->
+            val seasonEps = allExisting.filter { it.seasonNumber == seasonNum }
+            val hasAiredInSeason = seasonEps.any { isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
             if (watched) {
+                if (!hasAiredInSeason) return@forEach
                 dao.updateAiredSeasonWatchedState(
                     showMediaKey = showMediaKey,
                     seasonNumber = seasonNum,

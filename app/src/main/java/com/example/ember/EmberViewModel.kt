@@ -2813,6 +2813,20 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun isCardUnreleased(
+        card: EmberCard,
+        header: com.example.data.repository.ImdbHeaderBarUiModel? = null,
+        summary: com.example.data.repository.WatchProgressSummary? = null
+    ): Boolean {
+        val candidateDate = card.releaseDate?.takeIf { it.isNotBlank() }
+            ?: header?.releaseDateFormatted?.takeIf { it.isNotBlank() }
+            ?: summary?.originalAirDate?.takeIf { it.isNotBlank() }
+        return WatchProgressRepository.isFutureReleaseDate(
+            rawDate = candidateDate,
+            fallbackYear = card.year
+        )
+    }
+
     fun toggleCardWatchedFromQuickMenu(card: EmberCard) {
         if (!card.isShow) {
             toggleMovieWatchedOnTrakt(card)
@@ -2845,10 +2859,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 showMessage("Marked \"${card.title}\" unwatched")
             } else {
+                val eps = runCatching { db.watchProgressDao().getShowEpisodes(mediaKey) }.getOrDefault(emptyList())
+                val todayIso = WatchProgressRepository.currentIsoDate()
+                val aired = eps.filter { WatchProgressRepository.isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
+                if (isCardUnreleased(card) || (eps.isNotEmpty() && aired.isEmpty())) {
+                    showMessage(WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
+                    return@launch
+                }
                 runCatching {
-                    val eps = db.watchProgressDao().getShowEpisodes(mediaKey)
-                    val todayIso = WatchProgressRepository.currentIsoDate()
-                    val aired = eps.filter { WatchProgressRepository.isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
                     if (aired.isNotEmpty()) {
                         aired.forEach { ep ->
                             watchProgressRepo.toggleEpisodeWatched(
@@ -3636,6 +3654,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             movieWatchedMap = _uiState.value.movieWatchedMap
         )
         val nextWatched = !currentlyWatched
+        if (nextWatched && WatchProgressRepository.isFutureReleaseDate(entry.airDate, fallbackYear = year)) {
+            showMessage(WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
+            return
+        }
         val mediaKey = card.toProgressMediaKey()
 
         viewModelScope.launch {
@@ -4221,6 +4243,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun markUpNextWatched(row: TraktUpNextCard) {
+        if (WatchProgressRepository.isFutureReleaseDate(row.upNext.airDate)) {
+            showMessage(WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
+            return
+        }
         viewModelScope.launch {
             val mediaKey = row.emberCard?.toProgressMediaKey()
                 ?: row.upNext.showMediaKey.ifBlank { "tv_${row.upNext.tmdbId}" }
@@ -4266,13 +4292,23 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleEpisodeWatchedOnTrakt(card: EmberCard, season: Int, episode: Int) {
-        val currentlyWatched = (season to episode) in _uiState.value.watchedEpisodes
+        val stateSnapshot = _uiState.value
+        val currentlyWatched = (season to episode) in stateSnapshot.watchedEpisodes
         val nextWatched = !currentlyWatched
-        val existingTraktId = _uiState.value.activeTraktId
+        val existingTraktId = stateSnapshot.activeTraktId
         val mediaKey = card.toProgressMediaKey()
-        val matchedEp = _uiState.value.activeSeasons
+        val matchedEp = stateSnapshot.activeSeasons
             .firstOrNull { it.number == season }
             ?.episodes?.firstOrNull { it.episode == episode }
+        val effectiveAirDate = matchedEp?.airDate?.takeIf { it.isNotBlank() }
+            ?: stateSnapshot.activeEpisodeProgressMap[season to episode]?.airDate?.takeIf { it.isNotBlank() }
+            ?: stateSnapshot.selectedEpisodeDetail
+                ?.takeIf { it.showMediaKey == mediaKey && it.seasonNumber == season && it.episodeNumber == episode }
+                ?.originalAirDate?.takeIf { it.isNotBlank() }
+        if (nextWatched && WatchProgressRepository.isFutureReleaseDate(effectiveAirDate)) {
+            showMessage(WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
+            return
+        }
         viewModelScope.launch {
             val resolvedTraktId = when {
                 existingTraktId > 0 -> existingTraktId
@@ -4412,6 +4448,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 isSeriesFinale = flags.isSeriesFinale
             )
         }.orEmpty()
+
+        val hasAnyAiredInSeason = seeds.any { seed ->
+            WatchProgressRepository.isAiredAndAvailable(seed.airDate, seed.isAvailable, todayIso)
+        }
+        if (watched && !hasAnyAiredInSeason) {
+            showMessage(WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
+            return
+        }
 
         viewModelScope.launch {
             val resolvedTraktId = when {
@@ -4558,7 +4602,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+        val airedSeasonNums = allSeeds
+            .filter { WatchProgressRepository.isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
+            .map { it.seasonNumber }
+            .distinct()
+            .sorted()
         val seasonNums = state.activeSeasons.map { it.number }.distinct().sorted()
+        if (watched && airedSeasonNums.isEmpty()) {
+            showMessage(WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
+            return
+        }
+        val traktTargetSeasons = if (watched) airedSeasonNums else seasonNums
 
         viewModelScope.launch {
             val resolvedTraktId = when {
@@ -4572,9 +4626,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(activeTraktId = resolvedTraktId) }
             }
 
-            var allSeasonsSyncedOnTrakt = _uiState.value.isTraktActive && seasonNums.isNotEmpty()
+            var allSeasonsSyncedOnTrakt = _uiState.value.isTraktActive && traktTargetSeasons.isNotEmpty()
             if (_uiState.value.isTraktActive) {
-                for (sNum in seasonNums) {
+                for (sNum in traktTargetSeasons) {
                     val ok = runCatching {
                         if (watched) {
                             traktHub.markAsWatched(true, resolvedTraktId, card.tmdbId, fullSeasonNumber = sNum)
@@ -4660,10 +4714,20 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleMovieWatchedOnTrakt(card: EmberCard) {
-        val currentlyWatched = _uiState.value.isMovieWatchedOnTrakt
-        val nextWatched = !currentlyWatched
-        val traktId = _uiState.value.activeTraktId
+        val stateSnapshot = _uiState.value
         val mediaKey = card.toProgressMediaKey()
+        val currentlyWatched = stateSnapshot.isMovieWatchedOnTrakt || stateSnapshot.movieWatchedMap[mediaKey] == true
+        val nextWatched = !currentlyWatched
+        val activeHeader = stateSnapshot.activeImdbHeaderBar.takeIf { stateSnapshot.activeCard?.key == card.key }
+        val activeSummary = stateSnapshot.activeWatchSummary.takeIf { stateSnapshot.activeCard?.key == card.key }
+        if (nextWatched && isCardUnreleased(card, header = activeHeader, summary = activeSummary)) {
+            showMessage(WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
+            return
+        }
+        val traktId = stateSnapshot.activeTraktId
+        val resolvedReleaseDate = card.releaseDate?.takeIf { it.isNotBlank() }
+            ?: activeHeader?.releaseDateFormatted?.takeIf { it.isNotBlank() }
+            ?: card.year?.let { "$it-01-01" }
         viewModelScope.launch {
             runCatching {
                 watchProgressRepo.setMovieWatched(
@@ -4673,7 +4737,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     traktId = traktId,
                     imdbId = card.imdbId.orEmpty(),
                     title = card.title,
-                    releaseDate = card.year?.let { "$it-01-01" },
+                    releaseDate = resolvedReleaseDate,
                     runtimeMinutes = card.runtime ?: 0,
                     emberCardKey = card.key
                 )

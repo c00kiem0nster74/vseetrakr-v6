@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -87,6 +88,7 @@ import coil.compose.AsyncImage
 import com.example.data.local.EpisodeWatchProgressEntity
 import com.example.data.repository.EpisodeCastMember
 import com.example.data.repository.ImdbHeaderBarUiModel
+import com.example.data.repository.MetadataRepository
 import com.example.data.repository.WatchProgressRepository
 import com.example.data.repository.WatchProgressSummary
 import com.example.ember.EmberAvailability
@@ -106,6 +108,7 @@ import com.example.ui.StyleKitIcons
 import com.example.ui.components.TvBackButton
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.FutureReleaseDateGold
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.theme.TrakrIconOnlyChip
@@ -599,7 +602,8 @@ fun EmberTitleOverlay(
                 selectedReviewForDialog = selectedMovieReview,
                 onSelectReviewForDialog = { selectedMovieReview = it },
                 showMovieInfoDialog = showMovieInfoDialog,
-                onSetShowMovieInfoDialog = { showMovieInfoDialog = it }
+                onSetShowMovieInfoDialog = { showMovieInfoDialog = it },
+                onBlockedUnreleased = { onToggleMovieWatched(card) }
             )
         }
     }
@@ -679,7 +683,7 @@ fun EmberTitleOverlay(
                         .focusGroup()
                 ) {
                     SeasonBatchActionButton(
-                        label = "Mark $seasonLabel Watched",
+                        label = "Mark Season as Watched",
                         icon = StyleKitIcons.vectorFor(StyleKitIconToken.DONE_ALL),
                         tint = ShowVioletAccent,
                         testTag = "mark_season_watched_button",
@@ -689,7 +693,7 @@ fun EmberTitleOverlay(
                         }
                     )
                     SeasonBatchActionButton(
-                        label = "Mark $seasonLabel Unwatched",
+                        label = "Mark Season as Unwatched",
                         icon = StyleKitIcons.vectorFor(StyleKitIconToken.REMOVE_DONE),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         testTag = "mark_season_unwatched_button",
@@ -699,7 +703,7 @@ fun EmberTitleOverlay(
                         }
                     )
                     SeasonBatchActionButton(
-                        label = "Mark All Seasons Watched",
+                        label = "Mark All Seasons as Watched",
                         icon = StyleKitIcons.vectorFor(StyleKitIconToken.DONE_ALL),
                         tint = TitleWatchlistGreen,
                         testTag = "mark_all_seasons_watched_button",
@@ -709,7 +713,7 @@ fun EmberTitleOverlay(
                         }
                     )
                     SeasonBatchActionButton(
-                        label = "Mark All Seasons Unwatched",
+                        label = "Mark All Seasons as Unwatched",
                         icon = StyleKitIcons.vectorFor(StyleKitIconToken.REMOVE_DONE),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         testTag = "mark_all_seasons_unwatched_button",
@@ -850,20 +854,32 @@ private fun TvShowReferenceDetailLayout(
     val focusedEpCode = focusedEpisode?.let { (s, e) ->
         EpisodeCodeFormatter.format(s.number, e.episode)
     }
-    val focusedEpAirDate = focusedEpisode?.let { (_, e) ->
-        val raw = focusedEpisodeEntity?.airDate?.takeIf { it.isNotBlank() } ?: e.airDate
-        WatchProgressRepository.formatIsoAirDate(raw).takeIf { it.isNotBlank() }
+    val focusedEpRawAirDate = focusedEpisode?.let { (_, e) ->
+        focusedEpisodeEntity?.airDate?.takeIf { it.isNotBlank() } ?: e.airDate
+    }
+    val focusedEpAirDate = focusedEpRawAirDate?.let {
+        WatchProgressRepository.formatIsoAirDate(it).takeIf { formatted -> formatted.isNotBlank() }
     }
     val focusedEpRuntime = (
         focusedEpisodeEntity?.runtimeMinutes?.takeIf { it > 0 }
             ?: focusedEpisodeSnapshot?.runtimeMinutes?.takeIf { it > 0 }
-        )?.let { "$it min" }
+        )?.let { MetadataRepository.formatRuntimeHrMin(it) }
     val focusedEpVote = (
         focusedEpisodeEntity?.voteAverage?.takeIf { it > 0.0 }
             ?: focusedEpisodeSnapshot?.voteAverage?.takeIf { it > 0.0 }
         )?.let { String.format(Locale.US, "%.1f", it) }
 
     val activeYearOrAirText = focusedEpAirDate ?: showYearText
+    val isActiveHeaderDateFuture = remember(focusedEpRawAirDate, card.releaseDate, card.year, header?.releaseDateFormatted) {
+        if (!focusedEpRawAirDate.isNullOrBlank()) {
+            WatchProgressRepository.isFutureReleaseDate(focusedEpRawAirDate)
+        } else {
+            WatchProgressRepository.isFutureReleaseDate(
+                rawDate = card.releaseDate?.takeIf { it.isNotBlank() } ?: header?.releaseDateFormatted.orEmpty(),
+                fallbackYear = card.year
+            )
+        }
+    }
 
     val resolvedOriginatingService = remember(header?.originatingService, header?.usStreamingServices, detail?.services, card) {
         header?.originatingService?.takeIf { it.isNotBlank() }
@@ -952,7 +968,11 @@ private fun TvShowReferenceDetailLayout(
                     // Inline Metadata Pills separated by subtle vertical dividers
                     var addedMeta = false
                     activeYearOrAirText?.let {
-                        MetaBadge(text = it, testTag = "header_meta_year")
+                        MetaBadge(
+                            text = it,
+                            textColor = if (isActiveHeaderDateFuture) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                            testTag = "header_meta_year"
+                        )
                         addedMeta = true
                     }
                     ratedText?.let {
@@ -1287,22 +1307,22 @@ private fun TvShowReferenceDetailLayout(
                     }
 
                     // Action Chips Row flush with 192dp poster bottom edge & exempt from global scaling:
-                    // [Info | Trailer | Watchlist | Rate | Season Dropdown | Mark Season As]
+                    // [Info | Trailer | Watchlist | Rate | Season Dropdown | Mark Season as...]
                     UnscaledChipScope {
                         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                            FlowRow(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .onFocusChanged { if (it.hasFocus) onClearFocusedEpisode() }
-                                    .focusGroup()
-                                    .testTag("show_trailer_and_seasons_row"),
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    .testTag("show_trailer_and_seasons_row")
                             ) {
-                                Row(
-                                    modifier = Modifier.testTag("title_detail_action_row"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                FlowRow(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { if (it.hasFocus) onClearFocusedEpisode() }
+                                        .focusGroup()
+                                        .testTag("title_detail_action_row"),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     TrakrIconOnlyChip(
                                         iconToken = TrakrIconToken.INFO,
@@ -1369,7 +1389,7 @@ private fun TvShowReferenceDetailLayout(
                                         testTag = "show_detail_personal_rating_chip"
                                     )
 
-                                    // Season Dropdown Selector & Mark Season As (shown once seasons are loaded)
+                                    // Season Dropdown Selector & Mark Season as... (shown once seasons are loaded)
                                     if (state.activeSeasons.isNotEmpty()) {
                                         val seasonOptions = remember(state.activeSeasons, state.watchedEpisodes) {
                                             state.activeSeasons.map { season ->
@@ -1408,7 +1428,7 @@ private fun TvShowReferenceDetailLayout(
                                             )
                                         }
 
-                                        // Mark Season As immediately after Season Selector
+                                        // Mark Season as... multi-choice chip immediately after Season Selector
                                         OutlinedButton(
                                             onClick = onOpenSeasonBatch,
                                             colors = ButtonDefaults.outlinedButtonColors(
@@ -1419,6 +1439,7 @@ private fun TvShowReferenceDetailLayout(
                                             shape = showActionShape,
                                             contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
                                             modifier = Modifier
+                                                .requiredHeightIn(min = UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP)
                                                 .height(UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP)
                                                 .tvSelectionOutline(shape = showActionShape, focusScale = 1.0f)
                                                 .testTag("mark_season_batch_button")
@@ -1431,12 +1452,19 @@ private fun TvShowReferenceDetailLayout(
                                             )
                                             Spacer(Modifier.width(5.dp))
                                             Text(
-                                                text = "Mark Season As",
+                                                text = "Mark Season as...",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.SemiBold,
                                                 maxLines = 1,
                                                 softWrap = false,
                                                 overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(Modifier.width(3.dp))
+                                            Icon(
+                                                imageVector = Icons.Default.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp)
                                             )
                                         }
                                     }
@@ -1478,7 +1506,8 @@ private fun TvShowReferenceDetailLayout(
                         onFocused = { onEpisodeFocused(activeSeason.number, episode.episode) },
                         onLaunchHeatVod = { onLaunchEpisodeHeatVod(activeSeason, episode) },
                         onLaunchVodUltra = { onLaunchEpisodeVodUltra(activeSeason, episode) },
-                        onToggleWatched = { onToggleEpisodeWatched(activeSeason.number, episode.episode) }
+                        onToggleWatched = { onToggleEpisodeWatched(activeSeason.number, episode.episode) },
+                        onBlockedUnreleased = { onToggleEpisodeWatched(activeSeason.number, episode.episode) }
                     )
                 }
 
@@ -2227,8 +2256,10 @@ private fun ConsolidatedTitleImdbInfoRow(
     val yearText = header?.year?.takeIf { it.isNotBlank() } ?: card.year?.toString()
     val ratedText = header?.contentRating?.takeIf { it.isNotBlank() }
         ?: detail?.rated?.takeIf { it.isNotBlank() }
-    val runtimeText = header?.runtime?.takeIf { it.isNotBlank() }
-        ?: card.runtime?.takeIf { it > 0 }?.let { "${it} min" }
+    val runtimeText = MetadataRepository.formatRuntimeHrMin(
+        minutes = card.runtime ?: 0,
+        fallbackRaw = header?.runtime.orEmpty()
+    ).takeUnless { it == "N/A" }
     val resolutionText = remember(card.quality, heatQuality, ultraQuality) {
         listOfNotNull(card.quality, ultraQuality, heatQuality)
             .map { it.trim() }
@@ -2541,16 +2572,17 @@ private fun FocusedEpisodeHeaderPanel(
             ) {
                 if (runtimeMin != null) {
                     Text(
-                        text = "Runtime: ${runtimeMin}m",
+                        text = "Runtime: ${MetadataRepository.formatRuntimeHrMin(runtimeMin)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (formattedAirDate.isNotBlank()) {
+                    val isFutureEpAir = WatchProgressRepository.isFutureReleaseDate(rawAirDate)
                     Text(
                         text = "Original Air: $formattedAirDate",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isFutureEpAir) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
@@ -2630,10 +2662,11 @@ internal fun CompactWatchProgressCard(
                         modifier = Modifier.testTag(progressLabelTestTag)
                     )
                     if (originalAirText.isNotBlank()) {
+                        val isFutureOriginalAir = WatchProgressRepository.isFutureReleaseDate(originalAirText)
                         Text(
                             text = "Original Air: $originalAirText",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF9CA3AF),
+                            color = if (isFutureOriginalAir) FutureReleaseDateGold else Color(0xFF9CA3AF),
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -2780,8 +2813,8 @@ private fun NaboWatchInfoPanel(
     CompactWatchProgressCard(
         progressPercent = summary.percentComplete,
         progressFraction = summary.progressFraction,
-        elapsedLabel = formatMinutesAsHhMm(elapsedMinutes),
-        totalRuntimeLabel = formatMinutesAsHhMm(totalMinutes),
+        elapsedLabel = MetadataRepository.formatRuntimeHrMin(elapsedMinutes, allowZero = true),
+        totalRuntimeLabel = MetadataRepository.formatRuntimeHrMin(totalMinutes),
         originalAirText = summary.originalAirDate,
         lastWatchedText = summary.lastWatchedDate.ifBlank { "Never" },
         isShow = summary.isShow,
@@ -2815,7 +2848,7 @@ private fun SeasonBatchActionButton(
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .requiredHeightIn(min = 42.dp)
+                .requiredHeightIn(min = 44.dp)
                 .tvSelectionOutline(shape = batchBtnShape, focusScale = 1.0f)
                 .testTag(testTag)
         ) {
@@ -2856,16 +2889,20 @@ internal fun EmberEpisodeRow(
     onFocused: () -> Unit,
     onLaunchHeatVod: () -> Unit,
     onLaunchVodUltra: () -> Unit,
-    onToggleWatched: () -> Unit
+    onToggleWatched: () -> Unit,
+    onBlockedUnreleased: (() -> Unit)? = null
 ) {
     val epCode = EpisodeCodeFormatter.format(seasonNumber, episode.episode)
     val runtimeMin = episodeEntity?.runtimeMinutes?.takeIf { it > 0 }
     val rawAirDate = episode.airDate.ifBlank { episodeEntity?.airDate.orEmpty() }
-    val metaLine = remember(rawAirDate, runtimeMin) {
-        buildList {
-            if (rawAirDate.isNotBlank()) add(formatIsoDateForHeader(rawAirDate))
-            if (runtimeMin != null) add("${runtimeMin}m")
-        }.joinToString(" • ")
+    val formattedAirDate = remember(rawAirDate) {
+        if (rawAirDate.isNotBlank()) formatIsoDateForHeader(rawAirDate) else ""
+    }
+    val isUnreleased = remember(rawAirDate) {
+        WatchProgressRepository.isFutureReleaseDate(rawAirDate)
+    }
+    val formattedRuntime = remember(runtimeMin) {
+        if (runtimeMin != null && runtimeMin > 0) MetadataRepository.formatRuntimeHrMin(runtimeMin) else ""
     }
     val playTarget = remember(canLaunchHeatVod, canLaunchVodUltra) {
         VodAvailability.resolvePlayTarget(
@@ -2875,68 +2912,85 @@ internal fun EmberEpisodeRow(
     }
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(9.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
         modifier = Modifier
             .fillMaxWidth()
-            .requiredHeightIn(min = 46.dp)
+            .requiredHeightIn(min = 36.dp)
             .onFocusChanged { if (it.hasFocus) onFocused() }
             .testTag("episode_row_${seasonNumber}_${episode.episode}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 5.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
                 .focusGroup(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Left Side: S01 : E04 (violet) + bold Episode Title, Air Date • Runtime on second line
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
-            ) {
+            // Single horizontal line: [S01 : E01] [Title] <buffer> [Release Date] <gap> [Runtime]
+            Text(
+                text = epCode,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.testTag("ep_code_${seasonNumber}_${episode.episode}")
+            )
+            Text(
+                text = episode.title.ifBlank { "Episode ${episode.episode}" },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("ep_title_${seasonNumber}_${episode.episode}")
+            )
+
+            if (formattedAirDate.isNotBlank() || formattedRuntime.isNotBlank()) {
+                Spacer(Modifier.width(10.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.testTag("ep_inline_meta_${seasonNumber}_${episode.episode}")
                 ) {
-                    Text(
-                        text = epCode,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = episode.title.ifBlank { "Episode ${episode.episode}" },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
+                    if (formattedAirDate.isNotBlank()) {
+                        Text(
+                            text = formattedAirDate,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isUnreleased) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isUnreleased) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("ep_air_date_${seasonNumber}_${episode.episode}")
+                        )
+                    }
+                    if (formattedRuntime.isNotBlank()) {
+                        Text(
+                            text = formattedRuntime,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("ep_runtime_${seasonNumber}_${episode.episode}")
+                        )
+                    }
                 }
-                if (metaLine.isNotBlank()) {
-                    Text(
-                        text = metaLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Spacer(Modifier.width(8.dp))
             }
 
-            // Right Side: single resolved Play control (or non-focusable UNAVAILABLE) + Watched toggle
+            // Right Side: single compact resolved Play control + compact circular Watched toggle
             UnscaledChipScope {
                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
                     VodPlayActionButton(
                         playTarget = playTarget,
                         compact = true,
-                        height = 30.dp,
+                        height = 26.dp,
                         label = "Play $epCode",
                         testTag = "ep_play_${seasonNumber}_${episode.episode}",
                         modifier = if (playTarget.isAvailable) {
@@ -2953,13 +3007,19 @@ internal fun EmberEpisodeRow(
                         }
                     )
 
-                    // Compact Circular Watched Toggle button
+                    val blockMarkingWatched = isUnreleased && !isWatched
                     Surface(
-                        onClick = onToggleWatched,
+                        onClick = {
+                            if (blockMarkingWatched) {
+                                onBlockedUnreleased?.invoke()
+                            } else {
+                                onToggleWatched()
+                            }
+                        },
                         shape = CircleShape,
                         color = Color.Transparent,
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(26.dp)
                             .onFocusChanged { if (it.isFocused) onFocused() }
                             .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
                             .testTag("ep_watched_toggle_${seasonNumber}_${episode.episode}")
@@ -2967,9 +3027,17 @@ internal fun EmberEpisodeRow(
                         Box(contentAlignment = Alignment.Center) {
                             TrakrStyleIcon(
                                 token = if (isWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
-                                contentDescription = if (isWatched) "Mark $epCode unwatched" else "Mark $epCode watched",
-                                tint = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                                contentDescription = when {
+                                    isWatched -> "Mark $epCode unwatched"
+                                    blockMarkingWatched -> "$epCode not released yet"
+                                    else -> "Mark $epCode watched"
+                                },
+                                tint = when {
+                                    isWatched -> MaterialTheme.colorScheme.tertiary
+                                    blockMarkingWatched -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -2980,7 +3048,11 @@ internal fun EmberEpisodeRow(
 }
 
 @Composable
-internal fun MetaBadge(text: String, testTag: String? = null) {
+internal fun MetaBadge(
+    text: String,
+    textColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    testTag: String? = null
+) {
     UnscaledChipScope {
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -2992,7 +3064,7 @@ internal fun MetaBadge(text: String, testTag: String? = null) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = textColor,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }

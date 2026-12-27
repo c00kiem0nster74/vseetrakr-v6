@@ -47,11 +47,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,17 +71,21 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.repository.EpisodeCastMember
 import com.example.data.repository.EpisodeDetailUiModel
+import com.example.data.repository.MetadataRepository
 import com.example.data.repository.UserReviewItem
+import com.example.data.repository.WatchProgressRepository
 import com.example.ember.PlayTarget
 import com.example.ember.VodAvailability
 import com.example.ui.components.TvBackButton
 import com.example.ui.components.VodPlayActionButton
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
+import com.example.ui.theme.FutureReleaseDateGold
 import kotlinx.coroutines.launch
 
 private val EpisodeImdbGold = Color(0xFFF59E0B)
@@ -100,6 +106,7 @@ fun EpisodeDetailOverlay(
     onPreviousEpisode: () -> Unit = {},
     onNextEpisode: () -> Unit = {},
     onPlayTrailer: (String) -> Unit = {},
+    onBlockedUnreleased: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showInlineTrailer by remember(detail.episodeCode) { mutableStateOf(false) }
@@ -109,7 +116,14 @@ fun EpisodeDetailOverlay(
 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val backFocusRequester = remember(detail.episodeCode) { FocusRequester() }
     val infoChipFocusRequester = remember(detail.episodeCode) { FocusRequester() }
+    val isEpisodeUnreleased = remember(detail.originalAirDate) {
+        WatchProgressRepository.isFutureReleaseDate(detail.originalAirDate)
+    }
+    val formattedRuntime = remember(detail.runtimeMinutes) {
+        MetadataRepository.formatRuntimeHrMin(detail.runtimeMinutes)
+    }
 
     // D-pad Focus Anchor: default TV D-pad focus ALWAYS lands on the [ Info ] chip
     // when opening or changing episodes (Previous/Next/Selection).
@@ -178,7 +192,8 @@ fun EpisodeDetailOverlay(
                         TvBackButton(
                             onClick = onClose,
                             contentDescription = "Back to show",
-                            testTag = "episode_detail_back_button"
+                            testTag = "episode_detail_back_button",
+                            focusRequester = backFocusRequester
                         )
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
@@ -191,19 +206,56 @@ fun EpisodeDetailOverlay(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 maxLines = 1,
                                 softWrap = false,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = detail.title.ifBlank { "Episode ${detail.episodeNumber}" },
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("episode_detail_header_title_row"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = detail.title.ifBlank { "Episode ${detail.episodeNumber}" },
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("episode_detail_header_title")
+                                )
+                                Spacer(Modifier.width(16.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.testTag("episode_detail_header_meta_row")
+                                ) {
+                                    if (detail.originalAirDate.isNotBlank()) {
+                                        Text(
+                                            text = detail.originalAirDate,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isEpisodeUnreleased) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isEpisodeUnreleased) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.testTag("episode_detail_header_air_date")
+                                        )
+                                    }
+                                    Text(
+                                        text = formattedRuntime,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.testTag("episode_detail_header_runtime")
+                                    )
+                                }
+                            }
                             if (detail.showTitle.isNotBlank()) {
                                 Text(
                                     text = detail.showTitle,
@@ -347,140 +399,185 @@ fun EpisodeDetailOverlay(
                                 overflow = TextOverflow.Ellipsis
                             )
 
-                            // Detail Action Row flush with bottom edge of 192dp hero poster, exempt from global scaling
+                            // Compact Detail Action Row flush with bottom edge of 192dp hero poster
+                            val actionChipHeight = UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP
+                            val actionChipShape = RoundedCornerShape(18.dp)
+                            val actionChipPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp)
                             UnscaledChipScope {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .focusGroup()
-                                    .testTag("episode_detail_action_row")
-                            ) {
-                                // 1. [ Info ] chip FIRST (default TV D-pad focus anchor)
-                                OutlinedButton(
-                                    onClick = {
-                                        showInfoHighlight = !showInfoHighlight
-                                        scope.launch { listState.animateScrollToItem(1) }
-                                    },
-                                    border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .focusRequester(infoChipFocusRequester)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                        .testTag("episode_detail_info_chip")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Info,
-                                        contentDescription = "Episode info",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Info", fontWeight = FontWeight.Bold)
-                                }
-
-                                // 2. Single resolved Play action (Heat -> Ultra -> UNAVAILABLE)
-                                val episodePlayTarget = remember(canLaunchHeatVod, canLaunchVodUltra) {
-                                    VodAvailability.resolvePlayTarget(
-                                        hasHeatVod = canLaunchHeatVod,
-                                        hasVodUltra = canLaunchVodUltra
-                                    )
-                                }
-                                VodPlayActionButton(
-                                    playTarget = episodePlayTarget,
-                                    label = "Play",
-                                    height = 48.dp,
-                                    testTag = "episode_detail_play_action_button",
-                                    onPlay = { target ->
-                                        when (target) {
-                                            PlayTarget.HEAT_VOD -> onLaunchHeatVod()
-                                            PlayTarget.VOD_ULTRA -> onLaunchVodUltra()
-                                            PlayTarget.UNAVAILABLE -> Unit
-                                        }
-                                    }
-                                )
-
-                                // 4. [ Previous Episode ] navigation button
-                                OutlinedButton(
-                                    onClick = onPreviousEpisode,
-                                    enabled = detail.hasPreviousEpisode,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                        .testTag("episode_prev_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                        contentDescription = "Previous Episode",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = if (detail.previousEpisodeCode.isNotBlank()) {
-                                            "Previous Episode (${detail.previousEpisodeCode})"
-                                        } else {
-                                            "Previous Episode"
-                                        }
-                                    )
-                                }
-
-                                // 5. [ Next Episode ] navigation button
-                                OutlinedButton(
-                                    onClick = onNextEpisode,
-                                    enabled = detail.hasNextEpisode,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                        .testTag("episode_next_button")
-                                ) {
-                                    Text(
-                                        text = if (detail.nextEpisodeCode.isNotBlank()) {
-                                            "Next Episode (${detail.nextEpisodeCode})"
-                                        } else {
-                                            "Next Episode"
-                                        }
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = "Next Episode",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-
-                                // 6. Mark Watched toggle
-                                OutlinedButton(
-                                    onClick = onToggleWatched,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                        .testTag("episode_detail_toggle_watched")
-                                ) {
-                                    Icon(
-                                        imageVector = if (detail.isWatched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
-                                        contentDescription = null,
-                                        tint = if (detail.isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (detail.isWatched) "Watched" else "Mark Watched")
-                                }
-
-                                // 7. Inline Trailer button (when trailer key available)
-                                if (detail.trailerKey.isNotBlank()) {
-                                    OutlinedButton(
-                                        onClick = { showInlineTrailer = !showInlineTrailer },
+                                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
                                         modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                            .testTag("episode_detail_trailer_button")
+                                            .focusGroup()
+                                            .testTag("episode_detail_action_row")
                                     ) {
-                                        Icon(Icons.Default.PlayCircleOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (showInlineTrailer) "Hide Trailer" else "Trailer")
+                                        // 1. [ Info ] chip FIRST (default TV D-pad focus anchor)
+                                        OutlinedButton(
+                                            onClick = {
+                                                showInfoHighlight = !showInfoHighlight
+                                                scope.launch { listState.animateScrollToItem(1) }
+                                            },
+                                            shape = actionChipShape,
+                                            contentPadding = actionChipPadding,
+                                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.8f)),
+                                            modifier = Modifier
+                                                .height(actionChipHeight)
+                                                .focusRequester(infoChipFocusRequester)
+                                                .tvSelectionOutline(shape = actionChipShape, focusScale = 1.0f)
+                                                .testTag("episode_detail_info_chip")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Info,
+                                                contentDescription = "Episode info",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Info", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                        }
+
+                                        // 2. Single resolved Play action (Heat -> Ultra -> UNAVAILABLE)
+                                        val episodePlayTarget = remember(canLaunchHeatVod, canLaunchVodUltra) {
+                                            VodAvailability.resolvePlayTarget(
+                                                hasHeatVod = canLaunchHeatVod,
+                                                hasVodUltra = canLaunchVodUltra
+                                            )
+                                        }
+                                        VodPlayActionButton(
+                                            playTarget = episodePlayTarget,
+                                            label = "Play",
+                                            height = actionChipHeight,
+                                            testTag = "episode_detail_play_action_button",
+                                            onPlay = { target ->
+                                                when (target) {
+                                                    PlayTarget.HEAT_VOD -> onLaunchHeatVod()
+                                                    PlayTarget.VOD_ULTRA -> onLaunchVodUltra()
+                                                    PlayTarget.UNAVAILABLE -> Unit
+                                                }
+                                            }
+                                        )
+
+                                        // 4. [ Previous Episode ] navigation button
+                                        OutlinedButton(
+                                            onClick = onPreviousEpisode,
+                                            enabled = detail.hasPreviousEpisode,
+                                            shape = actionChipShape,
+                                            contentPadding = actionChipPadding,
+                                            modifier = Modifier
+                                                .height(actionChipHeight)
+                                                .tvSelectionOutline(shape = actionChipShape, focusScale = 1.0f)
+                                                .testTag("episode_prev_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                                contentDescription = "Previous Episode",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(3.dp))
+                                            Text(
+                                                text = if (detail.previousEpisodeCode.isNotBlank()) {
+                                                    "Previous Episode (${detail.previousEpisodeCode})"
+                                                } else {
+                                                    "Previous Episode"
+                                                },
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+
+                                        // 5. [ Next Episode ] navigation button
+                                        OutlinedButton(
+                                            onClick = onNextEpisode,
+                                            enabled = detail.hasNextEpisode,
+                                            shape = actionChipShape,
+                                            contentPadding = actionChipPadding,
+                                            modifier = Modifier
+                                                .height(actionChipHeight)
+                                                .tvSelectionOutline(shape = actionChipShape, focusScale = 1.0f)
+                                                .testTag("episode_next_button")
+                                        ) {
+                                            Text(
+                                                text = if (detail.nextEpisodeCode.isNotBlank()) {
+                                                    "Next Episode (${detail.nextEpisodeCode})"
+                                                } else {
+                                                    "Next Episode"
+                                                },
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                            Spacer(Modifier.width(3.dp))
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = "Next Episode",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+
+                                        // 6. Mark Watched toggle (guarded against unreleased episodes)
+                                        val blockEpisodeWatched = isEpisodeUnreleased && !detail.isWatched
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (blockEpisodeWatched) {
+                                                    onBlockedUnreleased?.invoke()
+                                                } else {
+                                                    onToggleWatched()
+                                                }
+                                            },
+                                            shape = actionChipShape,
+                                            contentPadding = actionChipPadding,
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = if (blockEpisodeWatched) {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .height(actionChipHeight)
+                                                .tvSelectionOutline(shape = actionChipShape, focusScale = 1.0f)
+                                                .testTag("episode_detail_toggle_watched")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (detail.isWatched) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                                                contentDescription = null,
+                                                tint = when {
+                                                    detail.isWatched -> MaterialTheme.colorScheme.tertiary
+                                                    blockEpisodeWatched -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                                    else -> MaterialTheme.colorScheme.onSurface
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = when {
+                                                    detail.isWatched -> "Watched"
+                                                    blockEpisodeWatched -> "Not released yet"
+                                                    else -> "Mark Watched"
+                                                },
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+
+                                        // 7. Inline Trailer button (when trailer key available)
+                                        if (detail.trailerKey.isNotBlank()) {
+                                            OutlinedButton(
+                                                onClick = { showInlineTrailer = !showInlineTrailer },
+                                                shape = actionChipShape,
+                                                contentPadding = actionChipPadding,
+                                                modifier = Modifier
+                                                    .height(actionChipHeight)
+                                                    .tvSelectionOutline(shape = actionChipShape, focusScale = 1.0f)
+                                                    .testTag("episode_detail_trailer_button")
+                                            ) {
+                                                Icon(Icons.Default.PlayCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(5.dp))
+                                                Text(
+                                                    text = if (showInlineTrailer) "Hide Trailer" else "Trailer",
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                            }
                             }
 
                             if (showInlineTrailer && detail.trailerKey.isNotBlank()) {
@@ -633,8 +730,8 @@ fun EpisodeDetailOverlay(
                 } else {
                     0
                 }
-                val elapsedLabel = formatMinutesAsHhMm(elapsedMinutes)
-                val totalLabel = formatMinutesAsHhMm(detail.runtimeMinutes)
+                val elapsedLabel = MetadataRepository.formatRuntimeHrMin(elapsedMinutes, allowZero = true)
+                val totalLabel = MetadataRepository.formatRuntimeHrMin(detail.runtimeMinutes)
                 EpisodeSectionCard(
                     title = "Air & Watch Dates",
                     icon = Icons.Default.CalendarMonth,
@@ -653,7 +750,7 @@ fun EpisodeDetailOverlay(
                         totalTestTag = "episode_watch_total_time"
                     )
                     val extraPills = buildList {
-                        if (detail.runtimeMinutes > 0) add("Runtime: ${detail.runtimeMinutes} min")
+                        if (detail.runtimeMinutes > 0) add("Runtime: ${MetadataRepository.formatRuntimeHrMin(detail.runtimeMinutes)}")
                         if (detail.director.isNotBlank()) add("Directed by: ${detail.director}")
                         if (detail.writer.isNotBlank()) add("Written by: ${detail.writer}")
                     }
@@ -816,14 +913,14 @@ private fun EpisodeSectionCard(
 private fun EpisodeInfoPill(text: String) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(7.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }

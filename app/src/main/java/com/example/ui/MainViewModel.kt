@@ -872,8 +872,13 @@ class MainViewModel(
         season: Int,
         episode: Int,
         episodeTitle: String,
-        watched: Boolean
+        watched: Boolean,
+        airDate: String? = null
     ) {
+        if (watched && com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(airDate, fallbackYear = show.releaseYear.takeIf { it > 0 })) {
+            _snackbarEvents.tryEmit(com.example.data.repository.WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
+            return
+        }
         viewModelScope.launch {
             val profId = activeProfileId.value
             mediaRepo.toggleEpisodeOfflineFirst(
@@ -917,9 +922,16 @@ class MainViewModel(
     }
 
     fun markSeasonWatched(show: VodTitle, seasonNumber: Int, episodes: List<EpisodeSummary>) {
+        val releasedEpisodes = episodes.filter { ep ->
+            !com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(ep.airDate)
+        }
+        if (releasedEpisodes.isEmpty()) {
+            _snackbarEvents.tryEmit(com.example.data.repository.WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
+            return
+        }
         viewModelScope.launch {
             val profId = activeProfileId.value
-            episodes.forEach { ep ->
+            releasedEpisodes.forEach { ep ->
                 mediaRepo.toggleEpisodeOfflineFirst(
                     userId = currentUserId,
                     profileId = profId,
@@ -930,10 +942,10 @@ class MainViewModel(
                     watched = true
                 )
             }
-            val totalEps = show.totalEpisodes.coerceAtLeast(episodes.size).coerceAtLeast(1)
+            val totalEps = show.totalEpisodes.coerceAtLeast(releasedEpisodes.size).coerceAtLeast(1)
             val currentWatched = (episodeProgressState.value as? UiState.Success)?.data.orEmpty()
                 .filter { it.profileId == profId && it.showMediaKey == show.mediaKey && it.watched && it.seasonNumber != seasonNumber.toLong() }
-            val pct = (((currentWatched.size + episodes.size) * 100) / totalEps).coerceIn(1, 100)
+            val pct = (((currentWatched.size + releasedEpisodes.size) * 100) / totalEps).coerceIn(1, 100)
             mediaRepo.saveWatchedOfflineFirst(
                 userId = currentUserId,
                 profileId = profId,
@@ -941,7 +953,7 @@ class MainViewModel(
                 watchedCompleted = pct >= 100,
                 progressPercent = pct,
                 lastSeason = seasonNumber,
-                lastEpisode = episodes.lastOrNull()?.episodeNumber ?: 1
+                lastEpisode = releasedEpisodes.lastOrNull()?.episodeNumber ?: 1
             )
             _snackbarEvents.tryEmit("Marked Season $seasonNumber watched")
         }

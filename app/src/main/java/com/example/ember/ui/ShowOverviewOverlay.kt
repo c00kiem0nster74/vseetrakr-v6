@@ -140,8 +140,10 @@ fun ShowOverviewOverlay(
     val episodeCount = remember(state.activeSeasons) {
         state.activeSeasons.sumOf { it.episodes.size }
     }
-    val runtimeText = header?.runtime?.takeIf { it.isNotBlank() }
-        ?: card.runtime?.takeIf { it > 0 }?.let { "$it min" }
+    val runtimeText = com.example.data.repository.MetadataRepository.formatRuntimeHrMin(
+        minutes = card.runtime ?: 0,
+        fallbackRaw = header?.runtime.orEmpty()
+    ).takeUnless { it == "N/A" }
 
     val fullSynopsis = detail?.overview?.takeIf { it.isNotBlank() }
         ?: detail?.blurb?.takeIf { it.isNotBlank() }

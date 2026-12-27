@@ -74,8 +74,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.repository.MetadataRepository
 import com.example.ember.PlayTarget
 import com.example.ember.VodAvailability
+import com.example.ui.components.TvBackButton
 import com.example.model.EpisodeProgress
 import com.example.model.EpisodeSummary
 import com.example.model.MediaType
@@ -268,17 +270,17 @@ fun MediaDetailScreen(
                             )
                     )
 
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(12.dp)
-                            .size(48.dp)
-                            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                            .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
-                            .testTag("detail_back_button")
+                    Box(
+                        modifier = Modifier.align(Alignment.TopStart)
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        TvBackButton(
+                            onClick = onBack,
+                            contentDescription = "Back",
+                            testTag = "detail_back_button",
+                            buttonSize = 40.dp,
+                            iconSize = 22.dp,
+                            outerPadding = PaddingValues(12.dp)
+                        )
                     }
 
                     IconButton(
@@ -671,7 +673,7 @@ private fun EpisodeProgressRow(
                 )
                 val meta = buildList {
                     if (episode.airDate.isNotBlank()) add(episode.airDate)
-                    if (episode.runtimeMinutes > 0) add("${episode.runtimeMinutes}m")
+                    if (episode.runtimeMinutes > 0) add(MetadataRepository.formatRuntimeHrMin(episode.runtimeMinutes))
                     if (episode.voteAverage > 0.0) add("TMDB ${String.format("%.1f", episode.voteAverage)}")
                     if (availableVodApps.isNotEmpty()) {
                         add(availableVodApps.joinToString(" / "))

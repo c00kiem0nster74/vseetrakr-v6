@@ -244,13 +244,13 @@ class UnifiedHomeMoviesDiscoverLayoutRobolectricTest {
         assertNull(ShowStatusFormatter.formatAiredSeasonsLabel(0))
         assertNull(ShowStatusFormatter.formatAiredSeasonsLabel(-2))
 
-        assertEquals("2h 18m", MetadataRepository.formatMovieRuntimeStrict(138))
-        assertEquals("2h", MetadataRepository.formatMovieRuntimeStrict(120))
-        assertEquals("48m", MetadataRepository.formatMovieRuntimeStrict(48))
+        assertEquals("2 hr 18 min", MetadataRepository.formatMovieRuntimeStrict(138))
+        assertEquals("2 hr 00 min", MetadataRepository.formatMovieRuntimeStrict(120))
+        assertEquals("0 hr 48 min", MetadataRepository.formatMovieRuntimeStrict(48))
         assertEquals("N/A", MetadataRepository.formatMovieRuntimeStrict(0))
         assertEquals("N/A", MetadataRepository.formatMovieRuntimeStrict(0, ""))
         assertEquals("N/A", MetadataRepository.formatMovieRuntimeStrict(0, "0m"))
-        assertEquals("1h 45m", MetadataRepository.formatMovieRuntimeStrict(0, "105m"))
+        assertEquals("1 hr 45 min", MetadataRepository.formatMovieRuntimeStrict(0, "105m"))
 
         assertEquals("RELEASED", ShowStatusFormatter.resolveMovieReleaseStatusBadge("Released", "2024-03-01", "2026-12-27"))
         assertEquals("UPCOMING", ShowStatusFormatter.resolveMovieReleaseStatusBadge("Planned", "2027-05-01", "2026-12-27"))
@@ -521,7 +521,7 @@ class UnifiedHomeMoviesDiscoverLayoutRobolectricTest {
             assertTrue(runtimeBounds.right <= statusBounds.left + 1.dp)
             assertTrue(statusBounds.right <= starBounds.left + 1.dp)
 
-            composeRule.onNodeWithTag("hero_movie_runtime").assertTextContains("2h 18m")
+            composeRule.onNodeWithTag("hero_movie_runtime").assertTextContains("2 hr 18 min")
             composeRule.onNodeWithTag("hero_movie_status_badge").assertTextContains("RELEASED")
 
             // Compact Movie Progress Card
@@ -529,7 +529,7 @@ class UnifiedHomeMoviesDiscoverLayoutRobolectricTest {
             composeRule.onNodeWithTag("hero_movie_progress_status_pill").assertTextContains("In Progress")
             composeRule.onNodeWithTag("hero_original_date").assertTextContains("Release Date: 2024-03-01")
             composeRule.onNodeWithTag("hero_last_watched_date").assertTextContains("Last Watched: 2026-12-21")
-            composeRule.onNodeWithTag("hero_runtime_bound_end").assertTextContains("2h 18m")
+            composeRule.onNodeWithTag("hero_runtime_bound_end").assertTextContains("2 hr 18 min")
 
             // Strict ZERO episode/season artifacts on Movies
             composeRule.onNodeWithTag("hero_aired_seasons_badge").assertDoesNotExist()

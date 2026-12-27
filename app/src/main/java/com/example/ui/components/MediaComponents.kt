@@ -623,7 +623,7 @@ fun EpisodeDetailDialog(
                     if (episode.runtimeMinutes > 0) {
                         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
                             Text(
-                                text = "${episode.runtimeMinutes}m",
+                                text = com.example.data.repository.MetadataRepository.formatRuntimeHrMin(episode.runtimeMinutes),
                                 style = MaterialTheme.typography.labelMedium,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )

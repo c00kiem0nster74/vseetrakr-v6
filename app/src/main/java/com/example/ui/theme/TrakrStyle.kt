@@ -854,7 +854,6 @@ fun TrakrDropdownSelector(
             ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .padding(horizontal = 11.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)

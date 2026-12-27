@@ -255,7 +255,9 @@ data class VodTitle(
         get() = buildList {
             if (releaseYear > 0) add(releaseYear.toString())
             if (contentRating.isNotBlank()) add(contentRating)
-            if (runtimeMinutes > 0 && mediaType == MediaType.MOVIE) add("${runtimeMinutes}m")
+            if (runtimeMinutes > 0 && mediaType == MediaType.MOVIE) {
+                add(com.example.data.repository.MetadataRepository.formatRuntimeHrMin(runtimeMinutes))
+            }
             if (mediaType == MediaType.SHOW && totalSeasons > 0) add("$totalSeasons Seasons")
             if (genres.isNotEmpty()) add(genres.take(2).joinToString(" • "))
         }.joinToString(" · ")

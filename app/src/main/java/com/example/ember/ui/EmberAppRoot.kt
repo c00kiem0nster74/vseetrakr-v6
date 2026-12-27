@@ -341,7 +341,10 @@ fun EmberAppRoot(
                 },
                 onPreviousEpisode = viewModel::navigateToPreviousEpisode,
                 onNextEpisode = viewModel::navigateToNextEpisode,
-                onPlayTrailer = viewModel::playTrailer
+                onPlayTrailer = viewModel::playTrailer,
+                onBlockedUnreleased = {
+                    viewModel.toggleEpisodeWatchedOnTrakt(card, epDetail.seasonNumber, epDetail.episodeNumber)
+                }
             )
         } else if (state.activeCard != null) {
             val currentActiveCard = state.activeCard

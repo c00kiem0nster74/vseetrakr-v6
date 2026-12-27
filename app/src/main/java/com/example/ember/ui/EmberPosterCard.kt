@@ -528,12 +528,18 @@ fun EmberPosterCard(
                         ?: card.year?.toString()?.takeIf { it.isNotBlank() }
                         ?: if (card.isShow) "TV Show" else "Movie"
                 }
+                val isFutureMetaDate = remember(meta, card.releaseDate, card.year) {
+                    com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(
+                        rawDate = meta,
+                        fallbackYear = if (meta == card.year?.toString()) card.year else null
+                    )
+                }
                 Text(
                     text = meta,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontSize = if (compact && !landscapeMode) 8.5.sp else 11.sp
                     ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isFutureMetaDate) com.example.ui.theme.FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

@@ -54,3 +54,8 @@ val FocusGoldLight = Color(0xFFD97706)
 val FocusWhite = Color.White
 val FocusYellowDark = FocusBrightGreen
 val FocusYellowLight = FocusBrightGreen
+
+// Future Release / Air Date Accent (dark yellow/gold — legible on dark TV surfaces and distinct
+// from the bright-green #00E676 D-pad focus outline and emerald #34D399 watched indicators)
+val FutureReleaseDateGold = Color(0xFFD97706)
+val FutureReleaseDateGoldDark = Color(0xFFB45309)

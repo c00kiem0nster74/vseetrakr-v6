@@ -70,6 +70,7 @@ import com.example.data.repository.WatchlistImportSource
 import com.example.data.repository.WatchlistNameSanitizer
 import com.example.ember.EmberUiState
 import com.example.ember.UnifiedWatchlistSummary
+import com.example.ui.components.TvBackButton
 import com.example.ui.components.tvSelectionOutline
 
 /**
@@ -218,22 +219,11 @@ fun ManageListsOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(
+                TvBackButton(
                     onClick = onClose,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .heightIn(min = 38.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
-                        .testTag("manage_lists_close_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text("Back", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
-                }
+                    contentDescription = "Back",
+                    testTag = "manage_lists_close_button"
+                )
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

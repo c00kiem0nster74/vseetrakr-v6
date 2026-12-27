@@ -914,17 +914,21 @@ private fun TheatreGuideHeroPanel(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
+                                        val isFutureTheatreRelease = com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(
+                                            rawDate = item.releaseDate.ifBlank { releaseLabel },
+                                            fallbackYear = item.card.year
+                                        )
                                         Icon(
                                             Icons.Default.CalendarMonth,
                                             contentDescription = null,
-                                            tint = TheatreOnlyAmber,
+                                            tint = if (isFutureTheatreRelease) com.example.ui.theme.FutureReleaseDateGold else TheatreOnlyAmber,
                                             modifier = Modifier.size(13.dp)
                                         )
                                         Text(
                                             text = "Theaters: $releaseLabel",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color.White
+                                            color = if (isFutureTheatreRelease) com.example.ui.theme.FutureReleaseDateGold else Color.White
                                         )
                                     }
                                 }
@@ -1668,7 +1672,5 @@ private fun InlineTrailerPreviewFallback(
 
 private fun formatTheatreRuntime(minutes: Int): String {
     if (minutes <= 0) return ""
-    val h = minutes / 60
-    val m = minutes % 60
-    return if (h > 0) "${h}h ${m}m" else "${m}m"
+    return com.example.data.repository.MetadataRepository.formatRuntimeHrMin(minutes)
 }

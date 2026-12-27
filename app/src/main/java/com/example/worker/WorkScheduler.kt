@@ -115,28 +115,41 @@ class WatchCompletionWorker(
             onEnqueueSync = { _, _, _, _, _, _, _, _, _, _ -> /* handled inline below */ }
         )
         val threshold = prefs.getWatchedThreshold()
+        var isUnreleased = false
         if (mediaKey.isNotBlank()) {
             if (isTvShow && season >= 0 && episode > 0) {
-                watchProgressRepo.recordEpisodeProgress(
-                    showMediaKey = mediaKey,
-                    seasonNumber = season,
-                    episodeNumber = episode,
-                    progress = maxOf(threshold, 0.95f),
-                    showTmdbId = tmdbId.coerceAtLeast(0),
-                    title = title,
-                    traktId = traktId.coerceAtLeast(0),
-                    emberCardKey = emberCardKey
-                )
+                val epKey = com.example.data.local.EpisodeWatchProgressEntity.buildKey(mediaKey, season, episode)
+                val existingEp = db.watchProgressDao().getEpisode(epKey)
+                isUnreleased = com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(existingEp?.airDate)
+                if (!isUnreleased) {
+                    watchProgressRepo.recordEpisodeProgress(
+                        showMediaKey = mediaKey,
+                        seasonNumber = season,
+                        episodeNumber = episode,
+                        progress = maxOf(threshold, 0.95f),
+                        showTmdbId = tmdbId.coerceAtLeast(0),
+                        title = title,
+                        traktId = traktId.coerceAtLeast(0),
+                        emberCardKey = emberCardKey
+                    )
+                }
             } else {
-                watchProgressRepo.recordMovieProgress(
-                    mediaKey = mediaKey,
-                    progress = maxOf(threshold, 0.95f),
-                    tmdbId = tmdbId.coerceAtLeast(0),
-                    traktId = traktId.coerceAtLeast(0),
-                    title = title,
-                    emberCardKey = emberCardKey
-                )
+                val existingMovie = db.watchProgressDao().getMovieProgress(mediaKey)
+                isUnreleased = com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(existingMovie?.releaseDate)
+                if (!isUnreleased) {
+                    watchProgressRepo.recordMovieProgress(
+                        mediaKey = mediaKey,
+                        progress = maxOf(threshold, 0.95f),
+                        tmdbId = tmdbId.coerceAtLeast(0),
+                        traktId = traktId.coerceAtLeast(0),
+                        title = title,
+                        emberCardKey = emberCardKey
+                    )
+                }
             }
+        }
+        if (isUnreleased) {
+            return Result.success()
         }
 
         val traktActive = prefs.isTraktActive()
