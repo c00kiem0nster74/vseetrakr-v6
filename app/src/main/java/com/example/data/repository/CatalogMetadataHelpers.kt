@@ -262,7 +262,7 @@ object ShowStatusFormatter {
                 normalized.contains("post production") -> "POST PROD"
                 normalized.contains("in production") -> "IN PROD"
                 normalized.contains("planned") || normalized.contains("rumored") -> "UPCOMING"
-                normalized.contains("released") -> "RELEASED"
+                normalized.contains("released") || normalized.contains("streaming") -> "RELEASED"
                 else -> normalized.uppercase(Locale.US)
             }
         }

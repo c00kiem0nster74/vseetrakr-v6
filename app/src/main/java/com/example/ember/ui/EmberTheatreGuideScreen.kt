@@ -859,15 +859,8 @@ private fun TheatreGuideHeroPanel(
                                 )
                             }
                         } else if (isStreaming) {
-                            val vodLabel = buildString {
-                                if (item.hasVodUltra) append("Ultra")
-                                else if (item.hasHeatVod) append("Heat")
-                                if (item.vodQuality.isNotBlank()) {
-                                    if (isNotEmpty()) append(" • ")
-                                    append(item.vodQuality)
-                                }
-                            }
-                            if (vodLabel.isNotBlank()) {
+                            val qualityLabel = item.vodQuality.trim()
+                            if (qualityLabel.isNotBlank()) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -875,7 +868,7 @@ private fun TheatreGuideHeroPanel(
                                     modifier = Modifier.testTag("theatre_hero_vod_source_badge")
                                 ) {
                                     Text(
-                                        text = vodLabel,
+                                        text = qualityLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary,

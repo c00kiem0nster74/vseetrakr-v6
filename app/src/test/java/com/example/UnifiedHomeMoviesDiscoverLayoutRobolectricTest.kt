@@ -436,7 +436,7 @@ class UnifiedHomeMoviesDiscoverLayoutRobolectricTest {
         composeRule.onNodeWithTag("watched_badge_show/95396", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("watched_badge_show/1396", useUnmergedTree = true).assertIsDisplayed()
 
-        // Control Bar verification: No All option, no Manage Lists, Sort + Search (collapsed) + Refresh present
+        // Control Bar verification: No All option, no Manage Lists, Sort + Persistent Search + Refresh present
         composeRule.onNodeWithTag("filter_pill_shows").assertIsDisplayed()
         composeRule.onNodeWithTag("filter_pill_movies").assertIsDisplayed()
         composeRule.onNodeWithTag("filter_pill_all").assertDoesNotExist()
@@ -444,15 +444,16 @@ class UnifiedHomeMoviesDiscoverLayoutRobolectricTest {
         composeRule.onNodeWithTag("open_trakt_filters_button").assertIsDisplayed()
         composeRule.onNodeWithTag("home_sort_picker_button").assertIsDisplayed()
         composeRule.onNodeWithTag("home_search_icon_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("ember_search_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("ember_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("ember_search_clear_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("ember_voice_search_button").assertIsDisplayed()
         composeRule.onNodeWithTag("ember_refresh_button").assertIsDisplayed()
         composeRule.onNodeWithTag("home_manage_lists_button").assertDoesNotExist()
 
-        // Search expands ONLY on click, never on focus
-        composeRule.onNodeWithTag("home_search_icon_button").requestFocus()
+        // Focusing search bar highlights without opening IME; clicking activates editing
+        composeRule.onNodeWithTag("ember_search_input").requestFocus()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("ember_search_input").assertDoesNotExist()
-        composeRule.onNodeWithTag("home_search_icon_button").performClick()
+        composeRule.onNodeWithTag("ember_search_input").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("ember_search_input").assertIsDisplayed()
 

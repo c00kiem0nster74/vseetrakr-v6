@@ -74,6 +74,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.ember.PlayTarget
+import com.example.ember.VodAvailability
 import com.example.model.EpisodeProgress
 import com.example.model.EpisodeSummary
 import com.example.model.MediaType
@@ -83,6 +85,7 @@ import com.example.model.VodTitle
 import com.example.model.WatchedRecord
 import com.example.ui.MediaDetailState
 import com.example.ui.components.EpisodeDetailDialog
+import com.example.ui.components.VodPlayActionButton
 import com.example.ui.components.RatingBadgesRow
 import com.example.ui.components.RatingPickerDialog
 import com.example.ui.components.WatchlistPickerDialog
@@ -372,31 +375,42 @@ fun MediaDetailScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (canLaunchAnyVod) {
-                            Button(
-                                onClick = {
-                                    onLaunchAutoVod(
-                                        item,
-                                        nextEpisode?.seasonNumber,
-                                        nextEpisode?.episodeNumber
-                                    )
+                        val resolvedTarget = remember(canLaunchHeatVod, canLaunchVodUltra) {
+                            VodAvailability.resolvePlayTarget(
+                                hasHeatVod = canLaunchHeatVod,
+                                hasVodUltra = canLaunchVodUltra
+                            )
+                        }
+                        if (!detailState.isLoading || resolvedTarget.isAvailable) {
+                            VodPlayActionButton(
+                                playTarget = resolvedTarget,
+                                label = if (nextEpisode != null) {
+                                    "Play (S%02dE%02d)".format(nextEpisode.seasonNumber, nextEpisode.episodeNumber)
+                                } else {
+                                    "Play"
                                 },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                    .testTag("launch_auto_vod_button")
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    if (nextEpisode != null) {
-                                        "Watch Now (S%02dE%02d)".format(nextEpisode.seasonNumber, nextEpisode.episodeNumber)
-                                    } else {
-                                        "Watch Now"
+                                height = 48.dp,
+                                testTag = "vod_play_action_button",
+                                onPlay = { target ->
+                                    when (target) {
+                                        PlayTarget.HEAT_VOD -> onLaunchVod(
+                                            VodAppTarget.HEAT_VOD,
+                                            item,
+                                            nextEpisode?.seasonNumber,
+                                            nextEpisode?.episodeNumber
+                                        )
+                                        PlayTarget.VOD_ULTRA -> onLaunchVod(
+                                            VodAppTarget.VOD_ULTRA,
+                                            item,
+                                            nextEpisode?.seasonNumber,
+                                            nextEpisode?.episodeNumber
+                                        )
+                                        PlayTarget.UNAVAILABLE -> Unit
                                     }
-                                )
-                            }
-
+                                }
+                            )
+                        }
+                        if (canLaunchAnyVod) {
                             FilledTonalButton(
                                 onClick = {
                                     onPlayOnTv(
@@ -414,61 +428,6 @@ fun MediaDetailScreen(
                                 Icon(Icons.Default.Cast, contentDescription = null)
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(stringResource(R.string.play_on_tv))
-                            }
-                        } else if (!detailState.isLoading) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("vod_unavailable_badge")
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.unavailable_on_vod),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                                )
-                            }
-                        }
-
-                        if (canLaunchHeatVod) {
-                            OutlinedButton(
-                                onClick = {
-                                    onLaunchVod(
-                                        VodAppTarget.HEAT_VOD,
-                                        item,
-                                        nextEpisode?.seasonNumber,
-                                        nextEpisode?.episodeNumber
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                    .testTag("launch_heat_vod_button")
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.watch_heat_vod))
-                            }
-                        }
-
-                        if (canLaunchVodUltra) {
-                            OutlinedButton(
-                                onClick = {
-                                    onLaunchVod(
-                                        VodAppTarget.VOD_ULTRA,
-                                        item,
-                                        nextEpisode?.seasonNumber,
-                                        nextEpisode?.episodeNumber
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                    .testTag("launch_vod_ultra_button")
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.watch_vod_ultra))
                             }
                         }
 

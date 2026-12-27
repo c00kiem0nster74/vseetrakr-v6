@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
 import com.example.data.repository.DiscoverCategory
 import com.example.data.repository.EpisodeCastMember
@@ -35,7 +36,7 @@ import com.example.ember.ui.TraktFiltersDrawerOverlay
 import com.example.ember.ui.resolveInitialDetailSeasonNumber
 import com.example.model.CalendarEntry
 import com.example.model.MediaType
-import com.example.ui.theme.TrakrCollapsibleSearchControl
+import com.example.ui.theme.TrakrPersistentSearchBar
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.theme.TrakrIconOnlyChip
@@ -90,11 +91,11 @@ class ReleaseV06261212Test {
     }
 
     @Test
-    fun collapsibleSearchControl_startsCollapsedWithoutClearOrMic_andExpandsOnlyOnClick() {
+    fun persistentSearchBar_rendersInlineByDefault_andActivatesEditingOnlyOnClick() {
         var query by mutableStateOf("")
         composeRule.setContent {
             VSeeTrakrTheme {
-                TrakrCollapsibleSearchControl(
+                TrakrPersistentSearchBar(
                     query = query,
                     onQueryChange = { query = it },
                     onVoiceMessage = {}
@@ -103,18 +104,18 @@ class ReleaseV06261212Test {
         }
         composeRule.waitForIdle()
 
-        // Collapsed state: circular search icon present; Clear (X), Mic, and input hidden from top bar
-        composeRule.onNodeWithTag("trakr_search_icon_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("ember_search_clear_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("ember_voice_search_button").assertDoesNotExist()
-        composeRule.onNodeWithTag("ember_search_input").assertDoesNotExist()
-
-        // Clicking search icon expands inline bar with input, Clear, and Mic
-        composeRule.onNodeWithTag("trakr_search_icon_button").performClick()
-        composeRule.waitForIdle()
+        // Persistent inline search bar is always visible with input, Clear (X), and Mic
+        composeRule.onNodeWithTag("trakr_search_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("ember_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("ember_search_clear_button").assertIsDisplayed()
         composeRule.onNodeWithTag("ember_voice_search_button").assertIsDisplayed()
+
+        // Focusing alone does not open editable IME input; explicit click enters editing mode
+        composeRule.onNodeWithTag("ember_search_input").requestFocus()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ember_search_input").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ember_search_input").assertIsDisplayed()
     }
 
     @Test

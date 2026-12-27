@@ -81,6 +81,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.ember.PlayTarget
+import com.example.ember.VodAvailability
 import com.example.model.EpisodeSummary
 import com.example.model.ExternalMediaLinks
 import com.example.model.MediaType
@@ -334,20 +336,6 @@ fun MediaPosterCard(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val apps = item.vodApps.take(2)
-                        apps.forEach { appName ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                                shape = RoundedCornerShape(4.dp)
-                            ) {
-                                Text(
-                                    text = if (appName.contains("Ultra", true)) "ULTRA" else "HEAT",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
                         if (removeMode) {
                             Surface(
                                 color = MaterialTheme.colorScheme.error,
@@ -651,27 +639,6 @@ fun EpisodeDetailDialog(
                             )
                         }
                     }
-                    if (verifiedApps.isNotEmpty()) {
-                        verifiedApps.forEach { appName ->
-                            Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = RoundedCornerShape(6.dp)) {
-                                Text(
-                                    text = appName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(6.dp)) {
-                            Text(
-                                text = "Not yet on Heat / Ultra",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
                 }
                 Text(
                     text = episode.overview.ifBlank { "No episode synopsis is available from TMDB/Trakt yet." },
@@ -692,40 +659,32 @@ fun EpisodeDetailDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(if (isWatched) "Watched" else "Mark Watched")
                 }
-                if (canLaunchHeatVod && onWatchHeatVod != null) {
-                    OutlinedButton(
-                        onClick = {
-                            onWatchHeatVod()
-                            onDismiss()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
-                            .testTag("episode_watch_heat_vod_button")
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Watch on Heat")
-                    }
+                val dialogPlayTarget = remember(canLaunchHeatVod, onWatchHeatVod, canLaunchVodUltra, onWatchVodUltra) {
+                    VodAvailability.resolvePlayTarget(
+                        hasHeatVod = canLaunchHeatVod && onWatchHeatVod != null,
+                        hasVodUltra = canLaunchVodUltra && onWatchVodUltra != null
+                    )
                 }
-                if (canLaunchVodUltra && onWatchVodUltra != null) {
-                    OutlinedButton(
-                        onClick = {
-                            onWatchVodUltra()
-                            onDismiss()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
-                            .testTag("episode_watch_vod_ultra_button")
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Watch on Ultra")
+                VodPlayActionButton(
+                    playTarget = dialogPlayTarget,
+                    label = "Play",
+                    height = 48.dp,
+                    testTag = "episode_play_action_button",
+                    modifier = Modifier.fillMaxWidth(),
+                    onPlay = { target ->
+                        when (target) {
+                            PlayTarget.HEAT_VOD -> {
+                                onWatchHeatVod?.invoke()
+                                onDismiss()
+                            }
+                            PlayTarget.VOD_ULTRA -> {
+                                onWatchVodUltra?.invoke()
+                                onDismiss()
+                            }
+                            PlayTarget.UNAVAILABLE -> Unit
+                        }
                     }
-                }
+                )
                 if (canLaunchAny && onPlayOnTv != null) {
                     OutlinedButton(
                         onClick = {

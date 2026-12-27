@@ -2465,69 +2465,39 @@ private fun AvailabilityBadgeRow(
     compact: Boolean = false,
     tagPrefix: String = "calendar"
 ) {
-    val hasHeat = entry.resolvedHasHeatVod
-    val hasUltra = entry.resolvedHasVodUltra
+    val isAvailable = entry.resolvedHasHeatVod || entry.resolvedHasVodUltra
     val fontSize = if (compact) 8.sp else 10.sp
     val padH = if (compact) 4.dp else 6.dp
     val padV = if (compact) 1.dp else 2.dp
+    val statusText = when {
+        isAvailable -> "Available"
+        entry.isReleased -> "Aired"
+        else -> "Coming Soon"
+    }
+    val statusColor = when {
+        isAvailable -> MaterialTheme.colorScheme.primary
+        entry.isReleased -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (hasHeat) {
-            Surface(
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
-                modifier = Modifier.testTag("${tagPrefix}_heat_vod_${entry.id}")
-            ) {
-                Text(
-                    text = "Heat",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = fontSize),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = padH, vertical = padV)
-                )
-            }
-        }
-        if (hasUltra) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f),
-                shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)),
-                modifier = Modifier.testTag("${tagPrefix}_vod_ultra_${entry.id}")
-            ) {
-                Text(
-                    text = "Ultra",
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = fontSize),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = padH, vertical = padV)
-                )
-            }
-        }
-        if (!hasHeat && !hasUltra) {
-            val statusText = if (entry.isReleased) "Aired" else "Coming Soon"
-            val statusColor = if (entry.isReleased) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
-            Surface(
-                color = statusColor.copy(alpha = 0.16f),
-                shape = RoundedCornerShape(4.dp)
-            ) {
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = fontSize),
-                    fontWeight = FontWeight.SemiBold,
-                    color = statusColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = padH, vertical = padV)
-                )
-            }
+        Surface(
+            color = statusColor.copy(alpha = 0.16f),
+            shape = RoundedCornerShape(4.dp),
+            modifier = Modifier.testTag("${tagPrefix}_availability_${entry.id}")
+        ) {
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = fontSize),
+                fontWeight = FontWeight.SemiBold,
+                color = statusColor,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = padH, vertical = padV)
+            )
         }
     }
 }

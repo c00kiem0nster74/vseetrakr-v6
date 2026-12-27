@@ -63,7 +63,10 @@ import com.example.data.repository.EpisodeCastMember
 import com.example.ember.EmberCard
 import com.example.ember.EmberTitleDetail
 import com.example.ember.EmberUiState
+import com.example.ember.PlayTarget
+import com.example.ember.VodAvailability
 import com.example.ui.components.TvBackButton
+import com.example.ui.components.VodPlayActionButton
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import java.util.Locale
@@ -372,7 +375,18 @@ fun ShowOverviewOverlay(
                         }
                     }
 
-                    // Series-Level Launch Controls (Watch Next on Heat / Ultra) + Personal Rating Chip
+                    // Series-Level Launch Control (resolved single Play Next / UNAVAILABLE) + Personal Rating Chip
+                    val overviewPlayTarget = remember(
+                        onWatchNextHeat,
+                        heatWatchNextEnabled,
+                        onWatchNextUltra,
+                        ultraWatchNextEnabled
+                    ) {
+                        VodAvailability.resolvePlayTarget(
+                            hasHeatVod = onWatchNextHeat != null && heatWatchNextEnabled,
+                            hasVodUltra = onWatchNextUltra != null && ultraWatchNextEnabled
+                        )
+                    }
                     UnscaledChipScope {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -381,66 +395,19 @@ fun ShowOverviewOverlay(
                                 .fillMaxWidth()
                                 .focusGroup()
                         ) {
-                            if (onWatchNextHeat != null) {
-                                Button(
-                                    onClick = onWatchNextHeat,
-                                    enabled = heatWatchNextEnabled,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    shape = TrakrStyle.PillShape,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .height(UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP)
-                                        .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
-                                        .testTag("show_overview_watch_heat_vod_button")
-                                ) {
-                                    TrakrStyleIcon(
-                                        token = TrakrIconToken.PLAY,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = "Watch Next on Heat",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                            VodPlayActionButton(
+                                playTarget = overviewPlayTarget,
+                                label = "Play Next",
+                                height = UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP,
+                                testTag = "show_overview_play_action_button",
+                                onPlay = { target ->
+                                    when (target) {
+                                        PlayTarget.HEAT_VOD -> onWatchNextHeat?.invoke()
+                                        PlayTarget.VOD_ULTRA -> onWatchNextUltra?.invoke()
+                                        PlayTarget.UNAVAILABLE -> Unit
+                                    }
                                 }
-                            }
-                            if (onWatchNextUltra != null) {
-                                Button(
-                                    onClick = onWatchNextUltra,
-                                    enabled = ultraWatchNextEnabled,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.secondary,
-                                        contentColor = MaterialTheme.colorScheme.onSecondary
-                                    ),
-                                    shape = TrakrStyle.PillShape,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .height(UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP)
-                                        .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
-                                        .testTag("show_overview_watch_vod_ultra_button")
-                                ) {
-                                    TrakrStyleIcon(
-                                        token = TrakrIconToken.PLAY,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = "Watch Next on Ultra",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
+                            )
                             PersonalRatingChip(
                                 currentScore = personalRating,
                                 title = card.title,

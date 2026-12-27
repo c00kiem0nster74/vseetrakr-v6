@@ -343,17 +343,11 @@ fun EmberTraktScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(state.traktWatchlist, key = { "${it.media.isShow}_${it.media.traktId}_${it.media.tmdbId}" }) { item ->
-                            val badge = when {
-                                item.hasHeatVod && item.hasVodUltra -> "Heat + Ultra"
-                                item.hasHeatVod -> "Heat"
-                                item.hasVodUltra -> "Ultra"
-                                else -> null
-                            }
                             val mediaKey = item.emberCard.toProgressMediaKey()
                             EmberPosterCard(
                                 card = item.emberCard,
                                 posterUrlOverride = item.posterUrl,
-                                badgeText = badge,
+                                badgeText = null,
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                 isWatched = state.isCardWatched(item.emberCard),
@@ -389,17 +383,11 @@ fun EmberTraktScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(activeList.items, key = { "${activeList.id}_${it.media.traktId}_${it.media.tmdbId}" }) { item ->
-                            val badge = when {
-                                item.hasHeatVod && item.hasVodUltra -> "Heat + Ultra"
-                                item.hasHeatVod -> "Heat"
-                                item.hasVodUltra -> "Ultra"
-                                else -> null
-                            }
                             val mediaKey = item.emberCard.toProgressMediaKey()
                             EmberPosterCard(
                                 card = item.emberCard,
                                 posterUrlOverride = item.posterUrl,
-                                badgeText = badge,
+                                badgeText = null,
                                 unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
                                 progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
                                 isWatched = state.isCardWatched(item.emberCard),
@@ -799,19 +787,11 @@ private fun TraktUpNextItemCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (row.hasHeatVod) {
-                        AvailabilityPill("Heat")
-                    }
-                    if (row.hasVodUltra) {
-                        AvailabilityPill("Ultra")
-                    }
-                    if (!row.hasHeatVod && !row.hasVodUltra) {
-                        Text(
-                            text = "${ep.unwatchedReleasedCount} unwatched",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        text = "${ep.unwatchedReleasedCount} unwatched",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 Row(
@@ -844,20 +824,5 @@ private fun TraktUpNextItemCard(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AvailabilityPill(label: String) {
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        shape = RoundedCornerShape(6.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
     }
 }

@@ -104,7 +104,6 @@ import com.example.ember.FocusedMediaHeroUiModel
 import com.example.ember.StreamingServiceCatalog
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvSelectionOutline
-import com.example.ui.theme.TrakrCollapsibleSearchControl
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.StyleKitIcon
@@ -334,18 +333,29 @@ fun EmberDiscoverScreen(
         }
     }
 
+    val visibleFocusedItem = remember(focusedItem, filteredItems) {
+        val current = focusedItem
+        if (current != null && filteredItems.any { it.card.key == current.card.key }) {
+            current
+        } else {
+            filteredItems.firstOrNull()
+        }
+    }
+
     val resolvedHero: FocusedMediaHeroUiModel? = remember(
         state.focusedDiscoverHero,
-        focusedItem,
+        visibleFocusedItem,
         state.unwatchedEpisodeCounts,
         state.movieProgressMap,
         state.movieWatchedMap
     ) {
-        val existing = state.focusedDiscoverHero
-        if (existing != null && (focusedItem == null || existing.cardKey == focusedItem.card.key)) {
+        val existing = state.focusedDiscoverHero?.takeIf { hero ->
+            visibleFocusedItem != null && hero.cardKey == visibleFocusedItem.card.key
+        }
+        if (existing != null) {
             existing
         } else {
-            focusedItem?.let { item ->
+            visibleFocusedItem?.let { item ->
                 val card = item.card
                 val mediaKey = card.toProgressMediaKey()
                 val runtimeMin = item.runtimeMinutes.takeIf { it > 0 } ?: (card.runtime ?: 0)
@@ -606,7 +616,7 @@ fun EmberDiscoverScreen(
             return
         }
 
-        if (state.discoverCategory == DiscoverCategory.FULL_CATALOG) {
+        if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && activeMediaType != "movie") {
             val showRecoveryActions = com.example.data.repository.FullCatalogStreamingNowController
                 .shouldShowManualRecoveryActions(
                     streamingNowOnly = state.fullCatalogStreamingNowOnly,

@@ -74,7 +74,10 @@ import coil.compose.AsyncImage
 import com.example.data.repository.EpisodeCastMember
 import com.example.data.repository.EpisodeDetailUiModel
 import com.example.data.repository.UserReviewItem
+import com.example.ember.PlayTarget
+import com.example.ember.VodAvailability
 import com.example.ui.components.TvBackButton
+import com.example.ui.components.VodPlayActionButton
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
 import kotlinx.coroutines.launch
@@ -376,39 +379,26 @@ fun EpisodeDetailOverlay(
                                     Text("Info", fontWeight = FontWeight.Bold)
                                 }
 
-                                // 2. Watch on Heat VOD (Episodes use "Watch on...")
-                                if (canLaunchHeatVod) {
-                                    Button(
-                                        onClick = onLaunchHeatVod,
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                            .testTag("episode_detail_play_heat_vod")
-                                    ) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Watch on Heat", maxLines = 1, softWrap = false)
-                                    }
+                                // 2. Single resolved Play action (Heat -> Ultra -> UNAVAILABLE)
+                                val episodePlayTarget = remember(canLaunchHeatVod, canLaunchVodUltra) {
+                                    VodAvailability.resolvePlayTarget(
+                                        hasHeatVod = canLaunchHeatVod,
+                                        hasVodUltra = canLaunchVodUltra
+                                    )
                                 }
-
-                                // 3. Watch on Ultra (Episodes use "Watch on...")
-                                if (canLaunchVodUltra) {
-                                    Button(
-                                        onClick = onLaunchVodUltra,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.secondary,
-                                            contentColor = MaterialTheme.colorScheme.onSecondary
-                                        ),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
-                                            .testTag("episode_detail_play_vod_ultra")
-                                    ) {
-                                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Watch on Ultra", maxLines = 1, softWrap = false)
+                                VodPlayActionButton(
+                                    playTarget = episodePlayTarget,
+                                    label = "Play",
+                                    height = 48.dp,
+                                    testTag = "episode_detail_play_action_button",
+                                    onPlay = { target ->
+                                        when (target) {
+                                            PlayTarget.HEAT_VOD -> onLaunchHeatVod()
+                                            PlayTarget.VOD_ULTRA -> onLaunchVodUltra()
+                                            PlayTarget.UNAVAILABLE -> Unit
+                                        }
                                     }
-                                }
+                                )
 
                                 // 4. [ Previous Episode ] navigation button
                                 OutlinedButton(

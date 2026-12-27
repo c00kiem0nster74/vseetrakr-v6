@@ -5473,19 +5473,6 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 backfillMissingPosters(items.map { it.card })
-                val st = _uiState.value
-                if (st.focusedHomeHero == null && st.query.isBlank() && st.filters.advancedFilterCount == 0) {
-                    val firstMatching = items.firstOrNull { item ->
-                        when (st.filters.type) {
-                            "show" -> item.card.isShow
-                            "movie" -> !item.card.isShow
-                            else -> true
-                        }
-                    }
-                    if (firstMatching != null) {
-                        onHomeContinueWatchingFocused(firstMatching)
-                    }
-                }
             }
         }
 

@@ -113,6 +113,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.ember.PlayTarget
+import com.example.ember.VodAvailability
+import com.example.ui.components.VodPlayActionButton
 import coil.request.ImageRequest
 import com.example.data.repository.MetadataRepository
 import com.example.data.repository.WatchProgressRepository
@@ -120,7 +123,6 @@ import com.example.ember.ContinueWatchingRailItem
 import com.example.ember.ContinueWatchingSorter
 import com.example.ember.DrillDownReturnTarget
 import com.example.ember.EmberCard
-import com.example.ui.theme.TrakrCollapsibleSearchControl
 import com.example.ui.theme.TrakrDropdownOption
 import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.theme.TrakrIconOnlyChip
@@ -646,74 +648,73 @@ fun EmberHomeScreen(
         }
     }
 
-    // Reset grid scroll & preview first item in hero whenever the selected rail, filters, or search query change
+    val activeTabCardKeys = remember(activeTab) {
+        when {
+            activeTab == null -> emptySet()
+            activeTab.isContinueWatching -> activeTab.continueWatchingItems.map { it.card.key }.toSet()
+            else -> activeTab.cards.map { it.key }.toSet()
+        }
+    }
+    val activeTabFirstCw = remember(activeTab) {
+        activeTab?.continueWatchingItems?.firstOrNull()
+    }
+    val activeTabFirstCard = remember(activeTab, activeTabFirstCw) {
+        activeTabFirstCw?.card ?: activeTab?.cards?.firstOrNull()
+    }
+
+    // Reset grid scroll whenever the selected watchlist/rail, filters, or search query change
     LaunchedEffect(activeTab?.key, state.filters, state.query) {
-        val tab = activeTab ?: return@LaunchedEffect
-        if (activeHomeReturnTarget != null) return@LaunchedEffect
+        if (activeTab == null || activeHomeReturnTarget != null) return@LaunchedEffect
         runCatching { gridState.scrollToItem(0) }
-        val focusedKey = state.focusedHomeHero?.cardKey ?: state.focusedHomeCard?.key
-        if (tab.isContinueWatching) {
-            val stillPresent = focusedKey != null && tab.continueWatchingItems.any { it.card.key == focusedKey }
-            if (!stillPresent) {
-                tab.continueWatchingItems.firstOrNull()?.let { onContinueWatchingFocused(it) }
-            }
-        } else {
-            val stillPresent = focusedKey != null && tab.cards.any { it.key == focusedKey }
-            if (!stillPresent) {
-                tab.cards.firstOrNull()?.let { onCardFocused(it) }
-            }
-        }
     }
 
-    // Auto-trigger TMDB overview fetch on initial Home launch before any card has received D-pad focus
-    val initialAutoFocusKey = remember(
-        state.focusedHomeHero?.focusKey,
-        activeTab?.key,
-        activeTab?.continueWatchingItems?.firstOrNull()?.card?.key,
-        activeTab?.cards?.firstOrNull()?.key
-    ) {
-        if (state.focusedHomeHero != null) null
-        else activeTab?.continueWatchingItems?.firstOrNull()?.let { "cw:${it.card.key}" }
-            ?: activeTab?.cards?.firstOrNull()?.let { "card:${it.key}" }
-    }
-    LaunchedEffect(initialAutoFocusKey) {
-        if (initialAutoFocusKey != null) {
-            val firstCw = activeTab?.continueWatchingItems?.firstOrNull()
-            if (firstCw != null) {
-                onContinueWatchingFocused(firstCw)
+    // Dynamically default hero to the first title of the currently selected watchlist whenever no
+    // item in the active watchlist is focused (initial load, watchlist switch, or list update).
+    val activeFocusedKey = state.focusedHomeHero?.cardKey ?: state.focusedHomeCard?.key
+    val isFocusedInActiveTab = activeFocusedKey != null && activeFocusedKey in activeTabCardKeys
+    LaunchedEffect(activeTab?.key, activeTabFirstCard?.key, isFocusedInActiveTab, activeHomeReturnTarget?.token) {
+        if (activeTab == null || activeHomeReturnTarget != null) return@LaunchedEffect
+        if (!isFocusedInActiveTab) {
+            if (activeTab.isContinueWatching) {
+                activeTabFirstCw?.let { onContinueWatchingFocused(it) }
             } else {
-                activeTab?.cards?.firstOrNull()?.let { onCardFocused(it) }
+                activeTabFirstCard?.let { onCardFocused(it) }
             }
         }
     }
 
-    // Resolve clickable hero card corresponding to the current hero banner
+    // Resolve clickable hero card strictly from the currently selected watchlist (or clean empty state)
     val resolvedHeroCard: EmberCard? = remember(
         state.focusedHomeHero?.cardKey,
         state.focusedHomeCard,
         activeTab,
+        activeTabCardKeys,
+        activeTabFirstCard,
         filteredContinueWatching,
         state.cards
     ) {
-        val heroKey = state.focusedHomeHero?.cardKey
-        when {
-            state.focusedHomeCard != null && (heroKey == null || state.focusedHomeCard.key == heroKey) ->
-                state.focusedHomeCard
-            heroKey != null -> {
-                activeTab?.continueWatchingItems?.firstOrNull { it.card.key == heroKey }?.card
-                    ?: activeTab?.cards?.firstOrNull { it.key == heroKey }
-                    ?: filteredContinueWatching.firstOrNull { it.card.key == heroKey }?.card
-                    ?: resolvedHomeWatchlistRails.firstNotNullOfOrNull { r -> r.items.firstOrNull { it.key == heroKey } }
-                    ?: state.cards.firstOrNull { it.key == heroKey }
+        if (activeTab != null) {
+            val heroKey = state.focusedHomeHero?.cardKey ?: state.focusedHomeCard?.key
+            val focusedInTab = if (heroKey != null && heroKey in activeTabCardKeys) {
+                when {
+                    state.focusedHomeCard != null && state.focusedHomeCard.key == heroKey ->
+                        state.focusedHomeCard
+                    activeTab.isContinueWatching ->
+                        activeTab.continueWatchingItems.firstOrNull { it.card.key == heroKey }?.card
+                    else ->
+                        activeTab.cards.firstOrNull { it.key == heroKey }
+                }
+            } else {
+                null
             }
-            else -> null
-        } ?: activeTab?.continueWatchingItems?.firstOrNull()?.card
-            ?: activeTab?.cards?.firstOrNull()
-            ?: filteredContinueWatching.firstOrNull()?.card
-            ?: state.cards.firstOrNull()
+            focusedInTab ?: activeTabFirstCard
+        } else {
+            filteredContinueWatching.firstOrNull()?.card ?: state.cards.firstOrNull()
+        }
     }
 
-    // Resolve the fixed Ambient Hero Info model (falling back cleanly to the first item of the active rail)
+    // Resolve the fixed Ambient Hero Info model (always bound to resolvedHeroCard so stale hero from
+    // another watchlist never leaks across watchlist switches or empty watchlists)
     val resolvedHero: FocusedMediaHeroUiModel? = remember(
         state.focusedHomeHero,
         state.focusedHomeCard,
@@ -723,9 +724,12 @@ fun EmberHomeScreen(
         state.movieProgressMap,
         state.movieWatchedMap
     ) {
-        state.focusedHomeHero ?: resolvedHeroCard?.let { card ->
+        val matchingFocusedHero = state.focusedHomeHero?.takeIf { hero ->
+            resolvedHeroCard != null && hero.cardKey == resolvedHeroCard.key
+        }
+        matchingFocusedHero ?: resolvedHeroCard?.let { card ->
             val firstCw = activeTab?.continueWatchingItems?.firstOrNull { it.card.key == card.key }
-            val isCwEpisodeFallback = state.focusedHomeCard == null &&
+            val isCwEpisodeFallback = (state.focusedHomeCard == null || state.focusedHomeCard.key != card.key) &&
                 firstCw != null &&
                 card.isShow &&
                 (firstCw.episodeNumber ?: 0) > 0
@@ -889,8 +893,15 @@ fun EmberHomeScreen(
                             hasManualRailChoiceForType = true
                             selectedRailKey = chosen.id
                             val matchedTab = railTabs.firstOrNull { it.key == chosen.id }
-                            if (matchedTab != null && !matchedTab.isSearchResults) {
-                                onSelectHomeRail(chosen.id)
+                            if (matchedTab != null) {
+                                if (!matchedTab.isSearchResults) {
+                                    onSelectHomeRail(chosen.id)
+                                }
+                                if (matchedTab.isContinueWatching) {
+                                    matchedTab.continueWatchingItems.firstOrNull()?.let { onContinueWatchingFocused(it) }
+                                } else {
+                                    matchedTab.cards.firstOrNull()?.let { onCardFocused(it) }
+                                }
                             }
                         },
                         leadingIcon = if (activeTab?.isContinueWatching == true) StyleKitIcons.vectorFor(StyleKitIconToken.TRAILER) else null,
@@ -962,7 +973,7 @@ fun EmberHomeScreen(
         }
 
         val isActiveHomeFullCatalog = activeTab?.key == HomeRailConfigItem.BUILTIN_FULL_CATALOG
-        if (isActiveHomeFullCatalog) {
+        if (isActiveHomeFullCatalog && !isMoviesMode) {
             val visibleMatchCount = activeTab?.cards?.size ?: 0
             val showRecoveryActions = com.example.data.repository.FullCatalogStreamingNowController
                 .shouldShowManualRecoveryActions(
@@ -1463,7 +1474,9 @@ internal fun PosterQuickActionsDialog(
     onToggleWatchlist: () -> Unit,
     onWatchHeatVod: () -> Unit,
     onWatchVodUltra: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    hasHeatVod: Boolean = card.availableOnVseeBox || !card.isCam,
+    hasVodUltra: Boolean = false
 ) {
     val neutralFocusRequester = remember { FocusRequester() }
     val firstOptionFocusRequester = remember { FocusRequester() }
@@ -1546,20 +1559,35 @@ internal fun PosterQuickActionsDialog(
                     testTag = "quick_action_mark_watched",
                     onClick = onMarkWatched
                 )
-                QuickActionMenuRow(
-                    label = "Watch on Heat",
-                    icon = com.example.ui.theme.TrakrIcons.Play,
-                    showFocusHighlight = hasUserDpadInput,
-                    testTag = "quick_action_watch_heat_vod",
-                    onClick = onWatchHeatVod
-                )
-                QuickActionMenuRow(
-                    label = "Watch on Ultra",
-                    icon = com.example.ui.theme.TrakrIcons.Service,
-                    showFocusHighlight = hasUserDpadInput,
-                    testTag = "quick_action_watch_vod_ultra",
-                    onClick = onWatchVodUltra
-                )
+                val quickPlayTarget = remember(hasHeatVod, hasVodUltra) {
+                    VodAvailability.resolvePlayTarget(
+                        hasHeatVod = hasHeatVod,
+                        hasVodUltra = hasVodUltra
+                    )
+                }
+                if (quickPlayTarget.isAvailable) {
+                    QuickActionMenuRow(
+                        label = "Play",
+                        icon = com.example.ui.theme.TrakrIcons.Play,
+                        showFocusHighlight = hasUserDpadInput,
+                        testTag = "quick_action_play",
+                        onClick = {
+                            when (quickPlayTarget) {
+                                PlayTarget.HEAT_VOD -> onWatchHeatVod()
+                                PlayTarget.VOD_ULTRA -> onWatchVodUltra()
+                                PlayTarget.UNAVAILABLE -> Unit
+                            }
+                        }
+                    )
+                } else {
+                    VodPlayActionButton(
+                        playTarget = PlayTarget.UNAVAILABLE,
+                        height = 44.dp,
+                        testTag = "quick_action_play",
+                        modifier = Modifier.fillMaxWidth(),
+                        onPlay = {}
+                    )
+                }
             }
         },
         confirmButton = {
@@ -1879,7 +1907,10 @@ internal fun NaboFocusedHeroBanner(
                         MetadataRepository.formatMovieRuntimeStrict(hero.runtimeMinutes, hero.runtimeDisplay)
                     }
                     val resolvedMovieStatus = remember(hero.movieStatus, hero.originalAirDate) {
-                        hero.movieStatus.trim().ifBlank {
+                        val raw = hero.movieStatus.trim()
+                            .takeUnless { it.contains("streaming", ignoreCase = true) }
+                            .orEmpty()
+                        raw.ifBlank {
                             com.example.data.repository.ShowStatusFormatter.resolveMovieReleaseStatusBadge(
                                 movieStatus = null,
                                 releaseDateIso = hero.originalAirDate
@@ -1890,6 +1921,7 @@ internal fun NaboFocusedHeroBanner(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 28.dp)
                                 .testTag("hero_movie_metadata_row"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)

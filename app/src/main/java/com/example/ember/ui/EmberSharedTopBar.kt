@@ -44,7 +44,7 @@ import com.example.ui.components.LocalMainPaneEntryRequester
 import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.safeDirectionalFocus
 import com.example.ui.components.tvFocusBorderOverlay
-import com.example.ui.theme.TrakrCollapsibleSearchControl
+import com.example.ui.theme.TrakrPersistentSearchBar
 import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrStyle
@@ -252,8 +252,8 @@ fun EmberSharedTopBar(
             // Stable flex spacer keeps Search & Refresh anchored identically on the right
             Spacer(Modifier.weight(1f))
 
-            // Collapsible circular search icon: opens expanded bar + Clear + Mic + keyboard ONLY on click
-            TrakrCollapsibleSearchControl(
+            // Persistent inline search bar: always visible, keyboard opens only on explicit click/OK
+            TrakrPersistentSearchBar(
                 query = searchQuery,
                 onQueryChange = onSearchQueryChange,
                 onVoiceMessage = onVoiceMessage,
@@ -261,7 +261,7 @@ fun EmberSharedTopBar(
                 placeholder = searchPlaceholder,
                 voicePrompt = searchVoicePrompt,
                 onClearWhenEmpty = onClearSearchWhenEmpty,
-                triggerTestTag = searchTriggerTestTag,
+                barTestTag = searchTriggerTestTag,
                 inputTestTag = searchInputTestTag,
                 clearTestTag = searchClearTestTag,
                 micTestTag = searchMicTestTag,

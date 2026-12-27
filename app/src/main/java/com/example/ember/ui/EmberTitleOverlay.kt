@@ -96,8 +96,11 @@ import com.example.ember.EmberSeason
 import com.example.ember.EmberTitleDetail
 import com.example.ember.EmberUiState
 import com.example.ember.EmberWatchApp
+import com.example.ember.PlayTarget
 import com.example.ember.StreamingServiceCatalog
+import com.example.ember.VodAvailability
 import com.example.ui.StyleKitIcon
+import com.example.ui.components.VodPlayActionButton
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
 import com.example.ui.components.TvBackButton
@@ -1668,11 +1671,11 @@ private fun TitleFrozenHeaderSection(
             .sortedWith(compareBy<EpisodeCastMember> { it.order }.thenBy { it.id })
     }
 
-    // Watch action naming convention:
-    // TV Shows -> "Watch Next on Heat" / "Watch Next on Ultra"
-    // Movies & Episodes -> "Watch on Heat" / "Watch on Ultra"
-    val heatVodActionLabel = if (card.isShow) "Watch Next on Heat" else "Watch on Heat"
-    val vodUltraActionLabel = if (card.isShow) "Watch Next on Ultra" else "Watch on Ultra"
+    val resolvedHeaderPlayTarget = VodAvailability.resolvePlayTarget(
+        hasHeatVod = canShowHeatButton && heatWatchNextEnabled,
+        hasVodUltra = canShowUltraButton && ultraWatchNextEnabled
+    )
+    val playActionLabel = if (card.isShow) "Play Next" else "Play"
 
     Column(
         modifier = Modifier
@@ -2008,80 +2011,31 @@ private fun TitleFrozenHeaderSection(
                         )
                     }
 
-                    // 2. Heat VOD launcher chip
-                    if (canShowHeatButton) {
-                        Button(
-                            onClick = onWatchNextHeat,
-                            enabled = heatWatchNextEnabled,
-                            shape = actionPillShape,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = actionPillShape)
-                                .testTag("watch_heat_vod_button")
-                        ) {
-                            TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = heatVodActionLabel,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-
-                    // 3. VOD Ultra launcher chip
-                    if (canShowUltraButton) {
-                        Button(
-                            onClick = onWatchNextUltra,
-                            enabled = ultraWatchNextEnabled,
-                            shape = actionPillShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = actionPillShape)
-                                .testTag("watch_vod_ultra_button")
-                        ) {
-                            TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = vodUltraActionLabel,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-
-                    if (!state.isDetailLoading && !canShowHeatButton && !canShowUltraButton) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text(
-                                text = when {
-                                    missingBoxAppsLabel != null ->
-                                        "Available on $missingBoxAppsLabel (not installed on this box)"
-                                    else ->
-                                        state.detailError ?: "Not currently available on Heat or Ultra"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                            )
-                        }
-                        if (detail == null) {
-                            OutlinedButton(
-                                onClick = onRetry,
-                                shape = actionPillShape,
-                                modifier = Modifier
-                                    .heightIn(min = 44.dp)
-                                    .tvSelectionOutline(shape = actionPillShape)
-                                    .testTag("title_retry_button")
-                            ) {
-                                Text("Retry")
+                    // 2. Single resolved Play action control (Heat -> Ultra -> UNAVAILABLE)
+                    VodPlayActionButton(
+                        playTarget = resolvedHeaderPlayTarget,
+                        label = playActionLabel,
+                        height = 44.dp,
+                        testTag = "vod_play_action_button",
+                        onPlay = { target ->
+                            when (target) {
+                                PlayTarget.HEAT_VOD -> onWatchNextHeat()
+                                PlayTarget.VOD_ULTRA -> onWatchNextUltra()
+                                PlayTarget.UNAVAILABLE -> Unit
                             }
+                        }
+                    )
+
+                    if (!state.isDetailLoading && resolvedHeaderPlayTarget == PlayTarget.UNAVAILABLE && detail == null) {
+                        OutlinedButton(
+                            onClick = onRetry,
+                            shape = actionPillShape,
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .tvSelectionOutline(shape = actionPillShape)
+                                .testTag("title_retry_button")
+                        ) {
+                            Text("Retry")
                         }
                     }
 
@@ -2363,29 +2317,6 @@ private fun ConsolidatedTitleImdbInfoRow(
                         )
                     }
                     addedRow1Item = true
-                }
-                if (showVodChips && (hasHeatVod || hasVodUltra)) {
-                    if (addedRow1Item) HeaderPipeDivider()
-                    if (hasHeatVod) {
-                        val heatQualitySuffix = heatQuality?.trim()
-                            ?.takeIf { it.isNotBlank() && !it.equals(resolutionText, ignoreCase = true) }
-                            ?.uppercase()
-                        VodAvailabilityChip(
-                            label = if (heatQualitySuffix != null) "Heat • $heatQualitySuffix" else "Heat",
-                            isPrimary = true,
-                            modifier = Modifier.testTag("vod_chip_heatvod")
-                        )
-                    }
-                    if (hasVodUltra) {
-                        val ultraQualitySuffix = ultraQuality?.trim()
-                            ?.takeIf { it.isNotBlank() && !it.equals(resolutionText, ignoreCase = true) }
-                            ?.uppercase()
-                        VodAvailabilityChip(
-                            label = if (ultraQualitySuffix != null) "Ultra • $ultraQualitySuffix" else "Ultra",
-                            isPrimary = false,
-                            modifier = Modifier.testTag("vod_chip_vodultra")
-                        )
-                    }
                 }
             }
         }
@@ -2911,12 +2842,11 @@ private fun SeasonBatchActionButton(
  * Multi-Action Episode Row:
  * Left side: episode number (`S01 : E04`), title, metadata.
  * Right side: 3 individually D-pad-focusable controls in left-to-right order:
- *   1. Heat chip (active only if available on Heat)
- *   2. Ultra chip (active only if available on Ultra)
- *   3. Watched Checkmark Icon (clickable toggle)
+ *   1. Single resolved Play action button (compact Play icon or non-focusable UNAVAILABLE pill)
+ *   2. Watched Checkmark Icon (clickable toggle)
  */
 @Composable
-private fun EmberEpisodeRow(
+internal fun EmberEpisodeRow(
     seasonNumber: Int,
     episode: EmberEpisode,
     episodeEntity: EpisodeWatchProgressEntity?,
@@ -2937,7 +2867,12 @@ private fun EmberEpisodeRow(
             if (runtimeMin != null) add("${runtimeMin}m")
         }.joinToString(" • ")
     }
-    val epBtnShape = TrakrStyle.PillShape
+    val playTarget = remember(canLaunchHeatVod, canLaunchVodUltra) {
+        VodAvailability.resolvePlayTarget(
+            hasHeatVod = canLaunchHeatVod,
+            hasVodUltra = canLaunchVodUltra
+        )
+    }
 
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -2995,125 +2930,51 @@ private fun EmberEpisodeRow(
                 }
             }
 
-            // Right Side: 3 compact individually D-pad-focusable controls exempt from global scaling:
+            // Right Side: single resolved Play control (or non-focusable UNAVAILABLE) + Watched toggle
             UnscaledChipScope {
-            CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                // 1. ▶ Heat (compact violet pill matching Watched badge height)
-                Surface(
-                    onClick = onLaunchHeatVod,
-                    enabled = canLaunchHeatVod,
-                    shape = epBtnShape,
-                    color = if (canLaunchHeatVod) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (canLaunchHeatVod) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier
-                        .heightIn(min = 28.dp)
-                        .onFocusChanged { if (it.isFocused) onFocused() }
-                        .tvSelectionOutline(shape = epBtnShape, focusScale = 1.0f)
-                        .testTag("ep_heat_vod_${seasonNumber}_${episode.episode}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(12.dp))
-                        Text(
-                            text = "Heat",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    VodPlayActionButton(
+                        playTarget = playTarget,
+                        compact = true,
+                        height = 30.dp,
+                        label = "Play $epCode",
+                        testTag = "ep_play_${seasonNumber}_${episode.episode}",
+                        modifier = if (playTarget.isAvailable) {
+                            Modifier.onFocusChanged { if (it.isFocused) onFocused() }
+                        } else {
+                            Modifier
+                        },
+                        onPlay = { target ->
+                            when (target) {
+                                PlayTarget.HEAT_VOD -> onLaunchHeatVod()
+                                PlayTarget.VOD_ULTRA -> onLaunchVodUltra()
+                                PlayTarget.UNAVAILABLE -> Unit
+                            }
+                        }
+                    )
 
-                // 2. ▶ Ultra (compact secondary pill matching Watched badge height)
-                Surface(
-                    onClick = onLaunchVodUltra,
-                    enabled = canLaunchVodUltra,
-                    shape = epBtnShape,
-                    color = if (canLaunchVodUltra) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                    contentColor = if (canLaunchVodUltra) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier
-                        .heightIn(min = 28.dp)
-                        .onFocusChanged { if (it.isFocused) onFocused() }
-                        .tvSelectionOutline(shape = epBtnShape, focusScale = 1.0f)
-                        .testTag("ep_vod_ultra_${seasonNumber}_${episode.episode}")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    // Compact Circular Watched Toggle button
+                    Surface(
+                        onClick = onToggleWatched,
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .onFocusChanged { if (it.isFocused) onFocused() }
+                            .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
+                            .testTag("ep_watched_toggle_${seasonNumber}_${episode.episode}")
                     ) {
-                        TrakrStyleIcon(TrakrIconToken.PLAY, contentDescription = null, modifier = Modifier.size(12.dp))
-                        Text(
-                            text = "Ultra",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                // 3. Compact Circular Watched Toggle button
-                Surface(
-                    onClick = onToggleWatched,
-                    shape = CircleShape,
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .size(30.dp)
-                        .onFocusChanged { if (it.isFocused) onFocused() }
-                        .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
-                        .testTag("ep_watched_toggle_${seasonNumber}_${episode.episode}")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        TrakrStyleIcon(
-                            token = if (isWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
-                            contentDescription = if (isWatched) "Mark $epCode unwatched" else "Mark $epCode watched",
-                            tint = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            TrakrStyleIcon(
+                                token = if (isWatched) TrakrIconToken.WATCHED else TrakrIconToken.UNWATCHED,
+                                contentDescription = if (isWatched) "Mark $epCode unwatched" else "Mark $epCode watched",
+                                tint = if (isWatched) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VodAvailabilityChip(
-    label: String,
-    isPrimary: Boolean,
-    modifier: Modifier = Modifier
-) {
-    UnscaledChipScope {
-        Surface(
-            color = if (isPrimary) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.secondaryContainer
-            },
-            shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(
-                1.dp,
-                if (isPrimary) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                else MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
-            ),
-            modifier = modifier
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isPrimary) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                },
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-            )
         }
     }
 }

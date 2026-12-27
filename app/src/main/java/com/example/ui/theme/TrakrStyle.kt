@@ -8,7 +8,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +82,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
@@ -458,15 +461,20 @@ fun TrakrIconOnlyChip(
 }
 
 /**
- * `@trakrstyle` Collapsible Search Control for top bars:
- * - Collapsed by default as a single circular magnifying-glass icon button (Clear and Mic icons
- *   are NOT shown in the top bar while collapsed).
- * - Focusing the circular search icon NEVER expands the input and NEVER triggers the soft keyboard.
- * - Clicking/selecting the search icon expands the inline search bar containing the text field,
- *   Clear (`X`) icon, and Microphone icon, and opens the soft keyboard.
+ * Persistent inline TV search bar (never collapses into a circular icon).
+ *
+ * Android TV IME behavior:
+ * - D-pad focus highlights the search bar with [tvFocusBorderOverlay] WITHOUT opening the soft
+ *   keyboard.
+ * - Clicking or pressing OK/Enter enters editing mode, focuses the underlying [BasicTextField],
+ *   and explicitly opens the on-screen keyboard.
+ * - Pressing Back or Done/Search (or navigating away) dismisses the keyboard cleanly and exits
+ *   editing mode while keeping the full search bar inline.
+ * - Clear (`✕`) and white-tinted Microphone (STT) icons remain embedded neatly inside the bar
+ *   with crisp circular D-pad focus rings.
  */
 @Composable
-fun TrakrCollapsibleSearchControl(
+fun TrakrPersistentSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
     onVoiceMessage: (String) -> Unit,
@@ -474,7 +482,7 @@ fun TrakrCollapsibleSearchControl(
     placeholder: String = "Search",
     voicePrompt: String = "Say a movie or TV show title",
     onClearWhenEmpty: (() -> Unit)? = null,
-    triggerTestTag: String = "trakr_search_icon_button",
+    barTestTag: String = "trakr_search_bar",
     inputTestTag: String = "ember_search_input",
     clearTestTag: String = "ember_search_clear_button",
     micTestTag: String = "ember_voice_search_button",
@@ -483,10 +491,43 @@ fun TrakrCollapsibleSearchControl(
     val context = LocalContext.current
     val view = LocalView.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val idleFocusRequester = remember { FocusRequester() }
     val inputFocusRequester = remember { FocusRequester() }
-    val triggerFocusRequester = remember { FocusRequester() }
-    var isExpanded by remember { mutableStateOf(false) }
+    var isEditing by remember { mutableStateOf(false) }
+    var hasInputReceivedFocus by remember { mutableStateOf(false) }
     var keyboardLaunchToken by remember { mutableIntStateOf(0) }
+    var restoreIdleFocusToken by remember { mutableIntStateOf(0) }
+
+    fun hideTvKeyboard() {
+        keyboardController?.hide()
+        val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
+    }
+
+    fun showTvKeyboardExplicitly() {
+        keyboardController?.show()
+        val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    fun beginEditing() {
+        if (!isEditing) {
+            hasInputReceivedFocus = false
+            isEditing = true
+        }
+        keyboardLaunchToken++
+    }
+
+    fun exitEditing(restoreFocusToBar: Boolean) {
+        hideTvKeyboard()
+        if (isEditing) {
+            isEditing = false
+            hasInputReceivedFocus = false
+            if (restoreFocusToBar) {
+                restoreIdleFocusToken++
+            }
+        }
+    }
 
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -496,14 +537,14 @@ fun TrakrCollapsibleSearchControl(
             ?.firstOrNull()
         val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(rawSpoken)
         if (normalized.isNotBlank()) {
-            isExpanded = true
-            keyboardController?.hide()
+            exitEditing(restoreFocusToBar = false)
             onQueryChange(normalized)
             onSubmitSearch(normalized)
         }
     }
 
     fun launchVoiceRecognition() {
+        exitEditing(restoreFocusToBar = false)
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -518,80 +559,45 @@ fun TrakrCollapsibleSearchControl(
         }
     }
 
-    fun showTvKeyboardExplicitly() {
-        keyboardController?.show()
-        val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+    // Dismiss keyboard & exit editing cleanly on Back without leaving the screen.
+    BackHandler(enabled = isEditing) {
+        exitEditing(restoreFocusToBar = true)
     }
 
-    // Only request text-field focus & show keyboard when explicitly opened via user click.
+    // Only focus the live BasicTextField & open the soft keyboard when explicitly activated.
     LaunchedEffect(keyboardLaunchToken) {
-        if (keyboardLaunchToken > 0 && isExpanded) {
+        if (keyboardLaunchToken > 0 && isEditing) {
             inputFocusRequester.safeRequestFocusAfterFrame()
             showTvKeyboardExplicitly()
         }
     }
 
-    val expandedNow = isExpanded || query.isNotEmpty()
+    LaunchedEffect(restoreIdleFocusToken) {
+        if (restoreIdleFocusToken > 0 && !isEditing) {
+            idleFocusRequester.safeRequestFocusAfterFrame()
+        }
+    }
+
+    val idleInteraction = remember { MutableInteractionSource() }
+    val idleFocused by idleInteraction.collectIsFocusedAsState()
+    val inputInteraction = remember { MutableInteractionSource() }
+    val inputFocused by inputInteraction.collectIsFocusedAsState()
+    val isFieldFocused = if (isEditing) inputFocused else idleFocused
+    val searchShape = RoundedCornerShape(18.dp)
 
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-    if (!expandedNow) {
-        val triggerInteraction = remember { MutableInteractionSource() }
-        val triggerFocused by triggerInteraction.collectIsFocusedAsState()
-        Surface(
-            onClick = {
-                isExpanded = true
-                keyboardLaunchToken++
-            },
-            interactionSource = triggerInteraction,
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (triggerFocused) Color.Transparent else MaterialTheme.colorScheme.outline
-            ),
-            modifier = modifier
-                .size(TrakrStyle.TopBarControlHeight)
-                .focusRequester(triggerFocusRequester)
-                .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown &&
-                        (ev.key == Key.Search || ev.key == Key.VoiceAssist)
-                    ) {
-                        isExpanded = true
-                        launchVoiceRecognition()
-                        true
-                    } else {
-                        false
-                    }
-                }
-                .tvFocusBorderOverlay(focused = triggerFocused, shape = CircleShape, focusScale = 1.0f)
-                .testTag(triggerTestTag)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = TrakrIcons.Search,
-                    contentDescription = placeholder,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-    } else {
-        val inputInteraction = remember { MutableInteractionSource() }
-        val inputFocused by inputInteraction.collectIsFocusedAsState()
-        val searchShape = RoundedCornerShape(18.dp)
         Surface(
             shape = searchShape,
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(
                 width = 1.dp,
-                color = if (inputFocused) Color.Transparent else MaterialTheme.colorScheme.outline
+                color = if (isFieldFocused) Color.Transparent else MaterialTheme.colorScheme.outline
             ),
             modifier = modifier
                 .height(TrakrStyle.TopBarControlHeight)
-                .widthIn(min = 210.dp, max = 340.dp)
-                .tvFocusBorderOverlay(focused = inputFocused, shape = searchShape, focusScale = 1.0f)
-                .testTag("${triggerTestTag}_expanded")
+                .widthIn(min = 210.dp, max = 300.dp)
+                .tvFocusBorderOverlay(focused = isFieldFocused, shape = searchShape, focusScale = 1.0f)
+                .testTag(barTestTag)
         ) {
             Row(
                 modifier = Modifier
@@ -603,85 +609,140 @@ fun TrakrCollapsibleSearchControl(
                 Icon(
                     imageVector = TrakrIcons.Search,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = if (isFieldFocused) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
                     modifier = Modifier.size(15.dp)
                 )
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    interactionSource = inputInteraction,
-                    textStyle = MaterialTheme.typography.labelMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = {
-                            val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(query)
-                            if (normalized != query) onQueryChange(normalized)
-                            onSubmitSearch(normalized)
-                            keyboardController?.hide()
-                        }
-                    ),
-                    decorationBox = { innerTextField ->
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    text = placeholder,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            innerTextField()
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(inputFocusRequester)
-                        .onPreviewKeyEvent { ev ->
-                            when {
-                                ev.type == KeyEventType.KeyDown &&
-                                    (ev.key == Key.Search || ev.key == Key.VoiceAssist) -> {
-                                    launchVoiceRecognition()
-                                    true
-                                }
-                                ev.type == KeyEventType.KeyDown && ev.key == Key.Back -> {
-                                    keyboardController?.hide()
-                                    if (query.isEmpty()) {
-                                        isExpanded = false
-                                    }
-                                    false
-                                }
-                                ev.type == KeyEventType.KeyDown &&
-                                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter) -> {
-                                    showTvKeyboardExplicitly()
-                                    true
-                                }
-                                else -> false
-                            }
-                        }
-                        .testTag(inputTestTag)
-                )
 
-                // Embedded Clear (X) icon inside expanded search bar
+                if (!isEditing) {
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .focusRequester(idleFocusRequester)
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (ev.key) {
+                                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                                        beginEditing()
+                                        true
+                                    }
+                                    Key.Search, Key.VoiceAssist -> {
+                                        launchVoiceRecognition()
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .clickable(
+                                interactionSource = idleInteraction,
+                                indication = null,
+                                onClick = { beginEditing() }
+                            )
+                            .focusable(interactionSource = idleInteraction)
+                            .semantics { contentDescription = placeholder }
+                            .testTag(inputTestTag)
+                    ) {
+                        Text(
+                            text = query.ifEmpty { placeholder },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (query.isEmpty()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        interactionSource = inputInteraction,
+                        textStyle = MaterialTheme.typography.labelMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(query)
+                                if (normalized != query) onQueryChange(normalized)
+                                onSubmitSearch(normalized)
+                                exitEditing(restoreFocusToBar = true)
+                            },
+                            onDone = {
+                                val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(query)
+                                if (normalized != query) onQueryChange(normalized)
+                                onSubmitSearch(normalized)
+                                exitEditing(restoreFocusToBar = true)
+                            }
+                        ),
+                        decorationBox = { innerTextField ->
+                            Box(
+                                contentAlignment = Alignment.CenterStart,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (query.isEmpty()) {
+                                    Text(
+                                        text = placeholder,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(inputFocusRequester)
+                            .onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    hasInputReceivedFocus = true
+                                } else if (hasInputReceivedFocus && isEditing) {
+                                    exitEditing(restoreFocusToBar = false)
+                                }
+                            }
+                            .onPreviewKeyEvent { ev ->
+                                when {
+                                    ev.type == KeyEventType.KeyDown &&
+                                        (ev.key == Key.Search || ev.key == Key.VoiceAssist) -> {
+                                        launchVoiceRecognition()
+                                        true
+                                    }
+                                    ev.type == KeyEventType.KeyDown && ev.key == Key.Back -> {
+                                        exitEditing(restoreFocusToBar = true)
+                                        true
+                                    }
+                                    ev.type == KeyEventType.KeyDown &&
+                                        (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter) -> {
+                                        showTvKeyboardExplicitly()
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                            .testTag(inputTestTag)
+                    )
+                }
+
+                // Embedded Clear (✕) icon inside persistent search bar
                 val clearInteraction = remember { MutableInteractionSource() }
                 val clearFocused by clearInteraction.collectIsFocusedAsState()
                 Surface(
                     onClick = {
+                        exitEditing(restoreFocusToBar = false)
                         if (query.isNotEmpty()) {
                             onQueryChange("")
                             onSubmitSearch("")
                         } else {
                             onClearWhenEmpty?.invoke()
-                            isExpanded = false
                         }
-                        keyboardController?.hide()
                     },
                     interactionSource = clearInteraction,
                     shape = CircleShape,
@@ -695,13 +756,13 @@ fun TrakrCollapsibleSearchControl(
                         Icon(
                             imageVector = TrakrIcons.Clear,
                             contentDescription = "Clear search",
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            tint = Color.White,
                             modifier = Modifier.size(14.dp)
                         )
                     }
                 }
 
-                // Embedded Microphone icon inside expanded search bar
+                // Embedded white-tinted Microphone (STT) icon inside persistent search bar
                 val micInteraction = remember { MutableInteractionSource() }
                 val micFocused by micInteraction.collectIsFocusedAsState()
                 Surface(
@@ -718,14 +779,13 @@ fun TrakrCollapsibleSearchControl(
                         Icon(
                             imageVector = TrakrIcons.Mic,
                             contentDescription = "Voice search",
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            tint = Color.White,
                             modifier = Modifier.size(14.dp)
                         )
                     }
                 }
             }
         }
-    }
     }
 }
 
