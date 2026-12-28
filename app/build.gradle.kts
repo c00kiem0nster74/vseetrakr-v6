@@ -20,13 +20,22 @@ android {
     minSdk = 24
     targetSdk = 36
 
-    // Versioning policy: v06.YYMM.XX (major locked at "06", monthly sequence XX resetting on YYMM change)
-    // with a monotonically increasing integer versionCode (default 100, CI passes 100 + github.run_number).
+    // Versioning policy:
+    // - Before 2027-01-01: 07.2600.## (bridge builds following 06.2612.44)
+    // - From 2027-01-01 onward: 07.YYMM.## (monthly sequence resets on YYMM change)
+    // CI passes -PversionCode and -PversionName; local fallback stays >= 70000 so in-place upgrades succeed.
+    val today = LocalDate.now()
+    val cutoff2027 = LocalDate.of(2027, 1, 1)
+    val versionPeriod = if (today.isBefore(cutoff2027)) {
+      "2600"
+    } else {
+      today.format(DateTimeFormatter.ofPattern("yyMM"))
+    }
+
     val ghRunNumber = providers.gradleProperty("versionCode").orNull?.toIntOrNull()
     val ghVersionName = providers.gradleProperty("versionName").orNull?.takeIf { it.isNotBlank() }
-    val currentYm = LocalDate.now().format(DateTimeFormatter.ofPattern("yyMM"))
-    versionCode = ghRunNumber ?: 100
-    versionName = ghVersionName ?: "v06.2612.12"
+    versionCode = ghRunNumber ?: 70000
+    versionName = ghVersionName ?: "07.${versionPeriod}.00"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -140,10 +149,12 @@ android {
       }
     }
   }
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
   }
+
   packaging {
     jniLibs {
       excludes += "**/desktop.ini"
@@ -154,11 +165,14 @@ android {
       excludes += "**/Thumbs.db"
     }
   }
+
   buildFeatures {
     compose = true
     buildConfig = true
   }
+
   testOptions { unitTests { isIncludeAndroidResources = true } }
+
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -244,5 +258,3 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }
-
-
