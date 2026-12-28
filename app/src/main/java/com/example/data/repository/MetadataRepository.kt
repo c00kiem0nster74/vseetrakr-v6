@@ -4336,6 +4336,49 @@ class MetadataRepository(
             todayIso = todayIso,
             limit = limit
         )
+        com.example.ember.HomeRailConfigItem.BUILTIN_COMING_SOON -> {
+            val movies = fetchUpcomingMovies(
+                hideCam = hideCam,
+                todayIso = todayIso,
+                limit = limit,
+                excludedCatalogIndex = excludedCatalogIndex
+            )
+            val shows = fetchUpcomingTvShows(
+                hideCam = hideCam,
+                todayIso = todayIso,
+                limit = limit,
+                excludedCatalogIndex = excludedCatalogIndex
+            )
+            (shows + movies).distinctBy { it.card.key }
+        }
+        com.example.ember.HomeRailConfigItem.BUILTIN_POPULAR_NOW -> {
+            val movies = fetchPopularMovies(
+                hideCam = hideCam,
+                traktPopularMovies = traktPopularMovies,
+                catalogFallbackCards = catalogFallbackCards,
+                limit = limit
+            )
+            val shows = fetchPopularTvShows(
+                hideCam = hideCam,
+                traktPopularShows = traktPopularShows,
+                catalogFallbackCards = catalogFallbackCards,
+                limit = limit
+            )
+            (shows + movies).distinctBy { it.card.key }
+        }
+        com.example.ember.HomeRailConfigItem.BUILTIN_TOP_RATED -> {
+            val movies = fetchTopRatedMovies(
+                hideCam = hideCam,
+                catalogFallbackCards = catalogFallbackCards,
+                limit = limit
+            )
+            val shows = fetchTopRatedTvShows(
+                hideCam = hideCam,
+                catalogFallbackCards = catalogFallbackCards,
+                limit = limit
+            )
+            (shows + movies).distinctBy { it.card.key }
+        }
         com.example.ember.HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES -> fetchUpcomingMovies(
             hideCam = hideCam,
             todayIso = todayIso,

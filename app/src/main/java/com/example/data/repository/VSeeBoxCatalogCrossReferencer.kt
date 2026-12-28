@@ -457,6 +457,103 @@ object VSeeBoxCatalogCrossReferencer {
         )
     }
 
+    /**
+     * Returns true when a built-in curated rail represents an Upcoming, Coming Soon,
+     * In Theatre, or Trailer release window that is exempt from the Heat VOD / VOD Ultra
+     * availability gate (retaining full TMDB metadata).
+     */
+    fun isVodGateExemptRail(railId: String): Boolean {
+        val normalized = railId.trim().lowercase(Locale.US)
+        return normalized == HomeRailConfigItem.BUILTIN_COMING_SOON ||
+            normalized == HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES ||
+            normalized == HomeRailConfigItem.BUILTIN_UPCOMING_TV_SHOWS ||
+            normalized == HomeRailConfigItem.BUILTIN_IN_THEATERS_NOW ||
+            normalized == HomeRailConfigItem.BUILTIN_UPCOMING_TRAILERS
+    }
+
+    /**
+     * Returns true when a Discover category represents an Upcoming, Coming Soon, or
+     * In Theatre release window that is exempt from the Heat VOD / VOD Ultra availability gate.
+     */
+    fun isVodGateExemptCategory(category: DiscoverCategory): Boolean =
+        category == DiscoverCategory.COMING_SOON || category == DiscoverCategory.IN_THEATRES_NOW
+
+    /**
+     * Returns true when [card] is matched on Heat VOD (`com.google.heatvod`) or
+     * VOD Ultra (`com.google.heatvodultra`) via explicit availability flag, local VOD index,
+     * or Room composite availability table.
+     */
+    fun isMatchedOnVseeVod(
+        card: EmberCard,
+        index: CatalogIndex? = null,
+        roomAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet()
+    ): Boolean {
+        if (card.availableOnVseeBox) return true
+        if (card.tmdbId > 0 && (card.tmdbId to card.isShow) in roomAvailabilityKeys) return true
+        if (index != null && isPresentInCatalog(card, index)) return true
+        return false
+    }
+
+    /**
+     * Browse/Discovery VOD availability gate:
+     * - When [isExemptWindow] is true (Upcoming / Coming Soon / In Theatre), returns all [cards]
+     *   intact with full TMDB metadata.
+     * - Otherwise excludes titles not matched on Heat VOD or VOD Ultra.
+     * Never apply this gate to user-saved Watchlists or Continue Watching / History.
+     */
+    fun applyBrowseVodAvailabilityGate(
+        cards: List<EmberCard>,
+        index: CatalogIndex? = null,
+        roomAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet(),
+        isExemptWindow: Boolean = false
+    ): List<EmberCard> {
+        if (cards.isEmpty() || isExemptWindow) return cards
+        return cards.mapNotNull { card ->
+            val matchedCard = index?.let { findMatch(card, it) }
+            val matchedRoom = card.tmdbId > 0 && (card.tmdbId to card.isShow) in roomAvailabilityKeys
+            if (card.availableOnVseeBox || matchedCard != null || matchedRoom) {
+                card.copy(
+                    availableOnVseeBox = true,
+                    catalogStatus = STATUS_STREAMING_NOW,
+                    poster = card.poster?.takeIf { it.isNotBlank() } ?: matchedCard?.poster,
+                    imdb = card.imdb ?: matchedCard?.imdb,
+                    imdbId = card.imdbId?.takeIf { it.isNotBlank() } ?: matchedCard?.imdbId
+                )
+            } else {
+                null
+            }
+        }
+    }
+
+    /**
+     * Discover-item overload of [applyBrowseVodAvailabilityGate].
+     */
+    fun applyBrowseVodAvailabilityGateItems(
+        items: List<CuratedDiscoverItem>,
+        index: CatalogIndex? = null,
+        roomAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet(),
+        isExemptWindow: Boolean = false
+    ): List<CuratedDiscoverItem> {
+        if (items.isEmpty() || isExemptWindow) return items
+        return items.mapNotNull { item ->
+            val matchedCard = index?.let { findMatch(item.card, it) }
+            val matchedRoom = item.card.tmdbId > 0 && (item.card.tmdbId to item.card.isShow) in roomAvailabilityKeys
+            if (item.card.availableOnVseeBox || matchedCard != null || matchedRoom) {
+                item.copy(
+                    card = item.card.copy(
+                        availableOnVseeBox = true,
+                        catalogStatus = STATUS_STREAMING_NOW,
+                        poster = item.card.poster?.takeIf { it.isNotBlank() } ?: matchedCard?.poster,
+                        imdb = item.card.imdb ?: matchedCard?.imdb,
+                        imdbId = item.card.imdbId?.takeIf { it.isNotBlank() } ?: matchedCard?.imdbId
+                    )
+                )
+            } else {
+                null
+            }
+        }
+    }
+
     private fun normalizeTitleKey(title: String, isShow: Boolean): String {
         val norm = title.lowercase(Locale.US)
             .replace(Regex("[^a-z0-9]"), "")

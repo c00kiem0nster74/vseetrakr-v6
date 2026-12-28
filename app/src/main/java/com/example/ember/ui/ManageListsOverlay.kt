@@ -29,8 +29,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
@@ -99,7 +102,17 @@ fun ManageListsOverlay(
         memberListIds: List<String>,
         defaultSourceListId: String,
         showOnHome: Boolean
-    ) -> Unit = { _, _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _, _ -> },
+    onMoveAndDeleteWatchlist: (
+        sourceId: String,
+        targetId: String,
+        exportFirst: Boolean,
+        exportFormat: String
+    ) -> Unit = { id, _, exp, fmt -> onDeleteWatchlist(id, exp, fmt) },
+    onExportToGoogleDrive: (watchlistId: String, format: String) -> Unit = { id, fmt ->
+        onExportWatchlist(id, fmt)
+    },
+    onImportFromGoogleDrive: () -> Unit = {}
 ) {
     BackHandler { onClose() }
 
@@ -257,6 +270,7 @@ fun ManageListsOverlay(
                 FilterChip(
                     selected = activeTab == "manage",
                     onClick = { activeTab = "manage" },
+                    shape = RoundedCornerShape(8.dp),
                     leadingIcon = {
                         Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(14.dp))
                     },
@@ -274,6 +288,7 @@ fun ManageListsOverlay(
                 FilterChip(
                     selected = activeTab == "add",
                     onClick = { activeTab = "add" },
+                    shape = RoundedCornerShape(8.dp),
                     leadingIcon = {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                     },
@@ -286,6 +301,7 @@ fun ManageListsOverlay(
                 FilterChip(
                     selected = activeTab == "import",
                     onClick = { activeTab = "import" },
+                    shape = RoundedCornerShape(8.dp),
                     leadingIcon = {
                         Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(14.dp))
                     },
@@ -298,6 +314,7 @@ fun ManageListsOverlay(
                 FilterChip(
                     selected = activeTab == "export",
                     onClick = { activeTab = "export" },
+                    shape = RoundedCornerShape(8.dp),
                     leadingIcon = {
                         Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(14.dp))
                     },
@@ -313,6 +330,7 @@ fun ManageListsOverlay(
                         editingCombinedTarget = null
                         showCombineDialog = true
                     },
+                    shape = RoundedCornerShape(18.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     modifier = Modifier
                         .heightIn(min = 36.dp)
@@ -371,7 +389,8 @@ fun ManageListsOverlay(
                         onPreviewVseeBox = onPreviewVseeBox,
                         onPreviewRawText = onPreviewRawText,
                         onCommitImport = onCommitImport,
-                        onClearPreview = onClearImportPreview
+                        onClearPreview = onClearImportPreview,
+                        onImportFromGoogleDrive = onImportFromGoogleDrive
                     )
 
                     "export" -> ManageListsExportTab(
@@ -381,7 +400,8 @@ fun ManageListsOverlay(
                         onSelectListId = { selectedExportListId = it },
                         selectedFormat = selectedExportFormat,
                         onSelectFormat = { selectedExportFormat = it },
-                        onExport = { id, fmt -> onExportWatchlist(id, fmt) }
+                        onExport = { id, fmt -> onExportWatchlist(id, fmt) },
+                        onExportToGoogleDrive = { id, fmt -> onExportToGoogleDrive(id, fmt) }
                     )
 
                     else -> ManageListsOverviewTab(
@@ -407,9 +427,28 @@ fun ManageListsOverlay(
         }
     }
 
-    // CRITICAL Delete Confirmation Dialog:
-    // "Would you like to export this list first?" -> Export & Delete | Delete Without Exporting | Cancel
+    // Delete Confirmation Dialog with Move-Titles-Before-Delete Picker & Export Option
     pendingDeleteList?.let { target ->
+        val moveTargetCandidates = remember(resolvedUnifiedLists, target.id) {
+            if (target.isCombined) {
+                emptyList()
+            } else {
+                resolvedUnifiedLists.filter { candidate ->
+                    candidate.id != target.id &&
+                        !candidate.isCombined &&
+                        !com.example.ember.CombinedWatchlistEngine.isGuardedReadOnlySource(
+                            watchlistId = candidate.id,
+                            summary = candidate,
+                            isTraktActive = state.isTraktConnected
+                        )
+                }
+            }
+        }
+        var moveBeforeDelete by remember(target.id) { mutableStateOf(false) }
+        var selectedMoveTargetId by remember(target.id, moveTargetCandidates) {
+            mutableStateOf(moveTargetCandidates.firstOrNull()?.id)
+        }
+
         AlertDialog(
             onDismissRequest = { pendingDeleteList = null },
             icon = {
@@ -426,13 +465,10 @@ fun ManageListsOverlay(
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Would you like to export this list first?",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.testTag("delete_confirm_prompt_text")
-                    )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
                     if (target.isCombined) {
                         Text(
                             text = "Deleting this combined watchlist removes only the combined view and will NOT delete any of its underlying member source watchlists.",
@@ -441,9 +477,79 @@ fun ManageListsOverlay(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.testTag("delete_combined_safe_note")
                         )
+                    } else if (moveTargetCandidates.isNotEmpty()) {
+                        Text(
+                            text = "Move titles to another watchlist before deleting?",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("delete_move_prompt_text")
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = moveBeforeDelete,
+                                onClick = { moveBeforeDelete = true },
+                                shape = RoundedCornerShape(8.dp),
+                                label = { Text("Yes, Move Titles", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier
+                                    .heightIn(min = 34.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp), focusScale = 1.0f)
+                                    .testTag("delete_move_yes_chip")
+                            )
+                            FilterChip(
+                                selected = !moveBeforeDelete,
+                                onClick = { moveBeforeDelete = false },
+                                shape = RoundedCornerShape(8.dp),
+                                label = { Text("No, Delete Only", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier
+                                    .heightIn(min = 34.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp), focusScale = 1.0f)
+                                    .testTag("delete_move_no_chip")
+                            )
+                        }
+                        if (moveBeforeDelete) {
+                            Text(
+                                text = "Choose destination watchlist:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusGroup()
+                            ) {
+                                items(moveTargetCandidates, key = { it.id }) { dest ->
+                                    FilterChip(
+                                        selected = selectedMoveTargetId == dest.id,
+                                        onClick = { selectedMoveTargetId = dest.id },
+                                        shape = RoundedCornerShape(8.dp),
+                                        label = {
+                                            Text(
+                                                text = "${dest.cleanName} (${dest.itemCount})",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 34.dp)
+                                            .tvSelectionOutline(shape = RoundedCornerShape(8.dp), focusScale = 1.0f)
+                                            .testTag("delete_move_target_${dest.id}")
+                                    )
+                                }
+                            }
+                        }
                     }
+
                     Text(
-                        text = "Exporting saves a backup file to device storage and stages a QR download before permanently removing \"${target.cleanName}\".",
+                        text = "Would you like to export this list first?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("delete_confirm_prompt_text")
+                    )
+                    Text(
+                        text = "Exporting saves a backup file to device storage and stages a QR download before removing \"${target.cleanName}\".",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -459,23 +565,25 @@ fun ManageListsOverlay(
                         FilterChip(
                             selected = deleteExportFormat == "json",
                             onClick = { deleteExportFormat = "json" },
+                            shape = RoundedCornerShape(8.dp),
                             label = { Text("JSON", style = MaterialTheme.typography.labelSmall) },
                             modifier = Modifier
                                 .heightIn(min = 32.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
+                                .tvSelectionOutline(shape = RoundedCornerShape(8.dp), focusScale = 1.0f)
                                 .testTag("delete_export_format_json")
                         )
                         FilterChip(
                             selected = deleteExportFormat == "csv",
                             onClick = { deleteExportFormat = "csv" },
+                            shape = RoundedCornerShape(8.dp),
                             label = { Text("CSV", style = MaterialTheme.typography.labelSmall) },
                             modifier = Modifier
                                 .heightIn(min = 32.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
+                                .tvSelectionOutline(shape = RoundedCornerShape(8.dp), focusScale = 1.0f)
                                 .testTag("delete_export_format_csv")
                         )
                     }
-                    // Stacked/row clearly labeled D-pad-focusable action buttons inside dialog
+                    // Stacked clearly labeled D-pad-focusable action buttons inside dialog
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
@@ -483,48 +591,89 @@ fun ManageListsOverlay(
                             .padding(top = 4.dp)
                             .focusGroup()
                     ) {
-                        Button(
-                            onClick = {
-                                val id = target.id
-                                pendingDeleteList = null
-                                onDeleteWatchlist(id, true, deleteExportFormat)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
-                                .testTag("delete_confirm_export_and_delete")
-                        ) {
-                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Export & Delete")
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val id = target.id
-                                pendingDeleteList = null
-                                onDeleteWatchlist(id, false, deleteExportFormat)
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 44.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
-                                .testTag("delete_confirm_without_export")
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Delete Without Exporting")
+                        if (moveBeforeDelete && !selectedMoveTargetId.isNullOrBlank()) {
+                            val moveDestId = selectedMoveTargetId!!
+                            Button(
+                                onClick = {
+                                    val id = target.id
+                                    pendingDeleteList = null
+                                    onMoveAndDeleteWatchlist(id, moveDestId, false, deleteExportFormat)
+                                },
+                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                                    .testTag("delete_confirm_move_and_delete")
+                            ) {
+                                Icon(Icons.Default.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Move Titles & Delete")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val id = target.id
+                                    pendingDeleteList = null
+                                    onMoveAndDeleteWatchlist(id, moveDestId, true, deleteExportFormat)
+                                },
+                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                                    .testTag("delete_confirm_move_export_and_delete")
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Move Titles, Export & Delete")
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    val id = target.id
+                                    pendingDeleteList = null
+                                    onDeleteWatchlist(id, true, deleteExportFormat)
+                                },
+                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                                    .testTag("delete_confirm_export_and_delete")
+                            ) {
+                                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Export & Delete")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val id = target.id
+                                    pendingDeleteList = null
+                                    onDeleteWatchlist(id, false, deleteExportFormat)
+                                },
+                                shape = RoundedCornerShape(22.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 44.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                                    .testTag("delete_confirm_without_export")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Delete Without Exporting")
+                            }
                         }
                         TextButton(
                             onClick = { pendingDeleteList = null },
+                            shape = RoundedCornerShape(20.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 42.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
+                                .tvSelectionOutline(shape = RoundedCornerShape(20.dp), focusScale = 1.0f)
                                 .testTag("delete_confirm_cancel")
                         ) {
                             Text("Cancel")
@@ -759,13 +908,13 @@ private fun CombineWatchlistsDialog(
                     )
 
                     Text(
-                        text = "3. Default Source List",
+                        text = "3. Default Target Source List (One-Way Sync)",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Items added or removed inside this combined watchlist will sync directly to this default source list.",
+                        text = "Direct additions or removals inside this COMBINED list propagate ONLY to the default source list below. Read-only / Trakt sources are guarded against unintended writes.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -779,6 +928,10 @@ private fun CombineWatchlistsDialog(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             selectedLists.forEach { member ->
                                 val isDefault = member.id == effectiveDefaultSourceId
+                                val isGuardedReadOnly = com.example.ember.CombinedWatchlistEngine.isGuardedReadOnlySource(
+                                    watchlistId = member.id,
+                                    summary = member
+                                )
                                 val sourceBadgeLabel = com.example.ember.CombinedWatchlistEngine.formatSourceOriginBadge(
                                     source = member.source,
                                     isVseeBoxList = member.isVseeBoxList,
@@ -816,14 +969,23 @@ private fun CombineWatchlistsDialog(
                                             selected = isDefault,
                                             onClick = null
                                         )
-                                        Text(
-                                            text = member.cleanName,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = if (isDefault) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = member.cleanName,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = if (isDefault) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (isGuardedReadOnly) {
+                                                Text(
+                                                    text = "Read-only / Trakt guarded source",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                                    color = Color(0xFFF59E0B),
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
                                         CombineSourceOriginBadgePill(
                                             label = sourceBadgeLabel,
                                             testTag = "combine_default_source_badge_${member.id}"
@@ -898,6 +1060,7 @@ private fun CombineWatchlistsDialog(
                     )
                 },
                 enabled = canSave,
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .heightIn(min = 40.dp)
                     .tvSelectionOutline(shape = RoundedCornerShape(20.dp), focusScale = 1.0f)
@@ -909,6 +1072,7 @@ private fun CombineWatchlistsDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .heightIn(min = 40.dp)
                     .tvSelectionOutline(shape = RoundedCornerShape(20.dp), focusScale = 1.0f)
@@ -1056,23 +1220,36 @@ private fun ManageListsOverviewTab(
                         val defaultSourceName = if (list.isCombined && !list.defaultSourceListId.isNullOrBlank()) {
                             lists.firstOrNull { it.id == list.defaultSourceListId }?.cleanName
                         } else null
+                        val provenanceText = if (list.isCombined) {
+                            com.example.ember.CombinedWatchlistEngine.formatProvenanceLabel(
+                                memberListIds = list.memberListIds,
+                                namesById = lists.associate { it.id to it.cleanName }
+                            )
+                        } else {
+                            null
+                        }
                         Text(
                             text = buildString {
                                 append("${list.itemCount} ${if (list.itemCount == 1) "title" else "titles"}")
+                                if (!provenanceText.isNullOrBlank()) {
+                                    append(" • $provenanceText")
+                                }
                                 if (!defaultSourceName.isNullOrBlank()) {
-                                    append(" • Default source: $defaultSourceName")
+                                    append(" • Default target: $defaultSourceName")
                                 }
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("manage_list_provenance_${list.id}")
                         )
                     }
 
                     if (list.isCombined) {
                         OutlinedButton(
                             onClick = { onEditCombined(list) },
+                            shape = RoundedCornerShape(18.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .heightIn(min = 36.dp)
@@ -1087,6 +1264,7 @@ private fun ManageListsOverviewTab(
 
                     OutlinedButton(
                         onClick = { onExportQuick(list, "json") },
+                        shape = RoundedCornerShape(18.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .heightIn(min = 36.dp)
@@ -1098,6 +1276,7 @@ private fun ManageListsOverviewTab(
 
                     OutlinedButton(
                         onClick = { onExportQuick(list, "csv") },
+                        shape = RoundedCornerShape(18.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .heightIn(min = 36.dp)
@@ -1110,6 +1289,7 @@ private fun ManageListsOverviewTab(
                     if (list.isDeletable) {
                         OutlinedButton(
                             onClick = { onRequestDelete(list) },
+                            shape = RoundedCornerShape(18.dp),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = MaterialTheme.colorScheme.error
                             ),
@@ -1215,7 +1395,8 @@ private fun ManageListsImportTab(
     onPreviewVseeBox: () -> Unit,
     onPreviewRawText: (WatchlistImportSource, String, String) -> Unit,
     onCommitImport: (targetWatchlistId: String?, newListName: String?, showOnHome: Boolean) -> Unit,
-    onClearPreview: () -> Unit
+    onClearPreview: () -> Unit,
+    onImportFromGoogleDrive: () -> Unit = {}
 ) {
     val server = state.importServerState
     val qrBitmap = remember(server.url) {
@@ -1230,7 +1411,7 @@ private fun ManageListsImportTab(
             .testTag("manage_lists_import_section"),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Left column: Source selector + Preview / Destination (Add to existing OR Create new)
+        // Left column: Source selector + Google Drive Import + Preview / Destination
         Column(
             modifier = Modifier
                 .weight(1.25f)
@@ -1238,11 +1419,53 @@ private fun ManageListsImportTab(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "1. Choose Import Source",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "1. Choose Import Source",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedButton(
+                    onClick = onImportFromGoogleDrive,
+                    enabled = !state.isImportLoading && !state.isGoogleDriveBusy,
+                    shape = RoundedCornerShape(18.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                        .testTag("import_google_drive_button")
+                ) {
+                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (state.isGoogleDriveBusy) "Checking Drive…" else "Import from Google Drive",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            if (!state.googleDriveStatusMessage.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("import_google_drive_status")
+                ) {
+                    Text(
+                        text = state.googleDriveStatusMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.focusGroup()
@@ -1251,6 +1474,7 @@ private fun ManageListsImportTab(
                     FilterChip(
                         selected = selectedSource == source,
                         onClick = { onSelectSource(source) },
+                        shape = RoundedCornerShape(8.dp),
                         label = { Text(source.label, style = MaterialTheme.typography.labelSmall) },
                         modifier = Modifier
                             .heightIn(min = 34.dp)
@@ -1558,7 +1782,8 @@ private fun ManageListsExportTab(
     onSelectListId: (String) -> Unit,
     selectedFormat: String,
     onSelectFormat: (String) -> Unit,
-    onExport: (String, String) -> Unit
+    onExport: (String, String) -> Unit,
+    onExportToGoogleDrive: (String, String) -> Unit = onExport
 ) {
     val downloadUrl = state.activeExportDownloadUrl
     val exportQrBitmap = remember(downloadUrl) {
@@ -1600,6 +1825,7 @@ private fun ManageListsExportTab(
                         FilterChip(
                             selected = selectedListId == wl.id,
                             onClick = { onSelectListId(wl.id) },
+                            shape = RoundedCornerShape(8.dp),
                             label = {
                                 Text(
                                     "${wl.cleanName} (${wl.itemCount})",
@@ -1627,6 +1853,7 @@ private fun ManageListsExportTab(
                 FilterChip(
                     selected = selectedFormat == "json",
                     onClick = { onSelectFormat("json") },
+                    shape = RoundedCornerShape(8.dp),
                     label = { Text("JSON (.json)", style = MaterialTheme.typography.labelSmall) },
                     modifier = Modifier
                         .heightIn(min = 34.dp)
@@ -1636,6 +1863,7 @@ private fun ManageListsExportTab(
                 FilterChip(
                     selected = selectedFormat == "csv",
                     onClick = { onSelectFormat("csv") },
+                    shape = RoundedCornerShape(8.dp),
                     label = { Text("CSV (.csv)", style = MaterialTheme.typography.labelSmall) },
                     modifier = Modifier
                         .heightIn(min = 34.dp)
@@ -1644,20 +1872,61 @@ private fun ManageListsExportTab(
                 )
             }
 
-            Button(
-                onClick = {
-                    val id = selectedListId ?: return@Button
-                    onExport(id, selectedFormat)
-                },
-                enabled = !selectedListId.isNullOrBlank() && !state.isExportingWatchlist,
-                modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
-                    .testTag("manage_lists_export_trigger")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.focusGroup()
             ) {
-                Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Export to Device & QR Download")
+                Button(
+                    onClick = {
+                        val id = selectedListId ?: return@Button
+                        onExport(id, selectedFormat)
+                    },
+                    enabled = !selectedListId.isNullOrBlank() && !state.isExportingWatchlist,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                        .testTag("manage_lists_export_trigger")
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Export to Device & QR")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val id = selectedListId ?: return@OutlinedButton
+                        onExportToGoogleDrive(id, selectedFormat)
+                    },
+                    enabled = !selectedListId.isNullOrBlank() && !state.isExportingWatchlist && !state.isGoogleDriveBusy,
+                    shape = RoundedCornerShape(22.dp),
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .tvSelectionOutline(shape = RoundedCornerShape(22.dp))
+                        .testTag("export_google_drive_button")
+                ) {
+                    Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (state.isGoogleDriveBusy) "Uploading…" else "Export to Google Drive")
+                }
+            }
+
+            if (!state.googleDriveStatusMessage.isNullOrBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_google_drive_status")
+                ) {
+                    Text(
+                        text = state.googleDriveStatusMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
             }
 
             if (state.activeExportError != null) {

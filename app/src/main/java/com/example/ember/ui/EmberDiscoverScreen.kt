@@ -109,14 +109,18 @@ import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.TvLoadMoreChipFooter
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.pinFocusedPosterRowIfClipped
 import com.example.ui.components.rememberAttachedFocusRequester
 import com.example.ui.components.safeDirectionalFocus
+import com.example.ui.components.tvLongPressUpToMenu
 import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrStyle
 import com.example.ui.theme.TrakrStyleIcon
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import java.util.Locale
 
@@ -174,9 +178,11 @@ fun EmberDiscoverScreen(
     val isComingSoonOrInTheatres = state.discoverCategory == DiscoverCategory.COMING_SOON ||
         state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW
 
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val keyboardController = LocalSoftwareKeyboardController.current
     val hostView = LocalView.current
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
+    val categoryDropdownFocusRequester = remember { FocusRequester() }
     val filterButtonFocusRequester = rememberAttachedFocusRequester()
     val cardFocusRequesters = remember { mutableMapOf<String, AttachedFocusRequester>() }
     var lastOpenedCardIndex by rememberSaveable { mutableIntStateOf(-1) }
@@ -246,7 +252,7 @@ fun EmberDiscoverScreen(
             emptyList()
         } else {
             val todayIso = com.example.ember.TraktFilterOptions.todayIsoDate()
-            val baseFiltered = com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
+            com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
                 items = state.discoverItems,
                 query = state.discoverQuery,
                 filters = scopedDiscoverFilters,
@@ -255,14 +261,6 @@ fun EmberDiscoverScreen(
                 todayIso = todayIso,
                 serviceCacheByKey = state.serviceEnrichmentByKey
             )
-            if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && state.fullCatalogStreamingNowOnly) {
-                baseFiltered.filter { item ->
-                    item.card.availableOnVseeBox ||
-                        (item.card.tmdbId > 0 && (item.card.tmdbId to item.card.isShow) in state.roomVodAvailabilityKeys)
-                }
-            } else {
-                baseFiltered
-            }
         }
     }
 
@@ -406,6 +404,10 @@ fun EmberDiscoverScreen(
         }
     }
 
+    var visibleItemCap by remember(state.discoverCategory, activeMediaType, state.discoverFilters, state.discoverQuery) {
+        mutableIntStateOf(com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE)
+    }
+
     // Restore focus directly back to the previously opened/long-pressed card (or left-neighbor/fallback)
     LaunchedEffect(activeDiscoverReturnTarget?.token, filteredItems.size, state.isDiscoverLoading) {
         val target = activeDiscoverReturnTarget ?: return@LaunchedEffect
@@ -427,6 +429,11 @@ fun EmberDiscoverScreen(
             preferNextOnRemoval = target.preferNextOnRemoval
         )
         if (resolvedIdx >= 0) {
+            if (resolvedIdx >= visibleItemCap) {
+                val step = com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE
+                visibleItemCap = ((resolvedIdx / step) + 1) * step
+                withFrameNanos { }
+            }
             val resolvedKey = cardKeys[resolvedIdx]
             onItemFocused(filteredItems[resolvedIdx])
             runCatching { gridState.scrollToItem(resolvedIdx) }
@@ -533,6 +540,7 @@ fun EmberDiscoverScreen(
             onClearSearchWhenEmpty = {
                 if (state.discoverFilters.advancedFilterCount > 0) onResetFilters()
             },
+            onResetFilters = onResetFilters,
             onRefresh = onRefresh,
             topBarTestTag = "discover_top_bar",
             applyClockSafeArea = false,
@@ -552,6 +560,7 @@ fun EmberDiscoverScreen(
                     triggerTestTag = "discover_category_dropdown_trigger",
                     dialogTestTag = "discover_category_dropdown_dialog",
                     optionTestTagPrefix = "discover_category_dropdown_option",
+                    focusRequester = categoryDropdownFocusRequester,
                     modifier = Modifier
                         .width(188.dp)
                         .safeDirectionalFocus(downTarget = resolveTopBarDownTarget)
@@ -616,69 +625,6 @@ fun EmberDiscoverScreen(
             return
         }
 
-        if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && activeMediaType != "movie") {
-            val showRecoveryActions = com.example.data.repository.FullCatalogStreamingNowController
-                .shouldShowManualRecoveryActions(
-                    streamingNowOnly = state.fullCatalogStreamingNowOnly,
-                    visibleMatchCount = filteredItems.size,
-                    autoStopped = state.fullCatalogStreamingAutoStopped,
-                    hasMore = state.fullCatalogHasMore
-                )
-            UnscaledChipScope {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusGroup()
-                        .testTag("discover_full_catalog_streaming_bar"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    com.example.ui.components.TvSelectableChip(
-                        label = "Streaming Now",
-                        selected = state.fullCatalogStreamingNowOnly,
-                        onClick = { onSetFullCatalogStreamingNow(!state.fullCatalogStreamingNowOnly) },
-                        modifier = Modifier.testTag("discover_full_catalog_streaming_now_chip")
-                    )
-                    if (showRecoveryActions) {
-                        if (state.fullCatalogHasMore && !state.isFullCatalogLoadingMore) {
-                            androidx.compose.material3.OutlinedButton(
-                                onClick = onLoadMoreFullCatalog,
-                                shape = TrakrStyle.PillShape,
-                                modifier = Modifier
-                                    .heightIn(min = 36.dp)
-                                    .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
-                                    .testTag("discover_full_catalog_load_next_page_button")
-                            ) {
-                                Text("Load Next Page", maxLines = 1, softWrap = false)
-                            }
-                        }
-                        androidx.compose.material3.OutlinedButton(
-                            onClick = { onSetFullCatalogStreamingNow(false) },
-                            shape = TrakrStyle.PillShape,
-                            modifier = Modifier
-                                .heightIn(min = 36.dp)
-                                .tvSelectionOutline(shape = TrakrStyle.PillShape, focusScale = 1.0f)
-                                .testTag("discover_full_catalog_clear_streaming_filter_button")
-                        ) {
-                            Text("Clear Filter", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        text = if (state.fullCatalogStreamingNowOnly) {
-                            "${filteredItems.size} streaming now"
-                        } else {
-                            "${filteredItems.size} loaded"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-        }
-
         if (state.isDiscoverLoading) {
             LinearProgressIndicator(
                 modifier = Modifier
@@ -711,58 +657,25 @@ fun EmberDiscoverScreen(
                     }
                 }
                 filteredItems.isEmpty() -> {
-                    val emptyFullCatalogStreaming = state.discoverCategory == DiscoverCategory.FULL_CATALOG &&
-                        state.fullCatalogStreamingNowOnly
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = when {
-                                    emptyFullCatalogStreaming ->
-                                        "No Streaming Now titles found in the loaded Full Catalog pages."
-                                    else -> state.discoverError
-                                        ?: "No titles match your current Discover search and filters."
-                                },
+                                text = state.discoverError
+                                    ?: "No titles match your current Discover search and filters.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (emptyFullCatalogStreaming) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    if (state.fullCatalogHasMore) {
-                                        Button(
-                                            onClick = onLoadMoreFullCatalog,
-                                            shape = RoundedCornerShape(22.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 44.dp)
-                                                .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
-                                                .testTag("discover_full_catalog_empty_load_next_page")
-                                        ) {
-                                            Text("Load Next Page", maxLines = 1, softWrap = false)
-                                        }
-                                    }
-                                    androidx.compose.material3.OutlinedButton(
-                                        onClick = { onSetFullCatalogStreamingNow(false) },
-                                        shape = RoundedCornerShape(22.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 44.dp)
-                                            .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
-                                            .testTag("discover_full_catalog_empty_clear_filter")
-                                    ) {
-                                        Text("Clear Filter", maxLines = 1, softWrap = false)
-                                    }
-                                }
-                            } else {
-                                Button(
-                                    onClick = onRefresh,
-                                    shape = RoundedCornerShape(22.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 44.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
-                                ) {
-                                    Text("Refresh", maxLines = 1, softWrap = false)
-                                }
+                            Button(
+                                onClick = onRefresh,
+                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 44.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                            ) {
+                                Text("Refresh", maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -770,19 +683,12 @@ fun EmberDiscoverScreen(
                 else -> {
                     val posterScale = LocalPosterScale.current
                     val isFullCatalogDiscover = state.discoverCategory == DiscoverCategory.FULL_CATALOG
-                    LaunchedEffect(
-                        isFullCatalogDiscover,
-                        preparedItems.size,
-                        state.fullCatalogHasMore,
-                        state.isFullCatalogLoadingMore
-                    ) {
-                        if (!isFullCatalogDiscover || !state.fullCatalogHasMore || state.isFullCatalogLoadingMore) return@LaunchedEffect
-                        androidx.compose.runtime.snapshotFlow {
-                            gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-                        }.collect { lastVisible ->
-                            if (preparedItems.isNotEmpty() && lastVisible >= (preparedItems.size - 8).coerceAtLeast(0)) {
-                                onLoadMoreFullCatalog()
-                            }
+                    val pageStep = com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE
+                    val displayedItems = remember(preparedItems, visibleItemCap, isFullCatalogDiscover) {
+                        if (!isFullCatalogDiscover && preparedItems.size > visibleItemCap) {
+                            preparedItems.take(visibleItemCap)
+                        } else {
+                            preparedItems
                         }
                     }
 
@@ -795,13 +701,14 @@ fun EmberDiscoverScreen(
                         ),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 140.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .focusGroup()
+                            .tvLongPressUpToMenu(targetFocusRequester = categoryDropdownFocusRequester)
                             .testTag("discover_poster_grid")
                     ) {
-                        items(preparedItems, key = { it.item.card.key }) { prepared ->
+                        items(displayedItems, key = { it.item.card.key }) { prepared ->
                             val item = prepared.item
                             val mediaKey = prepared.mediaKey
                             val cardRequester = remember(item.card.key) {
@@ -821,7 +728,12 @@ fun EmberDiscoverScreen(
                                 landscapeMode = false,
                                 milestoneBadgeText = if (item.card.isShow) milestoneLabel else null,
                                 subtitleOverride = prepared.subtitleOverride,
-                                onFocused = { onItemFocused(item) },
+                                onFocused = {
+                                    onItemFocused(item)
+                                    coroutineScope.launch {
+                                        pinFocusedPosterRowIfClipped(gridState, prepared.index)
+                                    }
+                                },
                                 onClick = {
                                     lastOpenedCardIndex = prepared.index
                                     when {
@@ -848,35 +760,25 @@ fun EmberDiscoverScreen(
                                 key = "discover_full_catalog_load_more_footer",
                                 span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (state.isFullCatalogLoadingMore) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier
-                                                .size(26.dp)
-                                                .testTag("discover_full_catalog_loading_more")
-                                        )
-                                    } else {
-                                        androidx.compose.material3.OutlinedButton(
-                                            onClick = onLoadMoreFullCatalog,
-                                            shape = RoundedCornerShape(24.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
-                                                .testTag("discover_full_catalog_load_more")
-                                        ) {
-                                            Text(
-                                                text = "Load More (${preparedItems.size} loaded)",
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
+                                TvLoadMoreChipFooter(
+                                    loadedCount = displayedItems.size,
+                                    isLoading = state.isFullCatalogLoadingMore,
+                                    onLoadMore = onLoadMoreFullCatalog,
+                                    testTag = "discover_full_catalog_load_more"
+                                )
+                            }
+                        } else if (!isFullCatalogDiscover && preparedItems.size > displayedItems.size) {
+                            item(
+                                key = "discover_list_load_more_footer_${state.discoverCategory.name}",
+                                span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
+                            ) {
+                                TvLoadMoreChipFooter(
+                                    loadedCount = displayedItems.size,
+                                    totalCount = preparedItems.size,
+                                    isLoading = false,
+                                    onLoadMore = { visibleItemCap += pageStep },
+                                    testTag = "discover_list_load_more"
+                                )
                             }
                         }
                     }

@@ -95,6 +95,8 @@ class UserPreferencesDataStore(private val context: Context) {
         val DEVICE_ID = stringPreferencesKey("device_id")
         val LINKED_EMAILS_JSON = stringPreferencesKey("linked_emails_json")
         val ACTIVE_ACCOUNT_EMAIL = stringPreferencesKey("active_account_email")
+        val PREFERRED_VOICE_APP_PACKAGE = stringPreferencesKey("preferred_voice_app_package")
+        val PROFILE_AVATAR_URLS_JSON = stringPreferencesKey("profile_avatar_urls_json")
 
         // Cached Firestore app_config/global remote config keys
         val APP_CONFIG_INVITE_ONLY = booleanPreferencesKey("app_config_invite_only")
@@ -1356,6 +1358,63 @@ class UserPreferencesDataStore(private val context: Context) {
                 current[idx] = remote
                 prefs[key] = com.example.ember.CombinedWatchlistEngine.encodeDefinitionsJson(current)
             }
+        }
+    }
+
+    // ── Voice Search App & Custom Profile Avatars (Device-Global) ──────────
+
+    val preferredVoiceAppPackageFlow: Flow<String?> = context.vseeDataStore.data.map { prefs ->
+        prefs[Keys.PREFERRED_VOICE_APP_PACKAGE]?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    suspend fun getPreferredVoiceAppPackage(): String? = preferredVoiceAppPackageFlow.first()
+
+    suspend fun setPreferredVoiceAppPackage(packageName: String?) {
+        val clean = packageName?.trim().orEmpty()
+        context.vseeDataStore.edit { prefs ->
+            if (clean.isEmpty()) {
+                prefs.remove(Keys.PREFERRED_VOICE_APP_PACKAGE)
+            } else {
+                prefs[Keys.PREFERRED_VOICE_APP_PACKAGE] = clean
+            }
+        }
+    }
+
+    val profileAvatarUrlsFlow: Flow<Map<String, String>> = context.vseeDataStore.data.map { prefs ->
+        val raw = prefs[Keys.PROFILE_AVATAR_URLS_JSON]?.trim().orEmpty()
+        if (raw.isBlank() || !raw.startsWith("{")) {
+            emptyMap()
+        } else {
+            runCatching {
+                val obj = org.json.JSONObject(raw)
+                val out = LinkedHashMap<String, String>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next().trim()
+                    val v = obj.optString(k).trim()
+                    if (k.isNotEmpty() && v.isNotEmpty()) out[k] = v
+                }
+                out
+            }.getOrDefault(emptyMap())
+        }
+    }
+
+    suspend fun getProfileAvatarUrls(): Map<String, String> = profileAvatarUrlsFlow.first()
+
+    suspend fun setProfileAvatarUrl(profileId: String, avatarUrlOrPath: String?) {
+        val cleanId = profileId.trim().ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        val cleanUrl = avatarUrlOrPath?.trim().orEmpty()
+        context.vseeDataStore.edit { prefs ->
+            val current = runCatching {
+                val raw = prefs[Keys.PROFILE_AVATAR_URLS_JSON]?.trim().orEmpty()
+                if (raw.startsWith("{")) org.json.JSONObject(raw) else org.json.JSONObject()
+            }.getOrDefault(org.json.JSONObject())
+            if (cleanUrl.isEmpty()) {
+                current.remove(cleanId)
+            } else {
+                current.put(cleanId, cleanUrl)
+            }
+            prefs[Keys.PROFILE_AVATAR_URLS_JSON] = current.toString()
         }
     }
 

@@ -9,18 +9,28 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -514,5 +524,230 @@ fun TvBackButton(
         }
     }
 }
+
+/**
+ * Pure time-gated D-pad long-press state machine preventing accidental key-repeat jumps:
+ * - Quick taps (released before [holdThresholdMs]) are never intercepted.
+ * - Holding past [holdThresholdMs] fires exactly ONCE per press, consuming
+ *   subsequent repeat events and the matching KeyUp so focus never bounces.
+ */
+class TvLongPressKeyGate(
+    private val holdThresholdMs: Long = DEFAULT_HOLD_THRESHOLD_MS
+) {
+    private var pressStartMs: Long = -1L
+    private var triggeredForCurrentPress: Boolean = false
+
+    fun onKeyDown(nowMs: Long, repeatCount: Int): Boolean {
+        if (pressStartMs < 0L || repeatCount == 0) {
+            pressStartMs = nowMs
+            triggeredForCurrentPress = false
+            return false
+        }
+        if (triggeredForCurrentPress) {
+            return true
+        }
+        if (nowMs - pressStartMs >= holdThresholdMs) {
+            triggeredForCurrentPress = true
+            return true
+        }
+        return false
+    }
+
+    fun shouldFireNow(nowMs: Long, repeatCount: Int): Boolean {
+        val wasTriggered = triggeredForCurrentPress
+        val consumed = onKeyDown(nowMs, repeatCount)
+        return consumed && !wasTriggered && triggeredForCurrentPress
+    }
+
+    fun onKeyUp(): Boolean {
+        val consumeRelease = triggeredForCurrentPress
+        pressStartMs = -1L
+        triggeredForCurrentPress = false
+        return consumeRelease
+    }
+
+    fun reset() {
+        pressStartMs = -1L
+        triggeredForCurrentPress = false
+    }
+
+    companion object {
+        const val DEFAULT_HOLD_THRESHOLD_MS: Long = 450L
+    }
+}
+
+/**
+ * Time-gated long-press Up-arrow modifier for Title Lists: holding Up-arrow returns focus
+ * directly to the menu line above the list without accidental short-press or repeat jumps.
+ */
+fun Modifier.tvLongPressUpToMenu(
+    holdThresholdMs: Long = TvLongPressKeyGate.DEFAULT_HOLD_THRESHOLD_MS,
+    onLongPressUp: () -> Unit
+): Modifier = composed {
+    val gate = remember(holdThresholdMs) { TvLongPressKeyGate(holdThresholdMs) }
+    this.onPreviewKeyEvent { keyEvent ->
+        if (keyEvent.key != Key.DirectionUp) return@onPreviewKeyEvent false
+        val native = keyEvent.nativeKeyEvent
+        when (keyEvent.type) {
+            KeyEventType.KeyDown -> {
+                val now = native.eventTime.takeIf { it > 0L } ?: android.os.SystemClock.uptimeMillis()
+                val fired = gate.shouldFireNow(now, native.repeatCount)
+                if (fired) {
+                    onLongPressUp()
+                    true
+                } else {
+                    false
+                }
+            }
+            KeyEventType.KeyUp -> gate.onKeyUp()
+            else -> false
+        }
+    }
+}
+
+fun Modifier.tvLongPressUpToMenu(
+    targetFocusRequester: FocusRequester,
+    holdThresholdMs: Long = TvLongPressKeyGate.DEFAULT_HOLD_THRESHOLD_MS
+): Modifier = tvLongPressUpToMenu(holdThresholdMs = holdThresholdMs) {
+    targetFocusRequester.safeRequestFocus()
+}
+
+/**
+ * Time-gated long-press OK/Enter modifier (used on Filters chips to open "Clear Filters? YES / NO").
+ */
+fun Modifier.tvLongPressOk(
+    holdThresholdMs: Long = TvLongPressKeyGate.DEFAULT_HOLD_THRESHOLD_MS,
+    onLongPressOk: () -> Unit
+): Modifier = composed {
+    val gate = remember(holdThresholdMs) { TvLongPressKeyGate(holdThresholdMs) }
+    this.onPreviewKeyEvent { keyEvent ->
+        val isOk = keyEvent.key == Key.DirectionCenter || keyEvent.key == Key.Enter || keyEvent.key == Key.NumPadEnter
+        if (!isOk) return@onPreviewKeyEvent false
+        val native = keyEvent.nativeKeyEvent
+        when (keyEvent.type) {
+            KeyEventType.KeyDown -> {
+                val now = native.eventTime.takeIf { it > 0L } ?: android.os.SystemClock.uptimeMillis()
+                val fired = gate.shouldFireNow(now, native.repeatCount)
+                if (fired) {
+                    onLongPressOk()
+                    true
+                } else {
+                    false
+                }
+            }
+            KeyEventType.KeyUp -> gate.onKeyUp()
+            else -> false
+        }
+    }
+}
+
+/**
+ * Pure visibility check for poster-grid top-row pinning: returns true when the focused poster
+ * spills above [viewportStartOffset] or below [viewportEndOffset].
+ */
+fun shouldPinPosterItemToTop(
+    itemTopOffset: Int,
+    itemHeight: Int,
+    viewportStartOffset: Int,
+    viewportEndOffset: Int
+): Boolean {
+    if (itemHeight <= 0) return false
+    val itemBottomOffset = itemTopOffset + itemHeight
+    return itemTopOffset < viewportStartOffset || itemBottomOffset > viewportEndOffset
+}
+
+/**
+ * Computes the first index of the grid row containing [itemIndex].
+ */
+fun computeRowStartIndexForPinning(itemIndex: Int, columns: Int): Int {
+    if (itemIndex <= 0 || columns <= 1) return itemIndex.coerceAtLeast(0)
+    return (itemIndex / columns) * columns
+}
+
+/**
+ * Ensures the focused poster in a [LazyGridState] is completely visible: if it is spilling
+ * above the top or below the bottom of the viewport, pins its row as the top visible row.
+ */
+suspend fun pinFocusedPosterRowIfClipped(
+    gridState: LazyGridState,
+    itemIndex: Int
+) {
+    if (itemIndex < 0) return
+    val layoutInfo = gridState.layoutInfo
+    val visibleItems = layoutInfo.visibleItemsInfo
+    if (visibleItems.isEmpty()) return
+    val targetInfo = visibleItems.firstOrNull { it.index == itemIndex }
+    val columns = visibleItems
+        .groupBy { it.offset.y }
+        .values
+        .maxOfOrNull { it.size }
+        ?.coerceAtLeast(1) ?: 1
+    val rowStartIndex = computeRowStartIndexForPinning(itemIndex, columns)
+    if (targetInfo == null) {
+        gridState.animateScrollToItem(rowStartIndex)
+        return
+    }
+    if (shouldPinPosterItemToTop(
+            itemTopOffset = targetInfo.offset.y,
+            itemHeight = targetInfo.size.height,
+            viewportStartOffset = layoutInfo.viewportStartOffset,
+            viewportEndOffset = layoutInfo.viewportEndOffset
+        )
+    ) {
+        gridState.animateScrollToItem(rowStartIndex)
+    }
+}
+
+/**
+ * Universal D-pad focusable "Load More" (+20) chip rendered at the bottom of subset-loaded lists.
+ */
+@Composable
+fun TvLoadMoreChipFooter(
+    loadedCount: Int,
+    totalCount: Int? = null,
+    isLoading: Boolean = false,
+    incrementCount: Int = 20,
+    onLoadMore: () -> Unit,
+    testTag: String = "load_more_button",
+    loadingTestTag: String = "${testTag}_loading",
+    modifier: Modifier = Modifier
+) {
+    val chipShape = RoundedCornerShape(24.dp)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .size(26.dp)
+                    .testTag(loadingTestTag)
+            )
+        } else {
+            OutlinedButton(
+                onClick = onLoadMore,
+                shape = chipShape,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .tvSelectionOutline(shape = chipShape, focusScale = 1.0f)
+                    .testTag(testTag)
+            ) {
+                val label = if (totalCount != null && totalCount > loadedCount) {
+                    "Load More +$incrementCount ($loadedCount of $totalCount)"
+                } else {
+                    "Load More +$incrementCount ($loadedCount loaded)"
+                }
+                Text(
+                    text = label,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
 
 

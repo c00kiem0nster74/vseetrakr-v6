@@ -326,6 +326,7 @@ fun TraktFiltersDrawerOverlay(
                         ) {
                             OutlinedButton(
                                 onClick = onClearAll,
+                                shape = RoundedCornerShape(18.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .heightIn(min = 36.dp)
@@ -345,6 +346,7 @@ fun TraktFiltersDrawerOverlay(
                             Box {
                                 Button(
                                     onClick = { showSaveMenu = !showSaveMenu },
+                                    shape = RoundedCornerShape(18.dp),
                                     contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .heightIn(min = 36.dp)
@@ -415,6 +417,7 @@ fun TraktFiltersDrawerOverlay(
 
                             OutlinedButton(
                                 onClick = onClose,
+                                shape = RoundedCornerShape(18.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .heightIn(min = 36.dp)

@@ -180,6 +180,9 @@ object ResilientCuratedFallbackCatalog {
             HomeRailConfigItem.BUILTIN_IN_THEATERS_NOW -> theatreGuideInternal(todayIso)
             HomeRailConfigItem.BUILTIN_NEWLY_AVAILABLE -> newlyAvailable(todayIso)
             HomeRailConfigItem.BUILTIN_UPCOMING_TRAILERS -> upcomingTrailers(todayIso)
+            HomeRailConfigItem.BUILTIN_COMING_SOON -> (upcomingTvShows(todayIso) + upcomingMovies(todayIso)).distinctBy { it.card.key }
+            HomeRailConfigItem.BUILTIN_POPULAR_NOW -> (popularTvShows() + popularMovies()).distinctBy { it.card.key }
+            HomeRailConfigItem.BUILTIN_TOP_RATED -> (topRatedTvShows() + topRatedMovies()).distinctBy { it.card.key }
             HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES -> upcomingMovies(todayIso)
             HomeRailConfigItem.BUILTIN_UPCOMING_TV_SHOWS -> upcomingTvShows(todayIso)
             HomeRailConfigItem.BUILTIN_POPULAR_MOVIES -> popularMovies()
@@ -189,7 +192,16 @@ object ResilientCuratedFallbackCatalog {
             HomeRailConfigItem.BUILTIN_HALLMARK -> hallmarkCatalog()
             else -> recommendedForYou()
         }
-        val result = filterAndCap(raw, mediaType, hideCam, limit)
+        val effectiveLimit = if (
+            railId == HomeRailConfigItem.BUILTIN_COMING_SOON ||
+            railId == HomeRailConfigItem.BUILTIN_POPULAR_NOW ||
+            railId == HomeRailConfigItem.BUILTIN_TOP_RATED
+        ) {
+            (limit * 2).coerceAtLeast(40)
+        } else {
+            limit
+        }
+        val result = filterAndCap(raw, mediaType, hideCam, effectiveLimit)
         TmdbDebugLogger.logFallbackToCuratedCatalog(
             caller = "forRail($railId, mediaType=${mediaType ?: "any"})",
             reason = fallbackReason,
@@ -213,7 +225,7 @@ object ResilientCuratedFallbackCatalog {
                         .distinctBy { it.card.key },
                     mediaType,
                     hideCam,
-                    limit.coerceAtLeast(40)
+                    limit.coerceAtLeast(20)
                 )
             DiscoverCategory.RECOMMENDED_FOR_YOU ->
                 filterAndCap(recommendedForYou(), mediaType, hideCam, limit)

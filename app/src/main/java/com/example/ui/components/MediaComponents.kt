@@ -197,12 +197,23 @@ fun MediaPosterCard(
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
                             shape = RoundedCornerShape(6.dp)
                         ) {
-                            Text(
-                                text = "IMDb ${String.format("%.1f", item.imdbRating)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
-                            )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = "Rating",
+                                    tint = Color(0xFFF59E0B),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = String.format(java.util.Locale.US, "%.1f", item.imdbRating),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
                         }
                     } else if (item.tmdbRating > 0.0) {
                         Surface(
@@ -469,11 +480,19 @@ fun RatingBadgesRow(
                         vertical = if (compact) 2.dp else 4.dp
                     )
                 ) {
-                    Text(
-                        text = if (imdbRating > 0.0) "IMDb ${String.format("%.1f", imdbRating)}" else "IMDb",
-                        style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = "Rating",
+                        tint = Color(0xFFF59E0B),
+                        modifier = Modifier.size(if (compact) 11.dp else 13.dp)
                     )
+                    if (imdbRating > 0.0) {
+                        Text(
+                            text = String.format(java.util.Locale.US, "%.1f", imdbRating),
+                            style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
                     if (resolvedImdbUrl != null) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.OpenInNew,

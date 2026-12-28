@@ -371,6 +371,12 @@ data class EmberUiState(
     val pendingPinProfile: UserProfileEntity? = null,
     val pinErrorMessage: String? = null,
     val profileTraktConnectedMap: Map<String, Boolean> = emptyMap(),
+    val profileAvatarUrls: Map<String, String> = emptyMap(),
+
+    // Voice Search & Google Drive Import/Export
+    val preferredVoiceAppPackage: String? = null,
+    val googleDriveStatusMessage: String? = null,
+    val isGoogleDriveBusy: Boolean = false,
 
     // Global Poster & Font Scaling (persisted per profile in UserPreferencesDataStore)
     val posterScale: Float = com.example.ember.ui.UiScalingConfig.POSTER_SCALE_DEFAULT,
@@ -652,6 +658,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private var cloudProgressJob: Job? = null
     private var cloudPersonalRatingsJob: Job? = null
     private var localImportServer: LocalImportHttpServer? = null
+    private val googleDriveBackupManager: com.example.data.remote.GoogleDriveBackupManager by lazy {
+        com.example.data.remote.GoogleDriveBackupManager(appContext)
+    }
     private var calendarLoadJob: Job? = null
     private var activeCalendarLoadMonday: String? = null
     private var calendarTailHydrationJob: Job? = null
@@ -705,6 +714,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         MutableStateFlow<Map<Pair<Int, Boolean>, VSeeBoxCatalogCrossReferencer.RoomVodAvailability>>(emptyMap())
     private val streamingNowController =
         com.example.data.repository.FullCatalogStreamingNowController()
+    private var fullCatalogLoadJob: Job? = null
 
     init {
         val tmdbKey = BuildConfig.TMDB_API_KEY.trim().trim('"', '\'')
@@ -845,6 +855,22 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { state ->
                     if (state.activeAccountEmail == activeEmail) state
                     else state.copy(activeAccountEmail = activeEmail)
+                }
+            }
+        }
+        viewModelScope.launch {
+            prefs.preferredVoiceAppPackageFlow.collectLatest { pkg ->
+                _uiState.update { state ->
+                    if (state.preferredVoiceAppPackage == pkg) state
+                    else state.copy(preferredVoiceAppPackage = pkg)
+                }
+            }
+        }
+        viewModelScope.launch {
+            prefs.profileAvatarUrlsFlow.collectLatest { avatars ->
+                _uiState.update { state ->
+                    if (state.profileAvatarUrls == avatars) state
+                    else state.copy(profileAvatarUrls = avatars)
                 }
             }
         }
@@ -1204,6 +1230,20 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val screenChanged = current.currentScreen != targetScreen
         if (!screenChanged) return
         val hadHomeQuery = current.query.isNotBlank()
+        val filterResetScreens = setOf(
+            EmberScreen.Home,
+            EmberScreen.Discover,
+            EmberScreen.Calendar,
+            EmberScreen.Lists,
+            EmberScreen.Watchlists
+        )
+        val shouldResetFilters = current.currentScreen in filterResetScreens || targetScreen in filterResetScreens
+        val currentTypeKey = current.activeMediaTypeKey
+        val defaultResetFilters = (current.defaultFilters ?: EmberFilters(type = currentTypeKey))
+            .copy(type = currentTypeKey, services = emptyList())
+        val hadActiveFilters = current.filters.advancedFilterCount > 0 ||
+            current.discoverFilters.advancedFilterCount > 0 ||
+            current.globalStreamingServices.isNotEmpty()
         searchJob?.cancel()
         searchJob = null
         streamingNowController.cancelActiveFill()
@@ -1213,6 +1253,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 query = "",
                 discoverQuery = "",
                 liveQuery = "",
+                filters = if (shouldResetFilters) defaultResetFilters else state.filters,
+                discoverFilters = if (shouldResetFilters) defaultResetFilters else state.discoverFilters,
+                globalStreamingServices = if (shouldResetFilters) emptyList() else state.globalStreamingServices,
+                calendarWatchedFilter = if (shouldResetFilters) WatchedFilterMode.SHOW_WATCHED else state.calendarWatchedFilter,
+                calendarShowWatched = if (shouldResetFilters) true else state.calendarShowWatched,
+                calendarPremieresFinalesOnly = if (shouldResetFilters) false else state.calendarPremieresFinalesOnly,
+                calendarWatchlistFilterEnabled = if (shouldResetFilters) false else state.calendarWatchlistFilterEnabled,
+                fullCatalogStreamingNowOnly = false,
                 pendingDrillDownReturn = null,
                 showTraktFiltersDrawer = false,
                 expandHomeWatchlistsOnSettingsOpen = if (preserveExpandHomeWatchlists) {
@@ -1227,7 +1275,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
         }
-        if (hadHomeQuery && targetScreen == EmberScreen.Home) {
+        if ((hadHomeQuery || (shouldResetFilters && hadActiveFilters)) && targetScreen == EmberScreen.Home) {
             loadCatalog(reset = true)
         }
     }
@@ -1616,6 +1664,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             updated.fourK != previous.fourK ||
             updated.networks != previous.networks ||
             updated.networkGroups != previous.networkGroups
+        if (typeChanged) {
+            streamingNowController.cancelActiveFill()
+            builtinRailAttemptedIds.remove(HomeRailConfigItem.BUILTIN_FULL_CATALOG)
+            ensureBuiltinRailLoaded(HomeRailConfigItem.BUILTIN_FULL_CATALOG, forceRefresh = true)
+        }
         if (needsCatalogReload) {
             loadCatalog(reset = true)
         }
@@ -1896,7 +1949,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     rawCard.copy(
                         poster = resolved ?: rawCard.poster,
-                        isCam = detectedCam
+                        isCam = detectedCam,
+                        availableOnVseeBox = true,
+                        catalogStatus = VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW
                     )
                 }.filter { card ->
                     state.filters.matchesCamPolicy(card) &&
@@ -5735,7 +5790,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 val todayIso = WatchProgressRepository.todayIsoDate()
                 val itemsByList = snapshot.roomItems.groupBy { it.watchlistId }
-                val orderMap = customOrder.withIndex().associate { it.value to it.index }
+                val canonicalEnabledRailIds = enabledRailIds
+                    .map { HomeRailConfigItem.canonicalizeRailId(it) }
+                    .toSet()
+                val canonicalCustomOrder = customOrder
+                    .map { HomeRailConfigItem.canonicalizeRailId(it) }
+                    .distinct()
+                val orderMap = canonicalCustomOrder.withIndex().associate { it.value to it.index }
+                val roomAvailKeys = roomAvailabilityByCompositeKeyFlow.value.keys
 
                 val candidates = LinkedHashMap<String, RailCandidate>()
                 val unifiedSummaries = LinkedHashMap<String, UnifiedWatchlistSummary>()
@@ -5916,7 +5978,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             railId = spec.railId,
                             todayIso = todayIso
                         )
+                    val isExemptWindow = com.example.data.repository.VSeeBoxCatalogCrossReferencer.isVodGateExemptRail(spec.railId)
                     val comingSoonFiltered = if (
+                        spec.railId == HomeRailConfigItem.BUILTIN_COMING_SOON ||
                         spec.railId == HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES ||
                         spec.railId == HomeRailConfigItem.BUILTIN_UPCOMING_TV_SHOWS
                     ) {
@@ -5934,7 +5998,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         if (keptUnfiltered) crossReferenced else filtered
                     } else {
-                        crossReferenced
+                        com.example.data.repository.VSeeBoxCatalogCrossReferencer.applyBrowseVodAvailabilityGate(
+                            cards = crossReferenced,
+                            index = vseeCatalogIndex,
+                            roomAvailabilityKeys = roomAvailKeys,
+                            isExemptWindow = isExemptWindow
+                        )
                     }
                     val camFiltered = if (isSeasonalRail && hideCamActive) {
                         comingSoonFiltered.filter { card ->
@@ -6015,11 +6084,18 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         availableListIds = unifiedSummaries.keys
                     ) ?: cleanMembers.first()
 
+                    val namesById = unifiedSummaries.mapValues { it.value.cleanName }
+                    val provenanceLabel = CombinedWatchlistEngine.formatProvenanceLabel(
+                        memberListIds = cleanMembers,
+                        namesById = namesById,
+                        defaultSourceListId = resolvedDefault
+                    )
+
                     candidates[def.id] = RailCandidate(
                         railId = def.id,
                         name = cleanName,
                         source = CombinedWatchlistDefinition.SOURCE_COMBINED,
-                        sourceLabel = "COMBINED (${cleanMembers.size})",
+                        sourceLabel = provenanceLabel,
                         isVipList = false,
                         roomShowOnHome = def.showOnHome,
                         roomHomeOrder = 40 + idx,
@@ -6048,8 +6124,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
                 val enabledCandidates = homeEligibleCandidates
                     .filter { c ->
-                        if (hasCustomSelection) c.railId in enabledRailIds
-                        else c.roomShowOnHome || c.railId in enabledRailIds
+                        if (hasCustomSelection) c.railId in canonicalEnabledRailIds
+                        else c.roomShowOnHome || c.railId in canonicalEnabledRailIds
                     }
                     .sortedWith(
                         compareBy<RailCandidate> { orderMap[it.railId] ?: Int.MAX_VALUE }
@@ -6218,8 +6294,35 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun ensureBuiltinRailLoaded(railId: String, forceRefresh: Boolean = false) {
+    private fun ensureBuiltinRailLoaded(rawRailId: String, forceRefresh: Boolean = false) {
+        val railId = HomeRailConfigItem.canonicalizeRailId(rawRailId)
         if (!HomeRailConfigItem.isBuiltinRailId(railId)) return
+        if (railId == HomeRailConfigItem.BUILTIN_FULL_CATALOG) {
+            if (!forceRefresh && railId in builtinRailAttemptedIds && fullCatalogLoadJob?.isActive == true) return
+            fullCatalogLoadJob?.cancel()
+            builtinRailAttemptedIds.add(railId)
+            val requestedMediaType = _uiState.value.activeMediaTypeKey
+            val hideCam = _uiState.value.filters.hideCam
+            fullCatalogLoadJob = viewModelScope.launch {
+                val rawFullCatalogCards = fetchFullCatalogCards(
+                    mediaType = requestedMediaType,
+                    hideCam = hideCam,
+                    forceRefresh = forceRefresh
+                )
+                if (_uiState.value.activeMediaTypeKey != requestedMediaType) return@launch
+                val fullCatalogCards = metadataRepo.filterEnglishAudioCards(
+                    cards = rawFullCatalogCards,
+                    caller = "ensureBuiltinRailLoaded($railId,$requestedMediaType)"
+                )
+                if (fullCatalogCards.isNotEmpty()) {
+                    builtinRailCardsFlow.update { it + (railId to fullCatalogCards) }
+                    backfillMissingPosters(fullCatalogCards)
+                } else {
+                    builtinRailAttemptedIds.remove(railId)
+                }
+            }
+            return
+        }
         if (!forceRefresh && railId in builtinRailAttemptedIds) return
         if (!builtinRailLoadingIds.add(railId)) return
         builtinRailAttemptedIds.add(railId)
@@ -6227,24 +6330,6 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val hideCam = _uiState.value.filters.hideCam
                 val watchedKeys = _uiState.value.watchedMediaKeys()
-                if (railId == HomeRailConfigItem.BUILTIN_FULL_CATALOG) {
-                    val rawFullCatalogCards = fetchFullCatalogCards(
-                        mediaType = _uiState.value.activeMediaTypeKey,
-                        hideCam = hideCam,
-                        forceRefresh = forceRefresh
-                    )
-                    val fullCatalogCards = metadataRepo.filterEnglishAudioCards(
-                        cards = rawFullCatalogCards,
-                        caller = "ensureBuiltinRailLoaded($railId)"
-                    )
-                    if (fullCatalogCards.isNotEmpty()) {
-                        builtinRailCardsFlow.update { it + (railId to fullCatalogCards) }
-                        backfillMissingPosters(fullCatalogCards)
-                    } else {
-                        builtinRailAttemptedIds.remove(railId)
-                    }
-                    return@launch
-                }
 
                 val recommendationSeeds = if (railId == HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU) {
                     buildRecommendationSeeds()
@@ -6258,13 +6343,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         .filterNot { it.toProgressMediaKey() in watchedKeys || it.key in watchedKeys }
                 } else emptyList()
 
-                val traktPopMovies = if (railId == HomeRailConfigItem.BUILTIN_POPULAR_MOVIES && traktActive) {
+                val traktPopMovies = if (
+                    (railId == HomeRailConfigItem.BUILTIN_POPULAR_NOW || railId == HomeRailConfigItem.BUILTIN_POPULAR_MOVIES) && traktActive
+                ) {
                     runCatching { traktHub.fetchPopularMovies(limit = 20) }
                         .getOrDefault(emptyList())
                         .map { traktItemToEmberCard(it) }
                 } else emptyList()
 
-                val traktPopShows = if (railId == HomeRailConfigItem.BUILTIN_POPULAR_TV && traktActive) {
+                val traktPopShows = if (
+                    (railId == HomeRailConfigItem.BUILTIN_POPULAR_NOW || railId == HomeRailConfigItem.BUILTIN_POPULAR_TV) && traktActive
+                ) {
                     runCatching { traktHub.fetchPopularShows(limit = 20) }
                         .getOrDefault(emptyList())
                         .map { traktItemToEmberCard(it) }
@@ -6361,6 +6450,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 val resolvedCards = if (
+                    railId == HomeRailConfigItem.BUILTIN_COMING_SOON ||
                     railId == HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES ||
                     railId == HomeRailConfigItem.BUILTIN_UPCOMING_TV_SHOWS
                 ) {
@@ -7360,33 +7450,47 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         val combinedDef = state.combinedWatchlists.firstOrNull { it.id == watchlistId }
         if (combinedDef != null) {
-            val availableIds = state.unifiedWatchlists.filterNot { it.isCombined }.map { it.id }.toSet()
+            val availableListsById = state.unifiedWatchlists
+                .filterNot { it.isCombined }
+                .associateBy { it.id }
             val defaultSourceId = CombinedWatchlistEngine.resolveTargetSourceListId(
                 definition = combinedDef,
-                availableListIds = availableIds
+                availableListIds = availableListsById.keys
             )
             if (defaultSourceId.isNullOrBlank()) {
                 showMessage("No available default source watchlist for \"${combinedDef.name}\"")
+                return
+            }
+            val defaultSummary = availableListsById[defaultSourceId]
+            if (CombinedWatchlistEngine.isGuardedReadOnlySource(
+                    watchlistId = defaultSourceId,
+                    summary = defaultSummary,
+                    isTraktActive = state.isTraktActive
+                )
+            ) {
+                showMessage(
+                    "\"${defaultSummary?.cleanName ?: "Default source"}\" is read-only. Choose a writable default source list for \"${combinedDef.name}\"."
+                )
                 return
             }
             val mediaKey = card.toProgressMediaKey()
             val membership = state.watchlistMembershipByKey[mediaKey].orEmpty() +
                 state.watchlistMembershipByKey[card.key].orEmpty()
             val inDefaultSource = defaultSourceId in membership
-            val holdingMembers = combinedDef.memberListIds.filter { it in membership }
+            val inOtherMemberOnly = !inDefaultSource && combinedDef.memberListIds.any { it != defaultSourceId && it in membership }
             when {
                 inDefaultSource -> {
-                    // Remove directly from designated default source list (propagates to sync targets)
+                    // One-way default-target sync: remove ONLY from the designated default source list
                     toggleCardInUnifiedWatchlist(defaultSourceId, card)
                 }
-                holdingMembers.isNotEmpty() -> {
-                    // Item exists in another member source list; propagate removal to holding source(s)
-                    holdingMembers.forEach { memberId ->
-                        toggleCardInUnifiedWatchlist(memberId, card)
-                    }
+                inOtherMemberOnly -> {
+                    // Never write to or delete from non-default member lists (guards read-only/Trakt sources)
+                    showMessage(
+                        "Included from another source list; edit that source list directly or change the default target."
+                    )
                 }
                 else -> {
-                    // Add directly into designated default source list (propagates to sync targets & live combined view)
+                    // One-way default-target sync: add ONLY into the designated default source list
                     toggleCardInUnifiedWatchlist(defaultSourceId, card)
                 }
             }
@@ -8513,16 +8617,243 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         closeManageLists()
     }
 
+    private fun createLocalImportServer(): LocalImportHttpServer = LocalImportHttpServer(
+        requestedPort = LocalImportHttpServer.DEFAULT_PORT,
+        onPayloadReceived = { payload ->
+            handleUploadedPayload(payload)
+        },
+        onAvatarUploaded = { profileId, bytes, fileName ->
+            handleUploadedProfileAvatar(profileId, bytes, fileName)
+        }
+    )
+
+    private fun handleUploadedProfileAvatar(profileId: String, bytes: ByteArray, fileName: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dir = java.io.File(appContext.filesDir, "avatars").apply { mkdirs() }
+                val safeProfile = profileId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "primary" }
+                val ext = fileName.substringAfterLast('.', "img")
+                    .replace(Regex("[^a-zA-Z0-9]"), "")
+                    .take(5)
+                    .ifBlank { "img" }
+                val outFile = java.io.File(dir, "avatar_${safeProfile}_${System.currentTimeMillis()}.$ext")
+                outFile.writeBytes(bytes)
+                prefs.setProfileAvatarUrl(profileId, outFile.absolutePath)
+                showMessage("Updated profile avatar")
+            }.onFailure { err ->
+                showMessage("Failed to save uploaded avatar: ${err.message ?: "storage error"}")
+            }
+        }
+    }
+
+    fun setPreferredVoiceApp(packageName: String?) {
+        viewModelScope.launch {
+            prefs.setPreferredVoiceAppPackage(packageName)
+            showMessage(
+                if (packageName.isNullOrBlank()) "Voice Search reset to System Default"
+                else "Preferred Voice Search app saved"
+            )
+        }
+    }
+
+    fun resetPreferredVoiceApp() {
+        setPreferredVoiceApp(null)
+    }
+
+    fun setProfileAvatar(profileId: String, avatarUrlOrPath: String?) {
+        viewModelScope.launch {
+            prefs.setProfileAvatarUrl(profileId, avatarUrlOrPath)
+            showMessage(if (avatarUrlOrPath.isNullOrBlank()) "Avatar reset to initials" else "Profile avatar updated")
+        }
+    }
+
+    fun startAvatarQrUploadServer(profileId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (localImportServer == null || !_uiState.value.importServerState.isRunning) {
+                localImportServer?.stop()
+                val server = createLocalImportServer()
+                server.setAvatarUploadTarget(profileId)
+                val serverState = server.start()
+                localImportServer = server
+                _uiState.update { it.copy(importServerState = serverState) }
+            } else {
+                localImportServer?.setAvatarUploadTarget(profileId)
+            }
+        }
+    }
+
+    fun importProfileAvatarFromGoogleDrive(profileId: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGoogleDriveBusy = true, googleDriveStatusMessage = null) }
+            val email = _uiState.value.googleUser?.email
+                ?.takeIf { it.isNotBlank() }
+                ?: _uiState.value.activeAccountEmail.takeIf { it.isNotBlank() }
+            when (val res = googleDriveBackupManager.importLatestAvatarImage(email, profileId)) {
+                is com.example.data.remote.GoogleDriveAvatarResult.Success -> {
+                    prefs.setProfileAvatarUrl(profileId, res.localFilePath)
+                    _uiState.update {
+                        it.copy(
+                            isGoogleDriveBusy = false,
+                            googleDriveStatusMessage = "Loaded avatar ${res.fileName} from Google Drive."
+                        )
+                    }
+                    showMessage("Updated avatar from Google Drive")
+                }
+                is com.example.data.remote.GoogleDriveAvatarResult.FallbackToQr -> {
+                    startAvatarQrUploadServer(profileId)
+                    _uiState.update {
+                        it.copy(
+                            isGoogleDriveBusy = false,
+                            googleDriveStatusMessage = res.reason
+                        )
+                    }
+                    showMessage(res.reason)
+                }
+                is com.example.data.remote.GoogleDriveAvatarResult.Error -> {
+                    startAvatarQrUploadServer(profileId)
+                    _uiState.update {
+                        it.copy(
+                            isGoogleDriveBusy = false,
+                            googleDriveStatusMessage = "${res.message} Falling back to QR upload."
+                        )
+                    }
+                    showMessage(res.message)
+                }
+            }
+        }
+    }
+
+    fun exportWatchlistToGoogleDrive(watchlistId: String, format: String = "json") {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isGoogleDriveBusy = true,
+                    isExportingWatchlist = true,
+                    googleDriveStatusMessage = null,
+                    activeExportError = null
+                )
+            }
+            val (cleanName, cards) = resolveWatchlistCardsForExport(watchlistId)
+            val artifact = watchlistImportRepo.buildExportArtifact(
+                watchlistId = watchlistId,
+                watchlistName = cleanName,
+                items = cards,
+                format = format
+            )
+            val driveFileName = if (artifact.fileName.startsWith(com.example.data.remote.GoogleDriveBackupManager.BACKUP_PREFIX)) {
+                artifact.fileName
+            } else {
+                "${com.example.data.remote.GoogleDriveBackupManager.BACKUP_PREFIX}${artifact.fileName}"
+            }
+            val email = _uiState.value.googleUser?.email
+                ?.takeIf { it.isNotBlank() }
+                ?: _uiState.value.activeAccountEmail.takeIf { it.isNotBlank() }
+            when (
+                val res = googleDriveBackupManager.exportTextFile(
+                    accountEmail = email,
+                    fileName = driveFileName,
+                    mimeType = artifact.contentType,
+                    content = artifact.content
+                )
+            ) {
+                is com.example.data.remote.GoogleDriveExportResult.Success -> {
+                    _uiState.update {
+                        it.copy(
+                            isGoogleDriveBusy = false,
+                            isExportingWatchlist = false,
+                            activeExportFileName = res.fileName,
+                            activeExportWatchlistName = artifact.watchlistName,
+                            activeExportFormat = artifact.format,
+                            googleDriveStatusMessage = "Exported ${res.fileName} to Google Drive (${res.accountEmail})."
+                        )
+                    }
+                    showMessage("Exported \"${artifact.watchlistName}\" to Google Drive")
+                }
+                is com.example.data.remote.GoogleDriveExportResult.FallbackToQr -> {
+                    // Automatically fall back to existing QR/HTTP companion download + local file
+                    performWatchlistExport(watchlistId, format, saveToDevice = true)
+                    _uiState.update {
+                        it.copy(
+                            isGoogleDriveBusy = false,
+                            googleDriveStatusMessage = res.reason
+                        )
+                    }
+                    showMessage(res.reason)
+                }
+                is com.example.data.remote.GoogleDriveExportResult.Error -> {
+                    performWatchlistExport(watchlistId, format, saveToDevice = true)
+                    _uiState.update {
+                        it.copy(
+                            isGoogleDriveBusy = false,
+                            googleDriveStatusMessage = "${res.message} Staged local QR download instead."
+                        )
+                    }
+                    showMessage(res.message)
+                }
+            }
+        }
+    }
+
+    fun importWatchlistFromGoogleDrive() {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isGoogleDriveBusy = true,
+                    googleDriveStatusMessage = null,
+                    importError = null
+                )
+            }
+            val email = _uiState.value.googleUser?.email
+                ?.takeIf { it.isNotBlank() }
+                ?: _uiState.value.activeAccountEmail.takeIf { it.isNotBlank() }
+            when (val res = googleDriveBackupManager.importLatestWatchlistBackup(email)) {
+                is com.example.data.remote.GoogleDriveImportResult.Success -> {
+                    val detectedSource = when {
+                        res.fileName.lowercase(Locale.US).contains("imdb") -> WatchlistImportSource.IMDB_CSV
+                        res.fileName.lowercase(Locale.US).contains("letterboxd") -> WatchlistImportSource.LETTERBOXD_CSV
+                        else -> WatchlistImportSource.CUSTOM_JSON_CSV
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isGoogleDriveBusy = false,
+                            googleDriveStatusMessage = "Loaded ${res.fileName} from Google Drive (${res.accountEmail})."
+                        )
+                    }
+                    previewImportFromRawText(
+                        source = detectedSource,
+                        rawText = res.content,
+                        listName = res.fileName.substringBeforeLast('.')
+                    )
+                }
+                is com.example.data.remote.GoogleDriveImportResult.FallbackToQr -> {
+                    ensureLocalTransferServerStarted()
+                    _uiState.update {
+                        it.copy(
+                            isGoogleDriveBusy = false,
+                            googleDriveStatusMessage = res.reason
+                        )
+                    }
+                    showMessage(res.reason)
+                }
+                is com.example.data.remote.GoogleDriveImportResult.Error -> {
+                    ensureLocalTransferServerStarted()
+                    _uiState.update {
+                        it.copy(
+                            isGoogleDriveBusy = false,
+                            googleDriveStatusMessage = "${res.message} Ready for QR/HTTP upload."
+                        )
+                    }
+                    showMessage(res.message)
+                }
+            }
+        }
+    }
+
     private fun ensureLocalTransferServerStarted() {
         if (localImportServer != null && _uiState.value.importServerState.isRunning) return
         viewModelScope.launch(Dispatchers.IO) {
             localImportServer?.stop()
-            val server = LocalImportHttpServer(
-                requestedPort = LocalImportHttpServer.DEFAULT_PORT,
-                onPayloadReceived = { payload ->
-                    handleUploadedPayload(payload)
-                }
-            )
+            val server = createLocalImportServer()
             val serverState = server.start()
             localImportServer = server
             _uiState.update { it.copy(importServerState = serverState) }
@@ -8692,10 +9023,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             var serverState = _uiState.value.importServerState
             if (server == null || !serverState.isRunning) {
                 withContext(Dispatchers.IO) {
-                    val created = LocalImportHttpServer(
-                        requestedPort = LocalImportHttpServer.DEFAULT_PORT,
-                        onPayloadReceived = { payload -> handleUploadedPayload(payload) }
-                    )
+                    val created = createLocalImportServer()
                     serverState = created.start()
                     localImportServer = created
                     server = created
@@ -8828,32 +9156,102 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Moves all items from [sourceWatchlistId] into [targetWatchlistId] (preserving deduplication
+     * and syncing to Room + Firestore) and then deletes [sourceWatchlistId].
+     */
+    fun moveWatchlistItemsAndDelete(
+        sourceWatchlistId: String,
+        targetWatchlistId: String,
+        exportFirst: Boolean = false,
+        exportFormat: String = "json"
+    ) {
+        if (sourceWatchlistId == targetWatchlistId || targetWatchlistId.isBlank()) {
+            deleteWatchlist(sourceWatchlistId, exportFirst = exportFirst, exportFormat = exportFormat)
+            return
+        }
+        viewModelScope.launch {
+            val (_, sourceCards) = resolveWatchlistCardsForExport(sourceWatchlistId)
+            val targetName = _uiState.value.unifiedWatchlists
+                .firstOrNull { it.id == targetWatchlistId }?.cleanName ?: "target watchlist"
+            val now = System.currentTimeMillis()
+            if (sourceCards.isNotEmpty()) {
+                if (targetWatchlistId.startsWith("vsee_list_")) {
+                    val vseeId = targetWatchlistId.removePrefix("vsee_list_").toIntOrNull()
+                    if (vseeId != null) {
+                        sourceCards.forEach { card ->
+                            runCatching { api.addToList(vseeId, card) }
+                        }
+                        vseeListCardsByIdFlow.update { current ->
+                            val merged = (current[vseeId].orEmpty() + sourceCards).distinctBy { it.key }
+                            current + (vseeId to merged)
+                        }
+                    }
+                } else {
+                    val existingTargetItems = runCatching {
+                        db.syncedWatchlistDao().getWatchlistItems(targetWatchlistId)
+                    }.getOrDefault(emptyList())
+                    val existingKeys = existingTargetItems.map { it.mediaKey }.toSet()
+                    val newEntities = sourceCards.mapNotNull { card ->
+                        val mk = card.toProgressMediaKey()
+                        if (mk in existingKeys) null
+                        else SyncedWatchlistItemEntity(
+                            entryKey = SyncedWatchlistItemEntity.buildKey(targetWatchlistId, mk),
+                            watchlistId = targetWatchlistId,
+                            mediaKey = mk,
+                            mediaType = if (card.isShow) "show" else "movie",
+                            title = card.title,
+                            year = card.year ?: 0,
+                            tmdbId = card.tmdbId,
+                            imdbId = card.imdbId.orEmpty(),
+                            posterUrl = card.poster.orEmpty(),
+                            rating = card.imdb ?: 0.0,
+                            genresCsv = card.genres.joinToString(","),
+                            addedAtMs = now
+                        )
+                    }
+                    if (newEntities.isNotEmpty()) {
+                        runCatching { db.syncedWatchlistDao().upsertWatchlistItems(newEntities) }
+                        val allTargetItems = runCatching {
+                            db.syncedWatchlistDao().getWatchlistItems(targetWatchlistId)
+                        }.getOrDefault(existingTargetItems + newEntities)
+                        val targetWl = runCatching { db.syncedWatchlistDao().getWatchlist(targetWatchlistId) }.getOrNull()
+                        if (targetWl != null) {
+                            val updatedTarget = targetWl.copy(itemCount = allTargetItems.size, updatedAtMs = now)
+                            runCatching { db.syncedWatchlistDao().upsertWatchlist(updatedTarget) }
+                            runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(updatedTarget, allTargetItems) }
+                        }
+                    }
+                }
+                showMessage("Moved ${sourceCards.size} title(s) to \"$targetName\"")
+            }
+            deleteWatchlist(sourceWatchlistId, exportFirst = exportFirst, exportFormat = exportFormat)
+        }
+    }
+
     fun openBuiltinRail(railId: String) {
-        when (railId) {
+        val activeMedia = _uiState.value.activeMediaTypeKey
+        when (HomeRailConfigItem.canonicalizeRailId(railId)) {
             HomeRailConfigItem.BUILTIN_SEASONAL_PICKS ->
-                openDiscover(mediaType = "all", category = DiscoverCategory.SEASONAL_PICKS)
+                openDiscover(mediaType = activeMedia, category = DiscoverCategory.SEASONAL_PICKS)
             HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU ->
-                openDiscover(mediaType = _uiState.value.filters.type ?: "all", category = DiscoverCategory.RECOMMENDED_FOR_YOU)
+                openDiscover(mediaType = activeMedia, category = DiscoverCategory.RECOMMENDED_FOR_YOU)
             HomeRailConfigItem.BUILTIN_IN_THEATERS_NOW ->
                 openDiscover(mediaType = "movie", category = DiscoverCategory.IN_THEATRES_NOW)
             HomeRailConfigItem.BUILTIN_NEWLY_AVAILABLE ->
-                openDiscover(mediaType = _uiState.value.filters.type ?: "all", category = DiscoverCategory.NEWLY_AVAILABLE)
+                openDiscover(mediaType = activeMedia, category = DiscoverCategory.NEWLY_AVAILABLE)
             HomeRailConfigItem.BUILTIN_UPCOMING_TRAILERS ->
-                openDiscover(mediaType = "movie", category = DiscoverCategory.COMING_SOON)
-            HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES ->
-                openDiscover(mediaType = "movie", category = DiscoverCategory.COMING_SOON)
-            HomeRailConfigItem.BUILTIN_UPCOMING_TV_SHOWS ->
-                openDiscover(mediaType = "show", category = DiscoverCategory.COMING_SOON)
-            HomeRailConfigItem.BUILTIN_POPULAR_MOVIES ->
-                openDiscover(mediaType = "movie", category = DiscoverCategory.POPULAR)
-            HomeRailConfigItem.BUILTIN_POPULAR_TV ->
-                openDiscover(mediaType = "show", category = DiscoverCategory.POPULAR)
-            HomeRailConfigItem.BUILTIN_TOP_RATED_MOVIES ->
-                openDiscover(mediaType = "movie", category = DiscoverCategory.POPULAR)
-            HomeRailConfigItem.BUILTIN_TOP_RATED_TV ->
-                openDiscover(mediaType = "show", category = DiscoverCategory.POPULAR)
+                openDiscover(mediaType = activeMedia, category = DiscoverCategory.COMING_SOON)
+            HomeRailConfigItem.BUILTIN_COMING_SOON ->
+                openDiscover(mediaType = activeMedia, category = DiscoverCategory.COMING_SOON)
+            HomeRailConfigItem.BUILTIN_POPULAR_NOW ->
+                openDiscover(mediaType = activeMedia, category = DiscoverCategory.POPULAR)
+            HomeRailConfigItem.BUILTIN_TOP_RATED ->
+                openDiscover(mediaType = activeMedia, category = DiscoverCategory.POPULAR)
+            HomeRailConfigItem.BUILTIN_FULL_CATALOG ->
+                openDiscover(mediaType = activeMedia, category = DiscoverCategory.FULL_CATALOG)
             HomeRailConfigItem.BUILTIN_HALLMARK ->
-                openDiscover(mediaType = "all", category = DiscoverCategory.HALLMARK)
+                openDiscover(mediaType = activeMedia, category = DiscoverCategory.HALLMARK)
             else -> return
         }
     }
@@ -9335,22 +9733,34 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         hideCam: Boolean,
         pageNum: Int
     ): EmberSearchResponse {
+        val vseePage = runCatching {
+            api.search(
+                query = "",
+                filters = EmberFilters(
+                    type = queryMediaType,
+                    hideCam = hideCam
+                ),
+                page = pageNum
+            )
+        }.getOrNull()
+        if (vseePage != null && vseePage.results.isNotEmpty()) {
+            val marked = vseePage.results.map { card ->
+                card.copy(
+                    availableOnVseeBox = true,
+                    catalogStatus = VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW
+                )
+            }
+            vseeCatalogCardsFlow.update { existing ->
+                (existing + marked).distinctBy { it.key }
+            }
+            return vseePage.copy(results = marked, per = marked.size.coerceAtMost(20).coerceAtLeast(1))
+        }
         val tmdbPage = metadataRepo.fetchTmdbCatalogPage(
             mediaType = queryMediaType,
             page = pageNum,
             hideCam = hideCam
         )
-        if (tmdbPage.results.isNotEmpty()) {
-            return tmdbPage
-        }
-        return api.search(
-            query = "",
-            filters = EmberFilters(
-                type = queryMediaType,
-                hideCam = hideCam
-            ),
-            page = pageNum
-        )
+        return tmdbPage
     }
 
     private fun joinFullCatalogAvailability(cards: List<EmberCard>): List<EmberCard> {
@@ -9427,21 +9837,18 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
      * - Turning ON runs a single-flight, cancellable bounded auto-fill pass that stops on the
      *   first zero-match page or per-session budget cap.
      */
-    fun setFullCatalogStreamingNowOnly(enabled: Boolean) {
+    fun setFullCatalogStreamingNowOnly(@Suppress("UNUSED_PARAMETER") enabled: Boolean) {
         streamingNowController.cancelActiveFill()
         _uiState.update {
             it.copy(
-                fullCatalogStreamingNowOnly = enabled,
+                fullCatalogStreamingNowOnly = false,
                 fullCatalogStreamingAutoStopped = false
             )
-        }
-        if (enabled) {
-            triggerBoundedStreamingNowAutoFill()
         }
     }
 
     fun toggleFullCatalogStreamingNowOnly() {
-        setFullCatalogStreamingNowOnly(!_uiState.value.fullCatalogStreamingNowOnly)
+        setFullCatalogStreamingNowOnly(false)
     }
 
     private fun countFullCatalogStreamingMatches(cards: List<EmberCard>): Int {
@@ -9566,14 +9973,22 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         .distinctBy { it.key }
 
     private fun applyFullCatalogChunkSnapshot(snapshot: com.example.data.repository.CatalogChunkSnapshot) {
+        val activeType = _uiState.value.activeMediaTypeKey
+        if (!snapshot.feedKey.startsWith("$activeType|")) return
         val joinedCards = joinFullCatalogAvailability(snapshot.cards)
-        if (joinedCards.isNotEmpty()) {
-            builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to joinedCards) }
-            backfillMissingPosters(joinedCards)
+        val vodGatedCards = VSeeBoxCatalogCrossReferencer.applyBrowseVodAvailabilityGate(
+            cards = joinedCards,
+            index = null,
+            roomAvailabilityKeys = roomAvailabilityByCompositeKeyFlow.value.keys,
+            isExemptWindow = false
+        )
+        if (vodGatedCards.isNotEmpty()) {
+            builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to vodGatedCards) }
+            backfillMissingPosters(vodGatedCards)
         }
         _uiState.update { state ->
-            val updatedDiscoverItems = if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && joinedCards.isNotEmpty()) {
-                joinedCards.map { card -> card.toFullCatalogDiscoverItem() }
+            val updatedDiscoverItems = if (state.discoverCategory == DiscoverCategory.FULL_CATALOG && vodGatedCards.isNotEmpty()) {
+                vodGatedCards.map { card -> card.toFullCatalogDiscoverItem() }
             } else {
                 state.discoverItems
             }
@@ -9922,16 +10337,23 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         if (queryMediaType == "movie") !item.card.isShow else item.card.isShow
                     }
                 }
+                val isVodGateExempt = VSeeBoxCatalogCrossReferencer.isVodGateExemptCategory(category)
+                val vodGatedItems = VSeeBoxCatalogCrossReferencer.applyBrowseVodAvailabilityGateItems(
+                    items = comingSoonEnforced,
+                    index = localVodIndex,
+                    roomAvailabilityKeys = roomAvailabilityByCompositeKeyFlow.value.keys,
+                    isExemptWindow = isVodGateExempt
+                )
                 val kidsActive = _uiState.value.isKidsModeActive
                 val kidsFiltered = if (kidsActive) {
-                    comingSoonEnforced.filter { item ->
+                    vodGatedItems.filter { item ->
                         KidsContentFilter.isAllowedForKids(
                             certification = item.mpaaRating,
                             genres = item.card.genres
                         )
                     }
                 } else {
-                    comingSoonEnforced
+                    vodGatedItems
                 }
                 if (category == DiscoverCategory.SEASONAL_PICKS) {
                     runCatching {

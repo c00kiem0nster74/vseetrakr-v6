@@ -1009,7 +1009,7 @@ private fun TheatreGuideHeroPanel(
                                         )
                                         val voteText = item.imdbVotes.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                                         Text(
-                                            text = "IMDb $imdbScore$voteText",
+                                            text = "$imdbScore$voteText",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = TheatreImdbGold

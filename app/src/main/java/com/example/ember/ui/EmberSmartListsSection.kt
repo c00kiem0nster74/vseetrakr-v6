@@ -58,10 +58,14 @@ import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.SmartFilterList
 import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.TvLoadMoreChipFooter
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.pinFocusedPosterRowIfClipped
 import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.components.safeRequestFocusAfterFrame
+import com.example.ui.components.tvLongPressUpToMenu
 import com.example.ui.components.tvSelectionOutline
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
 /**
@@ -87,6 +91,7 @@ fun EmberSmartListsSection(
     onToggleSmartListOnHome: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val smartLists = state.smartLists
     val activeSmartList = remember(smartLists, state.selectedSmartListId) {
         smartLists.firstOrNull { it.id == state.selectedSmartListId } ?: smartLists.firstOrNull()
@@ -282,9 +287,11 @@ fun EmberSmartListsSection(
             ) {
                 items(smartLists, key = { it.id }) { smartList ->
                     val selected = smartList.id == activeSmartList?.id
+                    val chipShape = RoundedCornerShape(10.dp)
                     FilterChip(
                         selected = selected,
                         onClick = { onSelectSmartList(smartList.id) },
+                        shape = chipShape,
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.AutoAwesome,
@@ -302,7 +309,7 @@ fun EmberSmartListsSection(
                         },
                         modifier = Modifier
                             .heightIn(min = 38.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
+                            .tvSelectionOutline(shape = chipShape, focusScale = 1.0f)
                             .testTag("smart_list_chip_${smartList.id}")
                     )
                 }
@@ -345,9 +352,11 @@ fun EmberSmartListsSection(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.focusGroup()
                             ) {
+                                val actionPillShape = RoundedCornerShape(18.dp)
                                 FilterChip(
                                     selected = current.showOnHome,
                                     onClick = { onToggleSmartListOnHome(current.id, !current.showOnHome) },
+                                    shape = actionPillShape,
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Default.Home,
@@ -363,15 +372,16 @@ fun EmberSmartListsSection(
                                     },
                                     modifier = Modifier
                                         .heightIn(min = 36.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                        .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                                         .testTag("smart_list_toggle_home")
                                 )
                                 Button(
                                     onClick = { onApplySmartListToHome(current) },
+                                    shape = actionPillShape,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
                                     modifier = Modifier
                                         .heightIn(min = 36.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                        .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                                         .testTag("smart_list_apply_home")
                                 ) {
                                     Icon(Icons.Default.Home, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -380,10 +390,11 @@ fun EmberSmartListsSection(
                                 }
                                 OutlinedButton(
                                     onClick = { onEditSmartList(current) },
+                                    shape = actionPillShape,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
                                     modifier = Modifier
                                         .heightIn(min = 36.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                        .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                                         .testTag("smart_list_edit_filters")
                                 ) {
                                     Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -392,10 +403,11 @@ fun EmberSmartListsSection(
                                 }
                                 OutlinedButton(
                                     onClick = { onDeleteSmartList(current.id) },
+                                    shape = actionPillShape,
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                                     modifier = Modifier
                                         .heightIn(min = 36.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                        .tvSelectionOutline(shape = actionPillShape, focusScale = 1.0f)
                                         .testTag("smart_list_delete")
                                 ) {
                                     Icon(
@@ -467,6 +479,17 @@ fun EmberSmartListsSection(
                             )
                         }
                     }
+                    val pageStep = com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE
+                    var visibleItemCap by remember(current.id, activeMediaTypeKey) {
+                        mutableIntStateOf(pageStep)
+                    }
+                    val displayedSmartCards = remember(preparedSmartCards, visibleItemCap) {
+                        if (preparedSmartCards.size > visibleItemCap) {
+                            preparedSmartCards.take(visibleItemCap)
+                        } else {
+                            preparedSmartCards
+                        }
+                    }
                     LazyVerticalGrid(
                         state = gridState,
                         columns = UiScalingConfig.cappedPosterGridCells(
@@ -476,13 +499,14 @@ fun EmberSmartListsSection(
                         ),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(bottom = 24.dp),
+                        contentPadding = PaddingValues(bottom = 140.dp),
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .tvLongPressUpToMenu(targetFocusRequester = fallbackControlFocusRequester)
                             .testTag("smart_list_results_grid")
                     ) {
-                        items(preparedSmartCards, key = { it.gridKey }) { prepared ->
+                        items(displayedSmartCards, key = { it.gridKey }) { prepared ->
                             val card = prepared.card
                             val cardRequester = remember(card.key) {
                                 cardFocusRequesters.getOrPut(card.key) { AttachedFocusRequester() }
@@ -495,6 +519,11 @@ fun EmberSmartListsSection(
                                 isWatched = prepared.isWatched,
                                 isInWatchlist = prepared.isInWatchlist,
                                 compact = true,
+                                onFocused = {
+                                    coroutineScope.launch {
+                                        pinFocusedPosterRowIfClipped(gridState, prepared.index)
+                                    }
+                                },
                                 onClick = {
                                     lastOpenedCardIndex = prepared.index
                                     if (onOpenTitleWithIndex != null) {
@@ -512,6 +541,20 @@ fun EmberSmartListsSection(
                                     }
                                 }
                             )
+                        }
+                        if (preparedSmartCards.size > displayedSmartCards.size) {
+                            item(
+                                key = "smart_list_load_more_footer_${current.id}",
+                                span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
+                            ) {
+                                TvLoadMoreChipFooter(
+                                    loadedCount = displayedSmartCards.size,
+                                    totalCount = preparedSmartCards.size,
+                                    isLoading = false,
+                                    onLoadMore = { visibleItemCap += pageStep },
+                                    testTag = "smart_list_load_more"
+                                )
+                            }
                         }
                     }
                 }

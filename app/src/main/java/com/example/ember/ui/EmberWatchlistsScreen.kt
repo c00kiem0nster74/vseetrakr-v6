@@ -75,11 +75,15 @@ import com.example.ember.EmberUiState
 import com.example.ember.HomeRailConfigItem
 import com.example.ember.UnifiedWatchlistSummary
 import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.TvLoadMoreChipFooter
 import com.example.ui.components.TvSelectableChip
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.pinFocusedPosterRowIfClipped
 import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.components.safeRequestFocusAfterFrame
+import com.example.ui.components.tvLongPressUpToMenu
 import com.example.ui.components.tvSelectionOutline
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import java.util.Locale
 
@@ -121,8 +125,11 @@ fun EmberWatchlistsScreen(
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
     onSelectGlobalMediaType: (String?) -> Unit = {},
+    onOpenConfigureHomeWatchlists: () -> Unit = onOpenManageLists,
     modifier: Modifier = Modifier
 ) {
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+    val topMenuFocusRequester = remember { FocusRequester() }
     val activeMediaTypeKey = state.activeMediaTypeKey
     val isMoviesMode = activeMediaTypeKey == "movie"
     val allUnifiedLists = remember(state.unifiedWatchlists, state.syncedWatchlists, state.vseeLists, state.combinedWatchlists) {
@@ -571,6 +578,10 @@ fun EmberWatchlistsScreen(
                     triggerTestTag = "personal_watchlists_chip_row",
                     dialogTestTag = "personal_watchlists_dropdown_dialog",
                     optionTestTagPrefix = "watchlist_chip",
+                    focusRequester = topMenuFocusRequester,
+                    secondaryActionLabel = "Manage",
+                    secondaryActionTestTag = "select_list_manage_chip",
+                    onSecondaryAction = onOpenConfigureHomeWatchlists,
                     modifier = Modifier.widthIn(min = 120.dp, max = 230.dp)
                 )
                 if (activeSelectionMode == "personal" && selectedPersonalList?.isCombined == true) {
@@ -630,6 +641,9 @@ fun EmberWatchlistsScreen(
                     triggerTestTag = "curated_watchlists_chip_row",
                     dialogTestTag = "curated_watchlists_dropdown_dialog",
                     optionTestTagPrefix = "watchlist_curated_chip",
+                    secondaryActionLabel = "Manage",
+                    secondaryActionTestTag = "select_list_manage_chip",
+                    onSecondaryAction = onOpenConfigureHomeWatchlists,
                     modifier = Modifier.widthIn(min = 120.dp, max = 230.dp)
                 )
             }
@@ -838,6 +852,17 @@ fun EmberWatchlistsScreen(
                         )
                     }
                 }
+                val pageStep = com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE
+                var visibleItemCap by remember(activeSelectionMode, activeListKey, activeMediaTypeKey, effectiveFilters) {
+                    androidx.compose.runtime.mutableIntStateOf(pageStep)
+                }
+                val displayedWatchlistItems = remember(preparedWatchlistItems, visibleItemCap) {
+                    if (preparedWatchlistItems.size > visibleItemCap) {
+                        preparedWatchlistItems.take(visibleItemCap)
+                    } else {
+                        preparedWatchlistItems
+                    }
+                }
                 LazyVerticalGrid(
                     state = gridState,
                     columns = UiScalingConfig.cappedPosterGridCells(
@@ -847,13 +872,14 @@ fun EmberWatchlistsScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 140.dp),
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .tvLongPressUpToMenu(targetFocusRequester = topMenuFocusRequester)
                         .testTag("unified_watchlists_grid")
                 ) {
-                    items(preparedWatchlistItems, key = { it.gridKey }) { prepared ->
+                    items(displayedWatchlistItems, key = { it.gridKey }) { prepared ->
                         val card = prepared.card
                         val cardRequester = remember(card.key) {
                             cardFocusRequesters.getOrPut(card.key) { AttachedFocusRequester() }
@@ -868,6 +894,11 @@ fun EmberWatchlistsScreen(
                             isWatched = prepared.isWatched,
                             isInWatchlist = prepared.isInWatchlist,
                             compact = true,
+                            onFocused = {
+                                coroutineScope.launch {
+                                    pinFocusedPosterRowIfClipped(gridState, prepared.index)
+                                }
+                            },
                             onClick = {
                                 lastOpenedCardIndex = prepared.index
                                 when {
@@ -887,6 +918,20 @@ fun EmberWatchlistsScreen(
                                 }
                             }
                         )
+                    }
+                    if (preparedWatchlistItems.size > displayedWatchlistItems.size) {
+                        item(
+                            key = "watchlists_load_more_footer_$activeListKey",
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
+                        ) {
+                            TvLoadMoreChipFooter(
+                                loadedCount = displayedWatchlistItems.size,
+                                totalCount = preparedWatchlistItems.size,
+                                isLoading = false,
+                                onLoadMore = { visibleItemCap += pageStep },
+                                testTag = "watchlists_load_more"
+                            )
+                        }
                     }
                 }
             }

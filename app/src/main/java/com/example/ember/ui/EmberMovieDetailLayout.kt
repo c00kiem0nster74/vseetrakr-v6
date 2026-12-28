@@ -282,11 +282,11 @@ internal fun MovieReferenceDetailLayout(
             .testTag("movie_detail_layout"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Clean Top Back Bar aligned inline with GlobalClockOverlay
+        // 1. Top Header Bar aligned dead-inline with GlobalClockOverlay (center aligned at 12.dp + 38.dp/2)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = TrakrStyle.TopBarHeight)
+                .height(TrakrStyle.TopBarHeight)
                 .tvTopBarClockSafeArea()
                 .focusGroup()
                 .testTag("title_imdb_info_row"),
@@ -299,6 +299,24 @@ internal fun MovieReferenceDetailLayout(
                 testTag = "title_back_button",
                 focusRequester = backFocusRequester
             )
+            Text(
+                text = card.title,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .testTag("movie_detail_title")
+            )
+            if (resolvedOriginatingService.isNotBlank()) {
+                TrakrOriginatingServiceBadge(
+                    serviceName = resolvedOriginatingService,
+                    testTag = "movie_detail_originating_service"
+                )
+            }
         }
 
         if (state.isDetailLoading) {
@@ -375,22 +393,8 @@ internal fun MovieReferenceDetailLayout(
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(
-                        text = card.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("movie_detail_title")
-                    )
-
-                    // Persistent Line 2 Metadata Row — matches Show Detail formatting & ordering:
-                    // Originating Service | Release Year | MPAA (+ reason) | Runtime | Resolution | IMDb | RT | Metacritic
-                    // Always rendered with stable min-height so Line 2 never disappears or jumps during loading or transitions.
+                    // Persistent Metadata Row aligned with poster top — matches Show Detail formatting & ordering:
+                    // Release Year | MPAA (+ reason) | Runtime | Resolution | ★ Rating (votes) | RT | Metacritic
                     UnscaledChipScope {
                         FlowRow(
                             modifier = Modifier
@@ -402,15 +406,6 @@ internal fun MovieReferenceDetailLayout(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             var addedMeta = false
-                            if (resolvedOriginatingService.isNotBlank()) {
-                                Box(Modifier.align(Alignment.CenterVertically)) {
-                                    TrakrOriginatingServiceBadge(
-                                        serviceName = resolvedOriginatingService,
-                                        testTag = "movie_detail_originating_service"
-                                    )
-                                }
-                                addedMeta = true
-                            }
                             yearText?.let {
                                 if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
                                 Box(Modifier.align(Alignment.CenterVertically)) {
@@ -504,7 +499,7 @@ internal fun MovieReferenceDetailLayout(
                                         )
                                         val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
                                         Text(
-                                            text = "IMDb $imdbScoreText$votesSuffix",
+                                            text = "$imdbScoreText$votesSuffix",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White,
@@ -910,7 +905,7 @@ private fun MovieWatchProgressCard(
 }
 
 @Composable
-private fun MovieCastPortraitCard(
+internal fun MovieCastPortraitCard(
     member: EpisodeCastMember,
     testTag: String,
     onClick: () -> Unit
@@ -1240,7 +1235,30 @@ internal fun MovieOverviewDialog(
                         runtimeText?.let { MetaBadge(text = it) }
                         if (!imdbScoreText.isNullOrBlank()) {
                             val votes = imdbVotesText?.let { " ($it)" }.orEmpty()
-                            MetaBadge(text = "IMDb $imdbScoreText$votes")
+                            Surface(
+                                color = ShowPillSurface,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = "Rating",
+                                        tint = TitleImdbGold,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "$imdbScoreText$votes",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
                         }
                         if (!rtText.isNullOrBlank()) {
                             RottenTomatoesBadge(scoreText = rtText, compact = true)

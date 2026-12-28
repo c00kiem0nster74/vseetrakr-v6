@@ -1028,9 +1028,9 @@ private fun CalendarFocusedPreviewPanel(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 6.dp),
+                .padding(horizontal = 4.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
             // Exact 128dp x 192dp (2:3) Hero Poster parity (exempt from global poster scaling)
             Box(
@@ -1059,32 +1059,27 @@ private fun CalendarFocusedPreviewPanel(
                 }
             }
 
-            // Right Details: Show/Movie Eyebrow + Air Time + Originating Service + Premiere/Finale + Ended/Canceled + Headline + Concise Synopsis
+            // Right Details: Top Line matches Title Detail format & order + center-aligned with global clock chip
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.Center
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Eyebrow Row (clear of persistent top-right Date & Time pill)
+                // Row 1: Title | Originating Service | Air Date/Time | Runtime | ★ Rating | Premiere/Finale | Status
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = TrakrStyle.TopBarHeight)
                         .tvTopBarClockSafeArea(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Text(
-                        text = if (entry.mediaType == MediaType.SHOW) {
-                            entry.title.uppercase(Locale.US)
-                        } else {
-                            "MOVIE"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            letterSpacing = 1.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = MaterialTheme.colorScheme.primary,
+                        text = entry.title,
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
@@ -1093,7 +1088,16 @@ private fun CalendarFocusedPreviewPanel(
                             .testTag("calendar_preview_parent_title")
                     )
 
+                    if (resolvedOriginatingService.isNotBlank()) {
+                        HeaderPipeDivider()
+                        TrakrOriginatingServiceBadge(
+                            serviceName = resolvedOriginatingService,
+                            testTag = "calendar_preview_originating_service"
+                        )
+                    }
+
                     if (formattedAirTime.isNotBlank()) {
+                        HeaderPipeDivider()
                         val isFutureAirDate = com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(entry.airDate)
                         val airDateTint = if (isFutureAirDate) {
                             com.example.ui.theme.FutureReleaseDateGold
@@ -1122,14 +1126,47 @@ private fun CalendarFocusedPreviewPanel(
                         }
                     }
 
-                    if (resolvedOriginatingService.isNotBlank()) {
-                        TrakrOriginatingServiceBadge(
-                            serviceName = resolvedOriginatingService,
-                            testTag = "calendar_preview_originating_service"
-                        )
+                    val runtimeLabel = remember(entry.runtimeMinutes) {
+                        com.example.data.repository.MetadataRepository.formatRuntimeHrMin(entry.runtimeMinutes)
+                            .takeUnless { it == "N/A" }
+                    }
+                    if (!runtimeLabel.isNullOrBlank()) {
+                        HeaderPipeDivider()
+                        MetaBadge(text = runtimeLabel, testTag = "calendar_preview_runtime")
+                    }
+
+                    if (entry.imdbRating > 0.0) {
+                        HeaderPipeDivider()
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.testTag("calendar_preview_rating")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                StyleKitIcon(
+                                    token = StyleKitIconToken.STAR,
+                                    contentDescription = "Rating",
+                                    tint = Color(0xFFF59E0B),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1f", entry.imdbRating),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
 
                     if (!milestoneTag.isNullOrBlank()) {
+                        HeaderPipeDivider()
                         val milestoneColor = when {
                             milestoneTag.contains("SERIES PREMIERE", ignoreCase = true) -> Color(0xFF059669)
                             milestoneTag.contains("PREMIERE", ignoreCase = true) -> Color(0xFF0284C7)
@@ -1167,6 +1204,7 @@ private fun CalendarFocusedPreviewPanel(
                     }
                     val activeStatusBadge = endedOrCanceledBadge ?: returningStatusLabel
                     if (activeStatusBadge != null) {
+                        HeaderPipeDivider()
                         val isCanceled = activeStatusBadge == "CANCELED"
                         val isReturning = endedOrCanceledBadge == null
                         val statusColor = when {
@@ -1200,24 +1238,22 @@ private fun CalendarFocusedPreviewPanel(
                     }
                 }
 
-                Spacer(Modifier.height(4.dp))
-
-                // Episode Code & Title (or Movie Title)
-                Text(
-                    text = headline,
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .tvTopBarClockSafeArea()
-                        .testTag("calendar_preview_headline")
-                )
-
-                Spacer(Modifier.height(4.dp))
+                // Episode Code & Title (for shows) or Release Subtitle
+                if (entry.mediaType == MediaType.SHOW) {
+                    Text(
+                        text = headline,
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .tvTopBarClockSafeArea()
+                            .testTag("calendar_preview_headline")
+                    )
+                }
 
                 // Concise Plot Synopsis (fixed max lines prevents layout shift)
                 Text(

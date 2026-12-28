@@ -529,32 +529,30 @@ fun TrakrPersistentSearchBar(
         }
     }
 
+    val preferredVoiceAppPackage = com.example.ember.LocalPreferredVoiceAppPackage.current
+
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val rawSpoken = result.data
-            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            ?.firstOrNull()
-        val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(rawSpoken)
+        val normalized = com.example.ember.VoiceSearchHelper.extractSpokenQuery(result.data)
         if (normalized.isNotBlank()) {
             exitEditing(restoreFocusToBar = false)
             onQueryChange(normalized)
             onSubmitSearch(normalized)
+        } else if (result.resultCode == android.app.Activity.RESULT_OK) {
+            onVoiceMessage("Didn't catch that. Try speaking the title again.")
         }
     }
 
     fun launchVoiceRecognition() {
         exitEditing(restoreFocusToBar = false)
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-            )
-            putExtra(RecognizerIntent.EXTRA_PROMPT, voicePrompt)
-        }
-        try {
-            voiceLauncher.launch(intent)
-        } catch (_: ActivityNotFoundException) {
+        val launched = com.example.ember.VoiceSearchHelper.launchWithFallback(
+            context = context,
+            prompt = voicePrompt,
+            preferredPackage = preferredVoiceAppPackage,
+            launcher = { intent -> voiceLauncher.launch(intent) }
+        )
+        if (!launched) {
             onVoiceMessage("Voice search is not available on this device.")
         }
     }
@@ -821,7 +819,10 @@ fun TrakrDropdownSelector(
     triggerTestTag: String = "trakr_dropdown_trigger",
     dialogTestTag: String = "trakr_dropdown_dialog",
     optionTestTagPrefix: String = "trakr_dropdown_option",
-    focusRequester: FocusRequester? = null
+    focusRequester: FocusRequester? = null,
+    secondaryActionLabel: String? = null,
+    secondaryActionTestTag: String = "trakr_dropdown_secondary_action",
+    onSecondaryAction: (() -> Unit)? = null
 ) {
     var expanded by remember { mutableStateOf(false) }
     val triggerInteraction = remember { MutableInteractionSource() }
@@ -1014,6 +1015,45 @@ fun TrakrDropdownSelector(
                         }
                     }
                 }
+            },
+            dismissButton = if (!secondaryActionLabel.isNullOrBlank() && onSecondaryAction != null) {
+                {
+                    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                        val secInteraction = remember { MutableInteractionSource() }
+                        val secFocused by secInteraction.collectIsFocusedAsState()
+                        Surface(
+                            onClick = {
+                                expanded = false
+                                onSecondaryAction()
+                            },
+                            interactionSource = secInteraction,
+                            shape = TrakrStyle.ChipShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (secFocused) Color.Transparent else MaterialTheme.colorScheme.secondary
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .tvFocusBorderOverlay(focused = secFocused, shape = TrakrStyle.ChipShape, focusScale = 1.0f)
+                                .testTag(secondaryActionTestTag)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = secondaryActionLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                null
             },
             confirmButton = {
                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {

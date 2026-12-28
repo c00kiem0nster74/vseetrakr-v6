@@ -116,6 +116,7 @@ import com.example.ember.EmberPairing
 import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.EmberViewModel
+import com.example.ember.LocalPreferredVoiceAppPackage
 import com.example.ember.SmartFilterList
 import com.example.ui.BrandEmblemRole
 import com.example.ui.StyleKitEmblem
@@ -261,7 +262,8 @@ fun EmberAppRoot(
         LocalBaseFontScale provides baseDensity.fontScale,
         LocalPosterScale provides state.posterScale,
         LocalAppFontScale provides state.fontScale,
-        LocalDensity provides scaledDensity
+        LocalDensity provides scaledDensity,
+        LocalPreferredVoiceAppPackage provides state.preferredVoiceAppPackage
     ) {
     Box(
         modifier = Modifier
@@ -289,7 +291,10 @@ fun EmberAppRoot(
                         defaultSourceListId = defaultSourceId,
                         showOnHome = showOnHome
                     )
-                }
+                },
+                onMoveAndDeleteWatchlist = viewModel::moveWatchlistItemsAndDelete,
+                onExportToGoogleDrive = viewModel::exportWatchlistToGoogleDrive,
+                onImportFromGoogleDrive = viewModel::importWatchlistFromGoogleDrive
             )
         } else if (state.showImportOverlay) {
             WatchlistImportOverlay(
@@ -330,6 +335,7 @@ fun EmberAppRoot(
                 detail = epDetail,
                 canLaunchHeatVod = canShowHeat,
                 canLaunchVodUltra = canShowUltra,
+                showGenres = card.genres,
                 onClose = viewModel::closeEpisodeDetail,
                 onLaunchHeatVod = { viewModel.launchOnHeatVod(card, matchedSeason, matchedEpisode) },
                 onLaunchVodUltra = { viewModel.requestLaunchOnVodUltra(card, matchedSeason, matchedEpisode) },
@@ -477,6 +483,7 @@ fun EmberAppRoot(
                             onSelectSmartList = viewModel::openSmartList,
                             onSelectDiscover = viewModel::openDiscover,
                             activeProfile = state.activeProfile,
+                            activeProfileAvatarUrl = state.profileAvatarUrls[state.activeProfileId],
                             onOpenProfilePicker = viewModel::openProfilePicker,
                             homeNavRequester = homeNavRequester,
                             mainPaneEntryRequester = mainPaneEntryRequester
@@ -861,12 +868,21 @@ fun EmberAppRoot(
             onSaveProfile = viewModel::createOrUpdateProfile,
             onDeleteProfile = viewModel::deleteProfile,
             onOpenProfileSettings = { viewModel.navigateTo(EmberScreen.Settings) },
-            onDismiss = viewModel::closeProfilePicker
+            onDismiss = viewModel::closeProfilePicker,
+            profileAvatarUrls = state.profileAvatarUrls,
+            googleAccountPhotoUrl = state.googleUser?.photoUrl,
+            importServerState = state.importServerState,
+            googleDriveStatusMessage = state.googleDriveStatusMessage,
+            isGoogleDriveBusy = state.isGoogleDriveBusy,
+            onSetProfileAvatar = viewModel::setProfileAvatar,
+            onStartAvatarQrServer = viewModel::startAvatarQrUploadServer,
+            onImportAvatarFromGoogleDrive = viewModel::importProfileAvatarFromGoogleDrive
         )
     } else {
         state.pendingPinProfile?.let { pendingProfile ->
             ProfilePinPromptDialog(
                 profile = pendingProfile,
+                avatarUrl = state.profileAvatarUrls[pendingProfile.id],
                 errorMessage = state.pinErrorMessage,
                 onSubmitPin = viewModel::submitProfilePin,
                 onDismiss = viewModel::dismissProfilePinPrompt
@@ -1301,7 +1317,14 @@ private fun EmberScreenHost(
             onSwitchGoogleAccount = viewModel::switchGoogleAccount,
             onAddLinkedEmail = viewModel::addLinkedEmail,
             onSwitchActiveEmail = viewModel::switchActiveAccountEmail,
-            onUnlinkEmail = viewModel::unlinkAccountEmail
+            onUnlinkEmail = viewModel::unlinkAccountEmail,
+            onSetPreferredVoiceApp = viewModel::setPreferredVoiceApp,
+            onResetPreferredVoiceApp = viewModel::resetPreferredVoiceApp,
+            onImportFromGoogleDrive = viewModel::importWatchlistFromGoogleDrive,
+            onExportToGoogleDrive = viewModel::exportWatchlistToGoogleDrive,
+            onSetProfileAvatar = viewModel::setProfileAvatar,
+            onStartAvatarQrServer = viewModel::startAvatarQrUploadServer,
+            onImportAvatarFromGoogleDrive = viewModel::importProfileAvatarFromGoogleDrive
         )
     }
 }
@@ -1329,6 +1352,7 @@ internal fun EmberSidebar(
     onSelectSmartList: (String) -> Unit = {},
     onSelectDiscover: (String, DiscoverCategory) -> Unit = { _, _ -> },
     activeProfile: UserProfileEntity = UserProfileEntity.defaultPrimaryProfile(),
+    activeProfileAvatarUrl: String? = null,
     onOpenProfilePicker: () -> Unit = {},
     onAutoExpand: () -> Unit = {},
     onAutoCollapse: () -> Unit = {},
@@ -1484,7 +1508,8 @@ internal fun EmberSidebar(
                     isKidsProfile = activeProfile.isKidsProfile,
                     isPinProtected = activeProfile.isPinProtected,
                     isFocused = profilePillFocused,
-                    ringWidth = 2.2.dp
+                    ringWidth = 2.2.dp,
+                    avatarUrl = activeProfileAvatarUrl
                 )
             }
         }

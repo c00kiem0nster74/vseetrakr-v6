@@ -310,6 +310,10 @@ data class HomeRailConfigItem(
         const val BUILTIN_IN_THEATERS_NOW = "builtin_in_theaters_now"
         const val BUILTIN_NEWLY_AVAILABLE = "builtin_newly_available"
         const val BUILTIN_UPCOMING_TRAILERS = "builtin_upcoming_trailers"
+        const val BUILTIN_COMING_SOON = "builtin_coming_soon"
+        const val BUILTIN_POPULAR_NOW = "builtin_popular_now"
+        const val BUILTIN_TOP_RATED = "builtin_top_rated"
+        // Legacy split rail IDs retained as aliases for seamless preference migration
         const val BUILTIN_UPCOMING_MOVIES = "builtin_upcoming_movies"
         const val BUILTIN_UPCOMING_TV_SHOWS = "builtin_upcoming_tv_shows"
         const val BUILTIN_POPULAR_MOVIES = "builtin_popular_movies"
@@ -320,7 +324,18 @@ data class HomeRailConfigItem(
         // Optional legacy curated rail preserved for compatibility
         const val BUILTIN_HALLMARK = "builtin_hallmark"
 
-        /** Curated home rails in default display order (Recommended is Discover-only; Full Catalog appears on both Home & Discover). */
+        /**
+         * Maps legacy split Movie/TV curated rail IDs onto their consolidated media-agnostic IDs
+         * so the global Shows/Movies toggle is the single source of truth.
+         */
+        fun canonicalizeRailId(railId: String): String = when (railId.trim()) {
+            BUILTIN_UPCOMING_MOVIES, BUILTIN_UPCOMING_TV_SHOWS -> BUILTIN_COMING_SOON
+            BUILTIN_POPULAR_MOVIES, BUILTIN_POPULAR_TV -> BUILTIN_POPULAR_NOW
+            BUILTIN_TOP_RATED_MOVIES, BUILTIN_TOP_RATED_TV -> BUILTIN_TOP_RATED
+            else -> railId.trim()
+        }
+
+        /** Curated home rails in default display order (Coming Soon, Popular Now, and Top Rated are unified across Movies & Shows). */
         val CURATED_11_SPECS: List<CuratedHomeRailSpec> = listOf(
             CuratedHomeRailSpec(
                 railId = BUILTIN_SEASONAL_PICKS,
@@ -368,56 +383,29 @@ data class HomeRailConfigItem(
                 isUpcomingByDefault = true
             ),
             CuratedHomeRailSpec(
-                railId = BUILTIN_UPCOMING_MOVIES,
+                railId = BUILTIN_COMING_SOON,
                 title = "Coming Soon",
                 sourceLabel = "CURATED • TMDB",
                 defaultOrder = 6,
-                mediaTypeHint = "movie",
+                mediaTypeHint = null,
                 isDefaultEnabled = true,
                 isUpcomingByDefault = true
             ),
             CuratedHomeRailSpec(
-                railId = BUILTIN_UPCOMING_TV_SHOWS,
-                title = "Coming Soon",
+                railId = BUILTIN_POPULAR_NOW,
+                title = "Popular Now",
                 sourceLabel = "CURATED • TMDB",
                 defaultOrder = 7,
-                mediaTypeHint = "show",
+                mediaTypeHint = null,
                 isDefaultEnabled = true,
-                isUpcomingByDefault = true
+                isUpcomingByDefault = false
             ),
             CuratedHomeRailSpec(
-                railId = BUILTIN_POPULAR_MOVIES,
-                title = "Popular Now",
+                railId = BUILTIN_TOP_RATED,
+                title = "Top Rated",
                 sourceLabel = "CURATED • TMDB",
                 defaultOrder = 8,
-                mediaTypeHint = "movie",
-                isDefaultEnabled = true,
-                isUpcomingByDefault = false
-            ),
-            CuratedHomeRailSpec(
-                railId = BUILTIN_POPULAR_TV,
-                title = "Popular Now",
-                sourceLabel = "CURATED • TMDB",
-                defaultOrder = 9,
-                mediaTypeHint = "show",
-                isDefaultEnabled = true,
-                isUpcomingByDefault = false
-            ),
-            CuratedHomeRailSpec(
-                railId = BUILTIN_TOP_RATED_MOVIES,
-                title = "Top Rated Movies",
-                sourceLabel = "CURATED • TMDB",
-                defaultOrder = 10,
-                mediaTypeHint = "movie",
-                isDefaultEnabled = true,
-                isUpcomingByDefault = false
-            ),
-            CuratedHomeRailSpec(
-                railId = BUILTIN_TOP_RATED_TV,
-                title = "Top Rated TV",
-                sourceLabel = "CURATED • TMDB",
-                defaultOrder = 11,
-                mediaTypeHint = "show",
+                mediaTypeHint = null,
                 isDefaultEnabled = true,
                 isUpcomingByDefault = false
             )
@@ -427,7 +415,7 @@ data class HomeRailConfigItem(
             railId = BUILTIN_HALLMARK,
             title = "Hallmark",
             sourceLabel = "CURATED • NETWORK",
-            defaultOrder = 12,
+            defaultOrder = 9,
             mediaTypeHint = null,
             isDefaultEnabled = false,
             isUpcomingByDefault = false
@@ -438,13 +426,16 @@ data class HomeRailConfigItem(
         private val BUILTIN_SPEC_MAP: Map<String, CuratedHomeRailSpec> =
             ALL_BUILTIN_SPECS.associateBy { it.railId }
 
-        fun isBuiltinRailId(railId: String): Boolean =
-            railId in BUILTIN_SPEC_MAP || railId == BUILTIN_RECOMMENDED_FOR_YOU
+        fun isBuiltinRailId(railId: String): Boolean {
+            val canonical = canonicalizeRailId(railId)
+            return canonical in BUILTIN_SPEC_MAP || canonical == BUILTIN_RECOMMENDED_FOR_YOU
+        }
 
         fun isHomeEligibleRailId(railId: String): Boolean =
-            railId.trim() != BUILTIN_RECOMMENDED_FOR_YOU
+            canonicalizeRailId(railId) != BUILTIN_RECOMMENDED_FOR_YOU
 
-        fun curatedRailSpec(railId: String): CuratedHomeRailSpec? = BUILTIN_SPEC_MAP[railId]
+        fun curatedRailSpec(railId: String): CuratedHomeRailSpec? =
+            BUILTIN_SPEC_MAP[canonicalizeRailId(railId)]
 
         /**
          * Returns true when a rail is compatible with the active global media type ("show" or "movie").
@@ -496,7 +487,7 @@ data class CombinedWatchlistDefinition(
     val updatedAtMs: Long = System.currentTimeMillis()
 ) {
     companion object {
-        const val SOURCE_COMBINED: String = "combined"
+        const val SOURCE_COMBINED: String = "COMBINED"
         const val ID_PREFIX: String = "combined_"
     }
 }
@@ -645,8 +636,8 @@ object CombinedWatchlistEngine {
     ): String {
         val norm = source.trim().lowercase(Locale.US)
         return when {
-            norm == CombinedWatchlistDefinition.SOURCE_COMBINED ||
-                watchlistId.startsWith(CombinedWatchlistDefinition.ID_PREFIX) -> "Combined"
+            norm.equals(CombinedWatchlistDefinition.SOURCE_COMBINED, ignoreCase = true) ||
+                watchlistId.startsWith(CombinedWatchlistDefinition.ID_PREFIX) -> "COMBINED"
             norm == "trakt_vip" -> "Trakt VIP"
             norm == "trakt" || watchlistId == "trakt_watchlist" || watchlistId.startsWith("trakt_") -> "Trakt"
             isVseeBoxList || norm == "vseebox" || watchlistId.startsWith("vsee_list_") -> "vSeeBox"
@@ -697,16 +688,59 @@ object CombinedWatchlistEngine {
         return "${CombinedWatchlistDefinition.ID_PREFIX}${nowMs}_$slug"
     }
 
+    /**
+     * Returns true when [watchlistId] / [summary] represents a read-only or guarded source
+     * (Curated/Builtin, Trakt VIP, or Trakt when Trakt sync is inactive) that should not receive
+     * unintended one-way writes from a Combined Watchlist.
+     */
+    fun isGuardedReadOnlySource(
+        watchlistId: String,
+        summary: UnifiedWatchlistSummary? = null,
+        isTraktActive: Boolean = false
+    ): Boolean {
+        val normId = watchlistId.trim()
+        val normSource = summary?.source?.trim()?.lowercase(Locale.US).orEmpty()
+        if (HomeRailConfigItem.isBuiltinRailId(normId) || normSource in setOf("curated", "seasonal")) {
+            return true
+        }
+        if (normSource == "trakt_vip") return true
+        val isTraktSource = normSource == "trakt" || normId == "trakt_watchlist" || normId.startsWith("trakt_")
+        if (isTraktSource && !isTraktActive) return true
+        return false
+    }
+
+    /**
+     * Resolves the designated default source list ONLY (never silently falling back to mutating
+     * arbitrary non-default member lists or read-only/guarded sources).
+     */
     fun resolveTargetSourceListId(
         definition: CombinedWatchlistDefinition,
         availableListIds: Set<String>
     ): String? {
         val defaultId = definition.defaultSourceListId.trim()
-        if (defaultId.isNotEmpty() && (availableListIds.isEmpty() || defaultId in availableListIds)) {
-            return defaultId
+        if (defaultId.isEmpty()) return null
+        if (availableListIds.isNotEmpty() && defaultId !in availableListIds) return null
+        return defaultId
+    }
+
+    /**
+     * Builds an explicit provenance label naming all constituent source lists for a Combined Watchlist.
+     */
+    fun formatProvenanceLabel(
+        memberListIds: List<String>,
+        namesById: Map<String, String>,
+        defaultSourceListId: String? = null
+    ): String {
+        val memberNames = memberListIds.mapNotNull { id ->
+            namesById[id]?.takeIf { it.isNotBlank() }
         }
-        val firstAvailable = definition.memberListIds.firstOrNull { it in availableListIds }
-        return firstAvailable ?: defaultId.takeIf { it.isNotEmpty() }
+        val base = if (memberNames.isNotEmpty()) {
+            "COMBINED • ${memberNames.joinToString(" + ")}"
+        } else {
+            "COMBINED (${memberListIds.size} lists)"
+        }
+        val defaultName = defaultSourceListId?.let { namesById[it]?.takeIf { n -> n.isNotBlank() } }
+        return if (!defaultName.isNullOrBlank()) "$base (Default: $defaultName)" else base
     }
 
     fun encodeDefinitionsJson(definitions: List<CombinedWatchlistDefinition>): String {
@@ -868,7 +902,7 @@ data class EmberTitleDetail(
 data class EmberSearchResponse(
     val total: Int = 0,
     val page: Int = 1,
-    val per: Int = 40,
+    val per: Int = 20,
     val results: List<EmberCard> = emptyList(),
     val facets: EmberFacets = EmberFacets()
 )
@@ -2619,6 +2653,7 @@ data class EmberFilters(
             null -> sort ?: if (query.isBlank()) "popular" else "relevance"
         }
         add("sort" to apiSort)
+        add("per" to "20")
         if (page > 1) add("page" to page.toString())
     }
 

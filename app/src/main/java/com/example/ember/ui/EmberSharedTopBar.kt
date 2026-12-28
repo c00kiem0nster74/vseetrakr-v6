@@ -17,15 +17,21 @@ import androidx.compose.material.icons.filled.DashboardCustomize
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -44,6 +50,8 @@ import com.example.ui.components.LocalMainPaneEntryRequester
 import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.safeDirectionalFocus
 import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.tvLongPressOk
+import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrPersistentSearchBar
 import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.theme.TrakrIconToken
@@ -103,9 +111,11 @@ fun EmberSharedTopBar(
     downFocusRequester: FocusRequester? = null,
     resolveDownFocusRequester: (() -> FocusRequester?)? = null,
     entryLeafRequester: AttachedFocusRequester? = null,
-    suppressEntryFocus: Boolean = false
+    suppressEntryFocus: Boolean = false,
+    onResetFilters: (() -> Unit)? = null
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
+    var showClearFiltersDialog by remember { mutableStateOf(false) }
     val pillShape = TrakrStyle.PillShape
     val mainPaneEntry = LocalMainPaneEntryRequester.current
     val internalEntryLeaf = remember { AttachedFocusRequester() }
@@ -209,10 +219,16 @@ fun EmberSharedTopBar(
             }
 
             // Icon-only @filter chip with active numeric badge (no "Filters" text label)
+            // Long-pressing OK prompts to clear all active filters back to defaults.
             val filterFocusMod = when {
                 filterButtonAttachedRequester != null -> Modifier.attachSafeFocusRequester(filterButtonAttachedRequester)
                 filterButtonFocusRequester != null -> Modifier.focusRequester(filterButtonFocusRequester)
                 else -> Modifier
+            }
+            val filterLongPressMod = if (onResetFilters != null) {
+                Modifier.tvLongPressOk { showClearFiltersDialog = true }
+            } else {
+                Modifier
             }
             if (onOpenTraktFilters != null) {
                 TrakrIconOnlyChip(
@@ -223,7 +239,7 @@ fun EmberSharedTopBar(
                     badgeTestTag = filterBadgeTestTag,
                     isActive = activeFilterCount > 0,
                     testTag = "open_trakt_filters_button",
-                    modifier = filterFocusMod.then(downModifier)
+                    modifier = filterFocusMod.then(downModifier).then(filterLongPressMod)
                 )
             } else {
                 TrakrIconOnlyChip(
@@ -234,7 +250,7 @@ fun EmberSharedTopBar(
                     badgeTestTag = filterBadgeTestTag,
                     isActive = isInlineAdvancedFiltersExpanded || activeFilterCount > 0,
                     testTag = "filter_slider_toggle_button",
-                    modifier = filterFocusMod.then(downModifier)
+                    modifier = filterFocusMod.then(downModifier).then(filterLongPressMod)
                 )
             }
 
@@ -281,5 +297,50 @@ fun EmberSharedTopBar(
             }
         }
     }
+    }
+
+    if (showClearFiltersDialog && onResetFilters != null) {
+        val dialogBtnShape = RoundedCornerShape(12.dp)
+        AlertDialog(
+            onDismissRequest = { showClearFiltersDialog = false },
+            modifier = Modifier.testTag("clear_filters_confirm_dialog"),
+            title = {
+                Text(
+                    text = "Clear Filters?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Reset all active filters on this screen back to defaults?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showClearFiltersDialog = false },
+                    shape = dialogBtnShape,
+                    modifier = Modifier
+                        .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                        .testTag("clear_filters_confirm_no")
+                ) {
+                    Text("NO", fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearFiltersDialog = false
+                        onResetFilters()
+                    },
+                    shape = dialogBtnShape,
+                    modifier = Modifier
+                        .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                        .testTag("clear_filters_confirm_yes")
+                ) {
+                    Text("YES", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }

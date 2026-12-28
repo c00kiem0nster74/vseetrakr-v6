@@ -632,6 +632,8 @@ fun EmberTitleOverlay(
             ultraWatchNextEnabled = ultraWatchNextEnabled,
             selectedReview = selectedShowOverviewReview,
             onSelectReview = { selectedShowOverviewReview = it },
+            isOnWatchlist = containingWatchlistIds.isNotEmpty(),
+            onOpenWatchlists = { showWatchlistModal = true },
             handleBack = false
         )
     }
@@ -907,7 +909,7 @@ private fun TvShowReferenceDetailLayout(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = TrakrStyle.TopBarHeight)
+                .height(TrakrStyle.TopBarHeight)
                 .tvTopBarClockSafeArea()
                 .focusGroup()
                 .testTag("show_detail_header_bar"),
@@ -1089,7 +1091,7 @@ private fun TvShowReferenceDetailLayout(
                                     )
                                     val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
                                     Text(
-                                        text = "IMDb $imdbScoreText$votesSuffix",
+                                        text = "$imdbScoreText$votesSuffix",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
@@ -2383,7 +2385,7 @@ private fun ConsolidatedTitleImdbInfoRow(
                             )
                             val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
                             Text(
-                                text = "IMDb $imdbScoreText$votesSuffix",
+                                text = "$imdbScoreText$votesSuffix",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,

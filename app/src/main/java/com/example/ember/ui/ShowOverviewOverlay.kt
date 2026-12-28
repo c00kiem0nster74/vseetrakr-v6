@@ -38,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import com.example.ui.theme.TrakrIconToken
+import com.example.ui.theme.TrakrOriginatingServiceBadge
 import com.example.ui.theme.TrakrStyle
 import com.example.ui.theme.TrakrStyleIcon
 import androidx.compose.runtime.Composable
@@ -93,6 +94,8 @@ fun ShowOverviewOverlay(
     ultraWatchNextEnabled: Boolean = true,
     selectedReview: com.example.data.repository.UserReviewItem? = null,
     onSelectReview: ((com.example.data.repository.UserReviewItem?) -> Unit)? = null,
+    isOnWatchlist: Boolean = false,
+    onOpenWatchlists: (() -> Unit)? = null,
     handleBack: Boolean = true,
     modifier: Modifier = Modifier
 ) {
@@ -155,6 +158,14 @@ fun ShowOverviewOverlay(
             .sortedWith(compareBy<EpisodeCastMember> { it.order }.thenBy { it.id })
     }
 
+    val resolvedOriginatingService = remember(header?.originatingService, header?.usStreamingServices, detail?.services, card) {
+        header?.originatingService?.takeIf { it.isNotBlank() }
+            ?: com.example.ember.StreamingServiceCatalog.resolveOriginatingService(
+                networks = card.networks,
+                services = header?.usStreamingServices.orEmpty() + detail?.services.orEmpty() + card.services
+            ).ifBlank { card.originatingService() }
+    }
+
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier
@@ -165,13 +176,19 @@ fun ShowOverviewOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = TrakrStyle.TopBarTopPadding,
+                    bottom = 16.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top Bar: Back + Show Title + Ratings (clear of top-right clock)
+            // Top Bar vertically centered with GlobalClockOverlay (top=12.dp, height=38.dp)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(TrakrStyle.TopBarHeight)
                     .tvTopBarClockSafeArea()
                     .focusGroup(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -183,24 +200,36 @@ fun ShowOverviewOverlay(
                     testTag = "show_overview_back_button",
                     focusRequester = backFocusRequester
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = card.title,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("show_overview_title")
+                Text(
+                    text = card.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .testTag("show_overview_title")
+                )
+                if (resolvedOriginatingService.isNotBlank()) {
+                    TrakrOriginatingServiceBadge(
+                        serviceName = resolvedOriginatingService,
+                        testTag = "show_overview_originating_service"
                     )
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
                     Text(
-                        text = "Show Overview",
-                        style = MaterialTheme.typography.labelMedium,
+                        text = "Overview",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         softWrap = false,
-                        overflow = TextOverflow.Ellipsis
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -325,13 +354,13 @@ fun ShowOverviewOverlay(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Star,
-                                                contentDescription = "IMDb rating",
+                                                contentDescription = "Rating",
                                                 tint = TitleImdbGold,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
                                             Text(
-                                                text = "IMDb $imdbScoreText$votesSuffix",
+                                                text = "$imdbScoreText$votesSuffix",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 color = MaterialTheme.colorScheme.onSurface,
@@ -357,27 +386,46 @@ fun ShowOverviewOverlay(
                         }
 
                         // Genres & Networks
-                        if (card.genres.isNotEmpty()) {
-                            Text(
-                                text = card.genres.joinToString(" • "),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.testTag("show_overview_genres")
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (card.genres.isNotEmpty()) {
+                                Text(
+                                    text = card.genres.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("show_overview_genres")
+                                )
+                            }
+                            val networks = card.networks.filter { it.isNotBlank() }.distinct()
+                            if (networks.isNotEmpty()) {
+                                Text(
+                                    text = "Network: ${networks.joinToString(" • ")}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("show_overview_networks")
+                                )
+                            }
                         }
-                        val networks = card.networks.filter { it.isNotBlank() }.distinct()
-                        if (networks.isNotEmpty()) {
-                            Text(
-                                text = "Network: ${networks.joinToString(" • ")}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("show_overview_networks")
-                            )
-                        }
+
+                        // Synopsis directly in Hero Bar (matching Title Detail hero format/layout)
+                        Text(
+                            text = fullSynopsis,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("show_overview_synopsis")
+                        )
                     }
 
-                    // Series-Level Launch Control (resolved single Play Next / UNAVAILABLE) + Personal Rating Chip
+                    // Action Chips Row flush with poster bottom: Watchlist icon pill BEFORE Play Next chip
                     val overviewPlayTarget = remember(
                         onWatchNextHeat,
                         heatWatchNextEnabled,
@@ -396,7 +444,50 @@ fun ShowOverviewOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusGroup()
+                                .testTag("show_overview_action_row")
                         ) {
+                            if (onOpenWatchlists != null) {
+                                val watchlistPillShape = RoundedCornerShape(18.dp)
+                                Surface(
+                                    onClick = onOpenWatchlists,
+                                    shape = watchlistPillShape,
+                                    color = if (isOnWatchlist) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isOnWatchlist) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier
+                                        .height(UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP)
+                                        .tvSelectionOutline(shape = watchlistPillShape, focusScale = 1.0f)
+                                        .testTag("show_overview_watchlist_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        TrakrStyleIcon(
+                                            token = if (isOnWatchlist) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
+                                            contentDescription = if (isOnWatchlist) "Manage watchlists" else "Add to watchlist",
+                                            tint = if (isOnWatchlist) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (isOnWatchlist) "Saved" else "Watchlist",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
                             VodPlayActionButton(
                                 playTarget = overviewPlayTarget,
                                 label = "Play Next",
@@ -422,33 +513,7 @@ fun ShowOverviewOverlay(
                 }
             }
 
-            // Full Synopsis Card (below hero bar so hero action chips align flush with 192dp poster bottom)
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Synopsis",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = fullSynopsis,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("show_overview_synopsis")
-                    )
-                }
-            }
-
-            // Main Cast Section (clickable cast profile chips moved here from Detail-Shows hero)
+            // Main Cast Section with Portrait Headshots (matching Movie Details)
             if (orderedMainCast.isNotEmpty()) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -463,7 +528,7 @@ fun ShowOverviewOverlay(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(vertical = 2.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -475,7 +540,7 @@ fun ShowOverviewOverlay(
                             key = { "overview_main_${it.id}_${it.name}_${it.order}" }
                         ) { member ->
                             val tag = "show_overview_cast_chip_${member.name.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}"
-                            TitleCastChip(
+                            MovieCastPortraitCard(
                                 member = member,
                                 testTag = tag,
                                 onClick = { onOpenPersonProfile(member.id, member.name, member.profileUrl) }
@@ -511,7 +576,7 @@ fun ShowOverviewOverlay(
                             key = { "overview_guest_${it.id}_${it.name}_${it.order}" }
                         ) { member ->
                             val tag = "show_overview_guest_chip_${member.name.lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_")}"
-                            TitleCastChip(
+                            MovieCastPortraitCard(
                                 member = member,
                                 testTag = tag,
                                 onClick = { onOpenPersonProfile(member.id, member.name, member.profileUrl) }

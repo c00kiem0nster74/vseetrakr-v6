@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.ember.EmberUiState
+import com.example.ember.VoiceSearchHelper
 import com.example.ui.BrandEmblemRole
 import com.example.ui.StyleKitEmblem
 import com.example.ui.StyleKitIcon
@@ -142,7 +143,14 @@ fun EmberSettingsScreen(
     onSwitchGoogleAccount: (Context) -> Unit = onSignInGoogle,
     onAddLinkedEmail: (String) -> Unit = {},
     onSwitchActiveEmail: (String) -> Unit = {},
-    onUnlinkEmail: (String) -> Unit = {}
+    onUnlinkEmail: (String) -> Unit = {},
+    onSetPreferredVoiceApp: (String?) -> Unit = {},
+    onResetPreferredVoiceApp: () -> Unit = {},
+    onImportFromGoogleDrive: () -> Unit = {},
+    onExportToGoogleDrive: (String, String) -> Unit = { _, _ -> },
+    onSetProfileAvatar: (String, String?) -> Unit = { _, _ -> },
+    onStartAvatarQrServer: (String) -> Unit = {},
+    onImportAvatarFromGoogleDrive: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val settingsListState = rememberLazyListState()
@@ -1048,7 +1056,8 @@ fun EmberSettingsScreen(
                                                             colorHex = profile.avatarColorHex,
                                                             size = 38.dp,
                                                             isKidsProfile = profile.isKidsProfile,
-                                                            isPinProtected = profile.isPinProtected
+                                                            isPinProtected = profile.isPinProtected,
+                                                            avatarUrl = state.profileAvatarUrls[profile.id]
                                                         )
                                                         Column(modifier = Modifier.weight(1f)) {
                                                             Text(
@@ -1074,6 +1083,7 @@ fun EmberSettingsScreen(
                                                         if (!isActive) {
                                                             OutlinedButton(
                                                                 onClick = { onSelectProfile(profile) },
+                                                                shape = RoundedCornerShape(10.dp),
                                                                 modifier = Modifier
                                                                     .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
                                                                     .testTag("settings_profile_switch_${profile.id}")
@@ -1084,6 +1094,7 @@ fun EmberSettingsScreen(
                                                         if (!profile.isPrimary) {
                                                             OutlinedButton(
                                                                 onClick = { onSetProfileKidsMode(profile.id, !profile.isKidsProfile) },
+                                                                shape = RoundedCornerShape(10.dp),
                                                                 modifier = Modifier
                                                                     .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
                                                                     .testTag("settings_profile_kids_toggle_${profile.id}")
@@ -1093,6 +1104,7 @@ fun EmberSettingsScreen(
                                                         }
                                                         OutlinedButton(
                                                             onClick = { editingSettingsProfile = profile },
+                                                            shape = RoundedCornerShape(10.dp),
                                                             modifier = Modifier
                                                                 .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
                                                                 .testTag("settings_profile_edit_${profile.id}")
@@ -1102,6 +1114,7 @@ fun EmberSettingsScreen(
                                                         if (!profile.isPrimary) {
                                                             OutlinedButton(
                                                                 onClick = { onDeleteProfile(profile.id) },
+                                                                shape = RoundedCornerShape(10.dp),
                                                                 modifier = Modifier
                                                                     .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
                                                                     .testTag("settings_profile_delete_${profile.id}")
@@ -1120,6 +1133,7 @@ fun EmberSettingsScreen(
                                         ) {
                                             Button(
                                                 onClick = { showCreateProfileDialog = true },
+                                                shape = RoundedCornerShape(12.dp),
                                                 modifier = Modifier
                                                     .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
                                                     .testTag("settings_create_profile_button")
@@ -1128,6 +1142,7 @@ fun EmberSettingsScreen(
                                             }
                                             OutlinedButton(
                                                 onClick = onOpenProfilePicker,
+                                                shape = RoundedCornerShape(12.dp),
                                                 modifier = Modifier
                                                     .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
                                                     .testTag("settings_open_whos_watching_button")
@@ -1140,24 +1155,133 @@ fun EmberSettingsScreen(
 
                                 "importer" -> {
                                     Text(
-                                        text = "Import watchlists from Trakt.tv, IMDb CSV, Letterboxd CSV, Watch on vSeeBox, or Custom JSON/CSV using a local PIN-protected port 8080 phone upload server.",
+                                        text = "Import or export watchlists using Google Drive (when signed in) or the local PIN-protected port 8080 QR companion upload server for IMDb CSV, Letterboxd CSV, Trakt.tv, Watch on vSeeBox, or Custom JSON/CSV.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    Button(
-                                        onClick = onOpenImportOverlay,
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
-                                            .testTag("settings_open_import_button")
+                                    val defaultExportList = state.unifiedWatchlists.firstOrNull {
+                                        !com.example.ember.CombinedWatchlistEngine.isGuardedReadOnlySource(
+                                            watchlistId = it.id,
+                                            summary = it,
+                                            isTraktActive = state.isTraktConnected
+                                        )
+                                    } ?: state.unifiedWatchlists.firstOrNull()
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        StyleKitIcon(StyleKitIconToken.UPLOAD_FILE, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Open Watchlist Importer")
+                                        Button(
+                                            onClick = onOpenImportOverlay,
+                                            shape = RoundedCornerShape(24.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                .testTag("settings_open_import_button")
+                                        ) {
+                                            StyleKitIcon(StyleKitIconToken.UPLOAD_FILE, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Open Watchlist Importer")
+                                        }
+                                        OutlinedButton(
+                                            onClick = onImportFromGoogleDrive,
+                                            enabled = !state.isGoogleDriveBusy,
+                                            shape = RoundedCornerShape(24.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                .testTag("settings_google_drive_import_button")
+                                        ) {
+                                            Text(if (state.isGoogleDriveBusy) "Working…" else "Import from Google Drive")
+                                        }
+                                        if (defaultExportList != null) {
+                                            OutlinedButton(
+                                                onClick = { onExportToGoogleDrive(defaultExportList.id, "json") },
+                                                enabled = !state.isGoogleDriveBusy,
+                                                shape = RoundedCornerShape(24.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                                    .testTag("settings_google_drive_export_button")
+                                            ) {
+                                                Text("Export \"${defaultExportList.cleanName}\" to Drive")
+                                            }
+                                        }
+                                    }
+                                    if (!state.googleDriveStatusMessage.isNullOrBlank()) {
+                                        Text(
+                                            text = state.googleDriveStatusMessage,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.testTag("settings_google_drive_status")
+                                        )
                                     }
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // 1B. Voice Search App Selector (with automatic fallback to System Default)
+        item(key = "settings_voice_search_app") {
+            val installedVoiceApps = remember(context) {
+                VoiceSearchHelper.getInstalledVoiceApps(context)
+            }
+            val selectedVoicePkg = state.preferredVoiceAppPackage?.trim().takeIf { !it.isNullOrBlank() }
+            val chipShape = RoundedCornerShape(10.dp)
+            SettingsCard(
+                title = "Voice Search App",
+                modifier = Modifier.testTag("settings_voice_app_card")
+            ) {
+                Text(
+                    text = "Choose which installed speech recognizer app handles the search bar microphone. If unavailable on your box, vSeeTrakr automatically falls back to the system voice recognizer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedVoicePkg == null,
+                        onClick = onResetPreferredVoiceApp,
+                        shape = chipShape,
+                        label = { Text("System Default") },
+                        modifier = Modifier
+                            .tvSelectionOutline(shape = chipShape, focusScale = 1.0f)
+                            .testTag("settings_voice_app_system_default")
+                    )
+                    installedVoiceApps.forEach { app ->
+                        val isSelected = selectedVoicePkg == app.packageName
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSetPreferredVoiceApp(app.packageName) },
+                            shape = chipShape,
+                            label = { Text(app.label) },
+                            modifier = Modifier
+                                .tvSelectionOutline(shape = chipShape, focusScale = 1.0f)
+                                .testTag("settings_voice_app_${app.packageName}")
+                        )
+                    }
+                }
+                if (installedVoiceApps.isEmpty()) {
+                    Text(
+                        text = "No dedicated third-party voice apps detected — System Default recognizer will be used.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (selectedVoicePkg != null) {
+                    OutlinedButton(
+                        onClick = onResetPreferredVoiceApp,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 44.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(12.dp), focusScale = 1.0f)
+                            .testTag("settings_voice_app_reset")
+                    ) {
+                        Text("Reset to System Default")
                     }
                 }
             }
@@ -1627,6 +1751,23 @@ fun EmberSettingsScreen(
         val target = editingSettingsProfile
         ProfileEditorDialog(
             existingProfile = target,
+            currentAvatarUrl = target?.let { state.profileAvatarUrls[it.id] },
+            googleAccountPhotoUrl = state.googleUser?.photoUrl,
+            importServerState = state.importServerState,
+            googleDriveStatusMessage = state.googleDriveStatusMessage,
+            isGoogleDriveBusy = state.isGoogleDriveBusy,
+            onSetProfileAvatar = { urlOrPath ->
+                val targetId = target?.id ?: state.activeProfileId
+                onSetProfileAvatar(targetId, urlOrPath)
+            },
+            onStartAvatarQrServer = {
+                val targetId = target?.id ?: state.activeProfileId
+                onStartAvatarQrServer(targetId)
+            },
+            onImportAvatarFromGoogleDrive = {
+                val targetId = target?.id ?: state.activeProfileId
+                onImportAvatarFromGoogleDrive(targetId)
+            },
             onSave = { name, colorHex, initials, pin, isKids, askOnStartup ->
                 onSaveProfile(target?.id, name, colorHex, initials, pin, isKids, askOnStartup)
                 showCreateProfileDialog = false

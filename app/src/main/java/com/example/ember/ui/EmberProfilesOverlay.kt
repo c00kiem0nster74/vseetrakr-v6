@@ -69,6 +69,10 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -80,10 +84,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.local.UserProfileEntity
+import com.example.data.remote.LocalImportServerState
+import com.example.data.remote.QrCodeGenerator
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
+import java.io.File
 
 /**
  * Safely parses a hex color string like `#6366F1` into a Compose [Color].
@@ -105,9 +114,21 @@ fun ProfileAvatarBadge(
     isPinProtected: Boolean = false,
     isFocused: Boolean = false,
     ringWidth: Dp = (size.value * 0.055f).dp.coerceIn(2.2.dp, 4.5.dp),
+    avatarUrl: String? = null,
     modifier: Modifier = Modifier
 ) {
     val ringColor = parseProfileColor(colorHex)
+    val context = LocalContext.current
+    val normalizedAvatar = avatarUrl?.trim()?.takeIf { it.isNotBlank() }
+    var imageLoadFailed by remember(normalizedAvatar) { mutableStateOf(false) }
+    val imageModel = remember(normalizedAvatar) {
+        when {
+            normalizedAvatar == null -> null
+            normalizedAvatar.startsWith("/") -> File(normalizedAvatar)
+            else -> normalizedAvatar
+        }
+    }
+
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
@@ -144,6 +165,21 @@ fun ProfileAvatarBadge(
                     letterSpacing = 0.5.sp,
                     maxLines = 1
                 )
+                if (imageModel != null && !imageLoadFailed) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(imageModel)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "Profile avatar",
+                        contentScale = ContentScale.Crop,
+                        onError = { imageLoadFailed = true },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .testTag("profile_avatar_custom_image")
+                    )
+                }
             }
         }
         if (isPinProtected) {
@@ -213,7 +249,15 @@ fun WhosWatchingOverlay(
     ) -> Unit,
     onDeleteProfile: (String) -> Unit,
     onOpenProfileSettings: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    profileAvatarUrls: Map<String, String> = emptyMap(),
+    googleAccountPhotoUrl: String? = null,
+    importServerState: LocalImportServerState = LocalImportServerState(),
+    googleDriveStatusMessage: String? = null,
+    isGoogleDriveBusy: Boolean = false,
+    onSetProfileAvatar: (profileId: String, avatarUrlOrPath: String?) -> Unit = { _, _ -> },
+    onStartAvatarQrServer: (profileId: String) -> Unit = {},
+    onImportAvatarFromGoogleDrive: (profileId: String) -> Unit = {}
 ) {
     var isEditMode by remember { mutableStateOf(false) }
     var editingProfile by remember { mutableStateOf<UserProfileEntity?>(null) }
@@ -296,6 +340,7 @@ fun WhosWatchingOverlay(
                         }
                         WhosWatchingProfileAvatarItem(
                             profile = profile,
+                            avatarUrl = profileAvatarUrls[profile.id],
                             isActive = profile.id == activeProfileId,
                             isEditMode = isEditMode,
                             isTraktConnected = profileTraktConnectedMap[profile.id] == true,
@@ -410,6 +455,7 @@ fun WhosWatchingOverlay(
     if (pendingPinProfile != null) {
         ProfilePinPromptDialog(
             profile = pendingPinProfile,
+            avatarUrl = profileAvatarUrls[pendingPinProfile.id],
             errorMessage = pinErrorMessage,
             onSubmitPin = onSubmitPin,
             onDismiss = onDismissPin
@@ -421,6 +467,23 @@ fun WhosWatchingOverlay(
         val target = editingProfile
         ProfileEditorDialog(
             existingProfile = target,
+            currentAvatarUrl = target?.let { profileAvatarUrls[it.id] },
+            googleAccountPhotoUrl = googleAccountPhotoUrl,
+            importServerState = importServerState,
+            googleDriveStatusMessage = googleDriveStatusMessage,
+            isGoogleDriveBusy = isGoogleDriveBusy,
+            onSetProfileAvatar = { urlOrPath ->
+                val targetId = target?.id ?: activeProfileId
+                onSetProfileAvatar(targetId, urlOrPath)
+            },
+            onStartAvatarQrServer = {
+                val targetId = target?.id ?: activeProfileId
+                onStartAvatarQrServer(targetId)
+            },
+            onImportAvatarFromGoogleDrive = {
+                val targetId = target?.id ?: activeProfileId
+                onImportAvatarFromGoogleDrive(targetId)
+            },
             onSave = { name, colorHex, initials, pin, isKids, askOnStartup ->
                 onSaveProfile(target?.id, name, colorHex, initials, pin, isKids, askOnStartup)
                 showCreateEditor = false
@@ -443,6 +506,7 @@ fun WhosWatchingOverlay(
 @Composable
 private fun WhosWatchingProfileAvatarItem(
     profile: UserProfileEntity,
+    avatarUrl: String? = null,
     isActive: Boolean,
     isEditMode: Boolean,
     isTraktConnected: Boolean,
@@ -477,7 +541,8 @@ private fun WhosWatchingProfileAvatarItem(
                 isKidsProfile = profile.isKidsProfile,
                 isPinProtected = profile.isPinProtected,
                 isFocused = isFocused,
-                ringWidth = 4.dp
+                ringWidth = 4.dp,
+                avatarUrl = avatarUrl
             )
             if (isEditMode) {
                 Box(
@@ -631,7 +696,8 @@ fun ProfilePinPromptDialog(
     profile: UserProfileEntity,
     errorMessage: String?,
     onSubmitPin: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    avatarUrl: String? = null
 ) {
     var entered by remember(profile.id) { mutableStateOf("") }
 
@@ -700,7 +766,8 @@ fun ProfilePinPromptDialog(
                     initials = profile.avatarInitials,
                     colorHex = profile.avatarColorHex,
                     size = 56.dp,
-                    isPinProtected = true
+                    isPinProtected = true,
+                    avatarUrl = avatarUrl
                 )
                 Text(
                     text = "Enter PIN for ${profile.name}",
@@ -776,6 +843,7 @@ fun ProfilePinPromptDialog(
 
                 TextButton(
                     onClick = onDismiss,
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
                         .testTag("pin_cancel_button")
@@ -845,7 +913,15 @@ fun ProfileEditorDialog(
         askOnStartup: Boolean
     ) -> Unit,
     onDelete: (() -> Unit)?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    currentAvatarUrl: String? = null,
+    googleAccountPhotoUrl: String? = null,
+    importServerState: LocalImportServerState = LocalImportServerState(),
+    googleDriveStatusMessage: String? = null,
+    isGoogleDriveBusy: Boolean = false,
+    onSetProfileAvatar: (String?) -> Unit = {},
+    onStartAvatarQrServer: () -> Unit = {},
+    onImportAvatarFromGoogleDrive: () -> Unit = {}
 ) {
     val isPrimary = existingProfile?.isPrimary == true
     var name by remember(existingProfile?.id) { mutableStateOf(existingProfile?.name.orEmpty()) }
@@ -856,6 +932,20 @@ fun ProfileEditorDialog(
     var pinCode by remember(existingProfile?.id) { mutableStateOf(existingProfile?.pinCode.orEmpty()) }
     var isKidsProfile by remember(existingProfile?.id) { mutableStateOf(existingProfile?.isKidsProfile == true) }
     var askOnStartup by remember(existingProfile?.id) { mutableStateOf(existingProfile?.askOnStartup == true) }
+    var showLinkedUrlInput by remember(existingProfile?.id) { mutableStateOf(false) }
+    var linkedUrlDraft by remember(existingProfile?.id, currentAvatarUrl) {
+        mutableStateOf(
+            if (currentAvatarUrl?.startsWith("http", ignoreCase = true) == true) currentAvatarUrl else ""
+        )
+    }
+    var showQrUploadPanel by remember(existingProfile?.id) { mutableStateOf(false) }
+    val avatarProfileId = existingProfile?.id ?: UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID
+    val avatarQrUrl = remember(importServerState, avatarProfileId) {
+        importServerState.buildAvatarUploadUrl(avatarProfileId)
+    }
+    val avatarQrBitmap = remember(avatarQrUrl) {
+        if (avatarQrUrl.isNotBlank()) QrCodeGenerator.generateQrBitmap(avatarQrUrl, sizePx = 220) else null
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -867,7 +957,7 @@ fun ProfileEditorDialog(
             color = Color(0xFF121725),
             border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.2f)),
             modifier = Modifier
-                .widthIn(min = 440.dp, max = 580.dp)
+                .widthIn(min = 440.dp, max = 600.dp)
                 .padding(24.dp)
                 .testTag("profile_editor_dialog")
         ) {
@@ -886,7 +976,8 @@ fun ProfileEditorDialog(
                         colorHex = selectedColor,
                         size = 56.dp,
                         isKidsProfile = isKidsProfile,
-                        isPinProtected = pinCode.length == 4
+                        isPinProtected = pinCode.length == 4,
+                        avatarUrl = currentAvatarUrl
                     )
                     Column {
                         Text(
@@ -945,6 +1036,7 @@ fun ProfileEditorDialog(
                     if (pinCode.isNotEmpty()) {
                         OutlinedButton(
                             onClick = { pinCode = "" },
+                            shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
@@ -952,6 +1044,210 @@ fun ProfileEditorDialog(
                                 .testTag("profile_editor_clear_pin_button")
                         ) {
                             Text("Clear PIN", color = Color.White)
+                        }
+                    }
+                }
+
+                // Custom Profile Avatar Source Picker
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Profile Avatar",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFCBD5E1)
+                    )
+                    val optionShape = RoundedCornerShape(12.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                showLinkedUrlInput = false
+                                showQrUploadPanel = false
+                                onSetProfileAvatar(null)
+                            },
+                            shape = optionShape,
+                            border = BorderStroke(
+                                1.dp,
+                                if (currentAvatarUrl.isNullOrBlank()) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.28f)
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .tvSelectionOutline(shape = optionShape, focusScale = 1.0f)
+                                .testTag("avatar_option_initials")
+                        ) {
+                            Text("Initials", color = Color.White)
+                        }
+
+                        if (!googleAccountPhotoUrl.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    showLinkedUrlInput = false
+                                    showQrUploadPanel = false
+                                    onSetProfileAvatar(googleAccountPhotoUrl)
+                                },
+                                shape = optionShape,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (currentAvatarUrl == googleAccountPhotoUrl) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.28f)
+                                ),
+                                modifier = Modifier
+                                    .heightIn(min = 44.dp)
+                                    .tvSelectionOutline(shape = optionShape, focusScale = 1.0f)
+                                    .testTag("avatar_option_google")
+                            ) {
+                                Text("Google Photo", color = Color.White)
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                showLinkedUrlInput = !showLinkedUrlInput
+                                showQrUploadPanel = false
+                            },
+                            shape = optionShape,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .tvSelectionOutline(shape = optionShape, focusScale = 1.0f)
+                                .testTag("avatar_option_linked_url")
+                        ) {
+                            Text("Linked URL", color = Color.White)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                showLinkedUrlInput = false
+                                showQrUploadPanel = true
+                                onStartAvatarQrServer()
+                            },
+                            shape = optionShape,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .tvSelectionOutline(shape = optionShape, focusScale = 1.0f)
+                                .testTag("avatar_option_qr")
+                        ) {
+                            Text("Upload via QR", color = Color.White)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                showLinkedUrlInput = false
+                                showQrUploadPanel = true
+                                onImportAvatarFromGoogleDrive()
+                            },
+                            enabled = !isGoogleDriveBusy,
+                            shape = optionShape,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .tvSelectionOutline(shape = optionShape, focusScale = 1.0f)
+                                .testTag("avatar_option_drive")
+                        ) {
+                            Text(if (isGoogleDriveBusy) "Importing…" else "Google Drive", color = Color.White)
+                        }
+                    }
+
+                    if (!googleDriveStatusMessage.isNullOrBlank()) {
+                        Text(
+                            text = googleDriveStatusMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF93C5FD),
+                            modifier = Modifier.testTag("avatar_drive_status_text")
+                        )
+                    }
+
+                    if (showLinkedUrlInput) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = linkedUrlDraft,
+                                onValueChange = { linkedUrlDraft = it.trim() },
+                                label = { Text("Image URL (https://…)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("avatar_linked_url_input")
+                            )
+                            Button(
+                                onClick = {
+                                    val clean = linkedUrlDraft.trim()
+                                    if (clean.startsWith("http://", ignoreCase = true) ||
+                                        clean.startsWith("https://", ignoreCase = true)
+                                    ) {
+                                        onSetProfileAvatar(clean)
+                                        showLinkedUrlInput = false
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(12.dp), focusScale = 1.0f)
+                                    .testTag("avatar_linked_url_apply_button")
+                            ) {
+                                Text("Apply")
+                            }
+                        }
+                    }
+
+                    if (showQrUploadPanel && (importServerState.isRunning || avatarQrUrl.isNotBlank())) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF0B101D),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("avatar_qr_upload_panel")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (avatarQrBitmap != null) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.White,
+                                        modifier = Modifier.size(110.dp)
+                                    ) {
+                                        Image(
+                                            bitmap = avatarQrBitmap.asImageBitmap(),
+                                            contentDescription = "Scan QR to upload profile avatar",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(6.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "Phone Companion Avatar Upload",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Scan the QR code from your phone on the same Wi-Fi to upload a PNG/JPG/WebP avatar.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color(0xFF94A3B8)
+                                    )
+                                    if (avatarQrUrl.isNotBlank()) {
+                                        Text(
+                                            text = "$avatarQrUrl  •  PIN: ${importServerState.pin}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF34D399)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1048,6 +1344,7 @@ fun ProfileEditorDialog(
                     if (onDelete != null) {
                         OutlinedButton(
                             onClick = onDelete,
+                            shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, Color(0xFFEF4444)),
                             modifier = Modifier
                                 .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
@@ -1064,6 +1361,7 @@ fun ProfileEditorDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         TextButton(
                             onClick = onDismiss,
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
                                 .testTag("profile_editor_cancel_button")
@@ -1082,6 +1380,7 @@ fun ProfileEditorDialog(
                                 )
                             },
                             enabled = name.trim().isNotEmpty(),
+                            shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                             modifier = Modifier
                                 .tvSelectionOutline(shape = RoundedCornerShape(12.dp))

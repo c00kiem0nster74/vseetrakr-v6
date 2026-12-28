@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -436,6 +437,10 @@ internal fun EmberHomeRailsManagerSection(
     }
     val enabledRails = remember(resolvedConfigs) { resolvedConfigs.filter { it.isEnabled } }
     val availableRails = remember(resolvedConfigs) { resolvedConfigs.filter { !it.isEnabled } }
+    val availableSourceGroups = remember(availableRails) {
+        groupAvailableWatchlistsBySource(availableRails)
+    }
+    var activeAvailableSourceKey by remember { mutableStateOf<String?>(null) }
     val effectiveDefaultStartupId = remember(defaultStartupWatchlistId, enabledRails) {
         val clean = defaultStartupWatchlistId.trim()
         if (clean.isNotEmpty() && enabledRails.any { it.railId == clean }) clean else ""
@@ -733,44 +738,19 @@ internal fun EmberHomeRailsManagerSection(
                         )
                     }
                 }
-                if (availableRails.isNotEmpty()) {
+                if (availableSourceGroups.isNotEmpty()) {
                     Text(
-                        text = "Available Watchlists (${availableRails.size})",
+                        text = "Available Watchlists by Source (${availableRails.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.padding(top = 8.dp)
                     )
-                    availableRails.forEach { rail ->
-                        androidx.compose.runtime.key("embedded_avail_${rail.railId}") {
-                            val switchKey = "switch_${rail.railId}"
-                            val exploreKey = "explore_${rail.railId}"
-                            val switchRequester = remember(switchKey) { controlRequesters.getOrPut(switchKey) { FocusRequester() } }
-                            val exploreRequester = remember(exploreKey) { controlRequesters.getOrPut(exploreKey) { FocusRequester() } }
-                            HomeRailConfigRow(
-                                rail = rail,
-                                rankNumber = null,
-                                canMoveUp = false,
-                                canMoveDown = false,
-                                upFocusRequester = null,
-                                downFocusRequester = null,
-                                switchFocusRequester = switchRequester,
-                                exploreFocusRequester = exploreRequester,
-                                onMoveUp = {},
-                                onMoveDown = {},
-                                onToggle = { enabled ->
-                                    pendingFocusKey = switchKey
-                                    pendingScrollRailId = rail.railId
-                                    pendingScrollToTop = false
-                                    pendingBeforeSignature = combinedOrderSignature
-                                    pendingFocusTick++
-                                    onToggleWatchlistOnHome(rail.railId, enabled)
-                                },
-                                onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
-                                    { onOpenBuiltinRail(rail.railId) }
-                                } else null
-                            )
-                        }
+                    availableSourceGroups.forEach { group ->
+                        AvailableSourceGroupCard(
+                            group = group,
+                            onClick = { activeAvailableSourceKey = group.sourceKey }
+                        )
                     }
                 }
                 if (state.smartLists.isNotEmpty()) {
@@ -804,6 +784,19 @@ internal fun EmberHomeRailsManagerSection(
                             onOpenBuiltin = null
                         )
                     }
+                }
+            }
+            activeAvailableSourceKey?.let { key ->
+                val group = availableSourceGroups.firstOrNull { it.sourceKey == key }
+                if (group != null) {
+                    AvailableSourceGroupDialog(
+                        group = group,
+                        onToggleWatchlistOnHome = onToggleWatchlistOnHome,
+                        onOpenBuiltinRail = onOpenBuiltinRail,
+                        onDismiss = { activeAvailableSourceKey = null }
+                    )
+                } else {
+                    activeAvailableSourceKey = null
                 }
             }
             return
@@ -1062,27 +1055,196 @@ internal fun EmberHomeRailsManagerSection(
                 }
             }
 
-            // Available (Disabled) Watchlists Section
-            if (availableRails.isNotEmpty()) {
+            // Available (Disabled) Watchlists Grouped by Source
+            if (availableSourceGroups.isNotEmpty()) {
                 item(key = "header_available_rails") {
                     Text(
-                        text = "Available Watchlists (${availableRails.size})",
+                        text = "Available Watchlists by Source (${availableRails.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground,
                         modifier = Modifier.padding(top = 10.dp)
                     )
                 }
-                itemsIndexed(availableRails, key = { _, rail -> "avail_${rail.railId}" }) { availIdx, rail ->
-                    val switchKey = "switch_${rail.railId}"
-                    val exploreKey = "explore_${rail.railId}"
-                    val switchRequester = remember(switchKey) { controlRequesters.getOrPut(switchKey) { FocusRequester() } }
-                    val exploreRequester = remember(exploreKey) { controlRequesters.getOrPut(exploreKey) { FocusRequester() } }
-                    val availableBaseIdx = 2 + (if (enabledRails.isEmpty()) 1 else enabledRails.size) + 1
-                    val prevAvailId = availableRails.getOrNull(availIdx - 1)?.railId
-                    val nextAvailId = availableRails.getOrNull(availIdx + 1)?.railId
-                    val lastEnabledId = enabledRails.lastOrNull()?.railId
+                items(availableSourceGroups, key = { "avail_src_${it.sourceKey}" }) { group ->
+                    AvailableSourceGroupCard(
+                        group = group,
+                        onClick = { activeAvailableSourceKey = group.sourceKey }
+                    )
+                }
+            }
+        }
 
+        activeAvailableSourceKey?.let { key ->
+            val group = availableSourceGroups.firstOrNull { it.sourceKey == key }
+            if (group != null) {
+                AvailableSourceGroupDialog(
+                    group = group,
+                    onToggleWatchlistOnHome = onToggleWatchlistOnHome,
+                    onOpenBuiltinRail = onOpenBuiltinRail,
+                    onDismiss = { activeAvailableSourceKey = null }
+                )
+            } else {
+                activeAvailableSourceKey = null
+            }
+        }
+    }
+}
+
+internal data class AvailableWatchlistSourceGroup(
+    val sourceKey: String,
+    val displayTitle: String,
+    val accentColor: Color,
+    val rails: List<HomeRailConfigItem>
+)
+
+internal fun groupAvailableWatchlistsBySource(
+    availableRails: List<HomeRailConfigItem>
+): List<AvailableWatchlistSourceGroup> {
+    if (availableRails.isEmpty()) return emptyList()
+    fun classify(rail: HomeRailConfigItem): Triple<String, String, Color> {
+        val isBuiltin = rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)
+        val src = rail.source.lowercase(java.util.Locale.US)
+        val lbl = rail.sourceLabel.uppercase(java.util.Locale.US)
+        return when {
+            isBuiltin || src == "curated" -> Triple("curated", "Curated Collections", Color(0xFFEC4899))
+            src == "combined" || lbl == "COMBINED" -> Triple("combined", "Combined Lists", Color(0xFF00E676))
+            rail.isVipList || lbl.contains("VIP") -> Triple("trakt_vip", "Trakt VIP Lists", Color(0xFFF59E0B))
+            src.startsWith("trakt") || lbl.startsWith("TRAKT") -> Triple("trakt", "Trakt.tv", Color(0xFFEF4444))
+            src == "vseebox" || lbl == "VSEEBOX" -> Triple("vseebox", "Watch on vSeeBox", Color(0xFF38BDF8))
+            src.contains("imdb") || src.contains("letterboxd") || src.contains("import") ||
+                lbl.contains("IMDB") || lbl.contains("LETTERBOXD") -> Triple("imported", "Imported Lists", Color(0xFF10B981))
+            else -> Triple("local", "Local & Personal Lists", Color(0xFF60A5FA))
+        }
+    }
+    val orderPriority = listOf("curated", "local", "combined", "trakt", "trakt_vip", "vseebox", "imported")
+    val grouped = LinkedHashMap<String, Triple<String, Color, MutableList<HomeRailConfigItem>>>()
+    availableRails.forEach { rail ->
+        val (key, title, accent) = classify(rail)
+        val entry = grouped.getOrPut(key) { Triple(title, accent, mutableListOf()) }
+        entry.third.add(rail)
+    }
+    return grouped.entries
+        .sortedBy { (k, _) -> orderPriority.indexOf(k).let { if (it >= 0) it else Int.MAX_VALUE } }
+        .map { (key, triple) ->
+            AvailableWatchlistSourceGroup(
+                sourceKey = key,
+                displayTitle = triple.first,
+                accentColor = triple.second,
+                rails = triple.third
+            )
+        }
+}
+
+@Composable
+private fun AvailableSourceGroupCard(
+    group: AvailableWatchlistSourceGroup,
+    onClick: () -> Unit
+) {
+    val previewNames = remember(group.rails) {
+        group.rails.take(4).joinToString(" • ") { it.name } +
+            if (group.rails.size > 4) " +${group.rails.size - 4} more" else ""
+    }
+    Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, group.accentColor.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvSelectionOutline(shape = RoundedCornerShape(12.dp), focusScale = 1.0f)
+            .testTag("available_source_group_${group.sourceKey}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                color = group.accentColor.copy(alpha = 0.2f),
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, group.accentColor.copy(alpha = 0.6f))
+            ) {
+                Text(
+                    text = "${group.rails.size}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = group.accentColor,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = group.displayTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = previewNames,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = "Select ›",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = group.accentColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun AvailableSourceGroupDialog(
+    group: AvailableWatchlistSourceGroup,
+    onToggleWatchlistOnHome: (railId: String, enabled: Boolean) -> Unit,
+    onOpenBuiltinRail: (railId: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = group.displayTitle,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    color = group.accentColor.copy(alpha = 0.2f),
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = "${group.rails.size} available",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = group.accentColor,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(group.rails, key = { it.railId }) { rail ->
                     HomeRailConfigRow(
                         rail = rail,
                         rankNumber = null,
@@ -1090,48 +1252,33 @@ internal fun EmberHomeRailsManagerSection(
                         canMoveDown = false,
                         upFocusRequester = null,
                         downFocusRequester = null,
-                        switchFocusRequester = switchRequester,
-                        exploreFocusRequester = exploreRequester,
-                        onDpadNavigateVertical = { _, moveUpDir ->
-                            if (moveUpDir) {
-                                when {
-                                    prevAvailId != null -> {
-                                        requestRowFocus("switch_$prevAvailId", listIndex = availableBaseIdx + availIdx - 1)
-                                        true
-                                    }
-                                    lastEnabledId != null -> {
-                                        requestRowFocus("switch_$lastEnabledId", listIndex = 2 + enabledRails.lastIndex)
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            } else {
-                                if (nextAvailId != null) {
-                                    requestRowFocus("switch_$nextAvailId", listIndex = availableBaseIdx + availIdx + 1)
-                                    true
-                                } else {
-                                    true // Lock at last row
-                                }
-                            }
-                        },
                         onMoveUp = {},
                         onMoveDown = {},
-                        onToggle = { enabled ->
-                            pendingFocusKey = switchKey
-                            pendingScrollRailId = rail.railId
-                            pendingScrollToTop = false
-                            pendingBeforeSignature = combinedOrderSignature
-                            pendingFocusTick++
-                            onToggleWatchlistOnHome(rail.railId, enabled)
-                        },
+                        onToggle = { enabled -> onToggleWatchlistOnHome(rail.railId, enabled) },
                         onOpenBuiltin = if (rail.isBuiltinCurated || HomeRailConfigItem.isBuiltinRailId(rail.railId)) {
-                            { onOpenBuiltinRail(rail.railId) }
+                            {
+                                onDismiss()
+                                onOpenBuiltinRail(rail.railId)
+                            }
                         } else null
                     )
                 }
             }
-        }
-    }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
+                    .testTag("available_source_group_dialog_close")
+            ) {
+                Text("Close")
+            }
+        },
+        modifier = Modifier.testTag("available_source_group_dialog")
+    )
 }
 
 @Composable

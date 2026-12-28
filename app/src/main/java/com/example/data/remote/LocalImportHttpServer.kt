@@ -47,6 +47,13 @@ data class LocalImportServerState(
     } else {
         ""
     }
+
+    fun buildAvatarUploadUrl(profileId: String): String = if (isRunning && url.isNotBlank() && pin.isNotBlank()) {
+        val safeId = java.net.URLEncoder.encode(profileId.ifBlank { "primary" }, "UTF-8")
+        "$url/avatar?pin=$pin&profileId=$safeId"
+    } else {
+        ""
+    }
 }
 
 /**
@@ -62,7 +69,8 @@ data class LocalImportServerState(
 class LocalImportHttpServer(
     private val requestedPort: Int = DEFAULT_PORT,
     private val pinGenerator: () -> String = { generateFourDigitPin() },
-    private val onPayloadReceived: (UploadedWatchlistPayload) -> Unit
+    private val onPayloadReceived: (UploadedWatchlistPayload) -> Unit,
+    private val onAvatarUploaded: ((profileId: String, bytes: ByteArray, fileName: String) -> Unit)? = null
 ) {
     companion object {
         private const val TAG = "LocalImportHttpServer"
@@ -123,6 +131,13 @@ class LocalImportHttpServer(
 
     @Volatile
     private var exportProvider: ((formatKey: String) -> ExportedWatchlistPayload?)? = null
+
+    @Volatile
+    private var activeAvatarProfileId: String = "primary"
+
+    fun setAvatarUploadTarget(profileId: String?) {
+        activeAvatarProfileId = profileId?.trim()?.takeIf { it.isNotEmpty() } ?: "primary"
+    }
 
     fun setExportPayload(payload: ExportedWatchlistPayload?) {
         activeExportPayload = payload
@@ -234,11 +249,26 @@ class LocalImportHttpServer(
                     method == "GET" && (pathOnly == "/" || pathOnly == "/index.html") -> {
                         writeResponse(output, 200, "OK", "text/html; charset=utf-8", renderUploadPageHtml())
                     }
+                    method == "GET" && pathOnly == "/avatar" -> {
+                        val targetProfileId = queryParams["profileid"]?.trim()?.takeIf { it.isNotEmpty() }
+                            ?: activeAvatarProfileId
+                        val prefillPin = queryParams["pin"]?.trim().orEmpty()
+                        writeResponse(
+                            output,
+                            200,
+                            "OK",
+                            "text/html; charset=utf-8",
+                            renderAvatarUploadPageHtml(targetProfileId, prefillPin)
+                        )
+                    }
                     method == "GET" && pathOnly == "/export" -> {
                         handleExport(output, queryParams)
                     }
                     method == "POST" && pathOnly == "/upload" -> {
                         handleUpload(input, output, headers, queryParams)
+                    }
+                    method == "POST" && pathOnly == "/avatar-upload" -> {
+                        handleAvatarUpload(input, output, headers, queryParams)
                     }
                     else -> {
                         writeResponse(output, 404, "Not Found", "text/plain; charset=utf-8", "Not Found")
@@ -430,8 +460,220 @@ class LocalImportHttpServer(
     private data class MultipartField(
         val name: String,
         val fileName: String?,
-        val content: String
+        val content: String,
+        val rawBytes: ByteArray = ByteArray(0)
     )
+
+    private fun handleAvatarUpload(
+        input: BufferedInputStream,
+        output: OutputStream,
+        headers: Map<String, String>,
+        queryParams: Map<String, String>
+    ) {
+        val contentLength = headers["content-length"]?.toIntOrNull() ?: -1
+        if (contentLength <= 0 || contentLength > MAX_UPLOAD_BYTES) {
+            writeResponse(
+                output,
+                400,
+                "Bad Request",
+                "text/html; charset=utf-8",
+                renderResultHtml("Invalid Avatar Upload", "Choose an image under 10 MB.", success = false)
+            )
+            return
+        }
+        val bodyBytes = readExactBytes(input, contentLength)
+        if (bodyBytes == null) {
+            writeResponse(
+                output,
+                400,
+                "Bad Request",
+                "text/html; charset=utf-8",
+                renderResultHtml("Incomplete Upload", "Connection closed early.", success = false)
+            )
+            return
+        }
+
+        val contentType = headers["content-type"].orEmpty()
+        var submittedPin = headers["x-upload-pin"]?.trim().orEmpty().ifBlank { queryParams["pin"]?.trim().orEmpty() }
+        var profileId = queryParams["profileid"]?.trim().orEmpty().ifBlank { activeAvatarProfileId }
+        var fileName = "avatar.png"
+        var imageBytes = ByteArray(0)
+
+        if (contentType.contains("multipart/form-data", ignoreCase = true)) {
+            val boundary = extractBoundary(contentType)
+            if (boundary.isNullOrBlank()) {
+                writeResponse(
+                    output,
+                    400,
+                    "Bad Request",
+                    "text/html; charset=utf-8",
+                    renderResultHtml("Invalid Multipart", "Missing multipart boundary.", success = false)
+                )
+                return
+            }
+            parseMultipartBinary(bodyBytes, boundary).forEach { part ->
+                when (part.name) {
+                    "pin" -> if (submittedPin.isBlank()) submittedPin = String(part.rawBytes, StandardCharsets.UTF_8).trim()
+                    "profileId" -> {
+                        val v = String(part.rawBytes, StandardCharsets.UTF_8).trim()
+                        if (v.isNotEmpty()) profileId = v
+                    }
+                    "avatar", "file" -> {
+                        if (part.rawBytes.isNotEmpty()) {
+                            imageBytes = part.rawBytes
+                            if (!part.fileName.isNullOrBlank()) {
+                                fileName = sanitizeDisplayFileName(part.fileName)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            imageBytes = bodyBytes
+            val queryFile = queryParams["filename"]
+            if (!queryFile.isNullOrBlank()) fileName = sanitizeDisplayFileName(queryFile)
+        }
+
+        if (activePin.isBlank() || submittedPin != activePin) {
+            writeResponse(
+                output,
+                403,
+                "Forbidden",
+                "text/html; charset=utf-8",
+                renderResultHtml("Invalid PIN", "The 4-digit PIN did not match your TV screen.", success = false)
+            )
+            return
+        }
+        if (imageBytes.isEmpty()) {
+            writeResponse(
+                output,
+                400,
+                "Bad Request",
+                "text/html; charset=utf-8",
+                renderResultHtml("No Image Selected", "Please select a PNG, JPEG, or WebP image.", success = false)
+            )
+            return
+        }
+
+        onAvatarUploaded?.invoke(profileId, imageBytes, fileName)
+        writeResponse(
+            output,
+            200,
+            "OK",
+            "text/html; charset=utf-8",
+            renderResultHtml(
+                "Avatar Updated",
+                "Uploaded ${escapeHtml(fileName)} (${imageBytes.size / 1024} KB). Your TV profile avatar has been updated.",
+                success = true
+            )
+        )
+    }
+
+    private fun indexOfBytes(haystack: ByteArray, needle: ByteArray, start: Int): Int {
+        if (needle.isEmpty() || start < 0) return -1
+        val limit = haystack.size - needle.size
+        var i = start
+        while (i <= limit) {
+            var matched = true
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) {
+                    matched = false
+                    break
+                }
+            }
+            if (matched) return i
+            i++
+        }
+        return -1
+    }
+
+    private fun parseMultipartBinary(body: ByteArray, boundary: String): List<MultipartField> {
+        val delimiter = "--$boundary".toByteArray(StandardCharsets.ISO_8859_1)
+        val crlf2 = "\r\n\r\n".toByteArray(StandardCharsets.ISO_8859_1)
+        val lf2 = "\n\n".toByteArray(StandardCharsets.ISO_8859_1)
+        val result = mutableListOf<MultipartField>()
+        var cursor = indexOfBytes(body, delimiter, 0)
+        while (cursor >= 0) {
+            var partStart = cursor + delimiter.size
+            if (partStart + 1 < body.size && body[partStart] == '-'.code.toByte() && body[partStart + 1] == '-'.code.toByte()) {
+                break
+            }
+            if (partStart < body.size && body[partStart] == '\r'.code.toByte()) partStart++
+            if (partStart < body.size && body[partStart] == '\n'.code.toByte()) partStart++
+            val nextBoundary = indexOfBytes(body, delimiter, partStart)
+            if (nextBoundary < 0) break
+            var partEnd = nextBoundary
+            if (partEnd >= 2 && body[partEnd - 2] == '\r'.code.toByte() && body[partEnd - 1] == '\n'.code.toByte()) {
+                partEnd -= 2
+            } else if (partEnd >= 1 && body[partEnd - 1] == '\n'.code.toByte()) {
+                partEnd -= 1
+            }
+            var headerEnd = indexOfBytes(body, crlf2, partStart)
+            var sepLen = 4
+            if (headerEnd < 0 || headerEnd >= partEnd) {
+                headerEnd = indexOfBytes(body, lf2, partStart)
+                sepLen = 2
+            }
+            if (headerEnd in partStart until partEnd) {
+                val headerBlock = String(body, partStart, headerEnd - partStart, StandardCharsets.UTF_8)
+                val dataStart = headerEnd + sepLen
+                val dataBytes = if (dataStart <= partEnd) body.copyOfRange(dataStart, partEnd) else ByteArray(0)
+                val nameMatch = Regex("name=\"([^\"]+)\"").find(headerBlock)
+                val fileMatch = Regex("filename=\"([^\"]*)\"").find(headerBlock)
+                val fieldName = nameMatch?.groupValues?.getOrNull(1).orEmpty()
+                if (fieldName.isNotBlank()) {
+                    result.add(
+                        MultipartField(
+                            name = fieldName,
+                            fileName = fileMatch?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() },
+                            content = "",
+                            rawBytes = dataBytes
+                        )
+                    )
+                }
+            }
+            cursor = nextBoundary
+        }
+        return result
+    }
+
+    private fun renderAvatarUploadPageHtml(profileId: String, prefillPin: String): String {
+        val safeProfile = escapeHtml(profileId)
+        val safePin = escapeHtml(prefillPin)
+        return """
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+          <meta charset="utf-8" />
+          <meta name="viewport" content="width=device-width, initial-scale=1" />
+          <title>vSeeTrakr Profile Avatar Upload</title>
+          <style>
+            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0B1220; color: #F1F5F9; margin: 0; padding: 20px; }
+            .card { max-width: 520px; margin: 0 auto; background: #141E33; border: 1px solid #263554; border-radius: 16px; padding: 24px; }
+            h1 { margin: 0 0 8px; font-size: 22px; color: #38BDF8; }
+            p { margin: 0 0 18px; color: #94A3B8; font-size: 14px; line-height: 1.5; }
+            label { display: block; font-size: 13px; font-weight: 600; margin: 14px 0 6px; color: #CBD5E1; }
+            input { width: 100%; box-sizing: border-box; padding: 12px; border-radius: 10px; border: 1px solid #334155; background: #0F172A; color: #F8FAFC; font-size: 15px; }
+            button { margin-top: 20px; width: 100%; padding: 14px; border: none; border-radius: 10px; background: #00E676; color: #052E16; font-weight: 700; font-size: 16px; cursor: pointer; }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <h1>Upload Profile Avatar</h1>
+            <p>Select a photo from your phone to use as your vSeeTrakr TV profile avatar.</p>
+            <form method="POST" action="/avatar-upload" enctype="multipart/form-data">
+              <input type="hidden" name="profileId" value="$safeProfile" />
+              <label for="pin">4-Digit TV PIN</label>
+              <input id="pin" name="pin" type="text" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" required value="$safePin" placeholder="Enter PIN shown on TV" />
+              <label for="avatar">Choose Image (PNG, JPG, WebP)</label>
+              <input id="avatar" name="avatar" type="file" accept="image/*" required />
+              <button type="submit">Send Avatar to TV</button>
+            </form>
+          </div>
+        </body>
+        </html>
+        """.trimIndent()
+    }
 
     private fun extractBoundary(contentType: String): String? {
         val parts = contentType.split(";")

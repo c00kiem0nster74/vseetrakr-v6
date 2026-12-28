@@ -107,6 +107,7 @@ fun EpisodeDetailOverlay(
     onNextEpisode: () -> Unit = {},
     onPlayTrailer: (String) -> Unit = {},
     onBlockedUnreleased: (() -> Unit)? = null,
+    showGenres: List<String> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     var showInlineTrailer by remember(detail.episodeCode) { mutableStateOf(false) }
@@ -171,133 +172,67 @@ fun EpisodeDetailOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("episode_detail_lazy_list"),
-            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 36.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            contentPadding = PaddingValues(
+                start = 24.dp,
+                end = 24.dp,
+                top = com.example.ui.theme.TrakrStyle.TopBarTopPadding,
+                bottom = 36.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Top bar (padded end = 160.dp so top-right Clock/Date overlay never overlaps)
+            // Top bar vertically centered with GlobalClockOverlay (top=12.dp, height=38.dp)
             item(key = "top_bar") {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(com.example.ui.theme.TrakrStyle.TopBarHeight)
                         .tvTopBarClockSafeArea()
+                        .focusGroup()
+                        .testTag("episode_detail_header_title_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusGroup(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    TvBackButton(
+                        onClick = onClose,
+                        contentDescription = "Back to show",
+                        testTag = "episode_detail_back_button",
+                        focusRequester = backFocusRequester
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        TvBackButton(
-                            onClick = onClose,
-                            contentDescription = "Back to show",
-                            testTag = "episode_detail_back_button",
-                            focusRequester = backFocusRequester
+                        Text(
+                            text = detail.episodeCode,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = detail.episodeCode,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("episode_detail_header_title_row"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = detail.title.ifBlank { "Episode ${detail.episodeNumber}" },
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("episode_detail_header_title")
-                                )
-                                Spacer(Modifier.width(16.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.testTag("episode_detail_header_meta_row")
-                                ) {
-                                    if (detail.originalAirDate.isNotBlank()) {
-                                        Text(
-                                            text = detail.originalAirDate,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (isEpisodeUnreleased) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isEpisodeUnreleased) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier.testTag("episode_detail_header_air_date")
-                                        )
-                                    }
-                                    Text(
-                                        text = formattedRuntime,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.testTag("episode_detail_header_runtime")
-                                    )
-                                }
-                            }
-                            if (detail.showTitle.isNotBlank()) {
-                                Text(
-                                    text = detail.showTitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
                     }
-
-                    // Age Rating Badge + TV Parental Content Descriptors (AL, AS, BN, GL, GV, MV, N, RP, SC)
-                    if (detail.contentRating.isNotBlank() || tvDescriptors.isNotEmpty()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(start = 60.dp)
-                        ) {
-                            if (detail.contentRating.isNotBlank()) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                                    modifier = Modifier
-                                        .semantics(mergeDescendants = true) {}
-                                        .testTag("episode_content_rating_badge")
-                                ) {
-                                    Text(
-                                        text = detail.contentRating,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
-                            if (tvDescriptors.isNotEmpty()) {
-                                TvParentalDescriptorsStrip(descriptors = tvDescriptors)
-                            }
-                        }
+                    Text(
+                        text = detail.title.ifBlank { "Episode ${detail.episodeNumber}" },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .testTag("episode_detail_header_title")
+                    )
+                    if (detail.showTitle.isNotBlank()) {
+                        Text(
+                            text = "• ${detail.showTitle}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -388,16 +323,125 @@ fun EpisodeDetailOverlay(
                                 .heightIn(min = UiScalingConfig.HERO_POSTER_HEIGHT_DP),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = detail.overview.ifBlank {
-                                    if (detail.isLoading) "Loading full episode overview from TMDB…"
-                                    else "No episode overview available."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 4,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                // Episode Metadata aligned flush with the top of the poster (above genres & description)
+                                UnscaledChipScope {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("episode_detail_header_meta_row")
+                                    ) {
+                                        if (detail.originalAirDate.isNotBlank()) {
+                                            Text(
+                                                text = detail.originalAirDate,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (isEpisodeUnreleased) FontWeight.Bold else FontWeight.SemiBold,
+                                                color = if (isEpisodeUnreleased) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterVertically)
+                                                    .testTag("episode_detail_header_air_date")
+                                            )
+                                        }
+                                        Text(
+                                            text = formattedRuntime,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .align(Alignment.CenterVertically)
+                                                .testTag("episode_detail_header_runtime")
+                                        )
+                                        if (detail.contentRating.isNotBlank()) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                shape = RoundedCornerShape(6.dp),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterVertically)
+                                                    .semantics(mergeDescendants = true) {}
+                                                    .testTag("episode_content_rating_badge")
+                                            ) {
+                                                Text(
+                                                    text = detail.contentRating,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        if (tvDescriptors.isNotEmpty()) {
+                                            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                                                TvParentalDescriptorsStrip(descriptors = tvDescriptors)
+                                            }
+                                        }
+                                        if (detail.imdbRating.isNotBlank()) {
+                                            val voteSuffix = detail.imdbVotes.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                shape = RoundedCornerShape(6.dp),
+                                                border = BorderStroke(1.dp, EpisodeImdbGold.copy(alpha = 0.5f)),
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterVertically)
+                                                    .testTag("episode_detail_hero_rating")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Star,
+                                                        contentDescription = "Rating",
+                                                        tint = EpisodeImdbGold,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                    Text(
+                                                        text = "${detail.imdbRating}$voteSuffix",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Genres shifted cleanly below episode metadata
+                                if (showGenres.isNotEmpty()) {
+                                    Text(
+                                        text = showGenres.joinToString(" • "),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("episode_detail_genres")
+                                    )
+                                }
+
+                                // Description shifted cleanly below genres
+                                Text(
+                                    text = detail.overview.ifBlank {
+                                        if (detail.isLoading) "Loading full episode overview from TMDB…"
+                                        else "No episode overview available."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("episode_detail_description")
+                                )
+                            }
 
                             // Compact Detail Action Row flush with bottom edge of 192dp hero poster
                             val actionChipHeight = UiScalingConfig.HERO_ACTION_CHIP_HEIGHT_DP
@@ -637,9 +681,9 @@ fun EpisodeDetailOverlay(
                                 val voteSuffix = detail.imdbVotes.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                                 Text(
                                     text = if (detail.imdbRating.isNotBlank()) {
-                                        "IMDb ${detail.imdbRating}$voteSuffix"
+                                        "${detail.imdbRating}$voteSuffix"
                                     } else {
-                                        "IMDb rating unavailable"
+                                        "Rating unavailable"
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
