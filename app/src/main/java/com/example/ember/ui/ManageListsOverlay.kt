@@ -1407,13 +1407,13 @@ private fun ManageListsImportTab(
                     WatchlistImportSource.TRAKT -> {
                         Button(
                             onClick = { onPreviewTrakt(null) },
-                            enabled = state.isTraktConnected && !state.isImportLoading,
+                            enabled = state.isTraktActive && !state.isImportLoading,
                             modifier = Modifier
                                 .heightIn(min = 42.dp)
                                 .tvSelectionOutline(shape = RoundedCornerShape(20.dp))
                                 .testTag("import_fetch_trakt_button")
                         ) {
-                            Text(if (state.isTraktConnected) "Preview Trakt Watchlist" else "Connect Trakt in Settings First")
+                            Text(if (state.isTraktActive) "Preview Trakt Watchlist" else "Enable Trakt in Settings First")
                         }
                     }
 

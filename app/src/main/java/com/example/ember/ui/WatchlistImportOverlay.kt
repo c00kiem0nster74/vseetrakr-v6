@@ -511,7 +511,7 @@ fun WatchlistImportOverlay(
                                 ) {
                                     Button(
                                         onClick = { onPreviewTrakt("watchlist") },
-                                        enabled = state.isTraktConnected && !state.isImportLoading,
+                                        enabled = state.isTraktActive && !state.isImportLoading,
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
@@ -524,7 +524,7 @@ fun WatchlistImportOverlay(
                                     state.traktCustomLists.forEach { custom ->
                                         OutlinedButton(
                                             onClick = { onPreviewTrakt(custom.id) },
-                                            enabled = state.isTraktConnected && !state.isImportLoading,
+                                            enabled = state.isTraktActive && !state.isImportLoading,
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)
                                                 .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
@@ -533,9 +533,9 @@ fun WatchlistImportOverlay(
                                         }
                                     }
                                 }
-                                if (!state.isTraktConnected) {
+                                if (!state.isTraktActive) {
                                     Text(
-                                        text = "Connect Trakt.tv in the Trakt tab or Settings first.",
+                                        text = "Enable and connect optional Trakt.tv sync in Settings first.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.secondary
                                     )

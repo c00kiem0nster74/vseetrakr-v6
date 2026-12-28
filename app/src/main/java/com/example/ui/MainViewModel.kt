@@ -204,6 +204,10 @@ class MainViewModel(
         localConnected || cloudConnected
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
 
+    val isTraktActive: StateFlow<Boolean> = combine(prefs.traktSyncEnabledFlow, isTraktConnected) { syncEnabled, connected ->
+        syncEnabled && connected
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
     val darkModeEnabled: StateFlow<Boolean> = combine(accountState, prefs.darkModeFlow) { accState, localDark ->
         (accState as? UiState.Success)?.data?.darkModeEnabled ?: localDark
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
@@ -650,8 +654,11 @@ class MainViewModel(
 
     fun refreshUpNextNow(showToast: Boolean = true) {
         viewModelScope.launch {
-            if (isTraktConnected.value) {
-                _traktUpNext.value = traktHub.fetchUpNextEpisodes()
+            if (isTraktActive.value && prefs.isTraktActive()) {
+                val fetched = traktHub.fetchUpNextEpisodes()
+                if (fetched.isNotEmpty()) {
+                    _traktUpNext.value = fetched
+                }
             }
             _upNextRefreshTrigger.value = _upNextRefreshTrigger.value + 1
             if (showToast) {
@@ -1127,9 +1134,9 @@ class MainViewModel(
     // --- WATCHLIST IMPORTER (TRAKT, NABO, CSV) ---
 
     fun startTraktWatchlistImport() {
-        if (!isTraktConnected.value) {
+        if (!isTraktActive.value) {
             _importState.value = WatchlistImportUiState.Error(
-                "Connect Trakt via QR first to import your Trakt watchlist & custom lists, or import a Trakt/CSV export file."
+                "Enable and connect optional Trakt sync in Settings first to import your Trakt watchlist & custom lists, or import a CSV export file."
             )
             return
         }
@@ -1453,7 +1460,11 @@ class MainViewModel(
 
     fun refreshTraktUpNext() {
         viewModelScope.launch {
-            _traktUpNext.value = traktHub.fetchUpNextEpisodes()
+            if (!prefs.isTraktActive()) return@launch
+            val fetched = traktHub.fetchUpNextEpisodes()
+            if (fetched.isNotEmpty()) {
+                _traktUpNext.value = fetched
+            }
         }
     }
 
@@ -1663,7 +1674,7 @@ class MainViewModel(
                 season = season,
                 episode = episode
             )
-            if (isTraktConnected.value) {
+            if (isTraktActive.value && prefs.isTraktActive()) {
                 traktHub.sendScrobble(
                     action = "start",
                     isTvShow = enrichedItem.mediaType == MediaType.SHOW,
@@ -1720,7 +1731,7 @@ class MainViewModel(
         } else {
             pct.coerceAtMost(89.0)
         }
-        if (isTraktConnected.value) {
+        if (isTraktActive.value && prefs.isTraktActive()) {
             traktHub.sendScrobble(
                 action = "stop",
                 isTvShow = prev.title.mediaType == MediaType.SHOW,

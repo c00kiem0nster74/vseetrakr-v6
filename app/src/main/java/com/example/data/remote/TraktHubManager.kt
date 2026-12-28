@@ -44,9 +44,12 @@ class TraktHubManager(
     private var lastRequestAtMs: Long = 0L
     @Volatile
     private var vipActive: Boolean = false
+    @Volatile
+    private var cachedVipCaps: Pair<Long, TraktVipCapabilities>? = null
 
     fun setVipActive(isVip: Boolean) {
         vipActive = isVip
+        cachedVipCaps = null
     }
 
     fun isVipActive(): Boolean = vipActive
@@ -768,9 +771,20 @@ class TraktHubManager(
                 buildGet("$baseUrl/users/settings", token)
             } ?: return@withContext null
             if (!resp.isSuccessful) return@withContext null
-            val user = JSONObject(resp.body.ifBlank { "{}" }).optJSONObject("user") ?: return@withContext null
+            val root = JSONObject(resp.body.ifBlank { "{}" })
+            val user = root.optJSONObject("user") ?: return@withContext null
             val isVip = user.optBoolean("vip", false) || user.optBoolean("vip_ep", false)
             vipActive = isVip
+            val limits = root.optJSONObject("limits") ?: JSONObject()
+            val listLimits = limits.optJSONObject("list") ?: JSONObject()
+            val maxLists = listLimits.optInt("count", if (isVip) 100 else 2).coerceAtLeast(2)
+            val maxItems = listLimits.optInt("item_count", if (isVip) 10_000 else 100).coerceAtLeast(100)
+            cachedVipCaps = System.currentTimeMillis() to TraktVipCapabilities(
+                isVip = isVip,
+                maxCustomLists = maxLists,
+                maxItemsPerList = maxItems,
+                supportsUnlimitedLists = isVip || maxLists > 2
+            )
             TraktUserProfile(
                 username = user.optString("username").trim(),
                 name = user.optString("name").trim().ifBlank { user.optString("username").trim() },
@@ -1009,6 +1023,10 @@ class TraktHubManager(
     }
 
     suspend fun fetchVipCapabilities(): TraktVipCapabilities = withContext(Dispatchers.IO) {
+        val cached = cachedVipCaps
+        if (cached != null && (System.currentTimeMillis() - cached.first) < 60_000L) {
+            return@withContext cached.second
+        }
         val resp = executeAuthenticated { token ->
             buildGet("$baseUrl/users/settings", token)
         } ?: return@withContext TraktVipCapabilities()
@@ -1027,7 +1045,9 @@ class TraktHubManager(
                 maxCustomLists = maxLists,
                 maxItemsPerList = maxItems,
                 supportsUnlimitedLists = isVip || maxLists > 2
-            )
+            ).also { caps ->
+                cachedVipCaps = System.currentTimeMillis() to caps
+            }
         }.getOrDefault(TraktVipCapabilities())
     }
 

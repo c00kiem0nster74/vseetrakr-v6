@@ -654,8 +654,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private var localImportServer: LocalImportHttpServer? = null
     private var calendarLoadJob: Job? = null
     private var activeCalendarLoadMonday: String? = null
+    private var calendarTailHydrationJob: Job? = null
     private var calendarPreviewHydrationJob: Job? = null
     private var detailEpisodeHydrationJob: Job? = null
+    private var seasonHydrationJob: Job? = null
     private var openTitleJob: Job? = null
     private var traktRefreshJob: Job? = null
     private var manualSyncJob: Job? = null
@@ -664,12 +666,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private val discoverCategoryCache = java.util.concurrent.ConcurrentHashMap<String, List<CuratedDiscoverItem>>()
     private val attemptedPreviewCastKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val attemptedEpisodePreviewKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val hydratedShowSeasonKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private var watchedMovieTmdbIds: Set<Int> = emptySet()
     private var watchlistTmdbKeys: Set<String> = emptySet()
     private val heroMetadataCache = mutableMapOf<String, HeroMetadataEnrichment>()
     private val serviceEnrichmentCache = java.util.concurrent.ConcurrentHashMap<String, CachedCardServiceInfo>()
     private val attemptedServiceHydrationKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
     private val serviceHydrationSemaphore = Semaphore(5)
+    private val calendarHydrationSemaphore = Semaphore(4)
+    private val traktHydrationSemaphore = Semaphore(4)
     private var serviceHydrationJob: Job? = null
     private val resolvedPosterCache = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val roomPosterMapFlow = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -1367,7 +1372,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun autoRefreshListsOnAppear(surface: String = "lists", force: Boolean = false) {
         val cacheKey = "lists_$surface"
+        val surfaceTtlMs = autoRefreshThrottle.ttlForSurface(cacheKey)
+        if (autoRefreshThrottle.isInFlight(cacheKey)) return
         if (!force && listsAutoRefreshJobs[surface]?.isActive == true) return
+        if (!force && !autoRefreshThrottle.shouldRefresh(cacheKey, ttlMs = surfaceTtlMs)) return
         if (force) {
             listsAutoRefreshJobs[surface]?.cancel()
         }
@@ -1379,7 +1387,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             if (surface == "discover") {
                 if (current.isDiscoverLoading) return@launch
                 val needsInitial = current.discoverItems.isEmpty()
-                if (!autoRefreshThrottle.tryBegin(cacheKey, force = force || needsInitial)) return@launch
+                if (!autoRefreshThrottle.tryBegin(cacheKey, ttlMs = surfaceTtlMs, force = force || needsInitial)) {
+                    return@launch
+                }
                 try {
                     loadDiscoverItems()
                     autoRefreshThrottle.markCompleted(cacheKey, success = true)
@@ -1390,19 +1400,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (current.isCloudSyncing || current.isTraktSyncing) return@launch
-            val isStale = autoRefreshThrottle.tryBegin(cacheKey, force = force)
+            val isStale = autoRefreshThrottle.tryBegin(cacheKey, ttlMs = surfaceTtlMs, force = force)
             if (!isStale) return@launch
             var succeeded = false
             try {
                 val traktActive = current.isTraktActive &&
                     runCatching { prefs.isTraktActive() }.getOrDefault(false)
                 if (traktActive) {
-                    refreshTraktAll()
-                    runCatching {
-                        withContext(Dispatchers.IO) {
-                            traktListSyncRepo.pullTraktListsIntoLocalAndCloud()
-                        }
-                    }
+                    // refreshTraktAll() is single-flight guarded and already mirrors lists via TraktListSyncRepository
+                    refreshTraktAll(force = force)
                 }
                 if (session.token != null) {
                     refreshVseeAccountAndLists()
@@ -1434,7 +1440,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 .toString()
         }.getOrElse { currentWeekMondayIso() }
         val cacheKey = "calendar_$normalizedMonday"
+        val weekTtlMs = autoRefreshThrottle.ttlForSurface(cacheKey)
 
+        if (!force && calendarLoadJob?.isActive == true && activeCalendarLoadMonday == normalizedMonday) {
+            return
+        }
         calendarAutoRefreshJob?.cancel()
         calendarAutoRefreshJob = viewModelScope.launch {
             if (!force) {
@@ -1442,16 +1452,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }
             val cachedForWeek = calendarWeekCache[normalizedMonday]
             val hasCached = !cachedForWeek.isNullOrEmpty()
-            if (!force && hasCached && !autoRefreshThrottle.shouldRefresh(cacheKey)) {
+            if (!force && hasCached && !autoRefreshThrottle.shouldRefresh(cacheKey, ttlMs = weekTtlMs)) {
                 if (_uiState.value.traktCalendar.isEmpty()) {
                     _uiState.update { it.copy(calendarWeekStartIso = normalizedMonday, traktCalendar = cachedForWeek.orEmpty()) }
                 }
                 return@launch
             }
-            if (_uiState.value.isCalendarLoading) return@launch
+            if (calendarLoadJob?.isActive == true && activeCalendarLoadMonday == normalizedMonday) return@launch
             loadCalendarWeek(
                 weekStartIso = normalizedMonday,
-                forceRefresh = true,
+                forceRefresh = force || !hasCached || autoRefreshThrottle.shouldRefresh(cacheKey, ttlMs = weekTtlMs),
                 silent = hasCached
             )
         }
@@ -1864,11 +1874,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         searchJob = viewModelScope.launch {
             val state = _uiState.value
             val targetPage = if (reset) 1 else state.currentPage + 1
-            _uiState.update {
-                it.copy(
-                    isCatalogLoading = true,
-                    catalogError = if (reset) null else it.catalogError
-                )
+            val showBlockingSpinner = !reset || state.cards.isEmpty()
+            if (showBlockingSpinner || state.catalogError != null) {
+                _uiState.update {
+                    it.copy(
+                        isCatalogLoading = showBlockingSpinner,
+                        catalogError = if (reset) null else it.catalogError
+                    )
+                }
             }
             runCatching {
                 api.search(query = state.query, filters = state.filters, page = targetPage)
@@ -2262,13 +2275,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 if (resolvedCard.isShow && resolvedCard.tmdbId > 0) {
                     delay(450L)
                     if (_uiState.value.activeCard?.key != card.key) return@launch
+                    val activeSeason = _uiState.value.selectedSeasonNumber ?: chosenSeason
                     runCatching {
                         metadataRepo.syncAllShowSeasons(
                             showMediaKey = mediaKey,
                             tmdbId = resolvedCard.tmdbId,
                             watchProgressRepo = watchProgressRepo,
-                            preWatchedKeys = mergedWatched
+                            preWatchedKeys = mergedWatched,
+                            maxSeasonsToFetch = MetadataRepository.INITIAL_ACTIVE_SEASON_HYDRATION_LIMIT,
+                            prioritySeasonNumber = activeSeason
                         )
+                    }
+                    if (activeSeason != null) {
+                        hydratedShowSeasonKeys.add("${mediaKey}_s$activeSeason")
                     }
                 }
             }
@@ -2283,6 +2302,24 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectSeason(seasonNumber: Int) {
         _uiState.update { it.copy(selectedSeasonNumber = seasonNumber) }
+        val state = _uiState.value
+        val activeCard = state.activeCard ?: return
+        if (!activeCard.isShow || activeCard.tmdbId <= 0) return
+        val mediaKey = activeCard.toProgressMediaKey()
+        val seasonKey = "${mediaKey}_s$seasonNumber"
+        if (!hydratedShowSeasonKeys.add(seasonKey)) return
+        seasonHydrationJob?.cancel()
+        seasonHydrationJob = viewModelScope.launch {
+            runCatching {
+                metadataRepo.syncSingleShowSeason(
+                    showMediaKey = mediaKey,
+                    tmdbId = activeCard.tmdbId,
+                    seasonNumber = seasonNumber,
+                    watchProgressRepo = watchProgressRepo,
+                    preWatchedKeys = state.watchedEpisodes
+                )
+            }
+        }
     }
 
     fun closeTitle() {
@@ -2296,6 +2333,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         activeMetadataJob = null
         detailEpisodeHydrationJob?.cancel()
         detailEpisodeHydrationJob = null
+        seasonHydrationJob?.cancel()
+        seasonHydrationJob = null
         personProfileJob?.cancel()
         personProfileJob = null
         val returnTarget = (activeDrillDownOrigin ?: _uiState.value.pendingDrillDownReturn)
@@ -3224,8 +3263,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             prefs.setTraktSyncEnabled(enabled)
             _uiState.update { it.copy(traktSyncEnabled = enabled) }
-            if (enabled && _uiState.value.isTraktConnected) {
-                refreshTraktAll()
+            if (_uiState.value.isTraktActive) {
+                refreshTraktAll(force = true)
                 showMessage("Optional Trakt sync enabled")
             } else if (!enabled) {
                 traktPollJob?.cancel()
@@ -3293,143 +3332,178 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshTraktAll() {
+    fun refreshTraktAll(force: Boolean = false) {
         if (!_uiState.value.isTraktActive) return
-        if (traktRefreshJob?.isActive == true) return
+        val cacheKey = "trakt_all"
+        if (traktRefreshJob?.isActive == true || autoRefreshThrottle.isInFlight(cacheKey)) return
+        val ttlMs = autoRefreshThrottle.ttlForSurface(cacheKey)
+        if (!force && !autoRefreshThrottle.shouldRefresh(cacheKey, ttlMs = ttlMs)) return
         traktRefreshJob = viewModelScope.launch {
             val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(_uiState.value.isTraktActive)
             if (!traktActive) return@launch
-            val activeMonday = activeCalendarWeekMondayIso()
-            _uiState.update {
-                it.copy(
-                    isTraktSyncing = true,
-                    isCalendarLoading = true,
-                    calendarWeekStartIso = activeMonday
-                )
-            }
-            val profileDef = async { traktHub.fetchUserProfile() }
-            val upNextDef = async { traktHub.fetchUpNextEpisodes(limit = 16) }
-            val playbackDef = async { traktHub.fetchPlaybackProgress() }
-            val calendarDef = async {
-                traktHub.fetchCalendarWeek(weekStartIso = activeMonday, includeMovies = true)
-            }
-            val watchlistDef = async { traktHub.fetchWatchlistMedia() }
-            val listsDef = async { traktHub.fetchCustomListsWithItems() }
-            val watchedMoviesDef = async { traktHub.fetchWatchedMovieTmdbIds() }
-            val watchedShowsDef = async { traktHub.fetchFullyWatchedShowTmdbIds() }
+            if (!autoRefreshThrottle.tryBegin(cacheKey, ttlMs = ttlMs, force = force)) return@launch
+            var succeeded = false
+            try {
+                val activeMonday = activeCalendarWeekMondayIso()
+                val existingCalendar = calendarWeekCache[activeMonday].orEmpty()
+                    .ifEmpty { _uiState.value.traktCalendar }
+                _uiState.update {
+                    it.copy(
+                        isTraktSyncing = true,
+                        // Never block or flash loading UI when cached calendar entries are already rendered
+                        isCalendarLoading = existingCalendar.isEmpty(),
+                        calendarWeekStartIso = activeMonday
+                    )
+                }
+                val profileDef = async { traktHub.fetchUserProfile() }
+                val upNextDef = async { traktHub.fetchUpNextEpisodes(limit = 16) }
+                val playbackDef = async { traktHub.fetchPlaybackProgress() }
+                val calendarDef = async {
+                    traktHub.fetchCalendarWeek(weekStartIso = activeMonday, includeMovies = true)
+                }
+                val watchlistDef = async { traktHub.fetchWatchlistMedia() }
+                val listsDef = async { traktHub.fetchCustomListsWithItems() }
+                val watchedMoviesDef = async { traktHub.fetchWatchedMovieTmdbIds() }
+                val watchedShowsDef = async { traktHub.fetchFullyWatchedShowTmdbIds() }
 
-            val profile = profileDef.await()
-            val upNextRaw = upNextDef.await()
-            val playbackRaw = playbackDef.await()
-            val calendarRaw = calendarDef.await()
-            val watchlistRaw = watchlistDef.await()
-            val customListsRaw = listsDef.await()
-            val fetchedWatchedMovies = watchedMoviesDef.await()
-            if (fetchedWatchedMovies.isNotEmpty()) watchedMovieTmdbIds = fetchedWatchedMovies
-            val watchedShowTmdbIds = watchedShowsDef.await()
-            if (playbackRaw.isNotEmpty()) traktPlaybackFlow.value = playbackRaw
-            val traktMovieKeys = watchedMovieTmdbIds.flatMap { id ->
-                listOf("movie_$id", "movie/$id")
-            }.toSet()
-            val traktShowKeys = watchedShowTmdbIds.flatMap { id ->
-                listOf("tv_$id", "show/$id")
-            }.toSet()
-            if (watchlistRaw.isNotEmpty()) {
-                watchlistTmdbKeys = watchlistRaw.mapNotNull { item ->
-                    if (item.tmdbId > 0) "${if (item.isShow) "show" else "movie"}_${item.tmdbId}" else null
+                val profile = profileDef.await()
+                val upNextRaw = upNextDef.await()
+                val playbackRaw = playbackDef.await()
+                val calendarRaw = calendarDef.await()
+                val watchlistRaw = watchlistDef.await()
+                val customListsRaw = listsDef.await()
+                val fetchedWatchedMovies = watchedMoviesDef.await()
+                if (fetchedWatchedMovies.isNotEmpty()) {
+                    watchedMovieTmdbIds = watchedMovieTmdbIds + fetchedWatchedMovies
+                }
+                val watchedShowTmdbIds = watchedShowsDef.await()
+                if (playbackRaw.isNotEmpty()) traktPlaybackFlow.value = playbackRaw
+                val traktMovieKeys = watchedMovieTmdbIds.flatMap { id ->
+                    listOf("movie_$id", "movie/$id")
                 }.toSet()
-            }
+                val traktShowKeys = watchedShowTmdbIds.flatMap { id ->
+                    listOf("tv_$id", "show/$id")
+                }.toSet()
+                if (watchlistRaw.isNotEmpty()) {
+                    watchlistTmdbKeys = watchlistRaw.mapNotNull { item ->
+                        if (item.tmdbId > 0) "${if (item.isShow) "show" else "movie"}_${item.tmdbId}" else null
+                    }.toSet()
+                }
 
-            // Hydrate calendar entries additively — NEVER let an empty/failed Trakt pull wipe existing TMDB/Room entries
-            val existingCalendar = calendarWeekCache[activeMonday].orEmpty()
-                .ifEmpty { _uiState.value.traktCalendar }
-            val hydratedCalendar = if (calendarRaw.isNotEmpty()) {
-                val traktHydrated = hydrateCalendarEntries(calendarRaw)
-                val mergedById = LinkedHashMap<String, CalendarEntry>()
-                traktHydrated.forEach { mergedById[it.id] = it }
-                existingCalendar.forEach { entry -> mergedById.putIfAbsent(entry.id, entry) }
-                mergedById.values.sortedWith(
-                    compareBy<CalendarEntry> { it.airDate }
-                        .thenBy { it.firstAiredIso.ifBlank { "9999" } }
-                        .thenBy { it.title.lowercase(Locale.US) }
-                )
-            } else {
-                existingCalendar
-            }
-            if (hydratedCalendar.isNotEmpty()) {
-                calendarWeekCache[activeMonday] = hydratedCalendar
-            }
+                // Hydrate calendar entries additively & bounded to visible items first — NEVER wipe existing cache
+                val hydratedCalendar = if (calendarRaw.isNotEmpty()) {
+                    val traktHydrated = hydrateCalendarEntries(
+                        raw = calendarRaw.take(CALENDAR_VISIBLE_HYDRATION_LIMIT)
+                    )
+                    val mergedById = LinkedHashMap<String, CalendarEntry>()
+                    traktHydrated.forEach { mergedById[it.id] = it }
+                    calendarRaw.drop(CALENDAR_VISIBLE_HYDRATION_LIMIT).forEach { mergedById.putIfAbsent(it.id, it) }
+                    existingCalendar.forEach { entry -> mergedById.putIfAbsent(entry.id, entry) }
+                    mergedById.values.sortedWith(
+                        compareBy<CalendarEntry> { it.airDate }
+                            .thenBy { it.firstAiredIso.ifBlank { "9999" } }
+                            .thenBy { it.title.lowercase(Locale.US) }
+                    )
+                } else {
+                    existingCalendar
+                }
+                if (hydratedCalendar.isNotEmpty()) {
+                    calendarWeekCache[activeMonday] = hydratedCalendar
+                }
 
-            // Resolve Up Next items against watchonvseebox.com + Room/TMDB poster cache
-            val resolvedUpNext = coroutineScope {
-                upNextRaw.map { item ->
-                    async {
-                        val detail = api.resolveTraktTitle(item.title, isShow = true, tmdbId = item.tmdbId, year = null)
-                        val vseePoster = detail?.card?.posterAt(342)
-                        val poster = if (!vseePoster.isNullOrBlank()) {
-                            if (item.tmdbId > 0) {
-                                metadataRepo.cachePoster(item.tmdbId, "show", item.imdbId, vseePoster)
-                            }
-                            vseePoster
-                        } else {
-                            metadataRepo.resolveAndCachePoster(
-                                tmdbId = item.tmdbId,
-                                isShow = true,
-                                imdbId = item.imdbId,
-                                title = item.title
-                            )?.posterUrl ?: api.fetchTmdbPoster(true, item.tmdbId)?.also { url ->
-                                if (item.tmdbId > 0) metadataRepo.cachePoster(item.tmdbId, "show", item.imdbId, url)
+                // Resolve visible Up Next items with bounded concurrency (Semaphore)
+                val resolvedUpNext = coroutineScope {
+                    upNextRaw.take(TRAKT_VISIBLE_HYDRATION_LIMIT).map { item ->
+                        async {
+                            traktHydrationSemaphore.withPermit {
+                                val detail = api.resolveTraktTitle(item.title, isShow = true, tmdbId = item.tmdbId, year = null)
+                                val vseePoster = detail?.card?.posterAt(342)
+                                val poster = if (!vseePoster.isNullOrBlank()) {
+                                    if (item.tmdbId > 0) {
+                                        metadataRepo.cachePoster(item.tmdbId, "show", item.imdbId, vseePoster)
+                                    }
+                                    vseePoster
+                                } else {
+                                    metadataRepo.resolveAndCachePoster(
+                                        tmdbId = item.tmdbId,
+                                        isShow = true,
+                                        imdbId = item.imdbId,
+                                        title = item.title
+                                    )?.posterUrl ?: api.fetchTmdbPoster(true, item.tmdbId)?.also { url ->
+                                        if (item.tmdbId > 0) metadataRepo.cachePoster(item.tmdbId, "show", item.imdbId, url)
+                                    }
+                                }
+                                val cardWithPoster = detail?.card?.let { c ->
+                                    if (c.posterAt(342) == null && !poster.isNullOrBlank()) c.copy(poster = poster) else c
+                                }
+                                TraktUpNextCard(
+                                    upNext = item,
+                                    emberCard = cardWithPoster,
+                                    posterUrl = poster,
+                                    hasHeatVod = EmberAvailability.hasHeatVod(detail),
+                                    hasVodUltra = EmberAvailability.hasVodUltra(detail)
+                                )
                             }
                         }
-                        val cardWithPoster = detail?.card?.let { c ->
-                            if (c.posterAt(342) == null && !poster.isNullOrBlank()) c.copy(poster = poster) else c
-                        }
-                        TraktUpNextCard(
-                            upNext = item,
-                            emberCard = cardWithPoster,
-                            posterUrl = poster,
-                            hasHeatVod = EmberAvailability.hasHeatVod(detail),
-                            hasVodUltra = EmberAvailability.hasVodUltra(detail)
+                    }.awaitAll()
+                }
+
+                // Resolve Trakt Watchlist & Custom Lists (bounded visible-first resolution)
+                val resolvedWatchlist = if (watchlistRaw.isNotEmpty()) {
+                    resolveTraktMediaList(watchlistRaw.take(36))
+                } else emptyList()
+
+                val resolvedLists = if (customListsRaw.isNotEmpty()) {
+                    customListsRaw.map { list ->
+                        TraktResolvedList(
+                            id = list.id,
+                            name = list.name,
+                            items = resolveTraktMediaList(list.items.take(24))
                         )
                     }
-                }.awaitAll()
-            }
+                } else emptyList()
 
-            // Resolve Trakt Watchlist items
-            val resolvedWatchlist = resolveTraktMediaList(watchlistRaw.take(36))
+                // Non-destructive reconciliation: never wipe cached/local lists or watched keys on empty/failed pulls
+                val nextUpNext = if (resolvedUpNext.isNotEmpty()) resolvedUpNext else traktUpNextFlow.value
+                val prevListsPair = traktListsFlow.value
+                val nextWatchlist = if (resolvedWatchlist.isNotEmpty()) resolvedWatchlist else prevListsPair.first
+                val nextCustomLists = if (resolvedLists.isNotEmpty()) resolvedLists else prevListsPair.second
 
-            // Resolve Trakt Custom Lists
-            val resolvedLists = customListsRaw.map { list ->
-                TraktResolvedList(
-                    id = list.id,
-                    name = list.name,
-                    items = resolveTraktMediaList(list.items.take(24))
-                )
+                traktUpNextFlow.value = nextUpNext
+                traktListsFlow.value = nextWatchlist to nextCustomLists
+                _uiState.update { state ->
+                    val active = state.activeCard
+                    val mergedMovieKeys = if (traktMovieKeys.isNotEmpty()) {
+                        state.traktWatchedMovieKeys + traktMovieKeys
+                    } else state.traktWatchedMovieKeys
+                    val mergedShowKeys = if (traktShowKeys.isNotEmpty()) {
+                        state.traktWatchedShowKeys + traktShowKeys
+                    } else state.traktWatchedShowKeys
+                    state.copy(
+                        isTraktSyncing = false,
+                        isCalendarLoading = false,
+                        calendarWeekStartIso = activeMonday,
+                        traktUsername = profile?.username?.takeIf { it.isNotBlank() } ?: state.traktUsername,
+                        traktDisplayName = profile?.name?.takeIf { it.isNotBlank() } ?: state.traktDisplayName,
+                        traktIsVip = profile?.isVip ?: state.traktIsVip,
+                        traktUpNext = if (nextUpNext.isNotEmpty()) nextUpNext else state.traktUpNext,
+                        traktCalendar = hydratedCalendar,
+                        traktWatchlist = if (nextWatchlist.isNotEmpty()) nextWatchlist else state.traktWatchlist,
+                        traktCustomLists = if (nextCustomLists.isNotEmpty()) nextCustomLists else state.traktCustomLists,
+                        traktWatchedMovieKeys = mergedMovieKeys,
+                        traktWatchedShowKeys = mergedShowKeys,
+                        isMovieWatchedOnTrakt = active != null && !active.isShow && (active.tmdbId in watchedMovieTmdbIds || state.movieWatchedMap[active.toProgressMediaKey()] == true),
+                        isOnTraktWatchlist = active != null && "${active.kind}_${active.tmdbId}" in watchlistTmdbKeys
+                    )
+                }
+                // Single-flight mirror of Trakt watchlist + personal/VIP lists into Room & Cloud Firestore
+                runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud(force = force) }
+                succeeded = profile != null || upNextRaw.isNotEmpty() || calendarRaw.isNotEmpty() ||
+                    watchlistRaw.isNotEmpty() || customListsRaw.isNotEmpty()
+            } finally {
+                autoRefreshThrottle.markCompleted(cacheKey, success = succeeded)
+                _uiState.update { it.copy(isTraktSyncing = false, isCalendarLoading = false) }
             }
-
-            traktUpNextFlow.value = resolvedUpNext
-            traktListsFlow.value = resolvedWatchlist to resolvedLists
-            _uiState.update { state ->
-                val active = state.activeCard
-                state.copy(
-                    isTraktSyncing = false,
-                    isCalendarLoading = false,
-                    calendarWeekStartIso = activeMonday,
-                    traktUsername = profile?.username?.takeIf { it.isNotBlank() } ?: state.traktUsername,
-                    traktDisplayName = profile?.name?.takeIf { it.isNotBlank() } ?: state.traktDisplayName,
-                    traktIsVip = profile?.isVip ?: state.traktIsVip,
-                    traktUpNext = resolvedUpNext,
-                    traktCalendar = hydratedCalendar,
-                    traktWatchlist = resolvedWatchlist,
-                    traktCustomLists = resolvedLists,
-                    traktWatchedMovieKeys = traktMovieKeys,
-                    traktWatchedShowKeys = traktShowKeys,
-                    isMovieWatchedOnTrakt = active != null && !active.isShow && (active.tmdbId in watchedMovieTmdbIds || state.movieWatchedMap[active.toProgressMediaKey()] == true),
-                    isOnTraktWatchlist = active != null && "${active.kind}_${active.tmdbId}" in watchlistTmdbKeys
-                )
-            }
-            // Mirror Trakt watchlist + personal/VIP lists into Room & Cloud Firestore
-            runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
         }
     }
 
@@ -3891,25 +3965,32 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }.getOrElse { currentWeekMondayIso() }
 
         val cacheKey = "calendar_$normalizedMonday"
+        val weekTtlMs = autoRefreshThrottle.ttlForSurface(cacheKey)
         val cached = calendarWeekCache[normalizedMonday]
-        val useCacheWithoutFetch = !forceRefresh && cached != null && !autoRefreshThrottle.shouldRefresh(cacheKey)
+        val hasCached = !cached.isNullOrEmpty()
+        val useCacheWithoutFetch = !forceRefresh && hasCached && !autoRefreshThrottle.shouldRefresh(cacheKey, ttlMs = weekTtlMs)
         _uiState.update {
             it.copy(
                 calendarWeekStartIso = normalizedMonday,
-                isCalendarLoading = !silent && cached == null,
+                // Cache-first: never block cached Calendar UI with a loading spinner
+                isCalendarLoading = !silent && !hasCached && !useCacheWithoutFetch,
                 traktCalendar = cached ?: it.traktCalendar
             )
         }
         if (useCacheWithoutFetch) return
-        if (!forceRefresh && calendarLoadJob?.isActive == true && activeCalendarLoadMonday == normalizedMonday) {
+        // Single-flight deduplication: never restart an already active fetch for the exact same week
+        if (calendarLoadJob?.isActive == true && activeCalendarLoadMonday == normalizedMonday) {
             return
         }
 
         calendarLoadJob?.cancel()
+        calendarTailHydrationJob?.cancel()
         activeCalendarLoadMonday = normalizedMonday
         calendarLoadJob = viewModelScope.launch {
-            autoRefreshThrottle.tryBegin(cacheKey, force = true)
-            if (!silent) {
+            if (!autoRefreshThrottle.tryBegin(cacheKey, ttlMs = weekTtlMs, force = forceRefresh || !hasCached)) {
+                return@launch
+            }
+            if (!silent && !hasCached) {
                 _uiState.update { it.copy(isCalendarLoading = true, calendarWeekStartIso = normalizedMonday) }
             }
             var succeeded = false
@@ -3968,8 +4049,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                // 2. Optional Trakt Calendar merge when explicitly connected & enabled
-                val traktRaw = if (snap.isTraktConnected && snap.traktSyncEnabled) {
+                // 2. Optional Trakt Calendar merge strictly gated behind canonical isTraktActive
+                val traktActive = snap.isTraktActive && runCatching { prefs.isTraktActive() }.getOrDefault(false)
+                val traktRaw = if (traktActive) {
                     runCatching {
                         withContext(Dispatchers.IO) {
                             traktHub.fetchCalendarWeek(weekStartIso = normalizedMonday, includeMovies = true)
@@ -4036,23 +4118,40 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 if (effectiveList.isNotEmpty()) {
-                    val hydrated = withContext(Dispatchers.IO) { hydrateCalendarEntries(effectiveList) }
-                    if (hydrated.isNotEmpty()) {
-                        calendarWeekCache[normalizedMonday] = hydrated
+                    // Bounded visible-first hydration: hydrate initial visible wave immediately,
+                    // publish to UI right away, and lazily enrich any tail entries in the background.
+                    val primaryWave = effectiveList.take(CALENDAR_VISIBLE_HYDRATION_LIMIT)
+                    val tailWave = effectiveList.drop(CALENDAR_VISIBLE_HYDRATION_LIMIT)
+                    val hydratedPrimary = withContext(Dispatchers.IO) { hydrateCalendarEntries(primaryWave) }
+                    val immediateList = hydratedPrimary + tailWave
+                    if (immediateList.isNotEmpty()) {
+                        calendarWeekCache[normalizedMonday] = immediateList
                     }
                     succeeded = combinedList.isNotEmpty()
                     _uiState.update { state ->
                         if (state.calendarWeekStartIso == normalizedMonday) {
                             state.copy(
-                                traktCalendar = hydrated,
+                                traktCalendar = immediateList,
                                 isCalendarLoading = false
                             )
                         } else {
                             state.copy(isCalendarLoading = false)
                         }
                     }
+                    if (tailWave.isNotEmpty()) {
+                        calendarTailHydrationJob = viewModelScope.launch(Dispatchers.IO) {
+                            val hydratedTail = hydrateCalendarEntries(tailWave)
+                            val fullHydrated = hydratedPrimary + hydratedTail
+                            calendarWeekCache[normalizedMonday] = fullHydrated
+                            _uiState.update { state ->
+                                if (state.calendarWeekStartIso == normalizedMonday) {
+                                    state.copy(traktCalendar = fullHydrated)
+                                } else state
+                            }
+                        }
+                    }
                     if (hasActiveStreamingServiceFilter()) {
-                        hydrateMissingStreamingServicesForActiveLists(extraCalendarEntries = hydrated)
+                        hydrateMissingStreamingServicesForActiveLists(extraCalendarEntries = immediateList)
                     }
                 } else {
                     _uiState.update { it.copy(isCalendarLoading = false) }
@@ -4070,79 +4169,81 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val allWatchlistKeys = state.allWatchlistMediaKeys()
         raw.map { entry ->
             async {
-                val isShow = entry.mediaType == MediaType.SHOW
-                val year = entry.airDate.take(4).toIntOrNull()
-                val detail = runCatching {
-                    api.resolveTraktTitle(entry.title, isShow = isShow, tmdbId = entry.tmdbId, year = year)
-                }.getOrNull()
-                val hasHeat = EmberAvailability.hasHeatVod(detail)
-                val hasUltra = EmberAvailability.hasVodUltra(detail)
-                val apps = buildList {
-                    if (hasHeat) add("Heat VOD")
-                    if (hasUltra) add("VOD Ultra")
-                }
-                val (tmdbPoster, tmdbBackdrop) = if (entry.posterUrl.isNullOrBlank() || entry.backdropUrl.isNullOrBlank()) {
-                    runCatching {
-                        api.fetchTmdbArtwork(isShow = isShow, tmdbId = entry.tmdbId)
-                    }.getOrDefault(null to null)
-                } else {
-                    entry.posterUrl to entry.backdropUrl
-                }
-                val cachedPoster = detail?.card?.posterAt(342)
-                    ?: entry.posterUrl
-                    ?: tmdbPoster
-                    ?: runCatching {
-                        metadataRepo.resolveAndCachePoster(
+                calendarHydrationSemaphore.withPermit {
+                    val isShow = entry.mediaType == MediaType.SHOW
+                    val year = entry.airDate.take(4).toIntOrNull()
+                    val detail = runCatching {
+                        api.resolveTraktTitle(entry.title, isShow = isShow, tmdbId = entry.tmdbId, year = year)
+                    }.getOrNull()
+                    val hasHeat = EmberAvailability.hasHeatVod(detail)
+                    val hasUltra = EmberAvailability.hasVodUltra(detail)
+                    val apps = buildList {
+                        if (hasHeat) add("Heat VOD")
+                        if (hasUltra) add("VOD Ultra")
+                    }
+                    val (tmdbPoster, tmdbBackdrop) = if (entry.posterUrl.isNullOrBlank() || entry.backdropUrl.isNullOrBlank()) {
+                        runCatching {
+                            api.fetchTmdbArtwork(isShow = isShow, tmdbId = entry.tmdbId)
+                        }.getOrDefault(null to null)
+                    } else {
+                        entry.posterUrl to entry.backdropUrl
+                    }
+                    val cachedPoster = detail?.card?.posterAt(342)
+                        ?: entry.posterUrl
+                        ?: tmdbPoster
+                        ?: runCatching {
+                            metadataRepo.resolveAndCachePoster(
+                                tmdbId = entry.tmdbId,
+                                isShow = isShow,
+                                imdbId = entry.imdbId,
+                                title = entry.title,
+                                year = year
+                            )?.posterUrl
+                        }.getOrNull()
+                    val isWatched = if (isShow && entry.seasonNumber != null && entry.episodeNumber != null) {
+                        val k1 = "${entry.mediaKey}_s${entry.seasonNumber}_e${entry.episodeNumber}"
+                        val k2 = if (entry.tmdbId > 0) "tv_${entry.tmdbId}_s${entry.seasonNumber}_e${entry.episodeNumber}" else ""
+                        val k3 = if (entry.tmdbId > 0) "show_${entry.tmdbId}_s${entry.seasonNumber}_e${entry.episodeNumber}" else ""
+                        entry.isWatched || k1 in watchedEps || (k2.isNotEmpty() && k2 in watchedEps) || (k3.isNotEmpty() && k3 in watchedEps)
+                    } else {
+                        val movieKey = if (entry.tmdbId > 0) "movie_${entry.tmdbId}" else entry.mediaKey
+                        val altKey = if (entry.tmdbId > 0) "movie/${entry.tmdbId}" else entry.mediaKey
+                        entry.isWatched ||
+                            (entry.tmdbId > 0 && entry.tmdbId in watchedMovieTmdbIds) ||
+                            watchedMoviesMap[movieKey] == true ||
+                            watchedMoviesMap[altKey] == true
+                    }
+                    val isInLocalWatchlist = entry.isTracked ||
+                        com.example.ember.ui.CalendarWeekEngine.isEntryOnAnyWatchlist(
+                            entry = entry,
+                            watchlistMediaKeys = allWatchlistKeys,
+                            watchlistMembershipByKey = state.watchlistMembershipByKey,
+                            vseeLists = state.vseeLists
+                        )
+                    val isCam = entry.isCam || detail?.isCamRelease == true
+                    val detailServices = detail?.services.orEmpty() + detail?.card?.services.orEmpty()
+                    if (entry.tmdbId > 0 && (detailServices.isNotEmpty() || entry.network.isNotBlank())) {
+                        recordServiceEnrichment(
+                            mediaKey = entry.mediaKey,
                             tmdbId = entry.tmdbId,
                             isShow = isShow,
-                            imdbId = entry.imdbId,
-                            title = entry.title,
-                            year = year
-                        )?.posterUrl
-                    }.getOrNull()
-                val isWatched = if (isShow && entry.seasonNumber != null && entry.episodeNumber != null) {
-                    val k1 = "${entry.mediaKey}_s${entry.seasonNumber}_e${entry.episodeNumber}"
-                    val k2 = if (entry.tmdbId > 0) "tv_${entry.tmdbId}_s${entry.seasonNumber}_e${entry.episodeNumber}" else ""
-                    val k3 = if (entry.tmdbId > 0) "show_${entry.tmdbId}_s${entry.seasonNumber}_e${entry.episodeNumber}" else ""
-                    entry.isWatched || k1 in watchedEps || (k2.isNotEmpty() && k2 in watchedEps) || (k3.isNotEmpty() && k3 in watchedEps)
-                } else {
-                    val movieKey = if (entry.tmdbId > 0) "movie_${entry.tmdbId}" else entry.mediaKey
-                    val altKey = if (entry.tmdbId > 0) "movie/${entry.tmdbId}" else entry.mediaKey
-                    entry.isWatched ||
-                        (entry.tmdbId > 0 && entry.tmdbId in watchedMovieTmdbIds) ||
-                        watchedMoviesMap[movieKey] == true ||
-                        watchedMoviesMap[altKey] == true
-                }
-                val isInLocalWatchlist = entry.isTracked ||
-                    com.example.ember.ui.CalendarWeekEngine.isEntryOnAnyWatchlist(
-                        entry = entry,
-                        watchlistMediaKeys = allWatchlistKeys,
-                        watchlistMembershipByKey = state.watchlistMembershipByKey,
-                        vseeLists = state.vseeLists
-                    )
-                val isCam = entry.isCam || detail?.isCamRelease == true
-                val detailServices = detail?.services.orEmpty() + detail?.card?.services.orEmpty()
-                if (entry.tmdbId > 0 && (detailServices.isNotEmpty() || entry.network.isNotBlank())) {
-                    recordServiceEnrichment(
-                        mediaKey = entry.mediaKey,
-                        tmdbId = entry.tmdbId,
-                        isShow = isShow,
-                        originatingService = entry.network,
-                        usStreamingServices = detailServices,
-                        publishToState = false
+                            originatingService = entry.network,
+                            usStreamingServices = detailServices,
+                            publishToState = false
+                        )
+                    }
+                    entry.copy(
+                        posterUrl = cachedPoster,
+                        backdropUrl = entry.backdropUrl ?: tmdbBackdrop,
+                        vodApps = if (apps.isNotEmpty()) apps else entry.vodApps,
+                        hasHeatVod = hasHeat || entry.resolvedHasHeatVod,
+                        hasVodUltra = hasUltra || entry.resolvedHasVodUltra,
+                        imdbRating = detail?.card?.imdb ?: entry.imdbRating,
+                        isTracked = isInLocalWatchlist,
+                        isWatched = isWatched,
+                        isCam = isCam
                     )
                 }
-                entry.copy(
-                    posterUrl = cachedPoster,
-                    backdropUrl = entry.backdropUrl ?: tmdbBackdrop,
-                    vodApps = if (apps.isNotEmpty()) apps else entry.vodApps,
-                    hasHeatVod = hasHeat || entry.resolvedHasHeatVod,
-                    hasVodUltra = hasUltra || entry.resolvedHasVodUltra,
-                    imdbRating = detail?.card?.imdb ?: entry.imdbRating,
-                    isTracked = isInLocalWatchlist,
-                    isWatched = isWatched,
-                    isCam = isCam
-                )
             }
         }.awaitAll()
     }
@@ -4181,50 +4282,83 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun resolveTraktMediaList(items: List<TraktMediaItem>): List<TraktResolvedCard> = coroutineScope {
-        items.map { item ->
+    private suspend fun resolveTraktMediaList(
+        items: List<TraktMediaItem>,
+        hydrateLimit: Int = TRAKT_VISIBLE_HYDRATION_LIMIT
+    ): List<TraktResolvedCard> = coroutineScope {
+        val visibleItems = items.take(hydrateLimit)
+        val tailItems = items.drop(hydrateLimit)
+        val roomPosterSnapshot = roomPosterMapFlow.value
+        val resolvedVisible = visibleItems.map { item ->
             async {
-                val detail = api.resolveTraktTitle(item.title, item.isShow, item.tmdbId, item.year)
-                val vseePoster = detail?.card?.posterAt(342)
-                val kind = if (item.isShow) "show" else "movie"
-                val poster = if (!vseePoster.isNullOrBlank()) {
-                    if (item.tmdbId > 0) {
-                        metadataRepo.cachePoster(item.tmdbId, kind, item.imdbId.orEmpty(), vseePoster)
+                traktHydrationSemaphore.withPermit {
+                    val detail = api.resolveTraktTitle(item.title, item.isShow, item.tmdbId, item.year)
+                    val vseePoster = detail?.card?.posterAt(342)
+                    val kind = if (item.isShow) "show" else "movie"
+                    val poster = if (!vseePoster.isNullOrBlank()) {
+                        if (item.tmdbId > 0) {
+                            metadataRepo.cachePoster(item.tmdbId, kind, item.imdbId.orEmpty(), vseePoster)
+                        }
+                        vseePoster
+                    } else {
+                        metadataRepo.resolveAndCachePoster(
+                            tmdbId = item.tmdbId,
+                            isShow = item.isShow,
+                            imdbId = item.imdbId.orEmpty(),
+                            title = item.title,
+                            year = item.year
+                        )?.posterUrl ?: api.fetchTmdbPoster(item.isShow, item.tmdbId)?.also { url ->
+                            if (item.tmdbId > 0) metadataRepo.cachePoster(item.tmdbId, kind, item.imdbId.orEmpty(), url)
+                        }
                     }
-                    vseePoster
-                } else {
-                    metadataRepo.resolveAndCachePoster(
-                        tmdbId = item.tmdbId,
-                        isShow = item.isShow,
-                        imdbId = item.imdbId.orEmpty(),
+                    val baseCard = detail?.card ?: EmberCard(
+                        key = "$kind/${if (item.tmdbId > 0) item.tmdbId else item.traktId}",
+                        type = kind,
                         title = item.title,
-                        year = item.year
-                    )?.posterUrl ?: api.fetchTmdbPoster(item.isShow, item.tmdbId)?.also { url ->
-                        if (item.tmdbId > 0) metadataRepo.cachePoster(item.tmdbId, kind, item.imdbId.orEmpty(), url)
+                        year = item.year,
+                        poster = poster,
+                        imdbId = item.imdbId
+                    )
+                    val card = if (baseCard.posterAt(342) == null && !poster.isNullOrBlank()) {
+                        baseCard.copy(poster = poster)
+                    } else {
+                        baseCard
                     }
+                    TraktResolvedCard(
+                        media = item,
+                        emberCard = card,
+                        posterUrl = poster ?: card.posterAt(342),
+                        hasHeatVod = EmberAvailability.hasHeatVod(detail),
+                        hasVodUltra = EmberAvailability.hasVodUltra(detail)
+                    )
                 }
-                val baseCard = detail?.card ?: EmberCard(
-                    key = "$kind/${if (item.tmdbId > 0) item.tmdbId else item.traktId}",
-                    type = kind,
-                    title = item.title,
-                    year = item.year,
-                    poster = poster,
-                    imdbId = item.imdbId
-                )
-                val card = if (baseCard.posterAt(342) == null && !poster.isNullOrBlank()) {
-                    baseCard.copy(poster = poster)
-                } else {
-                    baseCard
-                }
-                TraktResolvedCard(
-                    media = item,
-                    emberCard = card,
-                    posterUrl = poster ?: card.posterAt(342),
-                    hasHeatVod = EmberAvailability.hasHeatVod(detail),
-                    hasVodUltra = EmberAvailability.hasVodUltra(detail)
-                )
             }
         }.awaitAll()
+
+        val cachedTail = tailItems.map { item ->
+            val kind = if (item.isShow) "show" else "movie"
+            val cardKey = "$kind/${if (item.tmdbId > 0) item.tmdbId else item.traktId}"
+            val tmdbKey = if (item.tmdbId > 0) TmdbPosterCacheEntity.buildKey(item.tmdbId, kind) else null
+            val cachedPoster = resolvedPosterCache[cardKey]
+                ?: tmdbKey?.let { roomPosterSnapshot[it] }
+                ?: roomPosterSnapshot[cardKey]
+            val card = EmberCard(
+                key = cardKey,
+                type = kind,
+                title = item.title,
+                year = item.year,
+                poster = cachedPoster,
+                imdbId = item.imdbId
+            )
+            TraktResolvedCard(
+                media = item,
+                emberCard = card,
+                posterUrl = cachedPoster,
+                hasHeatVod = false,
+                hasVodUltra = false
+            )
+        }
+        resolvedVisible + cachedTail
     }
 
     fun openUpNextShow(row: TraktUpNextCard) {
@@ -7807,10 +7941,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(_uiState.value.isTraktActive)
                 if (traktActive) {
-                    refreshTraktAll()
-                    withContext(Dispatchers.IO) {
-                        runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
-                    }
+                    refreshTraktAll(force = true)
                 }
                 if (session.token != null) {
                     refreshVseeAccountAndLists()
@@ -7887,24 +8018,24 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
      * Watch on vSeeBox lists, and optional Trakt sync (only when isTraktActive == true).
      */
     fun syncAllSyncedDataOnAppOpen(force: Boolean = false) {
-        if (appOpenSyncJob?.isActive == true || manualSyncJob?.isActive == true) return
+        val cacheKey = "app_open_sync"
+        val ttlMs = autoRefreshThrottle.ttlForSurface(cacheKey)
+        if (appOpenSyncJob?.isActive == true || manualSyncJob?.isActive == true || autoRefreshThrottle.isInFlight(cacheKey)) {
+            return
+        }
         val now = System.currentTimeMillis()
         if (!force && (now - lastAppOpenSyncMs) < 15_000L) return
-        val cacheKey = "app_open_sync"
-        if (!force && !autoRefreshThrottle.shouldRefresh(cacheKey)) return
+        if (!force && !autoRefreshThrottle.shouldRefresh(cacheKey, ttlMs = ttlMs)) return
         lastAppOpenSyncMs = now
         refreshBoxStatus()
         appOpenSyncJob = viewModelScope.launch {
-            if (!autoRefreshThrottle.tryBegin(cacheKey, force = force)) return@launch
-            _uiState.update { it.copy(isCloudSyncing = true) }
+            if (!autoRefreshThrottle.tryBegin(cacheKey, ttlMs = ttlMs, force = force)) return@launch
             var succeeded = false
             try {
                 val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(_uiState.value.isTraktActive)
                 if (traktActive) {
-                    refreshTraktAll()
-                    withContext(Dispatchers.IO) {
-                        runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
-                    }
+                    // Single-flight Trakt refresh (also mirrors Trakt lists via TraktListSyncRepository)
+                    refreshTraktAll(force = force)
                 }
                 if (session.token != null) {
                     refreshVseeAccountAndLists()
@@ -7923,7 +8054,6 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 succeeded = true
             } finally {
                 autoRefreshThrottle.markCompleted(cacheKey, success = succeeded)
-                _uiState.update { it.copy(isCloudSyncing = false) }
             }
         }
     }
@@ -8112,7 +8242,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             var traktId = ""
             var traktSlug = ""
             var source = SyncedWatchlistEntity.SOURCE_LOCAL
-            if (_uiState.value.traktSyncEnabled && _uiState.value.isTraktConnected) {
+            if (_uiState.value.isTraktActive && runCatching { prefs.isTraktActive() }.getOrDefault(false)) {
                 val traktCreated = runCatching { traktHub.createCustomList(trimmed) }.getOrNull()
                 if (traktCreated != null) {
                     traktId = traktCreated.first
@@ -8664,7 +8794,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val slugToDelete = roomWl?.traktSlug?.takeIf { it.isNotBlank() }
                     ?: unified?.traktSlug?.takeIf { it.isNotBlank() }
-                if (_uiState.value.traktSyncEnabled && _uiState.value.isTraktConnected && !slugToDelete.isNullOrBlank()) {
+                if (_uiState.value.isTraktActive &&
+                    runCatching { prefs.isTraktActive() }.getOrDefault(false) &&
+                    !slugToDelete.isNullOrBlank()
+                ) {
                     runCatching { traktHub.deleteCustomList(slugToDelete) }
                 }
             }
@@ -10706,4 +10839,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val vseeCardsMap: Map<Int, List<EmberCard>>,
         val traktPlaybackItems: List<TraktPlaybackItem> = emptyList()
     )
+
+    companion object {
+        const val CALENDAR_VISIBLE_HYDRATION_LIMIT = 14
+        const val TRAKT_VISIBLE_HYDRATION_LIMIT = 12
+    }
 }

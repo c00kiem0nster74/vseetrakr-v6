@@ -894,81 +894,116 @@ class OfflineSyncWorker(
         // Replay PendingScrobbleDao offline-first outbox (Firestore when signed in, Trakt only when isTraktActive)
         val pendingDao = db.pendingScrobbleDao()
         val traktActive = prefs.isTraktActive()
-        val ops = pendingDao.getPendingOps(limit = 100)
-        var hasRetryableFailure = false
-        for (op in ops) {
-            val payload = runCatching { JSONObject(op.payloadJson) }.getOrNull()
-            if (payload == null) {
-                pendingDao.deleteById(op.id)
-                continue
-            }
-            val needsFirestore = op.target == com.example.data.local.PendingScrobbleEntity.TARGET_FIRESTORE ||
-                op.target == com.example.data.local.PendingScrobbleEntity.TARGET_BOTH
-            val needsTrakt = op.target == com.example.data.local.PendingScrobbleEntity.TARGET_TRAKT ||
-                op.target == com.example.data.local.PendingScrobbleEntity.TARGET_BOTH
+        val outcome = replayPendingOps(
+            pendingDao = pendingDao,
+            traktActive = traktActive,
+            uid = uid,
+            firestoreRepo = firestoreRepo,
+            traktHub = traktHub
+        )
+        return if (outcome.hasRetryableFailure) Result.retry() else Result.success()
+    }
 
-            if (needsFirestore && (uid.isNullOrBlank() || firestoreRepo == null)) continue
-            if (needsTrakt && !needsFirestore && !traktActive) {
-                // Never replay Trakt-only rows while Trakt is inactive; purge stale entries
-                pendingDao.deleteById(op.id)
-                continue
-            }
+    internal data class ReplayOutcome(
+        val processedCount: Int,
+        val traktPostsSent: Int,
+        val hasRetryableFailure: Boolean
+    )
 
-            var fsOk = true
-            var traktStatus = com.example.data.remote.TraktWriteStatus.COMPLETE
-            runCatching {
-                if (needsFirestore && firestoreRepo != null) {
-                    fsOk = when (op.opType) {
-                        com.example.data.local.PendingScrobbleEntity.OP_RATING -> {
-                            firestoreRepo.upsertProfileRating(
-                                profileId = op.profileId,
-                                canonicalKey = op.canonicalKey,
-                                mediaType = payload.optString("mediaType", "movie"),
-                                personalRating = payload.optInt("personalRating", 0),
-                                updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis())
-                            )
-                        }
-                        com.example.data.local.PendingScrobbleEntity.OP_PROGRESS -> {
-                            firestoreRepo.upsertProfileProgress(
-                                profileId = op.profileId,
-                                canonicalKey = op.canonicalKey,
-                                tmdbId = payload.optInt("tmdbId", 0),
-                                mediaType = payload.optString("mediaType", "movie"),
-                                season = payload.optInt("season", 0),
-                                episode = payload.optInt("episode", 0),
-                                progressPct = payload.optDouble("progressPct", 0.0),
-                                isWatched = payload.optBoolean("isWatched", false),
-                                lastWatchedAtMs = payload.optLong("lastWatchedAtMs", 0L).takeIf { it > 0L },
-                                unwatchedAtMs = payload.optLong("unwatchedAtMs", 0L).takeIf { it > 0L },
-                                updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis())
-                            )
-                        }
-                        com.example.data.local.PendingScrobbleEntity.OP_WATCHLIST_ITEM -> {
-                            val listId = payload.optString("listId").trim()
-                            if (listId.isBlank()) true else firestoreRepo.upsertProfileWatchlistItem(
-                                profileId = op.profileId,
-                                listId = listId,
-                                item = com.example.data.repository.WatchlistItemSyncRecord(
-                                    itemKey = op.canonicalKey,
+    companion object {
+        private const val PERIODIC_SYNC = "vseetrakr_offline_sync"
+        private const val ONETIME_SYNC = "vseetrakr_offline_sync_now"
+        const val TRAKT_POST_PACING_MS = 1_100L
+
+        internal suspend fun replayPendingOps(
+            pendingDao: com.example.data.local.PendingScrobbleDao,
+            traktActive: Boolean,
+            uid: String?,
+            firestoreRepo: FirestoreSyncRepository?,
+            traktHub: TraktHubManager,
+            traktPostPacingMs: Long = TRAKT_POST_PACING_MS,
+            paceDelay: suspend (Long) -> Unit = { ms -> kotlinx.coroutines.delay(ms) }
+        ): ReplayOutcome {
+            val ops = pendingDao.getPendingOps(limit = 100)
+            var hasRetryableFailure = false
+            var processedCount = 0
+            var traktPostsSent = 0
+
+            for (op in ops) {
+                val payload = runCatching { JSONObject(op.payloadJson) }.getOrNull()
+                if (payload == null) {
+                    pendingDao.deleteById(op.id)
+                    continue
+                }
+                val needsFirestore = op.target == com.example.data.local.PendingScrobbleEntity.TARGET_FIRESTORE ||
+                    op.target == com.example.data.local.PendingScrobbleEntity.TARGET_BOTH
+                val needsTrakt = op.target == com.example.data.local.PendingScrobbleEntity.TARGET_TRAKT ||
+                    op.target == com.example.data.local.PendingScrobbleEntity.TARGET_BOTH
+
+                if (needsFirestore && (uid.isNullOrBlank() || firestoreRepo == null)) continue
+                if (needsTrakt && !needsFirestore && !traktActive) {
+                    // Never replay Trakt-only rows while Trakt is inactive; purge stale entries
+                    pendingDao.deleteById(op.id)
+                    continue
+                }
+
+                var fsOk = true
+                var traktStatus = com.example.data.remote.TraktWriteStatus.COMPLETE
+                runCatching {
+                    if (needsFirestore && firestoreRepo != null) {
+                        fsOk = when (op.opType) {
+                            com.example.data.local.PendingScrobbleEntity.OP_RATING -> {
+                                firestoreRepo.upsertProfileRating(
+                                    profileId = op.profileId,
+                                    canonicalKey = op.canonicalKey,
+                                    mediaType = payload.optString("mediaType", "movie"),
+                                    personalRating = payload.optInt("personalRating", 0),
+                                    updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis())
+                                )
+                            }
+                            com.example.data.local.PendingScrobbleEntity.OP_PROGRESS -> {
+                                firestoreRepo.upsertProfileProgress(
+                                    profileId = op.profileId,
                                     canonicalKey = op.canonicalKey,
                                     tmdbId = payload.optInt("tmdbId", 0),
-                                    imdbId = payload.optString("imdbId", ""),
                                     mediaType = payload.optString("mediaType", "movie"),
-                                    title = payload.optString("title", ""),
-                                    year = payload.optInt("year", 0),
-                                    addedAtMs = payload.optLong("addedAtMs", System.currentTimeMillis()),
-                                    updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis()),
-                                    isRemoved = payload.optBoolean("isRemoved", false)
+                                    season = payload.optInt("season", 0),
+                                    episode = payload.optInt("episode", 0),
+                                    progressPct = payload.optDouble("progressPct", 0.0),
+                                    isWatched = payload.optBoolean("isWatched", false),
+                                    lastWatchedAtMs = payload.optLong("lastWatchedAtMs", 0L).takeIf { it > 0L },
+                                    unwatchedAtMs = payload.optLong("unwatchedAtMs", 0L).takeIf { it > 0L },
+                                    updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis())
                                 )
-                            )
+                            }
+                            com.example.data.local.PendingScrobbleEntity.OP_WATCHLIST_ITEM -> {
+                                val listId = payload.optString("listId").trim()
+                                if (listId.isBlank()) true else firestoreRepo.upsertProfileWatchlistItem(
+                                    profileId = op.profileId,
+                                    listId = listId,
+                                    item = com.example.data.repository.WatchlistItemSyncRecord(
+                                        itemKey = op.canonicalKey,
+                                        canonicalKey = op.canonicalKey,
+                                        tmdbId = payload.optInt("tmdbId", 0),
+                                        imdbId = payload.optString("imdbId", ""),
+                                        mediaType = payload.optString("mediaType", "movie"),
+                                        title = payload.optString("title", ""),
+                                        year = payload.optInt("year", 0),
+                                        addedAtMs = payload.optLong("addedAtMs", System.currentTimeMillis()),
+                                        updatedAtMs = payload.optLong("updatedAtMs", System.currentTimeMillis()),
+                                        isRemoved = payload.optBoolean("isRemoved", false)
+                                    )
+                                )
+                            }
+                            else -> true
                         }
-                        else -> true
                     }
-                }
-                if (needsTrakt && traktActive) {
-                    traktStatus = when (op.opType) {
-                        com.example.data.local.PendingScrobbleEntity.OP_SCROBBLE -> {
-                            traktHub.sendScrobbleDetailed(
+                    if (needsTrakt && traktActive) {
+                        if (op.opType == com.example.data.local.PendingScrobbleEntity.OP_SCROBBLE) {
+                            if (traktPostsSent > 0 && traktPostPacingMs > 0L) {
+                                paceDelay(traktPostPacingMs)
+                            }
+                            traktStatus = traktHub.sendScrobbleDetailed(
                                 action = payload.optString("action", "pause"),
                                 isTvShow = payload.optBoolean("isTvShow", false),
                                 traktId = payload.optInt("traktId", 0),
@@ -977,36 +1012,40 @@ class OfflineSyncWorker(
                                 episode = payload.optInt("episode", -1).takeIf { it > 0 },
                                 progress = payload.optDouble("progress", 50.0)
                             )
+                            if (traktStatus != com.example.data.remote.TraktWriteStatus.SKIPPED_INACTIVE) {
+                                traktPostsSent++
+                            }
+                        } else {
+                            traktStatus = com.example.data.remote.TraktWriteStatus.COMPLETE
                         }
-                        else -> com.example.data.remote.TraktWriteStatus.COMPLETE
+                    }
+                }.onFailure {
+                    fsOk = false
+                }
+
+                processedCount++
+                val traktCompleted = !needsTrakt || !traktActive ||
+                    traktStatus == com.example.data.remote.TraktWriteStatus.COMPLETE ||
+                    traktStatus == com.example.data.remote.TraktWriteStatus.SKIPPED_INACTIVE
+                val traktPermanentFail = traktStatus == com.example.data.remote.TraktWriteStatus.PERMANENT_FAILURE
+                val traktRetryable = traktStatus == com.example.data.remote.TraktWriteStatus.RETRYABLE_FAILURE
+
+                when {
+                    fsOk && traktCompleted -> pendingDao.deleteById(op.id)
+                    fsOk && traktPermanentFail -> pendingDao.deleteById(op.id)
+                    op.retryCount >= 6 -> pendingDao.deleteById(op.id)
+                    else -> {
+                        pendingDao.incrementRetry(op.id)
+                        if (!fsOk || traktRetryable) hasRetryableFailure = true
                     }
                 }
-            }.onFailure {
-                fsOk = false
             }
-
-            val traktCompleted = !needsTrakt || !traktActive ||
-                traktStatus == com.example.data.remote.TraktWriteStatus.COMPLETE ||
-                traktStatus == com.example.data.remote.TraktWriteStatus.SKIPPED_INACTIVE
-            val traktPermanentFail = traktStatus == com.example.data.remote.TraktWriteStatus.PERMANENT_FAILURE
-            val traktRetryable = traktStatus == com.example.data.remote.TraktWriteStatus.RETRYABLE_FAILURE
-
-            when {
-                fsOk && traktCompleted -> pendingDao.deleteById(op.id)
-                fsOk && traktPermanentFail -> pendingDao.deleteById(op.id)
-                op.retryCount >= 6 -> pendingDao.deleteById(op.id)
-                else -> {
-                    pendingDao.incrementRetry(op.id)
-                    if (!fsOk || traktRetryable) hasRetryableFailure = true
-                }
-            }
+            return ReplayOutcome(
+                processedCount = processedCount,
+                traktPostsSent = traktPostsSent,
+                hasRetryableFailure = hasRetryableFailure
+            )
         }
-        return if (hasRetryableFailure) Result.retry() else Result.success()
-    }
-
-    companion object {
-        private const val PERIODIC_SYNC = "vseetrakr_offline_sync"
-        private const val ONETIME_SYNC = "vseetrakr_offline_sync_now"
 
         fun scheduleOnConnectivity(context: Context) {
             val constraints = Constraints.Builder()

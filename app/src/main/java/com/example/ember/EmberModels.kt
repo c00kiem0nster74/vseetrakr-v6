@@ -3704,37 +3704,58 @@ class AutoRefreshThrottle(
     private val defaultTtlMs: Long = DEFAULT_TTL_MS,
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
+    private val lock = Any()
     private val lastRefreshedByKey = mutableMapOf<String, Long>()
     private val inFlightKeys = mutableSetOf<String>()
 
-    fun shouldRefresh(key: String, ttlMs: Long = defaultTtlMs, force: Boolean = false): Boolean {
+    fun isInFlight(key: String): Boolean = synchronized(lock) { key in inFlightKeys }
+
+    fun ttlForSurface(key: String): Long = when {
+        key.startsWith("calendar_") -> CALENDAR_TTL_MS
+        key == "lists_discover" -> DISCOVER_TTL_MS
+        key == "lists_home" -> HOME_TTL_MS
+        key == "trakt_all" -> TRAKT_ALL_TTL_MS
+        key == "app_open_sync" -> APP_OPEN_TTL_MS
+        else -> defaultTtlMs
+    }
+
+    fun shouldRefresh(key: String, ttlMs: Long = ttlForSurface(key), force: Boolean = false): Boolean = synchronized(lock) {
         if (key in inFlightKeys) return false
         if (force) return true
         val last = lastRefreshedByKey[key] ?: return true
         return (clockMs() - last) >= ttlMs
     }
 
-    fun tryBegin(key: String, ttlMs: Long = defaultTtlMs, force: Boolean = false): Boolean {
-        if (!shouldRefresh(key = key, ttlMs = ttlMs, force = force)) return false
+    fun tryBegin(key: String, ttlMs: Long = ttlForSurface(key), force: Boolean = false): Boolean = synchronized(lock) {
+        if (key in inFlightKeys) return false
+        if (!force) {
+            val last = lastRefreshedByKey[key]
+            if (last != null && (clockMs() - last) < ttlMs) return false
+        }
         inFlightKeys += key
-        return true
+        true
     }
 
-    fun markCompleted(key: String, success: Boolean = true) {
+    fun markCompleted(key: String, success: Boolean = true) = synchronized(lock) {
         inFlightKeys -= key
         if (success) {
             lastRefreshedByKey[key] = clockMs()
         }
     }
 
-    fun invalidate(key: String) {
+    fun invalidate(key: String) = synchronized(lock) {
         lastRefreshedByKey.remove(key)
     }
 
-    fun lastSyncedAt(key: String): Long? = lastRefreshedByKey[key]
+    fun lastSyncedAt(key: String): Long? = synchronized(lock) { lastRefreshedByKey[key] }
 
     companion object {
         const val DEFAULT_TTL_MS = 90_000L
+        const val HOME_TTL_MS = 90_000L
+        const val DISCOVER_TTL_MS = 120_000L
+        const val CALENDAR_TTL_MS = 180_000L
+        const val TRAKT_ALL_TTL_MS = 90_000L
+        const val APP_OPEN_TTL_MS = 90_000L
         const val DEBOUNCE_MS = 350L
     }
 }

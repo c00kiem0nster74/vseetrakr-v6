@@ -335,6 +335,41 @@ class MetadataRepository(
         const val DEFAULT_SEASONAL_LIMIT = 28
         const val RECOMMENDED_DISCOVER_LIMIT = 48
         const val MAX_RECOMMENDED_LIMIT = 50
+        const val INITIAL_ACTIVE_SEASON_HYDRATION_LIMIT = 6
+
+        /**
+         * Orders TV season numbers so the currently active/visible season, the adjacent next season,
+         * and the latest regular season are hydrated first within [maxSeasons].
+         */
+        fun orderSeasonsForBoundedHydration(
+            seasonNumbers: List<Int>,
+            prioritySeasonNumber: Int? = null,
+            latestMainSeasonNumber: Int? = null,
+            maxSeasons: Int = INITIAL_ACTIVE_SEASON_HYDRATION_LIMIT
+        ): List<Int> {
+            val distinct = seasonNumbers.distinct()
+            if (distinct.isEmpty() || maxSeasons <= 0) return emptyList()
+            val ordered = LinkedHashSet<Int>()
+            val availableSet = distinct.toSet()
+            if (prioritySeasonNumber != null && prioritySeasonNumber in availableSet) {
+                ordered.add(prioritySeasonNumber)
+                if ((prioritySeasonNumber + 1) in availableSet) {
+                    ordered.add(prioritySeasonNumber + 1)
+                }
+                if (prioritySeasonNumber > 1 && (prioritySeasonNumber - 1) in availableSet) {
+                    ordered.add(prioritySeasonNumber - 1)
+                }
+            }
+            val latest = latestMainSeasonNumber
+                ?: distinct.filter { it > 0 }.maxOrNull()
+            if (latest != null && latest in availableSet) {
+                ordered.add(latest)
+            }
+            // Add remaining regular seasons in ascending order, then specials (season 0) last
+            distinct.filter { it > 0 }.sorted().forEach { ordered.add(it) }
+            distinct.filter { it <= 0 }.sorted().forEach { ordered.add(it) }
+            return ordered.take(maxSeasons)
+        }
 
         fun resolveExpectedReturnDateIso(
             tv: TmdbTvDetailDto,
@@ -1196,18 +1231,25 @@ class MetadataRepository(
         watchProgressRepo: WatchProgressRepository,
         preWatchedKeys: Set<Pair<Int, Int>> = emptySet(),
         maxSeasonsToFetch: Int = 25,
-        todayIso: String = WatchProgressRepository.todayIsoDate()
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        prioritySeasonNumber: Int? = null
     ): String = withContext(Dispatchers.IO) {
         if (!isTmdbConfigured() || tmdbId <= 0) return@withContext ""
         val tv = runCatching { tmdbService.getTvDetails(tmdbId) }.getOrNull() ?: return@withContext ""
         val imdbId = tv.externalIds?.imdbId.orEmpty()
-        val seasonsToSync = tv.seasons
+        val eligibleSeasons = tv.seasons
             .filter { it.episodeCount > 0 }
-            .sortedBy { it.seasonNumber }
-            .take(maxSeasonsToFetch)
-        val lastMainSeasonNumber = tv.seasons
-            .filter { it.seasonNumber > 0 && it.episodeCount > 0 }
+        val lastMainSeasonNumber = eligibleSeasons
+            .filter { it.seasonNumber > 0 }
             .maxOfOrNull { it.seasonNumber } ?: 0
+        val prioritizedOrder = orderSeasonsForBoundedHydration(
+            seasonNumbers = eligibleSeasons.map { it.seasonNumber },
+            prioritySeasonNumber = prioritySeasonNumber,
+            latestMainSeasonNumber = lastMainSeasonNumber,
+            maxSeasons = maxSeasonsToFetch
+        )
+        val seasonsByNumber = eligibleSeasons.associateBy { it.seasonNumber }
+        val seasonsToSync = prioritizedOrder.mapNotNull { seasonsByNumber[it] }
 
         val seasonSyncSemaphore = Semaphore(3)
         coroutineScope {
@@ -1232,6 +1274,37 @@ class MetadataRepository(
             }.awaitAll()
         }
         imdbId
+    }
+
+    /**
+     * Hydrates a single selected/visible season on demand when the user navigates to a season
+     * outside the initial bounded hydration wave.
+     */
+    suspend fun syncSingleShowSeason(
+        showMediaKey: String,
+        tmdbId: Int,
+        seasonNumber: Int,
+        watchProgressRepo: WatchProgressRepository,
+        preWatchedKeys: Set<Pair<Int, Int>> = emptySet(),
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ) = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured() || tmdbId <= 0 || seasonNumber < 0) return@withContext
+        val tv = runCatching { tmdbService.getTvDetails(tmdbId) }.getOrNull()
+        val imdbId = tv?.externalIds?.imdbId.orEmpty()
+        val lastMainSeasonNumber = tv?.seasons
+            ?.filter { it.seasonNumber > 0 && it.episodeCount > 0 }
+            ?.maxOfOrNull { it.seasonNumber } ?: seasonNumber
+        fetchAndSyncSeasonEpisodes(
+            showMediaKey = showMediaKey,
+            tmdbId = tmdbId,
+            seasonNumber = seasonNumber,
+            showImdbId = imdbId,
+            watchProgressRepo = watchProgressRepo,
+            preWatchedKeys = preWatchedKeys,
+            showStatus = tv?.status,
+            lastMainSeasonNumber = lastMainSeasonNumber,
+            todayIso = todayIso
+        )
     }
 
     /**

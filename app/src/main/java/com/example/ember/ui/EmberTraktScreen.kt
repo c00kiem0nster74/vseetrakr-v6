@@ -149,7 +149,7 @@ fun EmberTraktScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (state.isTraktConnected && !state.traktUsername.isNullOrBlank()) {
+                    if (state.isTraktActive && !state.traktUsername.isNullOrBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.primaryContainer,
                             shape = RoundedCornerShape(8.dp)
@@ -164,10 +164,10 @@ fun EmberTraktScreen(
                     }
                 }
                 Text(
-                    text = if (state.isTraktConnected) {
-                        "Synced Up Next episodes, Calendar, Watchlist, Custom Lists, and Heat / Ultra availability"
+                    text = if (state.isTraktActive) {
+                        "Synced Up Next episodes, Calendar, Watchlist, and Custom Lists"
                     } else {
-                        "Scan the QR code or enter the activation code at trakt.tv/activate to link your Trakt.tv account"
+                        "Using Room + Cloud Firestore locally. Optional Trakt.tv sync is off."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -193,7 +193,9 @@ fun EmberTraktScreen(
             }
         }
 
-        if (!state.isTraktActive) {
+        val showPairingPanel = !state.isTraktActive &&
+            (state.traktDeviceCode != null || state.isTraktPairingLoading || !state.traktPairingError.isNullOrBlank())
+        if (showPairingPanel) {
             TraktInlinePairingPanel(
                 state = state,
                 onConnectTrakt = onConnectTrakt,
@@ -203,7 +205,64 @@ fun EmberTraktScreen(
             return@Column
         }
 
-        // Connected Sub-tabs: Up Next, Calendar, Watchlist, Custom Lists
+        if (!state.isTraktActive) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("trakt_optional_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = if (state.isTraktConnected) {
+                            "Optional Trakt sync is paused — Room & Cloud Firestore remain active."
+                        } else {
+                            "Trakt sync is optional — showing your Room & Cloud Firestore library."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = if (state.isTraktConnected) onOpenSettings else onConnectTrakt,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .testTag("trakt_optional_connect_button")
+                    ) {
+                        Text(
+                            text = if (state.isTraktConnected) "Enable in Settings" else "Connect Trakt",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+
+        val effectiveUpNextCount = if (state.isTraktActive) state.traktUpNext.size else state.continueWatchingItems.size
+        val localWatchlistFallbackCards = remember(
+            state.selectedUnifiedWatchlistCards,
+            state.homeWatchlistRails
+        ) {
+            state.selectedUnifiedWatchlistCards.ifEmpty {
+                state.homeWatchlistRails.flatMap { it.items }.distinctBy { it.key }
+            }
+        }
+        val effectiveWatchlistCount = if (state.isTraktActive && state.traktWatchlist.isNotEmpty()) {
+            state.traktWatchlist.size
+        } else {
+            localWatchlistFallbackCards.size
+        }
+
+        // Sub-tabs: Up Next, Calendar, Watchlist, Custom Lists (always rendered from Room/Firestore even with Trakt off)
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -214,7 +273,7 @@ fun EmberTraktScreen(
                 FilterChip(
                     selected = state.selectedTraktTab == "up_next",
                     onClick = { onSelectTab("up_next") },
-                    label = { Text("Up Next (${state.traktUpNext.size})") },
+                    label = { Text("Up Next ($effectiveUpNextCount)") },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
@@ -236,7 +295,7 @@ fun EmberTraktScreen(
                 FilterChip(
                     selected = state.selectedTraktTab == "watchlist",
                     onClick = { onSelectTab("watchlist") },
-                    label = { Text("Watchlist (${state.traktWatchlist.size})") },
+                    label = { Text("Watchlist ($effectiveWatchlistCount)") },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
@@ -267,15 +326,7 @@ fun EmberTraktScreen(
 
         when {
             state.selectedTraktTab == "up_next" -> {
-                if (!state.isTraktSyncing && state.traktUpNext.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "You are all caught up! No unwatched episodes in your Trakt Up Next queue.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
+                if (state.traktUpNext.isNotEmpty()) {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 330.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -290,6 +341,41 @@ fun EmberTraktScreen(
                                 onMarkWatched = { onMarkUpNextWatched(row) }
                             )
                         }
+                    }
+                } else if (state.continueWatchingItems.isNotEmpty()) {
+                    val posterScale = LocalPosterScale.current
+                    LazyVerticalGrid(
+                        columns = UiScalingConfig.cappedPosterGridCells(
+                            legacyBaseDp = 152.dp,
+                            posterScale = posterScale,
+                            maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(state.continueWatchingItems, key = { it.card.key }) { item ->
+                            val mediaKey = item.card.toProgressMediaKey()
+                            EmberPosterCard(
+                                card = item.card,
+                                badgeText = item.badgeText,
+                                unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: item.unwatchedCount,
+                                progressFraction = item.progressFraction,
+                                isWatched = state.isCardWatched(item.card),
+                                isInWatchlist = mediaKey in state.watchlistMediaKeys,
+                                onClick = { onOpenCard(item.card, 0) },
+                                onLongPress = { onLongPressCard(item.card) }
+                            )
+                        }
+                    }
+                } else if (!state.isTraktSyncing) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "You are all caught up! Start watching a title to populate Up Next.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -321,16 +407,8 @@ fun EmberTraktScreen(
                 )
             }
             state.selectedTraktTab == "watchlist" -> {
-                if (!state.isTraktSyncing && state.traktWatchlist.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Your Trakt Watchlist is empty. Open any title from Home to add it to Trakt.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                } else {
-                    val posterScale = LocalPosterScale.current
+                val posterScale = LocalPosterScale.current
+                if (state.traktWatchlist.isNotEmpty()) {
                     LazyVerticalGrid(
                         columns = UiScalingConfig.cappedPosterGridCells(
                             legacyBaseDp = 152.dp,
@@ -356,6 +434,40 @@ fun EmberTraktScreen(
                                 onLongPress = { onLongPressCard(item.emberCard) }
                             )
                         }
+                    }
+                } else if (localWatchlistFallbackCards.isNotEmpty()) {
+                    LazyVerticalGrid(
+                        columns = UiScalingConfig.cappedPosterGridCells(
+                            legacyBaseDp = 152.dp,
+                            posterScale = posterScale,
+                            maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(localWatchlistFallbackCards, key = { "local_wl_${it.key}" }) { card ->
+                            val mediaKey = card.toProgressMediaKey()
+                            EmberPosterCard(
+                                card = card,
+                                badgeText = null,
+                                unwatchedCount = state.unwatchedEpisodeCounts[mediaKey] ?: 0,
+                                progressFraction = state.movieProgressMap[mediaKey] ?: 0f,
+                                isWatched = state.isCardWatched(card),
+                                isInWatchlist = true,
+                                onClick = { onOpenCard(card, 0) },
+                                onLongPress = { onLongPressCard(card) }
+                            )
+                        }
+                    }
+                } else if (!state.isTraktSyncing) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Your Watchlist is empty. Open any title from Home to add it.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

@@ -775,8 +775,8 @@ class MediaHubRepository(
 
         val entriesMap = LinkedHashMap<String, CalendarEntry>()
 
-        // 1. Trakt My Shows Calendar (±21 days = 43 days)
-        if (isOnlineNow()) {
+        // 1. Optional Trakt My Shows Calendar (±21 days = 43 days), strictly gated by isTraktActive
+        if (isOnlineNow() && traktHub.isTraktActive()) {
             traktHub.fetchCalendarShows(minDate, 43).forEach { entry ->
                 val cached = dao.getCachedMedia(entry.mediaKey)?.toVodTitle()
                 val enrichedPoster = cached?.posterUrl ?: entry.posterUrl

@@ -37,7 +37,13 @@ import com.example.model.MediaType
 import com.example.model.VodAvailabilityHelper
 import com.example.model.VodTitle
 import com.example.ui.theme.VSeeTrakrTheme
+import com.example.data.repository.MetadataRepository
+import com.example.ember.AutoRefreshThrottle
+import com.example.ember.ContinueWatchingRailItem
+import com.example.worker.OfflineSyncWorker
 import com.example.worker.WatchCompletionWorker
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
@@ -591,5 +597,233 @@ class OptionalTraktGateAndFallbackRobolectricTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Local Calendar Show", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun offlineSyncWorkerReplayPacesTraktPostsAt1100MsWhenOnAndSkipsWhenOff(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = UserPreferencesDataStore(context)
+        prefs.clearAll()
+        val db = createInMemoryDb(context)
+
+        try {
+            val httpPosts = AtomicInteger(0)
+            val mockClient = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    httpPosts.incrementAndGet()
+                    jsonResponse(chain.request(), 201, "{}")
+                })
+                .build()
+
+            // A. Trakt OFF: purges stale Trakt-only pending rows with ZERO HTTP POSTs and ZERO pacing delays
+            prefs.setTraktSyncEnabled(false)
+            db.pendingScrobbleDao().enqueue(
+                PendingScrobbleEntity(
+                    target = PendingScrobbleEntity.TARGET_TRAKT,
+                    opType = PendingScrobbleEntity.OP_SCROBBLE,
+                    canonicalKey = "tv_101_s1_e1",
+                    payloadJson = """{"action":"pause","isTvShow":true,"tmdbId":101,"season":1,"episode":1,"progress":40}"""
+                )
+            )
+            val offDelays = mutableListOf<Long>()
+            val auth = TraktAuthManager(prefs = prefs, client = mockClient, clientIdProvider = { "cid" })
+            val hub = TraktHubManager(authManager = auth, client = mockClient, requestPacingMs = 0L)
+            val offOutcome = OfflineSyncWorker.replayPendingOps(
+                pendingDao = db.pendingScrobbleDao(),
+                traktActive = false,
+                uid = null,
+                firestoreRepo = null,
+                traktHub = hub,
+                paceDelay = { offDelays += it }
+            )
+            assertEquals(0, offOutcome.traktPostsSent)
+            assertEquals(0, httpPosts.get())
+            assertTrue(offDelays.isEmpty())
+            assertTrue(db.pendingScrobbleDao().getPendingOps().isEmpty())
+
+            // B. Trakt ON: 3 queued scrobbles dispatch with explicit 1,100 ms pacing between consecutive POSTs
+            prefs.saveTraktTokens(
+                accessToken = "live_token",
+                refreshToken = "live_refresh",
+                expiresAtSec = (System.currentTimeMillis() / 1000L) + 7200L
+            )
+            prefs.setTraktSyncEnabled(true)
+            for (ep in 1..3) {
+                db.pendingScrobbleDao().enqueueIfEligible(
+                    op = PendingScrobbleEntity(
+                        target = PendingScrobbleEntity.TARGET_TRAKT,
+                        opType = PendingScrobbleEntity.OP_SCROBBLE,
+                        canonicalKey = "tv_202_s1_e$ep",
+                        payloadJson = """{"action":"stop","isTvShow":true,"tmdbId":202,"season":1,"episode":$ep,"progress":95}"""
+                    ),
+                    isTraktActive = true
+                )
+            }
+            val onDelays = mutableListOf<Long>()
+            val onOutcome = OfflineSyncWorker.replayPendingOps(
+                pendingDao = db.pendingScrobbleDao(),
+                traktActive = true,
+                uid = null,
+                firestoreRepo = null,
+                traktHub = hub,
+                paceDelay = { onDelays += it }
+            )
+            assertEquals(3, onOutcome.traktPostsSent)
+            assertEquals(3, httpPosts.get())
+            assertEquals(
+                listOf(OfflineSyncWorker.TRAKT_POST_PACING_MS, OfflineSyncWorker.TRAKT_POST_PACING_MS),
+                onDelays
+            )
+            assertFalse(onOutcome.hasRetryableFailure)
+            assertTrue(db.pendingScrobbleDao().getPendingOps().isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun singleFlightTraktListPullDeduplicatesConcurrentAndWithinTtlCalls(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = UserPreferencesDataStore(context)
+        prefs.clearAll()
+        val db = createInMemoryDb(context)
+
+        try {
+            prefs.saveTraktTokens(
+                accessToken = "live_tok",
+                refreshToken = "live_ref",
+                expiresAtSec = (System.currentTimeMillis() / 1000L) + 7200L
+            )
+            prefs.setTraktSyncEnabled(true)
+
+            val settingsHits = AtomicInteger(0)
+            val mockClient = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    val path = chain.request().url.encodedPath
+                    if (path.endsWith("/users/settings")) {
+                        settingsHits.incrementAndGet()
+                        Thread.sleep(60L)
+                        jsonResponse(chain.request(), 200, """{"user":{"username":"vsee","vip":false}}""")
+                    } else {
+                        jsonResponse(chain.request(), 200, "[]")
+                    }
+                })
+                .build()
+
+            var nowMs = 1_000_000L
+            val auth = TraktAuthManager(prefs = prefs, client = mockClient, clientIdProvider = { "cid" })
+            val hub = TraktHubManager(authManager = auth, client = mockClient, requestPacingMs = 0L)
+            val repo = TraktListSyncRepository(
+                watchlistDao = db.syncedWatchlistDao(),
+                watchProgressRepo = WatchProgressRepository(db.watchProgressDao(), prefs),
+                traktHub = hub,
+                nowProvider = { nowMs }
+            )
+
+            // 4 concurrent callers collapse into a single network pull
+            val summaries = (1..4).map {
+                async { repo.pullTraktListsIntoLocalAndCloud() }
+            }.awaitAll()
+            assertEquals(4, summaries.size)
+            assertEquals("Concurrent pullTraktListsIntoLocalAndCloud calls must single-flight to 1 pull", 1, settingsHits.get())
+
+            // Another call within TTL reuses cached summary with 0 extra HTTP requests
+            nowMs += 10_000L
+            repo.pullTraktListsIntoLocalAndCloud()
+            assertEquals("Within-TTL pull must not re-fetch", 1, settingsHits.get())
+
+            // After TTL expires, pull executes again
+            nowMs += TraktListSyncRepository.DEFAULT_PULL_TTL_MS + 1_000L
+            repo.pullTraktListsIntoLocalAndCloud()
+            assertEquals("Expired-TTL pull should refresh once", 2, settingsHits.get())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun autoRefreshThrottleSingleFlightAndPerSurfaceTtls(): Unit {
+        var clock = 10_000L
+        val throttle = AutoRefreshThrottle(clockMs = { clock })
+
+        assertEquals(AutoRefreshThrottle.HOME_TTL_MS, throttle.ttlForSurface("lists_home"))
+        assertEquals(AutoRefreshThrottle.DISCOVER_TTL_MS, throttle.ttlForSurface("lists_discover"))
+        assertEquals(AutoRefreshThrottle.CALENDAR_TTL_MS, throttle.ttlForSurface("calendar_2026-06-15"))
+        assertEquals(AutoRefreshThrottle.TRAKT_ALL_TTL_MS, throttle.ttlForSurface("trakt_all"))
+        assertEquals(AutoRefreshThrottle.APP_OPEN_TTL_MS, throttle.ttlForSurface("app_open_sync"))
+
+        // Single-flight: concurrent tryBegin returns false while in-flight, even with force = true
+        assertTrue(throttle.tryBegin("trakt_all"))
+        assertTrue(throttle.isInFlight("trakt_all"))
+        assertFalse(throttle.tryBegin("trakt_all"))
+        assertFalse(throttle.tryBegin("trakt_all", force = true))
+
+        throttle.markCompleted("trakt_all", success = true)
+        assertFalse(throttle.isInFlight("trakt_all"))
+
+        // Respects TTL after completion
+        clock += 30_000L
+        assertFalse(throttle.shouldRefresh("trakt_all"))
+        assertTrue(throttle.shouldRefresh("trakt_all", force = true))
+
+        clock += AutoRefreshThrottle.TRAKT_ALL_TTL_MS
+        assertTrue(throttle.shouldRefresh("trakt_all"))
+    }
+
+    @Test
+    fun boundedSeasonHydrationPrioritizesActiveSeasonFirst(): Unit {
+        val seasons = (0..15).toList()
+        val ordered = MetadataRepository.orderSeasonsForBoundedHydration(
+            seasonNumbers = seasons,
+            prioritySeasonNumber = 8,
+            latestMainSeasonNumber = 15,
+            maxSeasons = MetadataRepository.INITIAL_ACTIVE_SEASON_HYDRATION_LIMIT
+        )
+        assertEquals(listOf(8, 9, 7, 15, 1, 2), ordered)
+    }
+
+    @Test
+    fun traktScreenShowsLocalRoomDataInsteadOfBlankWhenTraktOff(): Unit {
+        val localCard = EmberCard(
+            key = "show/1399",
+            type = "show",
+            title = "Local Room Show"
+        )
+        val offStateWithLocalData = EmberUiState(
+            isTraktConfigured = true,
+            traktSyncEnabled = false,
+            isTraktConnected = false,
+            selectedTraktTab = "up_next",
+            continueWatchingItems = listOf(
+                ContinueWatchingRailItem(
+                    card = localCard,
+                    badgeText = "S1E2",
+                    progressFraction = 0.45f
+                )
+            ),
+            selectedUnifiedWatchlistCards = listOf(localCard)
+        )
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberTraktScreen(
+                    state = offStateWithLocalData,
+                    onConnectTrakt = {},
+                    onCancelPairing = {},
+                    onRefreshTrakt = {},
+                    onSelectTab = {},
+                    onOpenUpNext = {},
+                    onMarkUpNextWatched = {},
+                    onOpenCalendarEntry = {},
+                    onOpenCard = { _, _ -> },
+                    onOpenSettings = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("trakt_optional_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_tab_up_next").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_tab_calendar").assertIsDisplayed()
+        composeRule.onNodeWithTag("trakt_tab_watchlist").assertIsDisplayed()
+        composeRule.onNodeWithText("Local Room Show", substring = true).assertIsDisplayed()
     }
 }

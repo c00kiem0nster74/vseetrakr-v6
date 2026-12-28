@@ -14,6 +14,8 @@ import com.example.ember.EmberCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,8 +41,15 @@ class TraktListSyncRepository(
     private val posterCacheDao: TmdbPosterCacheDao? = null,
     private val nowProvider: () -> Long = { System.currentTimeMillis() }
 ) {
+    private val pullMutex = Mutex()
+    @Volatile
+    private var lastPullCompletedMs: Long = 0L
+    @Volatile
+    private var lastPullSummary: TraktSyncSummary? = null
+
     companion object {
         const val TRAKT_WATCHLIST_ID = "trakt_watchlist"
+        const val DEFAULT_PULL_TTL_MS = 45_000L
 
         fun serializeItems(items: List<SyncedWatchlistItemEntity>): String {
             val arr = JSONArray()
@@ -170,16 +179,39 @@ class TraktListSyncRepository(
 
     /**
      * Pulls all Trakt personal & VIP lists plus Trakt Watchlist into Room + Firestore.
+     * Single-flight guarded via [pullMutex] and TTL-throttled so concurrent callers never
+     * duplicate network pulls; empty or failed pulls never wipe existing Room/Firestore items.
      */
-    suspend fun pullTraktListsIntoLocalAndCloud(): TraktSyncSummary = withContext(Dispatchers.IO) {
+    suspend fun pullTraktListsIntoLocalAndCloud(
+        force: Boolean = false,
+        ttlMs: Long = DEFAULT_PULL_TTL_MS
+    ): TraktSyncSummary = withContext(Dispatchers.IO) {
         if (!traktHub.isTraktActive()) {
             return@withContext TraktSyncSummary(message = "Optional Trakt sync is inactive")
         }
-        val profile = traktHub.fetchUserProfile()
-        val isVip = profile?.isVip == true
-        val watchlistItems = traktHub.fetchWatchlistMedia()
-        val customLists = traktHub.fetchCustomListsWithItems()
-        val now = nowProvider()
+        val cachedBeforeLock = lastPullSummary
+        if (!force && cachedBeforeLock != null && (nowProvider() - lastPullCompletedMs) < ttlMs) {
+            return@withContext cachedBeforeLock
+        }
+        if (!pullMutex.tryLock()) {
+            // Another pull is already in flight — wait for it to finish and return its summary
+            return@withContext pullMutex.withLock {
+                lastPullSummary ?: TraktSyncSummary(message = "Trakt list sync already completed")
+            }
+        }
+        try {
+            val cachedInLock = lastPullSummary
+            if (!force && cachedInLock != null && (nowProvider() - lastPullCompletedMs) < ttlMs) {
+                return@withContext cachedInLock
+            }
+            if (!traktHub.isTraktActive()) {
+                return@withContext TraktSyncSummary(message = "Optional Trakt sync is inactive")
+            }
+            val profile = traktHub.fetchUserProfile()
+            val isVip = profile?.isVip == true
+            val watchlistItems = traktHub.fetchWatchlistMedia()
+            val customLists = traktHub.fetchCustomListsWithItems()
+            val now = nowProvider()
 
         var syncedLists = 0
         var syncedItems = 0
@@ -245,16 +277,24 @@ class TraktListSyncRepository(
             syncedItems += mappedItems.size
         }
 
-        TraktSyncSummary(
-            listsSynced = syncedLists,
-            itemsSynced = syncedItems,
-            isVipAccount = isVip,
-            message = if (syncedLists > 0) {
-                "Synced $syncedLists Trakt lists ($syncedItems titles)"
-            } else {
-                "No Trakt lists found to sync"
+            val summary = TraktSyncSummary(
+                listsSynced = syncedLists,
+                itemsSynced = syncedItems,
+                isVipAccount = isVip,
+                message = if (syncedLists > 0) {
+                    "Synced $syncedLists Trakt lists ($syncedItems titles)"
+                } else {
+                    "No Trakt lists found to sync"
+                }
+            )
+            if (syncedLists > 0 || profile != null) {
+                lastPullCompletedMs = nowProvider()
+                lastPullSummary = summary
             }
-        )
+            summary
+        } finally {
+            pullMutex.unlock()
+        }
     }
 
     /**
