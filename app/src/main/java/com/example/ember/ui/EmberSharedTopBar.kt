@@ -2,9 +2,11 @@ package com.example.ember.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +42,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -49,6 +57,8 @@ import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.LocalMainPaneEntryRequester
 import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.safeDirectionalFocus
+import com.example.ui.components.safeRequestFocus
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.tvLongPressOk
 import com.example.ui.components.tvSelectionOutline
@@ -300,47 +310,111 @@ fun EmberSharedTopBar(
     }
 
     if (showClearFiltersDialog && onResetFilters != null) {
-        val dialogBtnShape = RoundedCornerShape(12.dp)
-        AlertDialog(
-            onDismissRequest = { showClearFiltersDialog = false },
-            modifier = Modifier.testTag("clear_filters_confirm_dialog"),
-            title = {
-                Text(
-                    text = "Clear Filters?",
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = "Reset all active filters on this screen back to defaults?",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showClearFiltersDialog = false },
-                    shape = dialogBtnShape,
-                    modifier = Modifier
-                        .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
-                        .testTag("clear_filters_confirm_no")
-                ) {
-                    Text("NO", fontWeight = FontWeight.Bold)
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showClearFiltersDialog = false
-                        onResetFilters()
-                    },
-                    shape = dialogBtnShape,
-                    modifier = Modifier
-                        .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
-                        .testTag("clear_filters_confirm_yes")
-                ) {
-                    Text("YES", fontWeight = FontWeight.Bold)
-                }
+        ClearFiltersConfirmDialog(
+            onDismiss = { showClearFiltersDialog = false },
+            onConfirm = {
+                showClearFiltersDialog = false
+                onResetFilters()
             }
         )
     }
 }
+
+/**
+ * Confirmation dialog shown on long-press OK on the filter button.
+ * Initializes focus onto an invisible neutral focus sink so neither YES nor NO
+ * is pre-selected or highlighted until the user explicitly presses a D-pad key.
+ */
+@Composable
+internal fun ClearFiltersConfirmDialog(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val dialogBtnShape = RoundedCornerShape(12.dp)
+    val neutralFocusRequester = remember { FocusRequester() }
+    val noButtonFocusRequester = remember { FocusRequester() }
+    val yesButtonFocusRequester = remember { FocusRequester() }
+    var hasUserNavigatedDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        neutralFocusRequester.safeRequestFocusAfterFrame()
+    }
+
+    val neutralKeyInterceptor: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { keyEvent ->
+        if (!hasUserNavigatedDialog && keyEvent.type == KeyEventType.KeyDown) {
+            when (keyEvent.key) {
+                Key.DirectionLeft, Key.DirectionDown -> {
+                    hasUserNavigatedDialog = true
+                    noButtonFocusRequester.safeRequestFocus()
+                    true
+                }
+                Key.DirectionRight, Key.DirectionUp -> {
+                    hasUserNavigatedDialog = true
+                    yesButtonFocusRequester.safeRequestFocus()
+                    true
+                }
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                    // Ignore OK/Enter while neither YES nor NO is selected
+                    true
+                }
+                else -> false
+            }
+        } else {
+            false
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier
+            .onPreviewKeyEvent(neutralKeyInterceptor)
+            .testTag("clear_filters_confirm_dialog"),
+        title = {
+            Text(
+                text = "Clear Filters?",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Box {
+                Box(
+                    modifier = Modifier
+                        .size(1.dp)
+                        .focusRequester(neutralFocusRequester)
+                        .onPreviewKeyEvent(neutralKeyInterceptor)
+                        .focusable()
+                        .testTag("clear_filters_neutral_focus_sink")
+                )
+                Text(
+                    text = "Reset all active filters on this screen back to defaults?",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                shape = dialogBtnShape,
+                modifier = Modifier
+                    .focusRequester(noButtonFocusRequester)
+                    .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                    .testTag("clear_filters_confirm_no")
+            ) {
+                Text("NO", fontWeight = FontWeight.Bold)
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                shape = dialogBtnShape,
+                modifier = Modifier
+                    .focusRequester(yesButtonFocusRequester)
+                    .tvSelectionOutline(shape = dialogBtnShape, focusScale = 1.0f)
+                    .testTag("clear_filters_confirm_yes")
+            ) {
+                Text("YES", fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+

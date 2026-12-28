@@ -111,6 +111,8 @@ import com.example.ui.StyleKitIconToken
 import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.TvLoadMoreChipFooter
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.computeRowStartIndexForPinning
+import com.example.ui.components.detectLazyGridColumns
 import com.example.ui.components.pinFocusedPosterRowIfClipped
 import com.example.ui.components.rememberAttachedFocusRequester
 import com.example.ui.components.safeDirectionalFocus
@@ -160,6 +162,7 @@ fun EmberDiscoverScreen(
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
     onLoadMoreFullCatalog: () -> Unit = {},
+    onLoadMoreFullCatalogWithCount: ((Int) -> Unit)? = null,
     onSetFullCatalogStreamingNow: (Boolean) -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
     modifier: Modifier = Modifier
@@ -405,7 +408,10 @@ fun EmberDiscoverScreen(
     }
 
     var visibleItemCap by remember(state.discoverCategory, activeMediaType, state.discoverFilters, state.discoverQuery) {
-        mutableIntStateOf(com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE)
+        mutableIntStateOf(com.example.data.repository.CatalogPaginationManager.DEFAULT_INITIAL_SIZE)
+    }
+    var pendingPostLoadFocusIndex by remember(state.discoverCategory, activeMediaType, state.discoverFilters, state.discoverQuery) {
+        mutableStateOf<Int?>(null)
     }
 
     // Restore focus directly back to the previously opened/long-pressed card (or left-neighbor/fallback)
@@ -569,7 +575,7 @@ fun EmberDiscoverScreen(
             showManageLists = false,
             onSyncNow = null,
             filterBadgeTestTag = "discover_filter_count_badge",
-            showSortPicker = false,
+            showSortPicker = true,
             sortTestTag = "discover_sort_picker_button",
             searchTriggerTestTag = "discover_search_trigger",
             searchInputTestTag = "discover_search_input",
@@ -683,13 +689,35 @@ fun EmberDiscoverScreen(
                 else -> {
                     val posterScale = LocalPosterScale.current
                     val isFullCatalogDiscover = state.discoverCategory == DiscoverCategory.FULL_CATALOG
-                    val pageStep = com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE
                     val displayedItems = remember(preparedItems, visibleItemCap, isFullCatalogDiscover) {
                         if (!isFullCatalogDiscover && preparedItems.size > visibleItemCap) {
                             preparedItems.take(visibleItemCap)
                         } else {
                             preparedItems
                         }
+                    }
+                    LaunchedEffect(pendingPostLoadFocusIndex, displayedItems.size) {
+                        val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
+                        if (targetIndex < 0 || targetIndex >= displayedItems.size) return@LaunchedEffect
+                        val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                        val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
+                        runCatching { gridState.scrollToItem(rowStart) }
+                        val targetItem = displayedItems[targetIndex].item
+                        onItemFocused(targetItem)
+                        val focused = requestAttachedFocusForKey(
+                            key = targetItem.card.key,
+                            requesters = cardFocusRequesters,
+                            maxFrames = 10
+                        )
+                        if (!focused) {
+                            runCatching { gridState.scrollToItem(targetIndex) }
+                            requestAttachedFocusForKey(
+                                key = targetItem.card.key,
+                                requesters = cardFocusRequesters,
+                                maxFrames = 8
+                            )
+                        }
+                        pendingPostLoadFocusIndex = null
                     }
 
                     LazyVerticalGrid(
@@ -760,10 +788,23 @@ fun EmberDiscoverScreen(
                                 key = "discover_full_catalog_load_more_footer",
                                 span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
                             ) {
+                                val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                                val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                    currentCount = displayedItems.size,
+                                    columns = liveCols
+                                )
                                 TvLoadMoreChipFooter(
                                     loadedCount = displayedItems.size,
                                     isLoading = state.isFullCatalogLoadingMore,
-                                    onLoadMore = onLoadMoreFullCatalog,
+                                    incrementCount = stepCount,
+                                    onLoadMore = {
+                                        pendingPostLoadFocusIndex = displayedItems.size
+                                        if (onLoadMoreFullCatalogWithCount != null) {
+                                            onLoadMoreFullCatalogWithCount(stepCount)
+                                        } else {
+                                            onLoadMoreFullCatalog()
+                                        }
+                                    },
                                     testTag = "discover_full_catalog_load_more"
                                 )
                             }
@@ -772,11 +813,22 @@ fun EmberDiscoverScreen(
                                 key = "discover_list_load_more_footer_${state.discoverCategory.name}",
                                 span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
                             ) {
+                                val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                                val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                    currentCount = displayedItems.size,
+                                    columns = liveCols
+                                )
                                 TvLoadMoreChipFooter(
                                     loadedCount = displayedItems.size,
                                     totalCount = preparedItems.size,
                                     isLoading = false,
-                                    onLoadMore = { visibleItemCap += pageStep },
+                                    incrementCount = stepCount,
+                                    onLoadMore = {
+                                        val prevCount = displayedItems.size
+                                        pendingPostLoadFocusIndex = prevCount
+                                        visibleItemCap = com.example.data.repository.CatalogPaginationManager
+                                            .computeNextRowAlignedCount(prevCount, liveCols)
+                                    },
                                     testTag = "discover_list_load_more"
                                 )
                             }

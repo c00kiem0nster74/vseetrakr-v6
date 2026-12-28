@@ -274,29 +274,47 @@ fun ShowOverviewOverlay(
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // Metadata & Visual Rating Badges (exempt from global scaling)
+                        // Metadata & Visual Rating Badges matching Title Detail format & sizing (exempt from global scaling)
                         UnscaledChipScope {
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                var addedMeta = false
                                 if (!yearText.isNullOrBlank()) {
-                                    ShowOverviewMetaPill(text = yearText)
+                                    Box(Modifier.align(Alignment.CenterVertically)) { ShowOverviewMetaPill(text = yearText) }
+                                    addedMeta = true
                                 }
                                 if (!ratedText.isNullOrBlank()) {
-                                    ShowOverviewMetaPill(text = ratedText)
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) { ShowOverviewMetaPill(text = ratedText) }
+                                    addedMeta = true
                                 }
                                 if (tvDescriptors.isNotEmpty()) {
-                                    TvParentalDescriptorsStrip(descriptors = tvDescriptors)
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        TvParentalDescriptorsStrip(descriptors = tvDescriptors)
+                                    }
+                                    addedMeta = true
                                 }
                                 if (seasonCount > 0) {
-                                    ShowOverviewMetaPill(text = "$seasonCount ${if (seasonCount == 1) "Season" else "Seasons"}")
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        ShowOverviewMetaPill(text = "$seasonCount ${if (seasonCount == 1) "Season" else "Seasons"}")
+                                    }
+                                    addedMeta = true
                                 }
                                 if (episodeCount > 0) {
-                                    ShowOverviewMetaPill(text = "$episodeCount Episodes")
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        ShowOverviewMetaPill(text = "$episodeCount Episodes")
+                                    }
+                                    addedMeta = true
                                 }
                                 if (!runtimeText.isNullOrBlank()) {
-                                    ShowOverviewMetaPill(text = runtimeText)
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) { ShowOverviewMetaPill(text = runtimeText) }
+                                    addedMeta = true
                                 }
                                 val endedOrCanceledBadge = remember(header?.showStatus) {
                                     com.example.data.repository.EpisodeMilestoneTagger
@@ -312,6 +330,7 @@ fun ShowOverviewOverlay(
                                 }
                                 val overviewShowStatus = endedOrCanceledBadge ?: returningStatusLabel
                                 if (!overviewShowStatus.isNullOrBlank()) {
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
                                     val isCanceled = overviewShowStatus == "CANCELED"
                                     val isReturning = endedOrCanceledBadge == null
                                     val statusColor = when {
@@ -321,9 +340,10 @@ fun ShowOverviewOverlay(
                                     }
                                     Surface(
                                         color = statusColor.copy(alpha = 0.22f),
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = RoundedCornerShape(8.dp),
                                         border = BorderStroke(1.dp, statusColor.copy(alpha = 0.72f)),
                                         modifier = Modifier
+                                            .align(Alignment.CenterVertically)
                                             .semantics(mergeDescendants = true) {}
                                             .testTag(
                                                 if (isReturning) "show_overview_returning_status_badge" else "show_overview_status_badge"
@@ -339,16 +359,21 @@ fun ShowOverviewOverlay(
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
+                                    addedMeta = true
                                 }
                                 if (!imdbScoreText.isNullOrBlank()) {
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
                                     Surface(
                                         color = MaterialTheme.colorScheme.surfaceVariant,
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = RoundedCornerShape(8.dp),
                                         border = BorderStroke(1.dp, TitleImdbGold.copy(alpha = 0.55f)),
-                                        modifier = Modifier.testTag("show_overview_rating_imdb")
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .semantics(mergeDescendants = true) {}
+                                            .testTag("show_overview_rating_imdb")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
@@ -356,7 +381,7 @@ fun ShowOverviewOverlay(
                                                 imageVector = Icons.Default.Star,
                                                 contentDescription = "Rating",
                                                 tint = TitleImdbGold,
-                                                modifier = Modifier.size(14.dp)
+                                                modifier = Modifier.size(13.dp)
                                             )
                                             val votesSuffix = imdbVotesText?.let { " ($it)" }.orEmpty()
                                             Text(
@@ -369,18 +394,28 @@ fun ShowOverviewOverlay(
                                             )
                                         }
                                     }
+                                    addedMeta = true
                                 }
                                 if (!rtText.isNullOrBlank()) {
-                                    RottenTomatoesBadge(
-                                        scoreText = rtText,
-                                        testTag = "show_overview_rating_rt"
-                                    )
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        RottenTomatoesBadge(
+                                            scoreText = rtText,
+                                            compact = true,
+                                            testTag = "show_overview_rating_rt"
+                                        )
+                                    }
+                                    addedMeta = true
                                 }
                                 if (!metascoreText.isNullOrBlank()) {
-                                    MetacriticBadge(
-                                        scoreText = metascoreText,
-                                        testTag = "show_overview_rating_metacritic"
-                                    )
+                                    if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                    Box(Modifier.align(Alignment.CenterVertically)) {
+                                        MetacriticBadge(
+                                            scoreText = metascoreText,
+                                            compact = true,
+                                            testTag = "show_overview_rating_metacritic"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -637,7 +672,7 @@ fun ShowOverviewOverlay(
 private fun ShowOverviewMetaPill(text: String) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
     ) {
         Text(

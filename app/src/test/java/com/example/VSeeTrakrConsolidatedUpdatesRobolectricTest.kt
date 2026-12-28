@@ -2,11 +2,21 @@ package com.example
 
 import android.content.Context
 import android.content.Intent
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.requestFocus
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.UserProfileEntity
 import com.example.data.remote.GoogleDriveAvatarResult
@@ -16,22 +26,32 @@ import com.example.data.remote.GoogleDriveImportResult
 import com.example.data.remote.LocalImportHttpServer
 import com.example.data.remote.LocalImportServerState
 import com.example.data.repository.CatalogPaginationManager
+import com.example.data.repository.CuratedDiscoverItem
+import com.example.data.repository.DiscoverCategory
 import com.example.data.repository.VSeeBoxCatalogCrossReferencer
 import com.example.ember.CombinedWatchlistDefinition
 import com.example.ember.CombinedWatchlistEngine
 import com.example.ember.EmberCard
 import com.example.ember.EmberFilters
+import com.example.ember.EmberScreen
 import com.example.ember.EmberSearchResponse
 import com.example.ember.EmberUiState
 import com.example.ember.FocusedMediaHeroUiModel
 import com.example.ember.HomeRailConfigItem
 import com.example.ember.UnifiedWatchlistSummary
 import com.example.ember.VoiceSearchHelper
+import com.example.ember.ui.CalendarWeekEngine
+import com.example.ember.ui.ClearFiltersConfirmDialog
+import com.example.ember.ui.EmberDiscoverScreen
+import com.example.ember.ui.EmberSettingsScreen
 import com.example.ember.ui.EmberSharedTopBar
+import com.example.ember.ui.EpisodeRowFocusGoldOverlay
 import com.example.ember.ui.ManageListsOverlay
 import com.example.ember.ui.NaboFocusedHeroBanner
 import com.example.ember.ui.ProfileEditorDialog
 import com.example.ember.ui.groupAvailableWatchlistsBySource
+import com.example.model.CalendarEntry
+import com.example.model.MediaType
 import com.example.ui.components.TvLongPressKeyGate
 import com.example.ui.components.computeRowStartIndexForPinning
 import com.example.ui.components.shouldPinPosterItemToTop
@@ -52,9 +72,10 @@ import org.robolectric.annotation.Config
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.LocalDate
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "w1280dp-h720dp-tvdpi")
 class VSeeTrakrConsolidatedUpdatesRobolectricTest {
 
     @get:Rule
@@ -99,11 +120,21 @@ class VSeeTrakrConsolidatedUpdatesRobolectricTest {
     }
 
     @Test
-    fun catalogPaginationManager_defaultsTo20ItemChunks() = runBlocking {
+    fun catalogPaginationManager_initial50AndRowAligned10Rows() = runBlocking {
         val manager = CatalogPaginationManager()
-        assertEquals(20, manager.chunkSize)
+        assertEquals(50, CatalogPaginationManager.DEFAULT_INITIAL_SIZE)
+        assertEquals(10, CatalogPaginationManager.DEFAULT_LOAD_MORE_ROWS)
+        assertEquals(50, manager.chunkSize)
 
-        val allCards = (1..55).map { idx ->
+        // Row-aligned 10 full rows math: fills trailing partial row + 10 full rows
+        assertEquals(114, CatalogPaginationManager.computeNextRowAlignedCount(currentCount = 50, columns = 6))
+        assertEquals(64, CatalogPaginationManager.computeLoadMoreIncrement(currentCount = 50, columns = 6))
+        assertEquals(0, CatalogPaginationManager.computeNextRowAlignedCount(50, 6) % 6)
+        assertEquals(100, CatalogPaginationManager.computeNextRowAlignedCount(currentCount = 50, columns = 5))
+        assertEquals(50, CatalogPaginationManager.computeLoadMoreIncrement(currentCount = 50, columns = 5))
+
+        // Large catalog: loads 50 initially, then appends 64 to reach 114 (6-column full lower-right slot)
+        val allCards = (1..140).map { idx ->
             sampleCard("movie/$idx", "Movie $idx", type = "movie", availableOnVseeBox = true)
         }
         val first = manager.loadInitialChunk(
@@ -119,12 +150,14 @@ class VSeeTrakrConsolidatedUpdatesRobolectricTest {
                 results = slice
             )
         }
-        assertEquals(20, first.cards.size)
+        assertEquals(50, first.cards.size)
         assertTrue(first.hasMore)
 
+        val increment = CatalogPaginationManager.computeLoadMoreIncrement(first.cards.size, columns = 6)
         val second = manager.loadNextChunk(
             mediaType = "movie",
-            hideCam = true
+            hideCam = true,
+            incrementCount = increment
         ) { page ->
             val start = (page - 1) * 20
             val slice = allCards.drop(start).take(20)
@@ -135,8 +168,28 @@ class VSeeTrakrConsolidatedUpdatesRobolectricTest {
                 results = slice
             )
         }
-        assertEquals(40, second.cards.size)
+        assertEquals(114, second.cards.size)
         assertTrue(second.hasMore)
+
+        // Small catalog (< 50): loads all available
+        val smallManager = CatalogPaginationManager()
+        val smallCards = (1..18).map { idx ->
+            sampleCard("show/$idx", "Show $idx", type = "show", availableOnVseeBox = true)
+        }
+        val smallInitial = smallManager.loadInitialChunk(
+            mediaType = "show",
+            hideCam = true
+        ) { page ->
+            val start = (page - 1) * 20
+            EmberSearchResponse(
+                total = smallCards.size,
+                page = page,
+                per = 20,
+                results = smallCards.drop(start).take(20)
+            )
+        }
+        assertEquals(18, smallInitial.cards.size)
+        assertFalse(smallInitial.hasMore)
     }
 
     @Test
@@ -505,5 +558,234 @@ class VSeeTrakrConsolidatedUpdatesRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("ember_shared_top_bar").assertIsDisplayed()
         composeTestRule.onNodeWithText("Streaming Now", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun calendarVodAvailabilityGate_enforcesVodAndPreservesExceptions() {
+        val today = LocalDate.of(2026, 6, 10)
+        val weekMonday = CalendarWeekEngine.mondayOf(today) // 2026-06-08
+
+        val releasedNoVod = CalendarEntry(
+            id = "e1",
+            mediaKey = "movie_101",
+            title = "Released Missing From Box",
+            mediaType = MediaType.MOVIE,
+            tmdbId = 101,
+            airDate = "2026-06-09",
+            isReleased = true
+        )
+        val releasedOnHeatVod = CalendarEntry(
+            id = "e2",
+            mediaKey = "movie_102",
+            title = "Released On Heat VOD",
+            mediaType = MediaType.MOVIE,
+            tmdbId = 102,
+            airDate = "2026-06-09",
+            vodApps = listOf("heat_vod"),
+            isReleased = true
+        )
+        val releasedRoomVodMatch = CalendarEntry(
+            id = "e3",
+            mediaKey = "tv_103",
+            title = "Released Room VOD Match",
+            mediaType = MediaType.SHOW,
+            tmdbId = 103,
+            seasonNumber = 1,
+            episodeNumber = 2,
+            airDate = "2026-06-10",
+            isReleased = true
+        )
+        val upcomingFuture = CalendarEntry(
+            id = "e4",
+            mediaKey = "movie_104",
+            title = "Upcoming Future Movie",
+            mediaType = MediaType.MOVIE,
+            tmdbId = 104,
+            airDate = "2026-06-12",
+            overview = "Full TMDB metadata preserved",
+            isReleased = false
+        )
+        val inTheatreMovie = CalendarEntry(
+            id = "e5",
+            mediaKey = "movie_105",
+            title = "In Theatre Release",
+            mediaType = MediaType.MOVIE,
+            tmdbId = 105,
+            airDate = "2026-06-09",
+            network = "In Theatres",
+            isReleased = true
+        )
+        val watchlistSaved = CalendarEntry(
+            id = "e6",
+            mediaKey = "tv_106",
+            title = "Saved Watchlist Show",
+            mediaType = MediaType.SHOW,
+            tmdbId = 106,
+            seasonNumber = 2,
+            episodeNumber = 1,
+            airDate = "2026-06-09",
+            isReleased = true
+        )
+        val continueWatchingSaved = CalendarEntry(
+            id = "e7",
+            mediaKey = "tv_107",
+            title = "Continue Watching Show",
+            mediaType = MediaType.SHOW,
+            tmdbId = 107,
+            seasonNumber = 3,
+            episodeNumber = 4,
+            airDate = "2026-06-09",
+            isReleased = true
+        )
+
+        val allEntries = listOf(
+            releasedNoVod,
+            releasedOnHeatVod,
+            releasedRoomVodMatch,
+            upcomingFuture,
+            inTheatreMovie,
+            watchlistSaved,
+            continueWatchingSaved
+        )
+        val filteredMovies = CalendarWeekEngine.filterForWeek(
+            entries = allEntries,
+            weekMonday = weekMonday,
+            mediaTypeFilter = "movie",
+            watchlistMediaKeys = setOf("tv_106"),
+            enforceVodAvailabilityGate = true,
+            roomVodAvailabilityKeys = setOf(103 to true),
+            continueWatchingKeys = setOf("tv_107"),
+            today = today
+        )
+        val filteredShows = CalendarWeekEngine.filterForWeek(
+            entries = allEntries,
+            weekMonday = weekMonday,
+            mediaTypeFilter = "show",
+            watchlistMediaKeys = setOf("tv_106"),
+            enforceVodAvailabilityGate = true,
+            roomVodAvailabilityKeys = setOf(103 to true),
+            continueWatchingKeys = setOf("tv_107"),
+            today = today
+        )
+
+        val keptIds = (filteredMovies + filteredShows).map { it.id }.toSet()
+        assertFalse("Released item missing from Heat VOD / VOD Ultra must be excluded", "e1" in keptIds)
+        assertTrue("Released Heat VOD item must pass", "e2" in keptIds)
+        assertTrue("Released Room VOD cross-ref item must pass", "e3" in keptIds)
+        assertTrue("Upcoming future release must be exempt", "e4" in keptIds)
+        assertEquals("Full TMDB metadata preserved", filteredMovies.first { it.id == "e4" }.overview)
+        assertTrue("In Theatre release window must be exempt", "e5" in keptIds)
+        assertTrue("Watchlist entry must stay visible", "e6" in keptIds)
+        assertTrue("Continue Watching entry must stay visible", "e7" in keptIds)
+    }
+
+    @Test
+    fun episodeRowFocusGoldOverlay_isFiftyPercentOpacityYellowGold() {
+        assertEquals(Color(0xFFFACC15).copy(alpha = 0.50f), EpisodeRowFocusGoldOverlay)
+        assertEquals(0.50f, EpisodeRowFocusGoldOverlay.alpha, 0.005f)
+    }
+
+    @Test
+    fun composeUi_clearFiltersDialog_startsNeutralUntilDpadKey() {
+        var resetCalled = false
+        var dismissed = false
+        composeTestRule.setContent {
+            VSeeTrakrTheme {
+                ClearFiltersConfirmDialog(
+                    onDismiss = { dismissed = true },
+                    onConfirm = { resetCalled = true }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        // Dialog opens with NEITHER YES nor NO pre-focused (neutral focus sink holds focus)
+        composeTestRule.onNodeWithTag("clear_filters_confirm_dialog").assertExists()
+        composeTestRule.onNodeWithText("Clear Filters?").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("clear_filters_neutral_focus_sink").assertIsFocused()
+        composeTestRule.onNodeWithTag("clear_filters_confirm_no").assertIsNotFocused()
+        composeTestRule.onNodeWithTag("clear_filters_confirm_yes").assertIsNotFocused()
+
+        // Pressing OK/Enter while neutral must NOT accidentally confirm or dismiss
+        composeTestRule.onNodeWithTag("clear_filters_neutral_focus_sink").performKeyPress(
+            KeyEvent(AndroidKeyEvent(1000L, 1000L, AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_CENTER, 0))
+        )
+        composeTestRule.waitForIdle()
+        assertFalse(resetCalled)
+        assertFalse(dismissed)
+        composeTestRule.onNodeWithTag("clear_filters_confirm_no").assertIsNotFocused()
+        composeTestRule.onNodeWithTag("clear_filters_confirm_yes").assertIsNotFocused()
+
+        // Pressing D-pad Left moves focus explicitly to NO
+        composeTestRule.onNodeWithTag("clear_filters_neutral_focus_sink").performKeyPress(
+            KeyEvent(AndroidKeyEvent(2000L, 2000L, AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_LEFT, 0))
+        )
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("clear_filters_confirm_no").assertIsFocused()
+    }
+
+    @Test
+    fun composeUi_discoverScreen_rendersFocusableSortChip() {
+        val sampleItem = CuratedDiscoverItem(
+            card = sampleCard("movie/500", "Dune: Part Two", availableOnVseeBox = true)
+        )
+        composeTestRule.setContent {
+            VSeeTrakrTheme {
+                EmberDiscoverScreen(
+                    state = EmberUiState(
+                        currentScreen = EmberScreen.Discover,
+                        discoverMediaType = "movie",
+                        discoverCategory = DiscoverCategory.POPULAR,
+                        discoverItems = listOf(sampleItem),
+                        discoverFilters = EmberFilters(type = "movie")
+                    ),
+                    onSelectCategory = { _, _ -> },
+                    onQueryChange = {},
+                    onUpdateFilters = {},
+                    onResetFilters = {},
+                    onRefresh = {},
+                    onOpenTitle = {},
+                    onItemFocused = {},
+                    onQuickToggleWatchlist = {},
+                    onPlayTrailer = {},
+                    onShowMessage = {},
+                    onOpenTraktFilters = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("discover_sort_picker_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun composeUi_settingsScreen_omitsImdbInLivePreview_andRendersUnifiedControls() {
+        composeTestRule.setContent {
+            VSeeTrakrTheme {
+                EmberSettingsScreen(
+                    state = EmberUiState(),
+                    onRefreshStatus = {},
+                    onConnectTrakt = {},
+                    onDisconnectTrakt = {},
+                    onRefreshTrakt = {},
+                    onSetAutoScrobbleTrakt = {},
+                    onSetAutoPlayOnLaunch = {},
+                    onOpenAccessibilitySettings = {},
+                    onOpenVseeSignIn = {},
+                    onSignOutVsee = {}
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_voice_app_card"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_voice_app_system_default").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_scaling_live_preview"))
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_scaling_live_preview").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sci-Fi • 2h 46m • ★ 8.5").assertIsDisplayed()
+        composeTestRule.onNodeWithText("★ 8.5 IMDb", substring = true).assertDoesNotExist()
     }
 }

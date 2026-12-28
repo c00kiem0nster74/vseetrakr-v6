@@ -327,72 +327,61 @@ fun EpisodeDetailOverlay(
                                 // Episode Metadata aligned flush with the top of the poster (above genres & description)
                                 UnscaledChipScope {
                                     FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("episode_detail_header_meta_row")
                                     ) {
+                                        var addedEpMeta = false
                                         if (detail.originalAirDate.isNotBlank()) {
-                                            Text(
-                                                text = detail.originalAirDate,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (isEpisodeUnreleased) FontWeight.Bold else FontWeight.SemiBold,
-                                                color = if (isEpisodeUnreleased) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier
-                                                    .align(Alignment.CenterVertically)
-                                                    .testTag("episode_detail_header_air_date")
+                                            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                                                MetaBadge(
+                                                    text = detail.originalAirDate,
+                                                    textColor = if (isEpisodeUnreleased) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    testTag = "episode_detail_header_air_date"
+                                                )
+                                            }
+                                            addedEpMeta = true
+                                        }
+                                        if (addedEpMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                        Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                                            MetaBadge(
+                                                text = formattedRuntime,
+                                                testTag = "episode_detail_header_runtime"
                                             )
                                         }
-                                        Text(
-                                            text = formattedRuntime,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            modifier = Modifier
-                                                .align(Alignment.CenterVertically)
-                                                .testTag("episode_detail_header_runtime")
-                                        )
+                                        addedEpMeta = true
                                         if (detail.contentRating.isNotBlank()) {
-                                            Surface(
-                                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                                shape = RoundedCornerShape(6.dp),
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                                                modifier = Modifier
-                                                    .align(Alignment.CenterVertically)
-                                                    .semantics(mergeDescendants = true) {}
-                                                    .testTag("episode_content_rating_badge")
-                                            ) {
-                                                Text(
+                                            Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                            Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                                                MetaBadge(
                                                     text = detail.contentRating,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    textColor = MaterialTheme.colorScheme.onSurface,
+                                                    testTag = "episode_content_rating_badge"
                                                 )
                                             }
                                         }
                                         if (tvDescriptors.isNotEmpty()) {
+                                            Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
                                             Box(modifier = Modifier.align(Alignment.CenterVertically)) {
                                                 TvParentalDescriptorsStrip(descriptors = tvDescriptors)
                                             }
                                         }
                                         if (detail.imdbRating.isNotBlank()) {
+                                            Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
                                             val voteSuffix = detail.imdbVotes.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                                             Surface(
                                                 color = MaterialTheme.colorScheme.surfaceVariant,
-                                                shape = RoundedCornerShape(6.dp),
+                                                shape = RoundedCornerShape(8.dp),
                                                 border = BorderStroke(1.dp, EpisodeImdbGold.copy(alpha = 0.5f)),
                                                 modifier = Modifier
                                                     .align(Alignment.CenterVertically)
+                                                    .semantics(mergeDescendants = true) {}
                                                     .testTag("episode_detail_hero_rating")
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {

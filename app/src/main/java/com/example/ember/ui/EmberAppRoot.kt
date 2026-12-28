@@ -1060,6 +1060,7 @@ private fun EmberScreenHost(
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
             onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
+            onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
             onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly
         )
         EmberScreen.Lists, EmberScreen.Trakt, EmberScreen.Watchlists -> EmberListsScreen(
@@ -1207,6 +1208,7 @@ private fun EmberScreenHost(
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("discover") },
             onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
+            onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
             onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly,
             gridState = discoverGridState
         )
@@ -1269,6 +1271,7 @@ private fun EmberScreenHost(
                 onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
                 onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
                 onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
+                onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
                 onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly
             )
         }

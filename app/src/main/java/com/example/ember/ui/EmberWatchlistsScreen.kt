@@ -78,6 +78,8 @@ import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.TvLoadMoreChipFooter
 import com.example.ui.components.TvSelectableChip
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.computeRowStartIndexForPinning
+import com.example.ui.components.detectLazyGridColumns
 import com.example.ui.components.pinFocusedPosterRowIfClipped
 import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.components.safeRequestFocusAfterFrame
@@ -852,9 +854,13 @@ fun EmberWatchlistsScreen(
                         )
                     }
                 }
-                val pageStep = com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE
                 var visibleItemCap by remember(activeSelectionMode, activeListKey, activeMediaTypeKey, effectiveFilters) {
-                    androidx.compose.runtime.mutableIntStateOf(pageStep)
+                    androidx.compose.runtime.mutableIntStateOf(
+                        com.example.data.repository.CatalogPaginationManager.DEFAULT_INITIAL_SIZE
+                    )
+                }
+                var pendingPostLoadFocusIndex by remember(activeSelectionMode, activeListKey, activeMediaTypeKey, effectiveFilters) {
+                    mutableStateOf<Int?>(null)
                 }
                 val displayedWatchlistItems = remember(preparedWatchlistItems, visibleItemCap) {
                     if (preparedWatchlistItems.size > visibleItemCap) {
@@ -862,6 +868,28 @@ fun EmberWatchlistsScreen(
                     } else {
                         preparedWatchlistItems
                     }
+                }
+                LaunchedEffect(pendingPostLoadFocusIndex, displayedWatchlistItems.size) {
+                    val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
+                    if (targetIndex < 0 || targetIndex >= displayedWatchlistItems.size) return@LaunchedEffect
+                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                    val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
+                    runCatching { gridState.scrollToItem(rowStart) }
+                    val targetKey = displayedWatchlistItems[targetIndex].card.key
+                    val focused = requestAttachedFocusForKey(
+                        key = targetKey,
+                        requesters = cardFocusRequesters,
+                        maxFrames = 10
+                    )
+                    if (!focused) {
+                        runCatching { gridState.scrollToItem(targetIndex) }
+                        requestAttachedFocusForKey(
+                            key = targetKey,
+                            requesters = cardFocusRequesters,
+                            maxFrames = 8
+                        )
+                    }
+                    pendingPostLoadFocusIndex = null
                 }
                 LazyVerticalGrid(
                     state = gridState,
@@ -924,11 +952,22 @@ fun EmberWatchlistsScreen(
                             key = "watchlists_load_more_footer_$activeListKey",
                             span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
                         ) {
+                            val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                            val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                currentCount = displayedWatchlistItems.size,
+                                columns = liveCols
+                            )
                             TvLoadMoreChipFooter(
                                 loadedCount = displayedWatchlistItems.size,
                                 totalCount = preparedWatchlistItems.size,
                                 isLoading = false,
-                                onLoadMore = { visibleItemCap += pageStep },
+                                incrementCount = stepCount,
+                                onLoadMore = {
+                                    val prevCount = displayedWatchlistItems.size
+                                    pendingPostLoadFocusIndex = prevCount
+                                    visibleItemCap = com.example.data.repository.CatalogPaginationManager
+                                        .computeNextRowAlignedCount(prevCount, liveCols)
+                                },
                                 testTag = "watchlists_load_more"
                             )
                         }

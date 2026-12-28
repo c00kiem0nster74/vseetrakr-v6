@@ -141,6 +141,8 @@ import com.example.ui.StyleKitIcons
 import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.TvLoadMoreChipFooter
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.computeRowStartIndexForPinning
+import com.example.ui.components.detectLazyGridColumns
 import com.example.ui.components.pinFocusedPosterRowIfClipped
 import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.components.safeRequestFocus
@@ -232,6 +234,7 @@ fun EmberHomeScreen(
     onConsumeReturnTarget: () -> Unit = {},
     onAutoRefreshLists: () -> Unit = {},
     onLoadMoreFullCatalog: () -> Unit = {},
+    onLoadMoreFullCatalogWithCount: ((Int) -> Unit)? = null,
     onSetFullCatalogStreamingNow: (Boolean) -> Unit = {},
     onOpenConfigureHomeWatchlists: () -> Unit = onOpenManageLists
 ) {
@@ -586,7 +589,10 @@ fun EmberHomeScreen(
     }
 
     var visibleItemCap by remember(activeTab?.key, activeMediaTypeKey, state.query, homeFilters) {
-        mutableIntStateOf(com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE)
+        mutableIntStateOf(com.example.data.repository.CatalogPaginationManager.DEFAULT_INITIAL_SIZE)
+    }
+    var pendingPostLoadFocusIndex by remember(activeTab?.key, activeMediaTypeKey, state.query, homeFilters) {
+        mutableStateOf<Int?>(null)
     }
 
     // Restore both the previously selected list/rail and exact card focus after returning from EmberTitleOverlay
@@ -1145,7 +1151,6 @@ fun EmberHomeScreen(
                         }
                     }
                     val isFullCatalogTab = currentTab.key == HomeRailConfigItem.BUILTIN_FULL_CATALOG
-                    val pageStep = com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE
                     val displayedCwItems = remember(preparedCwItems, visibleItemCap) {
                         if (preparedCwItems.size > visibleItemCap) preparedCwItems.take(visibleItemCap) else preparedCwItems
                     }
@@ -1155,6 +1160,40 @@ fun EmberHomeScreen(
                         } else {
                             preparedTabCards
                         }
+                    }
+                    val displayedItemKeys = remember(currentTab.isContinueWatching, displayedCwItems, displayedTabCards) {
+                        if (currentTab.isContinueWatching) {
+                            displayedCwItems.map { it.item.card.key }
+                        } else {
+                            displayedTabCards.map { it.card.key }
+                        }
+                    }
+                    LaunchedEffect(pendingPostLoadFocusIndex, displayedItemKeys.size) {
+                        val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
+                        if (targetIndex < 0 || targetIndex >= displayedItemKeys.size) return@LaunchedEffect
+                        val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                        val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
+                        runCatching { gridState.scrollToItem(rowStart) }
+                        if (currentTab.isContinueWatching && targetIndex < displayedCwItems.size) {
+                            onContinueWatchingFocused(displayedCwItems[targetIndex].item)
+                        } else if (!currentTab.isContinueWatching && targetIndex < displayedTabCards.size) {
+                            onCardFocused(displayedTabCards[targetIndex].card)
+                        }
+                        val targetKey = displayedItemKeys[targetIndex]
+                        var focused = requestAttachedFocusForKey(
+                            key = targetKey,
+                            requesters = cardFocusRequesters,
+                            maxFrames = 10
+                        )
+                        if (!focused) {
+                            runCatching { gridState.scrollToItem(targetIndex) }
+                            requestAttachedFocusForKey(
+                                key = targetKey,
+                                requesters = cardFocusRequesters,
+                                maxFrames = 8
+                            )
+                        }
+                        pendingPostLoadFocusIndex = null
                     }
 
                     LazyVerticalGrid(
@@ -1226,11 +1265,22 @@ fun EmberHomeScreen(
                                     key = "home_cw_load_more_footer",
                                     span = { GridItemSpan(maxLineSpan) }
                                 ) {
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                                    val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                        currentCount = displayedCwItems.size,
+                                        columns = liveCols
+                                    )
                                     TvLoadMoreChipFooter(
                                         loadedCount = displayedCwItems.size,
                                         totalCount = preparedCwItems.size,
                                         isLoading = false,
-                                        onLoadMore = { visibleItemCap += pageStep },
+                                        incrementCount = stepCount,
+                                        onLoadMore = {
+                                            val prevCount = displayedCwItems.size
+                                            pendingPostLoadFocusIndex = prevCount
+                                            visibleItemCap = com.example.data.repository.CatalogPaginationManager
+                                                .computeNextRowAlignedCount(prevCount, liveCols)
+                                        },
                                         testTag = "home_cw_load_more"
                                     )
                                 }
@@ -1287,10 +1337,23 @@ fun EmberHomeScreen(
                                     key = "home_full_catalog_load_more_footer",
                                     span = { GridItemSpan(maxLineSpan) }
                                 ) {
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                                    val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                        currentCount = displayedTabCards.size,
+                                        columns = liveCols
+                                    )
                                     TvLoadMoreChipFooter(
                                         loadedCount = displayedTabCards.size,
                                         isLoading = state.isFullCatalogLoadingMore,
-                                        onLoadMore = onLoadMoreFullCatalog,
+                                        incrementCount = stepCount,
+                                        onLoadMore = {
+                                            pendingPostLoadFocusIndex = displayedTabCards.size
+                                            if (onLoadMoreFullCatalogWithCount != null) {
+                                                onLoadMoreFullCatalogWithCount(stepCount)
+                                            } else {
+                                                onLoadMoreFullCatalog()
+                                            }
+                                        },
                                         testTag = "home_full_catalog_load_more"
                                     )
                                 }
@@ -1299,11 +1362,20 @@ fun EmberHomeScreen(
                                     key = "home_search_load_more_footer",
                                     span = { GridItemSpan(maxLineSpan) }
                                 ) {
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                                    val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                        currentCount = displayedTabCards.size,
+                                        columns = liveCols
+                                    )
                                     TvLoadMoreChipFooter(
                                         loadedCount = state.cards.size,
                                         totalCount = state.totalResults.takeIf { it > 0 },
                                         isLoading = state.isCatalogLoading,
-                                        onLoadMore = onLoadMore,
+                                        incrementCount = stepCount,
+                                        onLoadMore = {
+                                            pendingPostLoadFocusIndex = displayedTabCards.size
+                                            onLoadMore()
+                                        },
                                         testTag = "load_more_button"
                                     )
                                 }
@@ -1312,11 +1384,22 @@ fun EmberHomeScreen(
                                     key = "home_list_load_more_footer_${currentTab.key}",
                                     span = { GridItemSpan(maxLineSpan) }
                                 ) {
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                                    val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                        currentCount = displayedTabCards.size,
+                                        columns = liveCols
+                                    )
                                     TvLoadMoreChipFooter(
                                         loadedCount = displayedTabCards.size,
                                         totalCount = preparedTabCards.size,
                                         isLoading = false,
-                                        onLoadMore = { visibleItemCap += pageStep },
+                                        incrementCount = stepCount,
+                                        onLoadMore = {
+                                            val prevCount = displayedTabCards.size
+                                            pendingPostLoadFocusIndex = prevCount
+                                            visibleItemCap = com.example.data.repository.CatalogPaginationManager
+                                                .computeNextRowAlignedCount(prevCount, liveCols)
+                                        },
                                         testTag = "home_list_load_more"
                                     )
                                 }

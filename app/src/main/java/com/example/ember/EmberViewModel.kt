@@ -4222,6 +4222,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val watchedEps = state.watchedEpisodeKeys
         val watchedMoviesMap = state.movieWatchedMap
         val allWatchlistKeys = state.allWatchlistMediaKeys()
+        val roomAvailability = roomAvailabilityByCompositeKeyFlow.value
+        val vseeCatalogIndex = vseeCatalogCardsFlow.value
+            .takeIf { it.isNotEmpty() }
+            ?.let { VSeeBoxCatalogCrossReferencer.buildIndex(it) }
         raw.map { entry ->
             async {
                 calendarHydrationSemaphore.withPermit {
@@ -4230,8 +4234,24 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     val detail = runCatching {
                         api.resolveTraktTitle(entry.title, isShow = isShow, tmdbId = entry.tmdbId, year = year)
                     }.getOrNull()
-                    val hasHeat = EmberAvailability.hasHeatVod(detail)
-                    val hasUltra = EmberAvailability.hasVodUltra(detail)
+                    val roomAvail = if (entry.tmdbId > 0) roomAvailability[entry.tmdbId to isShow] else null
+                    val catalogMatched = if (vseeCatalogIndex != null) {
+                        VSeeBoxCatalogCrossReferencer.isPresentInCatalog(
+                            card = EmberCard(
+                                key = entry.mediaKey.ifBlank { "${if (isShow) "show" else "movie"}/${entry.tmdbId}" },
+                                type = if (isShow) "show" else "movie",
+                                title = entry.title,
+                                year = year,
+                                imdbId = entry.imdbId.takeIf { it.isNotBlank() }
+                            ),
+                            index = vseeCatalogIndex
+                        )
+                    } else false
+                    val hasHeat = EmberAvailability.hasHeatVod(detail) ||
+                        (roomAvail?.hasHeatVod == true) ||
+                        catalogMatched
+                    val hasUltra = EmberAvailability.hasVodUltra(detail) ||
+                        (roomAvail?.hasVodUltra == true)
                     val apps = buildList {
                         if (hasHeat) add("Heat VOD")
                         if (hasUltra) add("VOD Ultra")
@@ -9924,17 +9944,21 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Appends the next 40 items to the Full Catalog grid on Home (`BUILTIN_FULL_CATALOG`) and
-     * Discover (`DiscoverCategory.FULL_CATALOG`) when D-pad/scroll reaches near the bottom or
-     * the user clicks manual "Load Next Page".
+     * Appends the next batch of items to the Full Catalog grid on Home (`BUILTIN_FULL_CATALOG`) and
+     * Discover (`DiscoverCategory.FULL_CATALOG`) when the user clicks "Load More".
      */
     fun loadMoreFullCatalog() {
+        loadMoreFullCatalog(com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE)
+    }
+
+    fun loadMoreFullCatalog(incrementCount: Int) {
         val state = _uiState.value
         if (state.isFullCatalogLoadingMore || !state.fullCatalogHasMore) return
         streamingNowController.cancelActiveFill()
         val queryMediaType = state.activeMediaTypeKey
         val isMovieCatalog = queryMediaType == "movie"
         val hideCam = state.filters.hideCam
+        val safeIncrement = incrementCount.coerceAtLeast(1)
         _uiState.update { it.copy(isFullCatalogLoadingMore = true) }
         viewModelScope.launch {
             try {
@@ -9942,7 +9966,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val nextSnapshot = fullCatalogPaginator.loadNextChunk(
                     mediaType = queryMediaType,
                     hideCam = hideCam,
-                    cachedSeedCards = catalogPool
+                    cachedSeedCards = catalogPool,
+                    incrementCount = safeIncrement
                 ) { pageNum ->
                     fetchFullCatalogPageSource(
                         queryMediaType = queryMediaType,

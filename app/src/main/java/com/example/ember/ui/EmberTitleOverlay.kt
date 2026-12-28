@@ -77,6 +77,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -2626,6 +2627,7 @@ internal fun CompactWatchProgressCard(
 ) {
     val safePercent = progressPercent.coerceIn(0, 100)
     val safeFraction = progressFraction.coerceIn(0f, 1f)
+    UnscaledChipScope {
     Surface(
         color = ShowCardSurface,
         shape = RoundedCornerShape(10.dp),
@@ -2772,6 +2774,7 @@ internal fun CompactWatchProgressCard(
             }
         }
     }
+    }
 }
 
 private fun formatWatchSummaryEpisodeCode(summary: WatchProgressSummary): String? {
@@ -2912,15 +2915,30 @@ internal fun EmberEpisodeRow(
             hasVodUltra = canLaunchVodUltra
         )
     }
+    var isRowFocused by remember { mutableStateOf(false) }
+    val baseSurface = MaterialTheme.colorScheme.surface
+    val rowBgColor = if (isRowFocused) {
+        EpisodeRowFocusGoldOverlay.compositeOver(baseSurface)
+    } else {
+        baseSurface
+    }
+    val rowBorderColor = if (isRowFocused) {
+        EpisodeRowFocusGoldBorder
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+    }
 
     Surface(
         shape = RoundedCornerShape(9.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+        color = rowBgColor,
+        border = BorderStroke(if (isRowFocused) 1.5.dp else 1.dp, rowBorderColor),
         modifier = Modifier
             .fillMaxWidth()
             .requiredHeightIn(min = 36.dp)
-            .onFocusChanged { if (it.hasFocus) onFocused() }
+            .onFocusChanged {
+                isRowFocused = it.hasFocus
+                if (it.hasFocus) onFocused()
+            }
             .testTag("episode_row_${seasonNumber}_${episode.episode}")
     ) {
         Row(
@@ -3048,6 +3066,9 @@ internal fun EmberEpisodeRow(
         }
     }
 }
+
+internal val EpisodeRowFocusGoldOverlay = Color(0xFFFACC15).copy(alpha = 0.50f)
+internal val EpisodeRowFocusGoldBorder = Color(0xFFFACC15).copy(alpha = 0.85f)
 
 @Composable
 internal fun MetaBadge(

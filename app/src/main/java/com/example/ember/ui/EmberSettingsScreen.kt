@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessibilityNew
@@ -40,8 +41,8 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -50,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +73,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
@@ -80,6 +83,7 @@ import com.example.ui.BrandEmblemRole
 import com.example.ui.StyleKitEmblem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
+import com.example.ui.components.TvSelectableChip
 import com.example.ui.components.attachMainPaneEntryFocus
 import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
@@ -507,12 +511,10 @@ fun EmberSettingsScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Switch(
+                                        SettingsFocusSwitch(
                                             checked = state.traktSyncEnabled,
                                             onCheckedChange = onSetTraktSyncEnabled,
-                                            modifier = Modifier
-                                                .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                                                .testTag("settings_trakt_sync_enabled_switch")
+                                            testTag = "settings_trakt_sync_enabled_switch"
                                         )
                                     }
 
@@ -560,10 +562,9 @@ fun EmberSettingsScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Switch(
+                                        SettingsFocusSwitch(
                                             checked = state.autoScrobbleTrakt,
-                                            onCheckedChange = onSetAutoScrobbleTrakt,
-                                            modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                            onCheckedChange = onSetAutoScrobbleTrakt
                                         )
                                     }
 
@@ -586,12 +587,10 @@ fun EmberSettingsScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Switch(
+                                        SettingsFocusSwitch(
                                             checked = state.showTraktHub,
                                             onCheckedChange = onSetShowTraktHub,
-                                            modifier = Modifier
-                                                .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                                                .testTag("settings_show_trakt_hub_switch")
+                                            testTag = "settings_show_trakt_hub_switch"
                                         )
                                     }
 
@@ -608,14 +607,13 @@ fun EmberSettingsScreen(
                                         ) {
                                             com.example.data.local.UserPreferencesDataStore.WATCHED_THRESHOLD_PRESETS.forEach { (value, label) ->
                                                 val selected = abs(state.watchedThreshold - value) < 0.01f
-                                                FilterChip(
+                                                TvSelectableChip(
+                                                    label = label,
                                                     selected = selected,
                                                     onClick = { onSetWatchedThreshold(value) },
-                                                    label = { Text(label) },
-                                                    modifier = Modifier
-                                                        .heightIn(min = 48.dp)
-                                                        .tvSelectionOutline(shape = RoundedCornerShape(10.dp))
-                                                        .testTag("threshold_chip_${(value * 100).toInt()}")
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    minHeight = 36.dp,
+                                                    modifier = Modifier.testTag("threshold_chip_${(value * 100).toInt()}")
                                                 )
                                             }
                                         }
@@ -956,10 +954,10 @@ fun EmberSettingsScreen(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
-                                            Switch(
+                                            SettingsFocusSwitch(
                                                 checked = state.showProfilePickerOnLaunch,
                                                 onCheckedChange = onSetShowProfilePickerOnLaunch,
-                                                modifier = Modifier.testTag("settings_ask_on_launch_switch")
+                                                testTag = "settings_ask_on_launch_switch"
                                             )
                                         }
 
@@ -1243,25 +1241,23 @@ fun EmberSettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
+                    TvSelectableChip(
+                        label = "System Default",
                         selected = selectedVoicePkg == null,
                         onClick = onResetPreferredVoiceApp,
                         shape = chipShape,
-                        label = { Text("System Default") },
-                        modifier = Modifier
-                            .tvSelectionOutline(shape = chipShape, focusScale = 1.0f)
-                            .testTag("settings_voice_app_system_default")
+                        minHeight = 36.dp,
+                        modifier = Modifier.testTag("settings_voice_app_system_default")
                     )
                     installedVoiceApps.forEach { app ->
                         val isSelected = selectedVoicePkg == app.packageName
-                        FilterChip(
+                        TvSelectableChip(
+                            label = app.label,
                             selected = isSelected,
                             onClick = { onSetPreferredVoiceApp(app.packageName) },
                             shape = chipShape,
-                            label = { Text(app.label) },
-                            modifier = Modifier
-                                .tvSelectionOutline(shape = chipShape, focusScale = 1.0f)
-                                .testTag("settings_voice_app_${app.packageName}")
+                            minHeight = 36.dp,
+                            modifier = Modifier.testTag("settings_voice_app_${app.packageName}")
                         )
                     }
                 }
@@ -1321,13 +1317,15 @@ fun EmberSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            val stepBtnShape = RoundedCornerShape(12.dp)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedButton(
                                     onClick = { onSetPosterScale(state.posterScale - UiScalingConfig.POSTER_SCALE_STEP) },
                                     enabled = state.posterScale > UiScalingConfig.POSTER_SCALE_MIN + 0.001f,
+                                    shape = stepBtnShape,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                        .tvSelectionOutline(shape = stepBtnShape, focusScale = 1.0f)
                                         .testTag("settings_poster_scale_dec")
                                 ) {
                                     Text("-5%")
@@ -1335,9 +1333,10 @@ fun EmberSettingsScreen(
                                 OutlinedButton(
                                     onClick = { onSetPosterScale(state.posterScale + UiScalingConfig.POSTER_SCALE_STEP) },
                                     enabled = state.posterScale < UiScalingConfig.POSTER_SCALE_MAX - 0.001f,
+                                    shape = stepBtnShape,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                        .tvSelectionOutline(shape = stepBtnShape, focusScale = 1.0f)
                                         .testTag("settings_poster_scale_inc")
                                 ) {
                                     Text("+5%")
@@ -1351,6 +1350,7 @@ fun EmberSettingsScreen(
                             steps = UiScalingConfig.POSTER_SLIDER_STEPS,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp), focusScale = 1.0f)
                                 .testTag("settings_poster_scale_slider")
                         )
                     }
@@ -1375,13 +1375,15 @@ fun EmberSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            val fontStepBtnShape = RoundedCornerShape(12.dp)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedButton(
                                     onClick = { onSetFontScale(state.fontScale - UiScalingConfig.FONT_SCALE_STEP) },
                                     enabled = state.fontScale > UiScalingConfig.FONT_SCALE_MIN + 0.001f,
+                                    shape = fontStepBtnShape,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                        .tvSelectionOutline(shape = fontStepBtnShape, focusScale = 1.0f)
                                         .testTag("settings_font_scale_dec")
                                 ) {
                                     Text("-5%")
@@ -1389,9 +1391,10 @@ fun EmberSettingsScreen(
                                 OutlinedButton(
                                     onClick = { onSetFontScale(state.fontScale + UiScalingConfig.FONT_SCALE_STEP) },
                                     enabled = state.fontScale < UiScalingConfig.FONT_SCALE_MAX - 0.001f,
+                                    shape = fontStepBtnShape,
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
-                                        .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                                        .tvSelectionOutline(shape = fontStepBtnShape, focusScale = 1.0f)
                                         .testTag("settings_font_scale_inc")
                                 ) {
                                     Text("+5%")
@@ -1405,6 +1408,7 @@ fun EmberSettingsScreen(
                             steps = UiScalingConfig.FONT_SLIDER_STEPS,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp), focusScale = 1.0f)
                                 .testTag("settings_font_scale_slider")
                         )
                     }
@@ -1467,7 +1471,7 @@ fun EmberSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Sci-Fi • 2h 46m • ★ 8.5 IMDb • Available on Heat",
+                                    text = "Sci-Fi • 2h 46m • ★ 8.5",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1588,11 +1592,13 @@ fun EmberSettingsScreen(
                                     )
                                 }
                             }
+                            val appInfoBtnShape = RoundedCornerShape(24.dp)
                             OutlinedButton(
                                 onClick = onOpenAppInfo,
+                                shape = appInfoBtnShape,
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                                    .tvSelectionOutline(shape = appInfoBtnShape, focusScale = 1.0f)
                                     .testTag("settings_app_info_button")
                             ) {
                                 StyleKitIcon(StyleKitIconToken.INFO, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1620,10 +1626,9 @@ fun EmberSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
+                    SettingsFocusSwitch(
                         checked = state.autoPlayOnLaunch,
-                        onCheckedChange = onSetAutoPlayOnLaunch,
-                        modifier = Modifier.tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                        onCheckedChange = onSetAutoPlayOnLaunch
                     )
                 }
 
@@ -1644,12 +1649,10 @@ fun EmberSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Switch(
+                    SettingsFocusSwitch(
                         checked = state.isLiveTvEnabled,
                         onCheckedChange = onSetLiveTvEnabled,
-                        modifier = Modifier
-                            .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                            .testTag("settings_live_tv_switch")
+                        testTag = "settings_live_tv_switch"
                     )
                 }
 
@@ -1947,4 +1950,27 @@ private fun AccountSyncTopicChip(
         }
     }
 }
+
+/**
+ * TV-friendly Material 3 Switch wrapper whose green focus outline hugs the exact
+ * pill track bounds (`CircleShape`) without extra invisible 48.dp touch-padding gap.
+ */
+@Composable
+private fun SettingsFocusSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String? = null
+) {
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        val baseModifier = Modifier
+            .tvSelectionOutline(shape = CircleShape, focusScale = 1.0f)
+            .let { if (testTag != null) it.testTag(testTag) else it }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = baseModifier
+        )
+    }
+}
+
 

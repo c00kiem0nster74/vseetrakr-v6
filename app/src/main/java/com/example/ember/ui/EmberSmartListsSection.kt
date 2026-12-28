@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -60,6 +61,8 @@ import com.example.ember.SmartFilterList
 import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.TvLoadMoreChipFooter
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.computeRowStartIndexForPinning
+import com.example.ui.components.detectLazyGridColumns
 import com.example.ui.components.pinFocusedPosterRowIfClipped
 import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.components.safeRequestFocusAfterFrame
@@ -479,9 +482,11 @@ fun EmberSmartListsSection(
                             )
                         }
                     }
-                    val pageStep = com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE
                     var visibleItemCap by remember(current.id, activeMediaTypeKey) {
-                        mutableIntStateOf(pageStep)
+                        mutableIntStateOf(com.example.data.repository.CatalogPaginationManager.DEFAULT_INITIAL_SIZE)
+                    }
+                    var pendingPostLoadFocusIndex by remember(current.id, activeMediaTypeKey) {
+                        mutableStateOf<Int?>(null)
                     }
                     val displayedSmartCards = remember(preparedSmartCards, visibleItemCap) {
                         if (preparedSmartCards.size > visibleItemCap) {
@@ -489,6 +494,28 @@ fun EmberSmartListsSection(
                         } else {
                             preparedSmartCards
                         }
+                    }
+                    LaunchedEffect(pendingPostLoadFocusIndex, displayedSmartCards.size) {
+                        val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
+                        if (targetIndex < 0 || targetIndex >= displayedSmartCards.size) return@LaunchedEffect
+                        val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 5)
+                        val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
+                        runCatching { gridState.scrollToItem(rowStart) }
+                        val targetKey = displayedSmartCards[targetIndex].card.key
+                        val focused = requestAttachedFocusForKey(
+                            key = targetKey,
+                            requesters = cardFocusRequesters,
+                            maxFrames = 10
+                        )
+                        if (!focused) {
+                            runCatching { gridState.scrollToItem(targetIndex) }
+                            requestAttachedFocusForKey(
+                                key = targetKey,
+                                requesters = cardFocusRequesters,
+                                maxFrames = 8
+                            )
+                        }
+                        pendingPostLoadFocusIndex = null
                     }
                     LazyVerticalGrid(
                         state = gridState,
@@ -547,11 +574,22 @@ fun EmberSmartListsSection(
                                 key = "smart_list_load_more_footer_${current.id}",
                                 span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
                             ) {
+                                val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 5)
+                                val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                    currentCount = displayedSmartCards.size,
+                                    columns = liveCols
+                                )
                                 TvLoadMoreChipFooter(
                                     loadedCount = displayedSmartCards.size,
                                     totalCount = preparedSmartCards.size,
                                     isLoading = false,
-                                    onLoadMore = { visibleItemCap += pageStep },
+                                    incrementCount = stepCount,
+                                    onLoadMore = {
+                                        val prevCount = displayedSmartCards.size
+                                        pendingPostLoadFocusIndex = prevCount
+                                        visibleItemCap = com.example.data.repository.CatalogPaginationManager
+                                            .computeNextRowAlignedCount(prevCount, liveCols)
+                                    },
                                     testTag = "smart_list_load_more"
                                 )
                             }

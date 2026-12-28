@@ -167,13 +167,14 @@ class CatalogPaginationManager(
     }
 
     /**
-     * Appends the next [chunkSize] (40) items to the feed, fetching additional API pages on
-     * `Dispatchers.IO` only when the local buffer doesn't already cover the next 40-item window.
+     * Appends the next [incrementCount] items to the feed, fetching additional API pages on
+     * `Dispatchers.IO` only when the local buffer doesn't already cover the next window.
      */
     suspend fun loadNextChunk(
         mediaType: String,
         hideCam: Boolean,
         cachedSeedCards: List<EmberCard> = emptyList(),
+        incrementCount: Int = chunkSize,
         fetchPage: suspend (Int) -> EmberSearchResponse
     ): CatalogChunkSnapshot {
         val feedKey = buildFeedKey(mediaType, hideCam)
@@ -186,8 +187,9 @@ class CatalogPaginationManager(
                 fetchPage = fetchPage
             )
 
-        val targetVisible = (existing.visibleCount + chunkSize).coerceAtMost(maxCardsPerFeed)
-        // Fast path: if already buffered locally, expand visible slice by 40 items immediately with 0 network calls
+        val step = incrementCount.coerceAtLeast(1)
+        val targetVisible = (existing.visibleCount + step).coerceAtMost(maxCardsPerFeed)
+        // Fast path: if already buffered locally, expand visible slice immediately with 0 network calls
         if (existing.allFetchedCards.size >= targetVisible || existing.remoteExhausted) {
             val updated = existing.copy(
                 visibleCount = targetVisible.coerceAtMost(existing.allFetchedCards.size)
@@ -202,7 +204,7 @@ class CatalogPaginationManager(
 
         val dedupKey = "next|$feedKey|page=${existing.nextPage}|target=$targetVisible"
         return deduplicateInFlight(dedupKey) {
-            val mergedMap = LinkedHashMap<String, EmberCard>(existing.allFetchedCards.size + chunkSize)
+            val mergedMap = LinkedHashMap<String, EmberCard>(existing.allFetchedCards.size + step)
             existing.allFetchedCards.forEach { mergedMap.putIfAbsent(it.key, it) }
 
             var page = existing.nextPage.coerceAtLeast(1)
@@ -377,12 +379,43 @@ class CatalogPaginationManager(
     }
 
     companion object {
-        const val DEFAULT_CHUNK_SIZE: Int = 20
-        const val DEFAULT_MAX_PAGES: Int = 25
+        const val DEFAULT_INITIAL_SIZE: Int = 50
+        const val DEFAULT_CHUNK_SIZE: Int = 50
+        const val DEFAULT_LOAD_MORE_ROWS: Int = 10
+        const val DEFAULT_MAX_PAGES: Int = 50
         const val DEFAULT_MAX_CACHE_ENTRIES: Int = 12
-        const val DEFAULT_MAX_CARDS_PER_FEED: Int = 600
+        const val DEFAULT_MAX_CARDS_PER_FEED: Int = 1200
         const val DEFAULT_FRESH_TTL_MS: Long = 5 * 60_000L
         const val DEFAULT_STALE_TTL_MS: Long = 30 * 60_000L
+
+        /**
+         * Computes the next target loaded item count after clicking "Load More" on a poster grid:
+         * completes any trailing partial row and appends [rowsToAppend] (default 10) full rows so
+         * the lower-right poster slot is filled whenever additional items remain.
+         */
+        fun computeNextRowAlignedCount(
+            currentCount: Int,
+            columns: Int,
+            rowsToAppend: Int = DEFAULT_LOAD_MORE_ROWS
+        ): Int {
+            val safeCurrent = currentCount.coerceAtLeast(0)
+            val safeCols = columns.coerceAtLeast(1)
+            val safeRows = rowsToAppend.coerceAtLeast(1)
+            val remainder = safeCurrent % safeCols
+            val fillTrailingRow = if (remainder == 0) 0 else (safeCols - remainder)
+            return safeCurrent + fillTrailingRow + (safeRows * safeCols)
+        }
+
+        /**
+         * Returns the exact number of items to append so the resulting total aligns to full rows
+         * (+[rowsToAppend] full rows).
+         */
+        fun computeLoadMoreIncrement(
+            currentCount: Int,
+            columns: Int,
+            rowsToAppend: Int = DEFAULT_LOAD_MORE_ROWS
+        ): Int = (computeNextRowAlignedCount(currentCount, columns, rowsToAppend) - currentCount.coerceAtLeast(0))
+            .coerceAtLeast(columns.coerceAtLeast(1))
     }
 }
 

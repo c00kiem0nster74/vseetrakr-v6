@@ -380,16 +380,21 @@ fun WhosWatchingOverlay(
                             else -> Color(0xFF141B2D)
                         },
                         border = BorderStroke(
-                            width = if (editBtnFocused || isEditMode) 2.dp else 1.2.dp,
+                            width = if (isEditMode) 2.dp else 1.2.dp,
                             color = when {
-                                editBtnFocused -> Color.White
+                                editBtnFocused -> Color.Transparent
                                 isEditMode -> MaterialTheme.colorScheme.primary
                                 else -> Color.White.copy(alpha = 0.32f)
                             }
                         ),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .tvFocusBorderOverlay(focused = editBtnFocused, selected = isEditMode, shape = editBtnShape)
+                            .tvFocusBorderOverlay(
+                                focused = editBtnFocused,
+                                selected = isEditMode,
+                                shape = editBtnShape,
+                                focusScale = 1.0f
+                            )
                             .testTag("profile_manage_button")
                     ) {
                         Row(
@@ -421,7 +426,7 @@ fun WhosWatchingOverlay(
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
                             .testTag("profile_open_settings_button")
                     ) {
                         Icon(
@@ -439,7 +444,7 @@ fun WhosWatchingOverlay(
                         shape = RoundedCornerShape(24.dp),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp))
+                            .tvSelectionOutline(shape = RoundedCornerShape(24.dp), focusScale = 1.0f)
                             .testTag("profile_picker_close_button")
                     ) {
                         Icon(Icons.Default.Close, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
@@ -529,10 +534,13 @@ private fun WhosWatchingProfileAvatarItem(
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(124.dp)
-                .scale(if (isFocused) 1.07f else 1.0f)
-                .tvFocusBorderOverlay(focused = isFocused, selected = isActive, shape = CircleShape)
-                .padding(4.dp)
+                .size(116.dp)
+                .tvFocusBorderOverlay(
+                    focused = isFocused,
+                    selected = isActive,
+                    shape = CircleShape,
+                    focusScale = 1.05f
+                )
         ) {
             ProfileAvatarBadge(
                 initials = profile.avatarInitials,
@@ -541,7 +549,7 @@ private fun WhosWatchingProfileAvatarItem(
                 isKidsProfile = profile.isKidsProfile,
                 isPinProtected = profile.isPinProtected,
                 isFocused = isFocused,
-                ringWidth = 4.dp,
+                ringWidth = if (isFocused) 0.dp else 3.dp,
                 avatarUrl = avatarUrl
             )
             if (isEditMode) {
@@ -654,17 +662,19 @@ private fun AddProfileCircleItem(onClick: () -> Unit) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(124.dp)
-                .scale(if (isFocused) 1.07f else 1.0f)
-                .tvFocusBorderOverlay(focused = isFocused, shape = CircleShape)
-                .padding(4.dp)
+                .size(116.dp)
+                .tvFocusBorderOverlay(
+                    focused = isFocused,
+                    shape = CircleShape,
+                    focusScale = 1.05f
+                )
         ) {
             Surface(
                 shape = CircleShape,
                 color = if (isFocused) Color(0xFF1E293B) else Color(0xFF101522),
                 border = BorderStroke(
-                    width = if (isFocused) 3.dp else 2.dp,
-                    color = if (isFocused) Color.White else Color.White.copy(alpha = 0.30f)
+                    width = 2.dp,
+                    color = if (isFocused) Color.Transparent else Color.White.copy(alpha = 0.30f)
                 ),
                 modifier = Modifier.size(116.dp)
             ) {

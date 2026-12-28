@@ -699,14 +699,31 @@ suspend fun pinFocusedPosterRowIfClipped(
 }
 
 /**
- * Universal D-pad focusable "Load More" (+20) chip rendered at the bottom of subset-loaded lists.
+ * Detects the active poster column count in a [LazyGridState] by inspecting visible row items.
+ */
+fun detectLazyGridColumns(
+    gridState: LazyGridState,
+    fallbackColumns: Int = 6
+): Int {
+    val visible = gridState.layoutInfo.visibleItemsInfo
+    if (visible.isEmpty()) return fallbackColumns.coerceAtLeast(1)
+    val maxInRow = visible
+        .groupBy { it.offset.y }
+        .values
+        .maxOfOrNull { it.size }
+        ?: 0
+    return if (maxInRow >= 2) maxInRow else fallbackColumns.coerceAtLeast(1)
+}
+
+/**
+ * Universal D-pad focusable "Load More" chip rendered at the bottom of subset-loaded lists.
  */
 @Composable
 fun TvLoadMoreChipFooter(
     loadedCount: Int,
     totalCount: Int? = null,
     isLoading: Boolean = false,
-    incrementCount: Int = 20,
+    incrementCount: Int = 50,
     onLoadMore: () -> Unit,
     testTag: String = "load_more_button",
     loadingTestTag: String = "${testTag}_loading",
@@ -734,10 +751,15 @@ fun TvLoadMoreChipFooter(
                     .tvSelectionOutline(shape = chipShape, focusScale = 1.0f)
                     .testTag(testTag)
             ) {
-                val label = if (totalCount != null && totalCount > loadedCount) {
-                    "Load More +$incrementCount ($loadedCount of $totalCount)"
+                val effectiveStep = if (totalCount != null && totalCount > loadedCount) {
+                    incrementCount.coerceAtMost(totalCount - loadedCount).coerceAtLeast(1)
                 } else {
-                    "Load More +$incrementCount ($loadedCount loaded)"
+                    incrementCount.coerceAtLeast(1)
+                }
+                val label = if (totalCount != null && totalCount > loadedCount) {
+                    "Load More +$effectiveStep ($loadedCount of $totalCount)"
+                } else {
+                    "Load More +$effectiveStep ($loadedCount loaded)"
                 }
                 Text(
                     text = label,

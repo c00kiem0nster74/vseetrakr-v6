@@ -364,6 +364,107 @@ object CalendarWeekEngine {
         }
     }
 
+    /**
+     * Returns true when [entry] is present in the user's Continue Watching queue or Watch History.
+     */
+    fun isEntryInContinueWatchingOrHistory(
+        entry: CalendarEntry,
+        continueWatchingKeys: Set<String> = emptySet(),
+        watchedEpisodeKeys: Set<String> = emptySet(),
+        movieWatchedMap: Map<String, Boolean> = emptyMap(),
+        showWatchedKeys: Set<String> = emptySet()
+    ): Boolean {
+        if (entry.isWatched) return true
+        if (isEntryWatched(entry, watchedEpisodeKeys, movieWatchedMap)) return true
+        val aliases = entryAliasKeys(entry)
+        if (continueWatchingKeys.isNotEmpty() && aliases.any { it in continueWatchingKeys }) return true
+        if (showWatchedKeys.isNotEmpty() && aliases.any { it in showWatchedKeys }) return true
+        if (entry.mediaType == MediaType.SHOW && entry.tmdbId > 0) {
+            val tvPrefix = "tv_${entry.tmdbId}_"
+            val showPrefix = "show_${entry.tmdbId}_"
+            if (watchedEpisodeKeys.any { it.startsWith(tvPrefix) || it.startsWith(showPrefix) }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Returns true when [entry] belongs to an Upcoming, Coming Soon, or In Theatre release window
+     * that is exempt from the Heat VOD / VOD Ultra availability gate.
+     */
+    fun isVodGateExemptReleaseWindow(
+        entry: CalendarEntry,
+        today: LocalDate = LocalDate.now()
+    ): Boolean {
+        if (!entry.isReleased) return true
+        val parsedAirDate = parseAirDate(entry.airDate)
+        if (parsedAirDate != null && parsedAirDate.isAfter(today)) return true
+        val typeNorm = entry.episodeType.trim().lowercase(Locale.US)
+        if (typeNorm == "upcoming" || typeNorm == "coming_soon" || typeNorm == "theatrical" || typeNorm == "in_theatre") {
+            return true
+        }
+        val netNorm = entry.network.trim().lowercase(Locale.US)
+        val timeNorm = entry.airTimeLabel.trim().lowercase(Locale.US)
+        if (netNorm.contains("theater") || netNorm.contains("theatre") ||
+            timeNorm.contains("theater") || timeNorm.contains("theatre") ||
+            timeNorm.contains("coming soon")
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Calendar Heat VOD (`com.google.heatvod`) / VOD Ultra (`com.google.heatvodultra`) availability gate:
+     * - Always preserves Upcoming, Coming Soon, In Theatre, and future release-window entries with full TMDB metadata.
+     * - Always preserves entries in user-saved Watchlists or Continue Watching / Watch History.
+     * - Excludes all other released entries that are not matched on Heat VOD or VOD Ultra.
+     */
+    fun passesVodAvailabilityGate(
+        entry: CalendarEntry,
+        today: LocalDate = LocalDate.now(),
+        roomVodAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet(),
+        watchlistMediaKeys: Set<String> = emptySet(),
+        watchlistMembershipByKey: Map<String, Set<String>> = emptyMap(),
+        vseeLists: List<EmberWatchList> = emptyList(),
+        traktWatchlistKeys: Set<String> = emptySet(),
+        continueWatchingKeys: Set<String> = emptySet(),
+        watchedEpisodeKeys: Set<String> = emptySet(),
+        movieWatchedMap: Map<String, Boolean> = emptyMap(),
+        showWatchedKeys: Set<String> = emptySet()
+    ): Boolean {
+        // 1. Upcoming / Coming Soon / In Theatre release-window exception (full TMDB metadata preserved)
+        if (isVodGateExemptReleaseWindow(entry, today)) return true
+        // 2. Never drop user-saved Watchlists
+        if (isEntryOnAnyWatchlist(
+                entry = entry,
+                watchlistMediaKeys = watchlistMediaKeys,
+                watchlistMembershipByKey = watchlistMembershipByKey,
+                vseeLists = vseeLists,
+                traktWatchlistKeys = traktWatchlistKeys
+            )
+        ) return true
+        // 3. Never drop Continue Watching or Watch History items
+        if (isEntryInContinueWatchingOrHistory(
+                entry = entry,
+                continueWatchingKeys = continueWatchingKeys,
+                watchedEpisodeKeys = watchedEpisodeKeys,
+                movieWatchedMap = movieWatchedMap,
+                showWatchedKeys = showWatchedKeys
+            )
+        ) return true
+        // 4. Require Heat VOD / VOD Ultra availability match
+        if (entry.hasHeatVod || entry.hasVodUltra || entry.resolvedHasHeatVod || entry.resolvedHasVodUltra) {
+            return true
+        }
+        val isShow = entry.mediaType == MediaType.SHOW
+        if (entry.tmdbId > 0 && (entry.tmdbId to isShow) in roomVodAvailabilityKeys) {
+            return true
+        }
+        return false
+    }
+
     fun filterForWeek(
         entries: List<CalendarEntry>,
         weekMonday: LocalDate,
@@ -381,7 +482,12 @@ object CalendarWeekEngine {
         vseeLists: List<EmberWatchList> = emptyList(),
         traktWatchlistKeys: Set<String> = emptySet(),
         selectedStreamingServices: List<String> = emptyList(),
-        serviceCacheByKey: Map<String, com.example.ember.CachedCardServiceInfo> = emptyMap()
+        serviceCacheByKey: Map<String, com.example.ember.CachedCardServiceInfo> = emptyMap(),
+        enforceVodAvailabilityGate: Boolean = false,
+        roomVodAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet(),
+        continueWatchingKeys: Set<String> = emptySet(),
+        showWatchedKeys: Set<String> = emptySet(),
+        today: LocalDate = LocalDate.now()
     ): List<CalendarEntry> {
         val weekSunday = weekMonday.plusDays(6)
         val effectiveWatchedMode = watchedFilter ?: if (showWatched) {
@@ -397,6 +503,22 @@ object CalendarWeekEngine {
             }
             // Calendar ALWAYS excludes CAM items unconditionally
             .filter { entry -> !isEntryCam(entry) }
+            .filter { entry ->
+                if (!enforceVodAvailabilityGate) true
+                else passesVodAvailabilityGate(
+                    entry = entry,
+                    today = today,
+                    roomVodAvailabilityKeys = roomVodAvailabilityKeys,
+                    watchlistMediaKeys = watchlistMediaKeys,
+                    watchlistMembershipByKey = watchlistMembershipByKey,
+                    vseeLists = vseeLists,
+                    traktWatchlistKeys = traktWatchlistKeys,
+                    continueWatchingKeys = continueWatchingKeys,
+                    watchedEpisodeKeys = watchedEpisodeKeys,
+                    movieWatchedMap = movieWatchedMap,
+                    showWatchedKeys = showWatchedKeys
+                )
+            }
             .filter { entry ->
                 when (mediaTypeFilter.trim().lowercase(Locale.US)) {
                     "movies", "movie" -> entry.mediaType == MediaType.MOVIE
@@ -615,6 +737,26 @@ internal fun EmberCalendarSection(
         }
     }
 
+    val continueWatchingAliasKeys = remember(state.continueWatchingItems) {
+        buildSet {
+            state.continueWatchingItems.forEach { cw ->
+                add(cw.card.key)
+                add(cw.card.toProgressMediaKey())
+                val tmdb = cw.card.tmdbId
+                if (tmdb > 0) {
+                    if (cw.card.isShow) {
+                        add("tv_$tmdb")
+                        add("show_$tmdb")
+                        add("show/$tmdb")
+                    } else {
+                        add("movie_$tmdb")
+                        add("movie/$tmdb")
+                    }
+                }
+            }
+        }
+    }
+
     val filteredEntries = remember(
         state.traktCalendar,
         weekMonday,
@@ -629,7 +771,11 @@ internal fun EmberCalendarSection(
         activeStreamingServices,
         state.serviceEnrichmentByKey,
         state.watchedEpisodeKeys,
-        state.movieWatchedMap
+        state.movieWatchedMap,
+        state.showWatchedMap,
+        state.roomVodAvailabilityKeys,
+        continueWatchingAliasKeys,
+        today
     ) {
         CalendarWeekEngine.filterForWeek(
             entries = state.traktCalendar,
@@ -648,7 +794,12 @@ internal fun EmberCalendarSection(
             vseeLists = state.vseeLists,
             traktWatchlistKeys = traktWatchlistKeys,
             selectedStreamingServices = activeStreamingServices,
-            serviceCacheByKey = state.serviceEnrichmentByKey
+            serviceCacheByKey = state.serviceEnrichmentByKey,
+            enforceVodAvailabilityGate = true,
+            roomVodAvailabilityKeys = state.roomVodAvailabilityKeys,
+            continueWatchingKeys = continueWatchingAliasKeys,
+            showWatchedKeys = state.showWatchedMap.keys,
+            today = today
         )
     }
 
@@ -1028,7 +1179,7 @@ private fun CalendarFocusedPreviewPanel(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
+                .padding(start = 4.dp, end = 4.dp, top = 0.dp, bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top
         ) {
@@ -1070,14 +1221,14 @@ private fun CalendarFocusedPreviewPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = TrakrStyle.TopBarHeight)
+                        .height(TrakrStyle.TopBarHeight)
                         .tvTopBarClockSafeArea(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Text(
                         text = entry.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -1104,25 +1255,33 @@ private fun CalendarFocusedPreviewPanel(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            modifier = Modifier.testTag("calendar_preview_air_time")
-                        ) {
-                            StyleKitIcon(
-                                token = StyleKitIconToken.SCHEDULE,
-                                contentDescription = null,
-                                tint = airDateTint,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = formattedAirTime,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = airDateTint,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                        UnscaledChipScope {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.testTag("calendar_preview_air_time")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    StyleKitIcon(
+                                        token = StyleKitIconToken.SCHEDULE,
+                                        contentDescription = null,
+                                        tint = airDateTint,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = formattedAirTime,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = airDateTint,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1137,30 +1296,33 @@ private fun CalendarFocusedPreviewPanel(
 
                     if (entry.imdbRating > 0.0) {
                         HeaderPipeDivider()
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(6.dp),
-                            modifier = Modifier.testTag("calendar_preview_rating")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        UnscaledChipScope {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                                modifier = Modifier.testTag("calendar_preview_rating")
                             ) {
-                                StyleKitIcon(
-                                    token = StyleKitIconToken.STAR,
-                                    contentDescription = "Rating",
-                                    tint = Color(0xFFF59E0B),
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Text(
-                                    text = String.format(Locale.US, "%.1f", entry.imdbRating),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    StyleKitIcon(
+                                        token = StyleKitIconToken.STAR,
+                                        contentDescription = "Rating",
+                                        tint = Color(0xFFF59E0B),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = String.format(Locale.US, "%.1f", entry.imdbRating),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
