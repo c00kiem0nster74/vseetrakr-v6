@@ -75,7 +75,7 @@ jobs:
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/vseetrakr.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_ALIAS: upload
+          KEY_ALIAS: key0
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
           TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
