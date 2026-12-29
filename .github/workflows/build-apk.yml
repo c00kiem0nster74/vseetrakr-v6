@@ -3,7 +3,7 @@ name: Build Android Release (v07)
 on:
   push:
     branches:
-      - v7
+      - main
   workflow_dispatch:
     inputs:
       seq_override:

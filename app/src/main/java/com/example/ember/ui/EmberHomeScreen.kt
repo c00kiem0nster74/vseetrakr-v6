@@ -157,6 +157,44 @@ import kotlin.math.roundToInt
 
 private val HeroImdbGold = Color(0xFFF5C518)
 
+internal object HomeHeroMetadataFormatter {
+    private val yearRegex = Regex("\\b(19\\d{2}|20\\d{2})\\b")
+
+    /**
+     * Formats TV release year spans for the Home hero metadata line:
+     * - Ended / Canceled shows: `"startYear - endYear"` (e.g., `"2014 - 2021"`).
+     * - Still airing / returning / unknown status or end year: `"startYear - ?"` (e.g., `"2024 - ?"`).
+     */
+    fun formatShowYearSpan(
+        rawYearDisplay: String,
+        showStatus: String,
+        fallbackStartYear: Int? = null
+    ): String {
+        val years = yearRegex.findAll(rawYearDisplay).map { it.value }.toList()
+        val startYear = years.firstOrNull()
+            ?: fallbackStartYear?.takeIf { it in 1900..2100 }?.toString()
+            ?: return ""
+        val isEndedOrCanceled = com.example.data.repository.EpisodeMilestoneTagger
+            .resolveShowEndedOrCanceledBadge(showStatus) != null
+        return if (isEndedOrCanceled) {
+            val endYear = years.getOrNull(1)
+            if (!endYear.isNullOrBlank()) "$startYear - $endYear" else "$startYear - $startYear"
+        } else {
+            "$startYear - ?"
+        }
+    }
+
+    /**
+     * Formats Movie release year strictly as a single 4-digit year (e.g., `"2024"`).
+     */
+    fun formatMovieYear(
+        rawYearDisplay: String,
+        fallbackYear: Int? = null
+    ): String = yearRegex.find(rawYearDisplay)?.value
+        ?: fallbackYear?.takeIf { it in 1900..2100 }?.toString()
+        ?: ""
+}
+
 internal fun resolveInitialHomeRailKey(
     railTabKeys: List<String>,
     lastViewedRailId: String,
@@ -1446,16 +1484,36 @@ fun EmberHomeScreen(
 
 /**
  * Resolves Line 2 under each 2:3 Home poster card:
- * - Displays `"Continue Watching"` for active Continue Watching cards.
- * - Otherwise displays the release Year (falling back cleanly if year is unavailable).
+ * - Prefers the queued next episode title when available in Continue Watching.
+ * - Falls back to `"Continue Watching"` for Continue Watching items without an episode title.
+ * - Otherwise displays the primary genre/category or release year.
  */
 internal fun resolvePosterLine2Subtitle(
     card: EmberCard,
     queuedContinueWatching: ContinueWatchingRailItem?,
     fallbackCategory: String
 ): String {
+    val queuedTitle = queuedContinueWatching?.episodeTitle?.trim()
+        ?.takeIf {
+            it.isNotBlank() &&
+                !it.equals("Up Next", ignoreCase = true) &&
+                !it.equals("Continue Watching", ignoreCase = true)
+        }
+        ?: queuedContinueWatching?.subtitle?.trim()
+            ?.takeIf {
+                it.isNotBlank() &&
+                    !it.equals("Up Next", ignoreCase = true) &&
+                    !it.equals("Continue Watching", ignoreCase = true)
+            }
+    if (!queuedTitle.isNullOrBlank()) {
+        return queuedTitle
+    }
     if (fallbackCategory.equals("Continue Watching", ignoreCase = true) || queuedContinueWatching != null) {
         return "Continue Watching"
+    }
+    val primaryCategory = card.genres.firstOrNull { it.isNotBlank() }?.trim()
+    if (!primaryCategory.isNullOrBlank()) {
+        return primaryCategory
     }
     return card.year?.toString()?.takeIf { it.isNotBlank() }
         ?: fallbackCategory.ifBlank { if (card.isShow) "TV Show" else "Movie" }
@@ -1582,29 +1640,19 @@ internal fun PosterQuickActionsDialog(
                         hasVodUltra = hasVodUltra
                     )
                 }
-                if (quickPlayTarget.isAvailable) {
-                    QuickActionMenuRow(
-                        label = "Play",
-                        icon = com.example.ui.theme.TrakrIcons.Play,
-                        showFocusHighlight = hasUserDpadInput,
-                        testTag = "quick_action_play",
-                        onClick = {
-                            when (quickPlayTarget) {
-                                PlayTarget.HEAT_VOD -> onWatchHeatVod()
-                                PlayTarget.VOD_ULTRA -> onWatchVodUltra()
-                                PlayTarget.UNAVAILABLE -> Unit
-                            }
+                VodPlayActionButton(
+                    playTarget = quickPlayTarget,
+                    height = 48.dp,
+                    testTag = "quick_action_play",
+                    modifier = Modifier.fillMaxWidth(),
+                    onPlay = { target ->
+                        when (target) {
+                            PlayTarget.HEAT_VOD -> onWatchHeatVod()
+                            PlayTarget.VOD_ULTRA -> onWatchVodUltra()
+                            PlayTarget.UNAVAILABLE -> Unit
                         }
-                    )
-                } else {
-                    VodPlayActionButton(
-                        playTarget = PlayTarget.UNAVAILABLE,
-                        height = 44.dp,
-                        testTag = "quick_action_play",
-                        modifier = Modifier.fillMaxWidth(),
-                        onPlay = {}
-                    )
-                }
+                    }
+                )
             }
         },
         confirmButton = {
@@ -1952,10 +2000,13 @@ internal fun NaboFocusedHeroBanner(
                                 )
                                 addedMeta = true
                             }
-                            if (hero.yearDisplay.isNotBlank()) {
+                            val movieYear = remember(hero.yearDisplay) {
+                                HomeHeroMetadataFormatter.formatMovieYear(hero.yearDisplay)
+                            }
+                            if (movieYear.isNotBlank()) {
                                 if (addedMeta) HeaderPipeDivider()
                                 FixedHeroMetaChip(
-                                    text = hero.yearDisplay,
+                                    text = movieYear,
                                     width = 56.dp,
                                     testTag = "hero_meta_year"
                                 )
@@ -2050,21 +2101,18 @@ internal fun NaboFocusedHeroBanner(
                                 )
                                 addedMeta = true
                             }
-                            if (hero.yearDisplay.isNotBlank()) {
-                                if (addedMeta) HeaderPipeDivider()
-                                FixedHeroMetaChip(
-                                    text = hero.yearDisplay,
-                                    width = 56.dp,
-                                    testTag = "hero_meta_year"
+                            val showYearSpan = remember(hero.yearDisplay, hero.showStatus) {
+                                HomeHeroMetadataFormatter.formatShowYearSpan(
+                                    rawYearDisplay = hero.yearDisplay,
+                                    showStatus = hero.showStatus
                                 )
-                                addedMeta = true
                             }
-                            if (hero.contentRating.isNotBlank()) {
+                            if (showYearSpan.isNotBlank()) {
                                 if (addedMeta) HeaderPipeDivider()
                                 FixedHeroMetaChip(
-                                    text = hero.contentRating,
-                                    width = 64.dp,
-                                    testTag = "hero_content_rating"
+                                    text = showYearSpan,
+                                    width = 92.dp,
+                                    testTag = "hero_meta_year"
                                 )
                                 addedMeta = true
                             }
@@ -2078,6 +2126,15 @@ internal fun NaboFocusedHeroBanner(
                                     borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.72f),
                                     fontWeight = FontWeight.ExtraBold,
                                     testTag = "hero_aired_seasons_badge"
+                                )
+                                addedMeta = true
+                            }
+                            if (hero.contentRating.isNotBlank()) {
+                                if (addedMeta) HeaderPipeDivider()
+                                FixedHeroMetaChip(
+                                    text = hero.contentRating,
+                                    width = 64.dp,
+                                    testTag = "hero_content_rating"
                                 )
                                 addedMeta = true
                             }
