@@ -144,6 +144,9 @@ object TrakrStyle {
     /** Fixed control strip height on Calendar screen so vertical grid anchors never jump. */
     val CalendarControlStripFixedHeight: Dp = 46.dp
 
+    /** Standard metadata chip height across Calendar, Home, and Discover (matches Calendar chips). */
+    val MetadataChipHeight: Dp = 24.dp
+
     val PillShape: RoundedCornerShape = RoundedCornerShape(50)
     val ChipShape: RoundedCornerShape = RoundedCornerShape(10.dp)
     val CardShape: RoundedCornerShape = RoundedCornerShape(12.dp)
@@ -1133,10 +1136,12 @@ fun TrakrOriginatingServiceBadge(
             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
             shape = TrakrStyle.BadgeShape,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.7f)),
-            modifier = modifier.testTag(testTag)
+            modifier = modifier
+                .height(TrakrStyle.MetadataChipHeight)
+                .testTag(testTag)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                modifier = Modifier.padding(horizontal = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {

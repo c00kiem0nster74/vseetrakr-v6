@@ -421,7 +421,7 @@ class HouseholdProfilesRobolectricTest {
     }
 
     @Test
-    fun sidebarActiveProfilePill_displaysCurrentInitialsAndOpensPicker() {
+    fun sidebarProfileSettingsButton_displaysCurrentInitialsAndOpensSettings() {
         val activeProfile = UserProfileEntity(
             id = "prof_alex",
             name = "Alex",
@@ -431,7 +431,7 @@ class HouseholdProfilesRobolectricTest {
             isKidsProfile = false,
             askOnStartup = false
         )
-        var pickerOpened = false
+        var settingsOpened = false
 
         composeRule.setContent {
             VSeeTrakrTheme {
@@ -444,18 +444,19 @@ class HouseholdProfilesRobolectricTest {
                     traktUsername = null,
                     vseeEmail = null,
                     onSelect = {},
-                    onOpenSettings = {},
+                    onOpenSettings = { settingsOpened = true },
                     activeProfile = activeProfile,
-                    onOpenProfilePicker = { pickerOpened = true }
+                    onOpenProfilePicker = {}
                 )
             }
         }
 
-        composeRule.onNodeWithTag("sidebar_active_profile_pill").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar_active_profile_pill").assertDoesNotExist()
+        composeRule.onNodeWithTag("sidebar_user_settings_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("sidebar_profile_settings_avatar", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("AL").assertIsDisplayed()
-        composeRule.onNodeWithText("Alex").assertIsDisplayed()
-        composeRule.onNodeWithTag("sidebar_active_profile_pill").performClick()
-        assertTrue("Clicking Active Profile Pill should open Who's Watching? overlay", pickerOpened)
+        composeRule.onNodeWithTag("sidebar_user_settings_chip").performClick()
+        assertTrue("Clicking consolidated Profile/Settings button should open Settings directly", settingsOpened)
     }
 
     @Test

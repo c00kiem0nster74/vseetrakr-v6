@@ -254,10 +254,15 @@ class CalendarRefactorRobolectricTest {
             .assertTextContains("Key Episodes")
         assertEquals(0, composeRule.onAllNodesWithText("Premieres", substring = true).fetchSemanticsNodes().size)
 
-        // Widened active date range readout chip
-        val rangeBounds = composeRule.onNodeWithTag("calendar_active_range").getUnclippedBoundsInRoot()
+        // Narrowed count-free active date range readout chip seamlessly joined with < and >
+        val prevBounds = composeRule.onNodeWithTag("calendar_prev_week").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val rangeBounds = composeRule.onNodeWithTag("calendar_active_range").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val nextBounds = composeRule.onNodeWithTag("calendar_next_week").assertIsDisplayed().getUnclippedBoundsInRoot()
         val rangeWidth = (rangeBounds.right - rangeBounds.left).value
-        assertTrue("Expected widened date range chip >= 210dp, got $rangeWidth", rangeWidth >= 210f)
+        assertTrue("Expected narrowed date range chip <= 180dp, got $rangeWidth", rangeWidth in 130f..180f)
+        assertTrue("Expected seamless < join (<= 3dp gap), got ${(rangeBounds.left - prevBounds.right).value}", (rangeBounds.left - prevBounds.right).value <= 3f)
+        assertTrue("Expected seamless > join (<= 3dp gap), got ${(nextBounds.left - rangeBounds.right).value}", (nextBounds.left - rangeBounds.right).value <= 3f)
+        composeRule.onNodeWithTag("calendar_week_stepper").assertIsDisplayed()
 
         // Balanced single-row toolbar: strict left-to-right order, vertically aligned, fits cleanly inside 1280dp
         val orderedTags = listOf(

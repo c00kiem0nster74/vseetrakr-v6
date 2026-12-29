@@ -267,7 +267,9 @@ data class HeroMetadataEnrichment(
     val expectedReturnDateIso: String = "",
     val genres: List<String> = emptyList(),
     val airedSeasonsCount: Int = 0,
-    val releaseStatus: String = ""
+    val releaseStatus: String = "",
+    val rottenTomatoes: String = "",
+    val metascore: String = ""
 )
 
 data class TmdbCalendarWeekResult(
@@ -1861,7 +1863,9 @@ class MetadataRepository(
                         contentRating = cachedOmdb.rated,
                         imdbRating = cachedOmdb.imdbRating,
                         overview = cachedOmdb.plot,
-                        runtimeText = formatRuntimeCompact(0, cachedOmdb.runtime)
+                        runtimeText = formatRuntimeCompact(0, cachedOmdb.runtime),
+                        rottenTomatoes = cachedOmdb.rottenTomatoes,
+                        metascore = cachedOmdb.metascore
                     )
                 }
             }
@@ -1935,7 +1939,9 @@ class MetadataRepository(
                 showStatus = tv.status?.trim().orEmpty(),
                 expectedReturnDateIso = resolveExpectedReturnDateIso(tv),
                 genres = tv.genres.map { it.name.trim() }.filter { it.isNotBlank() },
-                airedSeasonsCount = airedSeasonsCount
+                airedSeasonsCount = airedSeasonsCount,
+                rottenTomatoes = cachedOmdb?.rottenTomatoes.orEmpty(),
+                metascore = cachedOmdb?.metascore.orEmpty()
             )
         } else {
             val movie = runCatching { tmdbService.getMovieDetails(tmdbId) }.getOrNull() ?: return@withContext null
@@ -1981,7 +1987,9 @@ class MetadataRepository(
                 originatingService = originating,
                 usStreamingServices = usProviders,
                 genres = movie.genres.map { it.name.trim() }.filter { it.isNotBlank() },
-                releaseStatus = movie.status?.trim().orEmpty()
+                releaseStatus = movie.status?.trim().orEmpty(),
+                rottenTomatoes = cachedOmdb?.rottenTomatoes.orEmpty(),
+                metascore = cachedOmdb?.metascore.orEmpty()
             )
         }
     }

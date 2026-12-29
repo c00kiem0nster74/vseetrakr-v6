@@ -27,37 +27,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material.icons.filled.BookmarkAdded
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,23 +54,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.repository.CuratedDiscoverItem
@@ -109,22 +82,24 @@ import com.example.ui.theme.TrakrDropdownSelector
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.LocalMainPaneEntryRequester
 import com.example.ui.components.TvLoadMoreChipFooter
 import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.computeRowStartIndexForPinning
 import com.example.ui.components.detectLazyGridColumns
 import com.example.ui.components.pinFocusedPosterRowIfClipped
 import com.example.ui.components.rememberAttachedFocusRequester
+import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.components.safeDirectionalFocus
+import com.example.ui.components.tvLongPressOk
 import com.example.ui.components.tvLongPressUpToMenu
 import com.example.ui.theme.TrakrIconOnlyChip
-import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.theme.TrakrIconToken
+import com.example.ui.theme.TrakrIcons
 import com.example.ui.theme.TrakrStyle
-import com.example.ui.theme.TrakrStyleIcon
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val DiscoverImdbGold = Color(0xFFF5C518)
 
@@ -230,6 +205,7 @@ private data class DiscoverQuerySignature(
     val query: String
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun EmberDiscoverScreen(
     state: EmberUiState,
@@ -532,7 +508,13 @@ fun EmberDiscoverScreen(
                             releaseDateIso = item.releaseDate.ifBlank { card.year?.let { "$it-01-01" } }
                         )
                     } else "",
-                    runtimeMinutes = runtimeMin
+                    runtimeMinutes = runtimeMin,
+                    rottenTomatoes = item.rottenTomatoes.trim().ifBlank {
+                        card.rt?.takeIf { it > 0.0 }?.let { "${it.roundToInt()}%" }.orEmpty()
+                    },
+                    metascore = item.metascore.trim().ifBlank {
+                        card.mc?.takeIf { it > 0.0 }?.let { it.roundToInt().toString() }.orEmpty()
+                    }
                 )
             }
         }
@@ -605,6 +587,91 @@ fun EmberDiscoverScreen(
         }
     }
 
+    val continueWatchingByCardKey = remember(state.continueWatchingItems) {
+        state.continueWatchingItems.associateBy { it.card.key }
+    }
+    val keyEpisodeMilestoneLookup = remember(state.traktCalendar, state.discoverItems) {
+        HomeKeyEpisodeBadgeResolver.buildMilestoneLookup(
+            calendarEntries = state.traktCalendar,
+            discoverItems = state.discoverItems
+        )
+    }
+    val searchBarIdleRequester = rememberAttachedFocusRequester()
+
+    val discoverDropdownOptions = remember(availableCategories, customWatchlistFeeds, activeMediaType) {
+        buildList {
+            availableCategories.forEach { cat ->
+                add(
+                    TrakrDropdownOption(
+                        id = cat.name,
+                        label = cat.displayLabelForMediaType(activeMediaType)
+                    )
+                )
+            }
+            customWatchlistFeeds.forEach { wl ->
+                add(
+                    TrakrDropdownOption(
+                        id = "$DISCOVER_CUSTOM_WATCHLIST_PREFIX${wl.id}",
+                        label = wl.label,
+                        subtitle = "Watchlist",
+                        count = wl.cards.size
+                    )
+                )
+            }
+        }
+    }
+    val activeCategoryLabel = remember(activeCustomWatchlist, state.discoverCategory, activeMediaType) {
+        activeCustomWatchlist?.label?.ifBlank { "Watchlist" }
+            ?: state.discoverCategory.displayLabelForMediaType(activeMediaType).ifBlank { "Discover" }
+    }
+    val selectedDropdownId = remember(activeCustomWatchlist?.id, state.discoverCategory) {
+        activeCustomWatchlist?.let { "$DISCOVER_CUSTOM_WATCHLIST_PREFIX${it.id}" }
+            ?: state.discoverCategory.name
+    }
+    val activeFeedKey = remember(activeCustomWatchlist?.id, state.discoverCategory) {
+        activeCustomWatchlist?.let { "$DISCOVER_CUSTOM_WATCHLIST_PREFIX${it.id}" }
+            ?: state.discoverCategory.key
+    }
+    val targetGridCardKey = focusedItem?.card?.key ?: filteredItems.firstOrNull()?.card?.key
+    fun resolveRightGridTargetRequester(): FocusRequester? {
+        if (isTheatreGuideMode) return null
+        return targetGridCardKey
+            ?.let { cardFocusRequesters[it] }
+            ?.takeIf { it.isAttached }
+            ?.requester
+            ?: filteredItems.firstOrNull()?.card?.key
+                ?.let { cardFocusRequesters[it] }
+                ?.takeIf { it.isAttached }
+                ?.requester
+    }
+
+    val handleSelectMediaType: (String) -> Unit = { chosen ->
+        val nextMedia = if (
+            chosen.equals("movie", ignoreCase = true) ||
+            chosen.equals("movies", ignoreCase = true)
+        ) "movie" else "show"
+        val nextCat = if (nextMedia == "show" && state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
+            DiscoverCategory.RECOMMENDED_FOR_YOU
+        } else {
+            state.discoverCategory
+        }
+        onSelectCategory(nextMedia, nextCat)
+    }
+    val handleSelectDiscoverFeed: (TrakrDropdownOption) -> Unit = { chosen ->
+        if (chosen.id.startsWith(DISCOVER_CUSTOM_WATCHLIST_PREFIX)) {
+            selectedCustomWatchlistId = chosen.id.removePrefix(DISCOVER_CUSTOM_WATCHLIST_PREFIX)
+        } else {
+            val cat = availableCategories.firstOrNull { it.name == chosen.id }
+            if (cat != null) {
+                selectedCustomWatchlistId = null
+                onSelectCategory(activeMediaType, cat)
+            }
+        }
+    }
+
+    // Equal 50/50 Split Vertical Discover Workspace (mirrored from revised Home screen):
+    // Top focused title bar (clock safe-area cleared) -> generous 16.dp vertical padding ->
+    // 50/50 split row where Left Metadata Row 1 and Right 2-column poster list start on the EXACT same horizontal baseline.
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -612,172 +679,49 @@ fun EmberDiscoverScreen(
                 start = TrakrStyle.ScreenHorizontalPadding,
                 end = TrakrStyle.ScreenHorizontalPadding,
                 top = TrakrStyle.TopBarTopPadding,
-                bottom = 6.dp
+                bottom = 0.dp
             )
-            .testTag("ember_discover_screen"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .testTag("ember_discover_screen")
     ) {
-        val discoverDropdownOptions = remember(availableCategories, customWatchlistFeeds, activeMediaType) {
-            buildList {
-                availableCategories.forEach { cat ->
-                    add(
-                        TrakrDropdownOption(
-                            id = cat.name,
-                            label = cat.displayLabelForMediaType(activeMediaType)
-                        )
-                    )
-                }
-                customWatchlistFeeds.forEach { wl ->
-                    add(
-                        TrakrDropdownOption(
-                            id = "$DISCOVER_CUSTOM_WATCHLIST_PREFIX${wl.id}",
-                            label = wl.label,
-                            subtitle = "Watchlist",
-                            count = wl.cards.size
-                        )
-                    )
-                }
-            }
-        }
-        val activeCategoryLabel = remember(activeCustomWatchlist, state.discoverCategory, activeMediaType) {
-            activeCustomWatchlist?.label?.ifBlank { "Watchlist" }
-                ?: state.discoverCategory.displayLabelForMediaType(activeMediaType).ifBlank { "Discover" }
-        }
-        val selectedDropdownId = remember(activeCustomWatchlist?.id, state.discoverCategory) {
-            activeCustomWatchlist?.let { "$DISCOVER_CUSTOM_WATCHLIST_PREFIX${it.id}" }
-                ?: state.discoverCategory.name
-        }
-        val activeFeedKey = remember(activeCustomWatchlist?.id, state.discoverCategory) {
-            activeCustomWatchlist?.let { "$DISCOVER_CUSTOM_WATCHLIST_PREFIX${it.id}" }
-                ?: state.discoverCategory.key
-        }
-        val targetGridCardKey = focusedItem?.card?.key ?: filteredItems.firstOrNull()?.card?.key
-        val resolveTopBarDownTarget: () -> FocusRequester? = {
-            if (isTheatreGuideMode) {
-                null
-            } else {
-                targetGridCardKey
-                    ?.let { cardFocusRequesters[it] }
-                    ?.takeIf { it.isAttached }
-                    ?.requester
-            }
-        }
-
-        // 1. Top Header Row: Left-aligned bold focused title on one horizontal row with right-pinned Clock/Date pill
-        FocusedTitleTopHeaderRow(
+        SplitFocusedTitleBar(
             title = if (isTheatreGuideMode) activeCategoryLabel else resolvedHero?.title.orEmpty(),
-            fallbackTitle = activeCategoryLabel,
-            modifier = Modifier.fillMaxWidth()
+            fallbackTitle = activeCategoryLabel
         )
 
-        // 2. Fixed Ambient Hero Info Zone (flush with poster bottom; identical geometry to Shows Home & Movies Home)
-        if (!isTheatreGuideMode) {
-            NaboFocusedHeroBanner(
-                hero = resolvedHero,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(TrakrStyle.HeroBannerFixedHeight)
-            )
-        }
-
-        // 3. Single-Row Action / Filter Control Bar directly BELOW the Hero Zone
-        //    Discover: [Shows|Movies] icon toggle, Category dropdown pill (omit "Manage Lists"), Filter icon with count, circular Search icon
-        EmberSharedTopBar(
-            selectedMediaType = selectedMediaPillType,
-            onSelectMediaType = { chosen ->
-                val nextMedia = if (chosen.equals("movie", ignoreCase = true) || chosen.equals("movies", ignoreCase = true)) {
-                    "movie"
-                } else {
-                    "show"
-                }
-                val nextCat = if (nextMedia == "show" && state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
-                    DiscoverCategory.RECOMMENDED_FOR_YOU
-                } else {
-                    state.discoverCategory
-                }
-                onSelectCategory(nextMedia, nextCat)
-            },
-            filters = scopedDiscoverFilters,
-            onOpenTraktFilters = onOpenTraktFilters,
-            isInlineAdvancedFiltersExpanded = isAdvancedFiltersExpanded,
-            onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
-            onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
-            onClearSort = { onUpdateFilters { it.clearSort() } },
-            searchQuery = state.discoverQuery,
-            onSearchQueryChange = onQueryChange,
-            onVoiceMessage = onShowMessage,
-            onSubmitSearch = onSubmitSearch,
-            searchPlaceholder = "Search Discover",
-            searchVoicePrompt = "Say a title to filter Discover",
-            onClearSearchWhenEmpty = {
-                if (state.discoverFilters.advancedFilterCount > 0) onResetFilters()
-            },
-            onResetFilters = onResetFilters,
-            onRefresh = onRefresh,
-            topBarTestTag = "discover_top_bar",
-            applyClockSafeArea = false,
-            leadingSlot = {
-                TrakrDropdownSelector(
-                    dialogTitle = "Discover Feed",
-                    selectedLabel = activeCategoryLabel,
-                    options = discoverDropdownOptions,
-                    selectedId = selectedDropdownId,
-                    onSelect = { chosen ->
-                        if (chosen.id.startsWith(DISCOVER_CUSTOM_WATCHLIST_PREFIX)) {
-                            selectedCustomWatchlistId = chosen.id.removePrefix(DISCOVER_CUSTOM_WATCHLIST_PREFIX)
-                        } else {
-                            val cat = availableCategories.firstOrNull { it.name == chosen.id }
-                                ?: return@TrakrDropdownSelector
-                            selectedCustomWatchlistId = null
-                            onSelectCategory(activeMediaType, cat)
-                        }
-                    },
-                    isHighlighted = true,
-                    height = TrakrStyle.TopBarControlHeight,
-                    shape = TrakrStyle.PillShape,
-                    triggerTestTag = "discover_category_dropdown_trigger",
-                    dialogTestTag = "discover_category_dropdown_dialog",
-                    optionTestTagPrefix = "discover_category_dropdown_option",
-                    focusRequester = categoryDropdownFocusRequester,
-                    modifier = Modifier
-                        .width(188.dp)
-                        .safeDirectionalFocus(downTarget = resolveTopBarDownTarget)
-                )
-            },
-            showManageLists = false,
-            onSyncNow = null,
-            filterBadgeTestTag = "discover_filter_count_badge",
-            showSortPicker = true,
-            sortTestTag = "discover_sort_picker_button",
-            searchTriggerTestTag = "discover_search_trigger",
-            searchInputTestTag = "discover_search_input",
-            searchClearTestTag = "discover_search_clear_button",
-            searchMicTestTag = "discover_voice_search_button",
-            showRefreshButton = true,
-            isRefreshing = state.isDiscoverLoading,
-            refreshTestTag = "discover_refresh_button",
-            refreshContentDescription = "Refresh",
-            filterButtonAttachedRequester = filterButtonFocusRequester,
-            resolveDownFocusRequester = resolveTopBarDownTarget,
-            suppressEntryFocus = activeDiscoverReturnTarget != null
-        )
-
-        if (isAdvancedFiltersExpanded && !isTheatreGuideMode) {
-            EmberBasicAndAdvancedFilterBar(
-                filters = state.discoverFilters,
-                facets = state.facets,
-                isAdvancedExpanded = true,
-                onToggleAdvanced = { isAdvancedFiltersExpanded = false },
-                onUpdateFilters = onUpdateFilters,
-                onResetFilters = onResetFilters,
-                showMediaPills = false,
-                showSliderButton = false,
-                showResetAction = false
-            )
-        }
+        // Generous vertical separation between the top title/clock bar and the content below
+        Spacer(modifier = Modifier.height(16.dp))
 
         // Dedicated Theatre Guide content when "In Theatres" is active
         if (isTheatreGuideMode) {
+            DiscoverSplitControlsPanel(
+                discoverDropdownOptions = discoverDropdownOptions,
+                selectedDropdownId = selectedDropdownId,
+                activeCategoryLabel = activeCategoryLabel,
+                onSelectFeed = handleSelectDiscoverFeed,
+                categoryDropdownFocusRequester = categoryDropdownFocusRequester,
+                selectedMediaType = selectedMediaPillType,
+                onSelectMediaType = handleSelectMediaType,
+                filters = scopedDiscoverFilters,
+                onOpenTraktFilters = onOpenTraktFilters,
+                isInlineAdvancedFiltersExpanded = isAdvancedFiltersExpanded,
+                onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+                onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
+                onClearSort = { onUpdateFilters { it.clearSort() } },
+                onResetFilters = onResetFilters,
+                onRefresh = onRefresh,
+                isRefreshing = state.isDiscoverLoading,
+                searchQuery = state.discoverQuery,
+                onSearchQueryChange = onQueryChange,
+                onSubmitSearch = onSubmitSearch,
+                onVoiceMessage = onShowMessage,
+                filterButtonFocusRequester = filterButtonFocusRequester,
+                resolveRightGridFocusRequester = { null },
+                searchBarIdleRequester = searchBarIdleRequester,
+                suppressEntryFocus = activeDiscoverReturnTarget != null,
+                modifier = Modifier
+                    .fillMaxWidth(0.50f)
+                    .padding(bottom = 8.dp)
+            )
             EmberTheatreGuideScreen(
                 state = state,
                 onSelectFilter = onSelectTheatreFilter,
@@ -803,220 +747,590 @@ fun EmberDiscoverScreen(
             return
         }
 
-        if (state.isDiscoverLoading) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.5.dp)
-            )
-        }
-
-        // 5. Clean Multi-Row Wrapped 2:3 Poster Grid (matches Home Screen density & spacing)
-        Box(
+        Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .focusGroup()
+                .testTag("discover_split_body_row"),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            when {
-                activeCustomWatchlist == null && state.isDiscoverLoading && filteredItems.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(32.dp))
-                            Text(
-                                text = "Loading ${state.discoverCategory.displayLabelForMediaType(activeMediaType)}…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+            // LEFT COLUMN (50%): Standardized 2-Row Metadata, Watch Progress, 2-Step Synopsis, 2-Row Controls & Search
+            // Bottom padding matches SidebarBottomSettingsTopOffsetDp so Search bar bottom aligns with sidebar Settings/Profile top.
+            Column(
+                modifier = Modifier
+                    .weight(0.50f)
+                    .fillMaxHeight()
+                    .padding(bottom = SidebarBottomSettingsTopOffsetDp)
+                    .testTag("discover_left_column"),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HomeSplitHeroPanel(
+                    hero = resolvedHero,
+                    fallbackTitle = activeCategoryLabel,
+                    bannerTestTag = "discover_focused_hero_banner",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+
+                if (state.isDiscoverLoading) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                    )
+                }
+
+                DiscoverSplitControlsPanel(
+                    discoverDropdownOptions = discoverDropdownOptions,
+                    selectedDropdownId = selectedDropdownId,
+                    activeCategoryLabel = activeCategoryLabel,
+                    onSelectFeed = handleSelectDiscoverFeed,
+                    categoryDropdownFocusRequester = categoryDropdownFocusRequester,
+                    selectedMediaType = selectedMediaPillType,
+                    onSelectMediaType = handleSelectMediaType,
+                    filters = scopedDiscoverFilters,
+                    onOpenTraktFilters = onOpenTraktFilters,
+                    isInlineAdvancedFiltersExpanded = isAdvancedFiltersExpanded,
+                    onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+                    onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
+                    onClearSort = { onUpdateFilters { it.clearSort() } },
+                    onResetFilters = onResetFilters,
+                    onRefresh = onRefresh,
+                    isRefreshing = state.isDiscoverLoading,
+                    searchQuery = state.discoverQuery,
+                    onSearchQueryChange = onQueryChange,
+                    onSubmitSearch = onSubmitSearch,
+                    onVoiceMessage = onShowMessage,
+                    filterButtonFocusRequester = filterButtonFocusRequester,
+                    resolveRightGridFocusRequester = { resolveRightGridTargetRequester() },
+                    searchBarIdleRequester = searchBarIdleRequester,
+                    suppressEntryFocus = activeDiscoverReturnTarget != null,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (isAdvancedFiltersExpanded) {
+                    EmberBasicAndAdvancedFilterBar(
+                        filters = state.discoverFilters,
+                        facets = state.facets,
+                        isAdvancedExpanded = true,
+                        onToggleAdvanced = { isAdvancedFiltersExpanded = false },
+                        onUpdateFilters = onUpdateFilters,
+                        onResetFilters = onResetFilters,
+                        showMediaPills = false,
+                        showSliderButton = false,
+                        showResetAction = false
+                    )
+                }
+            }
+
+            // RIGHT COLUMN (50%): Strictly 2-Column Vertical Poster List aligned on the same top baseline
+            // as Left Column's Metadata Row 1
+            Box(
+                modifier = Modifier
+                    .weight(0.50f)
+                    .fillMaxHeight()
+                    .focusProperties {
+                        enter = { direction ->
+                            if (direction == FocusDirection.Right) {
+                                resolveRightGridTargetRequester() ?: FocusRequester.Default
+                            } else {
+                                FocusRequester.Default
+                            }
                         }
                     }
-                }
-                filteredItems.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            val emptyMessage = when {
-                                activeCustomWatchlist != null -> {
-                                    val mediaLabel = if (activeMediaType == "movie") "movies" else "shows"
-                                    "No $mediaLabel in ${activeCustomWatchlist.label} match your current search and filters."
-                                }
-                                else -> state.discoverError
-                                    ?: "No titles match your current Discover search and filters."
-                            }
-                            Text(
-                                text = emptyMessage,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(
-                                onClick = onRefresh,
-                                shape = RoundedCornerShape(22.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 44.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                    .focusGroup()
+                    .testTag("discover_right_column")
+            ) {
+                when {
+                    activeCustomWatchlist == null && state.isDiscoverLoading && filteredItems.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("Refresh", maxLines = 1, softWrap = false)
+                                CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                                Text(
+                                    text = "Loading ${state.discoverCategory.displayLabelForMediaType(activeMediaType)}…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
-                }
-                else -> {
-                    val posterScale = LocalPosterScale.current
-                    val isFullCatalogDiscover = activeCustomWatchlist == null &&
-                        state.discoverCategory == DiscoverCategory.FULL_CATALOG
-                    val displayedItems = remember(preparedItems, visibleItemCap, isFullCatalogDiscover) {
-                        if (!isFullCatalogDiscover && preparedItems.size > visibleItemCap) {
-                            preparedItems.take(visibleItemCap)
-                        } else {
-                            preparedItems
+                    filteredItems.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                val emptyMessage = when {
+                                    activeCustomWatchlist != null -> {
+                                        val mediaLabel = if (activeMediaType == "movie") "movies" else "shows"
+                                        "No $mediaLabel in ${activeCustomWatchlist.label} match your current search and filters."
+                                    }
+                                    else -> state.discoverError
+                                        ?: "No titles match your current Discover search and filters."
+                                }
+                                Text(
+                                    text = emptyMessage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = onRefresh,
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 44.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                                ) {
+                                    Text("Refresh", maxLines = 1, softWrap = false)
+                                }
+                            }
                         }
                     }
-                    LaunchedEffect(pendingPostLoadFocusIndex, displayedItems.size) {
-                        val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
-                        if (targetIndex < 0 || targetIndex >= displayedItems.size) return@LaunchedEffect
-                        val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
-                        val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
-                        runCatching { gridState.scrollToItem(rowStart) }
-                        val targetItem = displayedItems[targetIndex].item
-                        onItemFocused(targetItem)
-                        val focused = requestAttachedFocusForKey(
-                            key = targetItem.card.key,
-                            requesters = cardFocusRequesters,
-                            maxFrames = 10
-                        )
-                        if (!focused) {
-                            runCatching { gridState.scrollToItem(targetIndex) }
-                            requestAttachedFocusForKey(
+                    else -> {
+                        val isFullCatalogDiscover = activeCustomWatchlist == null &&
+                            state.discoverCategory == DiscoverCategory.FULL_CATALOG
+                        val displayedItems = remember(preparedItems, visibleItemCap, isFullCatalogDiscover) {
+                            if (!isFullCatalogDiscover && preparedItems.size > visibleItemCap) {
+                                preparedItems.take(visibleItemCap)
+                            } else {
+                                preparedItems
+                            }
+                        }
+                        LaunchedEffect(pendingPostLoadFocusIndex, displayedItems.size) {
+                            val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
+                            if (targetIndex < 0 || targetIndex >= displayedItems.size) return@LaunchedEffect
+                            val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
+                            val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
+                            runCatching { gridState.scrollToItem(rowStart) }
+                            val targetItem = displayedItems[targetIndex].item
+                            onItemFocused(targetItem)
+                            val focused = requestAttachedFocusForKey(
                                 key = targetItem.card.key,
                                 requesters = cardFocusRequesters,
-                                maxFrames = 8
+                                maxFrames = 10
                             )
-                        }
-                        pendingPostLoadFocusIndex = null
-                    }
-
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = UiScalingConfig.cappedPosterGridCells(
-                            legacyBaseDp = 72.dp,
-                            posterScale = posterScale,
-                            maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 140.dp),
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .focusGroup()
-                            .tvLongPressUpToMenu(targetFocusRequester = categoryDropdownFocusRequester)
-                            .testTag("discover_poster_grid")
-                    ) {
-                        items(displayedItems, key = { it.item.card.key }) { prepared ->
-                            val item = prepared.item
-                            val mediaKey = prepared.mediaKey
-                            val cardRequester = remember(item.card.key) {
-                                cardFocusRequesters.getOrPut(item.card.key) { AttachedFocusRequester() }
-                            }
-                            val milestoneLabel = item.milestoneBadgeLabel
-                                ?: state.episodeMilestonesByShowKey[mediaKey]?.primaryLabel
-
-                            EmberPosterCard(
-                                card = item.card,
-                                modifier = Modifier.attachSafeFocusRequester(cardRequester),
-                                unwatchedCount = if (item.card.isShow) (state.unwatchedEpisodeCounts[mediaKey] ?: 0) else 0,
-                                progressFraction = if (!item.card.isShow) (state.movieProgressMap[mediaKey] ?: 0f) else 0f,
-                                isWatched = mediaKey in watchedKeys || item.card.key in watchedKeys,
-                                isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
-                                compact = true,
-                                landscapeMode = false,
-                                milestoneBadgeText = if (item.card.isShow) milestoneLabel else null,
-                                subtitleOverride = prepared.subtitleOverride,
-                                onFocused = {
-                                    onItemFocused(item)
-                                    coroutineScope.launch {
-                                        pinFocusedPosterRowIfClipped(gridState, prepared.index)
-                                    }
-                                },
-                                onClick = {
-                                    lastOpenedCardIndex = prepared.index
-                                    when {
-                                        onOpenTitleFromCategoryWithIndex != null ->
-                                            onOpenTitleFromCategoryWithIndex(activeFeedKey, prepared.index, item.card)
-                                        onOpenTitleFromCategory != null ->
-                                            onOpenTitleFromCategory(activeFeedKey, item.card)
-                                        else -> onOpenTitle(item.card)
-                                    }
-                                },
-                                onLongPress = {
-                                    lastOpenedCardIndex = prepared.index
-                                    if (onLongPressCardWithContext != null) {
-                                        onLongPressCardWithContext(activeFeedKey, prepared.index, item.card)
-                                    } else {
-                                        onLongPressCard(item.card)
-                                    }
-                                }
-                            )
-                        }
-
-                        if (isFullCatalogDiscover && (state.fullCatalogHasMore || state.isFullCatalogLoadingMore)) {
-                            item(
-                                key = "discover_full_catalog_load_more_footer",
-                                span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
-                            ) {
-                                val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
-                                val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
-                                    currentCount = displayedItems.size,
-                                    columns = liveCols
+                            if (!focused) {
+                                runCatching { gridState.scrollToItem(targetIndex) }
+                                requestAttachedFocusForKey(
+                                    key = targetItem.card.key,
+                                    requesters = cardFocusRequesters,
+                                    maxFrames = 8
                                 )
-                                TvLoadMoreChipFooter(
-                                    loadedCount = displayedItems.size,
-                                    isLoading = state.isFullCatalogLoadingMore,
-                                    incrementCount = stepCount,
-                                    onLoadMore = {
-                                        pendingPostLoadFocusIndex = displayedItems.size
-                                        if (onLoadMoreFullCatalogWithCount != null) {
-                                            onLoadMoreFullCatalogWithCount(stepCount)
-                                        } else {
-                                            onLoadMoreFullCatalog()
+                            }
+                            pendingPostLoadFocusIndex = null
+                        }
+
+                        val leftReturnFromCol0Modifier = Modifier.safeDirectionalFocus(
+                            leftTarget = {
+                                searchBarIdleRequester.takeIf { it.isAttached }?.requester
+                                    ?: categoryDropdownFocusRequester
+                            }
+                        )
+
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(2),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 0.dp, bottom = 36.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusGroup()
+                                .tvLongPressUpToMenu(targetFocusRequester = categoryDropdownFocusRequester)
+                                .testTag("discover_poster_grid")
+                        ) {
+                            items(displayedItems, key = { it.item.card.key }) { prepared ->
+                                val item = prepared.item
+                                val card = item.card
+                                val mediaKey = prepared.mediaKey
+                                val cardRequester = remember(card.key) {
+                                    cardFocusRequesters.getOrPut(card.key) { AttachedFocusRequester() }
+                                }
+                                val matchedCw = continueWatchingByCardKey[card.key]
+                                val isCardWatched = mediaKey in watchedKeys || card.key in watchedKeys
+                                val isCardWatchlisted = mediaKey in watchlistKeys || card.key in watchlistKeys
+                                val nextEp = HomeEpisodeFormatHelper.resolveNextEpisodeForShowCard(
+                                    card = card,
+                                    continueWatchingItem = matchedCw
+                                )
+                                val isCaughtUp = HomeEpisodeFormatHelper.resolveShowCaughtUp(
+                                    card = card,
+                                    nextEpisodeLabel = nextEp,
+                                    isWatched = isCardWatched,
+                                    trackedUnwatchedCount = state.unwatchedEpisodeCounts[mediaKey],
+                                    showWatchedFlag = state.showWatchedMap[mediaKey]
+                                )
+                                val keyEpBadge = if (card.isShow) {
+                                    HomeKeyEpisodeBadgeResolver.normalizeBadgeLabel(
+                                        item.milestoneBadgeLabel ?: state.episodeMilestonesByShowKey[mediaKey]?.primaryLabel
+                                    ) ?: HomeKeyEpisodeBadgeResolver.resolveForCard(
+                                        card = card,
+                                        continueWatchingItem = matchedCw,
+                                        milestoneLookup = keyEpisodeMilestoneLookup
+                                    )
+                                } else null
+                                val colLeftMod = if (prepared.index % 2 == 0) leftReturnFromCol0Modifier else Modifier
+
+                                HomeSplitPosterListCard(
+                                    card = card,
+                                    modifier = Modifier
+                                        .attachSafeFocusRequester(cardRequester)
+                                        .then(colLeftMod),
+                                    progressFraction = if (!card.isShow) (state.movieProgressMap[mediaKey] ?: 0f) else (matchedCw?.progressFraction ?: 0f),
+                                    isWatched = isCardWatched,
+                                    isInWatchlist = isCardWatchlisted,
+                                    nextEpisodeLabel = nextEp,
+                                    isCaughtUp = isCaughtUp,
+                                    keyEpisodeBadge = keyEpBadge,
+                                    onFocused = {
+                                        onItemFocused(item)
+                                        coroutineScope.launch {
+                                            pinFocusedPosterRowIfClipped(gridState, prepared.index)
                                         }
                                     },
-                                    testTag = "discover_full_catalog_load_more"
+                                    onClick = {
+                                        lastOpenedCardIndex = prepared.index
+                                        when {
+                                            onOpenTitleFromCategoryWithIndex != null ->
+                                                onOpenTitleFromCategoryWithIndex(activeFeedKey, prepared.index, card)
+                                            onOpenTitleFromCategory != null ->
+                                                onOpenTitleFromCategory(activeFeedKey, card)
+                                            else -> onOpenTitle(card)
+                                        }
+                                    },
+                                    onLongPress = {
+                                        lastOpenedCardIndex = prepared.index
+                                        if (onLongPressCardWithContext != null) {
+                                            onLongPressCardWithContext(activeFeedKey, prepared.index, card)
+                                        } else {
+                                            onLongPressCard(card)
+                                        }
+                                    }
                                 )
                             }
-                        } else if (!isFullCatalogDiscover && preparedItems.size > displayedItems.size) {
-                            item(
-                                key = "discover_list_load_more_footer_${state.discoverCategory.name}",
-                                span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
-                            ) {
-                                val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
-                                val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
-                                    currentCount = displayedItems.size,
-                                    columns = liveCols
-                                )
-                                TvLoadMoreChipFooter(
-                                    loadedCount = displayedItems.size,
-                                    totalCount = preparedItems.size,
-                                    isLoading = false,
-                                    incrementCount = stepCount,
-                                    onLoadMore = {
-                                        val prevCount = displayedItems.size
-                                        pendingPostLoadFocusIndex = prevCount
-                                        visibleItemCap = com.example.data.repository.CatalogPaginationManager
-                                            .computeNextRowAlignedCount(prevCount, liveCols)
-                                    },
-                                    testTag = "discover_list_load_more"
-                                )
+
+                            if (isFullCatalogDiscover && (state.fullCatalogHasMore || state.isFullCatalogLoadingMore)) {
+                                item(
+                                    key = "discover_full_catalog_load_more_footer",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
+                                    val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                        currentCount = displayedItems.size,
+                                        columns = liveCols
+                                    )
+                                    TvLoadMoreChipFooter(
+                                        loadedCount = displayedItems.size,
+                                        isLoading = state.isFullCatalogLoadingMore,
+                                        incrementCount = stepCount,
+                                        onLoadMore = {
+                                            pendingPostLoadFocusIndex = displayedItems.size
+                                            if (onLoadMoreFullCatalogWithCount != null) {
+                                                onLoadMoreFullCatalogWithCount(stepCount)
+                                            } else {
+                                                onLoadMoreFullCatalog()
+                                            }
+                                        },
+                                        testTag = "discover_full_catalog_load_more"
+                                    )
+                                }
+                            } else if (!isFullCatalogDiscover && preparedItems.size > displayedItems.size) {
+                                item(
+                                    key = "discover_list_load_more_footer_${state.discoverCategory.name}",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
+                                    val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                        currentCount = displayedItems.size,
+                                        columns = liveCols
+                                    )
+                                    TvLoadMoreChipFooter(
+                                        loadedCount = displayedItems.size,
+                                        totalCount = preparedItems.size,
+                                        isLoading = false,
+                                        incrementCount = stepCount,
+                                        onLoadMore = {
+                                            val prevCount = displayedItems.size
+                                            pendingPostLoadFocusIndex = prevCount
+                                            visibleItemCap = com.example.data.repository.CatalogPaginationManager
+                                                .computeNextRowAlignedCount(prevCount, liveCols)
+                                        },
+                                        testTag = "discover_list_load_more"
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DiscoverSplitControlsPanel(
+    discoverDropdownOptions: List<TrakrDropdownOption>,
+    selectedDropdownId: String,
+    activeCategoryLabel: String,
+    onSelectFeed: (TrakrDropdownOption) -> Unit,
+    categoryDropdownFocusRequester: FocusRequester,
+    selectedMediaType: String,
+    onSelectMediaType: (String) -> Unit,
+    filters: EmberFilters,
+    onOpenTraktFilters: (() -> Unit)?,
+    isInlineAdvancedFiltersExpanded: Boolean,
+    onToggleInlineAdvancedFilters: () -> Unit,
+    onToggleSort: (com.example.ember.EmberSortOption) -> Unit,
+    onClearSort: () -> Unit,
+    onResetFilters: () -> Unit,
+    onRefresh: () -> Unit,
+    isRefreshing: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onSubmitSearch: (String) -> Unit,
+    onVoiceMessage: (String) -> Unit,
+    filterButtonFocusRequester: AttachedFocusRequester,
+    resolveRightGridFocusRequester: () -> FocusRequester?,
+    searchBarIdleRequester: AttachedFocusRequester,
+    suppressEntryFocus: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
+    var showClearFiltersDialog by remember { mutableStateOf(false) }
+
+    val mainPaneEntry = LocalMainPaneEntryRequester.current
+    val internalEntryLeaf = remember { AttachedFocusRequester() }
+    val activeEntryLeaf = mainPaneEntry ?: internalEntryLeaf
+
+    val sortButtonRequester = rememberAttachedFocusRequester()
+    val searchBarInputRequester = rememberAttachedFocusRequester()
+    var isSearchBarFocusPinned by remember { mutableStateOf(false) }
+    var isSearchBarEditing by remember { mutableStateOf(false) }
+
+    val downToRow2Modifier = Modifier.safeDirectionalFocus(
+        downTarget = { sortButtonRequester.takeIf { it.isAttached }?.requester }
+    )
+    val upToRow1Modifier = Modifier.safeDirectionalFocus(
+        upTarget = {
+            activeEntryLeaf.takeIf { it.isAttached }?.requester ?: categoryDropdownFocusRequester
+        }
+    )
+    val downToSearchModifier = Modifier.safeDirectionalFocus(
+        downTarget = { searchBarIdleRequester.takeIf { it.isAttached }?.requester }
+    )
+    val rightToGridModifier = Modifier.safeDirectionalFocus(
+        rightTarget = { resolveRightGridFocusRequester() }
+    )
+
+    UnscaledChipScope {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Column(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .focusProperties {
+                        enter = { direction ->
+                            when {
+                                isSearchBarFocusPinned && isSearchBarEditing && searchBarInputRequester.isAttached ->
+                                    searchBarInputRequester.requester
+                                isSearchBarFocusPinned && !isSearchBarEditing && searchBarIdleRequester.isAttached ->
+                                    searchBarIdleRequester.requester
+                                isSearchBarFocusPinned -> FocusRequester.Default
+                                suppressEntryFocus -> FocusRequester.Cancel
+                                direction == FocusDirection.Right && activeEntryLeaf.isAttached ->
+                                    activeEntryLeaf.requester
+                                else -> FocusRequester.Default
+                            }
+                        }
+                    }
+                    .focusGroup()
+                    .testTag("discover_top_bar"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Row 1: Icon-only [Shows | Movies] toggle + Discover Feed dropdown (no Manage Lists)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(TrakrStyle.TopBarControlHeight)
+                        .testTag("discover_controls_row_1"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MediaTypeSegmentedPills(
+                        selectedType = selectedMediaType,
+                        onSelectType = { chosen ->
+                            val normalized = if (
+                                chosen.equals("movie", ignoreCase = true) ||
+                                chosen.equals("movies", ignoreCase = true)
+                            ) "movie" else "show"
+                            onSelectMediaType(normalized)
+                        },
+                        iconOnly = true,
+                        firstPillFocusRequester = activeEntryLeaf,
+                        pillDownModifier = downToRow2Modifier
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .widthIn(min = 140.dp)
+                    ) {
+                        TrakrDropdownSelector(
+                            dialogTitle = "Discover Feed",
+                            selectedLabel = activeCategoryLabel,
+                            options = discoverDropdownOptions,
+                            selectedId = selectedDropdownId,
+                            onSelect = onSelectFeed,
+                            isHighlighted = true,
+                            height = TrakrStyle.TopBarControlHeight,
+                            shape = TrakrStyle.PillShape,
+                            triggerTestTag = "discover_category_dropdown_trigger",
+                            dialogTestTag = "discover_category_dropdown_dialog",
+                            optionTestTagPrefix = "discover_category_dropdown_option",
+                            focusRequester = categoryDropdownFocusRequester,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(downToRow2Modifier)
+                                .then(rightToGridModifier)
+                        )
+                    }
+                }
+
+                // Row 2: Sort picker, Filter button (+ optional Reset), and Refresh button (@sync)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(TrakrStyle.TopBarControlHeight)
+                        .testTag("discover_controls_row_2"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    EmberSortPickerButton(
+                        filters = filters,
+                        onToggleSort = onToggleSort,
+                        onClearSort = onClearSort,
+                        testTag = "discover_sort_picker_button",
+                        modifier = Modifier
+                            .attachSafeFocusRequester(sortButtonRequester)
+                            .then(upToRow1Modifier)
+                            .then(downToSearchModifier)
+                    )
+
+                    val filterLongPressMod = Modifier.tvLongPressOk { showClearFiltersDialog = true }
+                    if (onOpenTraktFilters != null) {
+                        TrakrIconOnlyChip(
+                            iconToken = TrakrIconToken.FILTER,
+                            contentDescription = "Open Filters",
+                            onClick = onOpenTraktFilters,
+                            badgeCount = activeFilterCount,
+                            badgeTestTag = "discover_filter_count_badge",
+                            isActive = activeFilterCount > 0,
+                            testTag = "open_trakt_filters_button",
+                            modifier = Modifier
+                                .attachSafeFocusRequester(filterButtonFocusRequester)
+                                .then(upToRow1Modifier)
+                                .then(downToSearchModifier)
+                                .then(filterLongPressMod)
+                        )
+                    } else {
+                        TrakrIconOnlyChip(
+                            iconToken = TrakrIconToken.FILTER,
+                            contentDescription = if (isInlineAdvancedFiltersExpanded) "Hide filters" else "Show filters",
+                            onClick = onToggleInlineAdvancedFilters,
+                            badgeCount = activeFilterCount,
+                            badgeTestTag = "discover_filter_count_badge",
+                            isActive = isInlineAdvancedFiltersExpanded || activeFilterCount > 0,
+                            testTag = "filter_slider_toggle_button",
+                            modifier = Modifier
+                                .attachSafeFocusRequester(filterButtonFocusRequester)
+                                .then(upToRow1Modifier)
+                                .then(downToSearchModifier)
+                                .then(filterLongPressMod)
+                        )
+                    }
+
+                    if (activeFilterCount > 0) {
+                        val resetInteraction = remember { MutableInteractionSource() }
+                        val resetFocused by resetInteraction.collectIsFocusedAsState()
+                        Surface(
+                            onClick = onResetFilters,
+                            interactionSource = resetInteraction,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (resetFocused) Color.Transparent else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .size(TrakrStyle.TopBarControlHeight)
+                                .then(upToRow1Modifier)
+                                .then(downToSearchModifier)
+                                .tvFocusBorderOverlay(focused = resetFocused, shape = CircleShape, focusScale = 1.0f)
+                                .testTag("discover_reset_filters_chip")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = TrakrIcons.Clear,
+                                    contentDescription = "Reset filters",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    TrakrIconOnlyChip(
+                        iconToken = TrakrIconToken.SYNC,
+                        contentDescription = "Refresh",
+                        onClick = onRefresh,
+                        isLoading = isRefreshing,
+                        contentColor = Color.White,
+                        testTag = "discover_refresh_button",
+                        modifier = upToRow1Modifier.then(downToSearchModifier).then(rightToGridModifier)
+                    )
+                }
+
+                // Row 3: Full-width inline Search bar aligned with top of sidebar Settings/Profile button
+                HomeFullWidthSearchBar(
+                    query = searchQuery,
+                    onQueryChange = onSearchQueryChange,
+                    onVoiceMessage = onVoiceMessage,
+                    onSubmitSearch = onSubmitSearch,
+                    placeholder = "Search Discover",
+                    voicePrompt = "Say a title to filter Discover",
+                    onClearWhenEmpty = {
+                        if (filters.advancedFilterCount > 0) onResetFilters()
+                    },
+                    barTestTag = "discover_search_trigger",
+                    inputTestTag = "discover_search_input",
+                    clearTestTag = "discover_search_clear_button",
+                    micTestTag = "discover_voice_search_button",
+                    idleFocusRequester = searchBarIdleRequester,
+                    inputFocusRequester = searchBarInputRequester,
+                    onSearchFocusHoldChanged = { pinned -> isSearchBarFocusPinned = pinned },
+                    onEditingStateChanged = { editing -> isSearchBarEditing = editing },
+                    upFocusTarget = {
+                        sortButtonRequester.takeIf { it.isAttached }?.requester
+                            ?: categoryDropdownFocusRequester
+                    },
+                    rightFocusTarget = resolveRightGridFocusRequester,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    if (showClearFiltersDialog) {
+        ClearFiltersConfirmDialog(
+            onDismiss = { showClearFiltersDialog = false },
+            onConfirm = {
+                showClearFiltersDialog = false
+                onResetFilters()
+            }
+        )
     }
 }
 

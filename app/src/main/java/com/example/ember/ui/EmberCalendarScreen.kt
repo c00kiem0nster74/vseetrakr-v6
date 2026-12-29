@@ -1373,8 +1373,11 @@ private fun CalendarFocusedPreviewPanel(
                 ) {
                     Text(
                         text = entry.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontSize = 28.sp,
+                            lineHeight = 32.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
@@ -1704,7 +1707,7 @@ private fun CalendarControlStrip(
 
     val todayAttachedRequester = remember { AttachedFocusRequester() }
 
-    // Locked fixed height, balanced single-row toolbar with translucent purple active styling (never opaque grey)
+    // Locked fixed height, strict single-row viewport-bounded toolbar (never spills or clips off edges)
     UnscaledChipScope {
         Surface(
             color = Color.Transparent,
@@ -1716,223 +1719,269 @@ private fun CalendarControlStrip(
                 .testTag("calendar_control_top_bar")
         ) {
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val useBalancedFullWidth = maxWidth >= 900.dp
-                    val rowModifier = if (useBalancedFullWidth) {
-                        Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 4.dp)
-                    } else {
-                        Modifier
-                            .fillMaxSize()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 4.dp)
-                    }
-                    Row(
-                        modifier = rowModifier
-                            .focusProperties {
-                                enter = {
-                                    if (todayAttachedRequester.isAttached) todayAttachedRequester.requester
-                                    else FocusRequester.Default
-                                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 2.dp)
+                        .focusProperties {
+                            enter = {
+                                if (todayAttachedRequester.isAttached) todayAttachedRequester.requester
+                                else FocusRequester.Default
                             }
-                            .focusGroup(),
-                        horizontalArrangement = if (useBalancedFullWidth) {
-                            Arrangement.SpaceBetween
-                        } else {
-                            Arrangement.spacedBy(8.dp)
-                        },
+                        }
+                        .focusGroup(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Left group: Today + Seamless Joined Week Stepper (< | Date Range | >)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Left group: Today + < Widened Range >
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // 1. Circular icon-only Today button FIRST
-                            CalendarCircularArrowButton(
-                                iconToken = StyleKitIconToken.TODAY,
-                                contentDescription = "Today",
-                                testTag = "calendar_today",
-                                onClick = onToday,
-                                iconSize = 16.dp,
-                                modifier = Modifier
-                                    .attachMainPaneEntryFocus()
-                                    .attachSafeFocusRequester(todayAttachedRequester)
-                                    .focusRequester(todayFocusRequester)
-                            )
+                        // 1. Circular icon-only Today button FIRST
+                        CalendarCircularArrowButton(
+                            iconToken = StyleKitIconToken.TODAY,
+                            contentDescription = "Today",
+                            testTag = "calendar_today",
+                            onClick = onToday,
+                            iconSize = 16.dp,
+                            modifier = Modifier
+                                .attachMainPaneEntryFocus()
+                                .attachSafeFocusRequester(todayAttachedRequester)
+                                .focusRequester(todayFocusRequester)
+                        )
 
-                            // 2. Previous Week (<)
-                            CalendarCircularArrowButton(
+                        // 2–4. Seamless Joined Week Stepper: [<] [Date Range (no count, narrower)] [>]
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.testTag("calendar_week_stepper")
+                        ) {
+                            CalendarWeekStepperSegmentButton(
                                 iconToken = StyleKitIconToken.CHEVRON_LEFT,
                                 contentDescription = "Previous Week",
                                 testTag = "calendar_prev_week",
+                                shape = RoundedCornerShape(
+                                    topStart = 10.dp,
+                                    bottomStart = 10.dp,
+                                    topEnd = 2.dp,
+                                    bottomEnd = 2.dp
+                                ),
                                 onClick = onPreviousWeek
                             )
 
-                            // 3. Widened Active Date Range Readout Chip (translucent purple fill + clear border)
                             Surface(
                                 color = CalendarToolbarActiveFill,
-                                shape = controlChipShape,
+                                shape = RoundedCornerShape(2.dp),
                                 border = BorderStroke(1.dp, CalendarToolbarActiveBorder),
                                 modifier = Modifier
                                     .height(32.dp)
-                                    .widthIn(min = 212.dp)
+                                    .widthIn(min = 144.dp, max = 176.dp)
                                     .testTag("calendar_active_range")
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp)
                                 ) {
                                     Text(
-                                        text = "$activeRangeLabel ($visibleCount)",
+                                        text = activeRangeLabel,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
-                                        softWrap = false
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
 
-                            // 4. Next Week (>)
-                            CalendarCircularArrowButton(
+                            CalendarWeekStepperSegmentButton(
                                 iconToken = StyleKitIconToken.CHEVRON_RIGHT,
                                 contentDescription = "Next Week",
                                 testTag = "calendar_next_week",
+                                shape = RoundedCornerShape(
+                                    topStart = 2.dp,
+                                    bottomStart = 2.dp,
+                                    topEnd = 10.dp,
+                                    bottomEnd = 10.dp
+                                ),
                                 onClick = onNextWeek
                             )
                         }
-
-                        // Center/Right balanced controls: Shows|Movies, Grid/Agenda, Watchlist, Watched, Key Episodes, Sync
-                        val isMoviesMode = mediaType.equals("movies", ignoreCase = true) ||
-                            mediaType.equals("movie", ignoreCase = true)
-                        Surface(
-                            color = CalendarToolbarInactiveFill,
-                            shape = RoundedCornerShape(9.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CalendarIconOnlyMediaSegmentButton(
-                                    iconToken = StyleKitIconToken.TV_SHOW,
-                                    contentDescription = "Shows",
-                                    selected = !isMoviesMode,
-                                    onClick = { onSelectMediaType("shows") },
-                                    tag = "calendar_media_shows"
-                                )
-                                CalendarIconOnlyMediaSegmentButton(
-                                    iconToken = StyleKitIconToken.MOVIE,
-                                    contentDescription = "Movies",
-                                    selected = isMoviesMode,
-                                    onClick = { onSelectMediaType("movies") },
-                                    tag = "calendar_media_movies"
-                                )
-                            }
-                        }
-
-                        // 6. Calendar Layout Dropdown: Grid / Agenda (translucent purple active styling)
-                        CalendarViewDropdownChip(
-                            selectedLabel = if (isAgenda) "Agenda" else "Grid",
-                            selectedId = if (isAgenda) "agenda" else "grid",
-                            leadingIcon = if (isAgenda) StyleKitIconToken.AGENDA_VIEW else StyleKitIconToken.GRID_VIEW,
-                            options = viewDropdownOptions,
-                            shape = controlChipShape,
-                            onSelect = { chosen -> onSelectViewMode(chosen.id) }
-                        )
-
-                        // 7. Watchlist 2-State Toggle (translucent purple when active)
-                        TvSelectableChip(
-                            label = "Watchlist",
-                            selected = watchlistFilterEnabled,
-                            onClick = onToggleWatchlistFilter,
-                            shape = controlChipShape,
-                            minHeight = 32.dp,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            selectedContainerColor = CalendarToolbarActiveFill,
-                            selectedContentColor = MaterialTheme.colorScheme.onSurface,
-                            selectedBorderColor = CalendarToolbarActiveBorder,
-                            unselectedContainerColor = CalendarToolbarInactiveFill,
-                            unselectedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                            leadingIcon = {
-                                StyleKitIcon(
-                                    token = if (watchlistFilterEnabled) StyleKitIconToken.WATCHLIST_FILLED else StyleKitIconToken.WATCHLIST,
-                                    contentDescription = null,
-                                    tint = if (watchlistFilterEnabled) TraktViolet else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            },
-                            modifier = Modifier.testTag("calendar_toggle_watchlist")
-                        )
-
-                        // 8. Watched 2-State Toggle: Show Watched <-> Hide Watched (translucent purple when active)
-                        val isHideWatched = watchedFilter == WatchedFilterMode.HIDE_WATCHED
-                        TvSelectableChip(
-                            label = if (isHideWatched) "Hide Watched" else "Show Watched",
-                            selected = isHideWatched,
-                            onClick = onToggleWatchedFilter,
-                            shape = controlChipShape,
-                            minHeight = 32.dp,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            selectedContainerColor = CalendarToolbarActiveFill,
-                            selectedContentColor = MaterialTheme.colorScheme.onSurface,
-                            selectedBorderColor = CalendarToolbarActiveBorder,
-                            unselectedContainerColor = CalendarToolbarInactiveFill,
-                            unselectedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                            leadingIcon = {
-                                StyleKitIcon(
-                                    token = if (isHideWatched) StyleKitIconToken.VISIBLE_OFF else StyleKitIconToken.VISIBLE,
-                                    contentDescription = null,
-                                    tint = if (isHideWatched) TraktViolet else EmeraldWatched,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            },
-                            modifier = Modifier.testTag("calendar_toggle_watched")
-                        )
-
-                        // 9. Key Episodes Toggle (Premieres & Finales, translucent purple when active)
-                        TvSelectableChip(
-                            label = "Key Episodes",
-                            selected = premieresFinalesOnly,
-                            onClick = onTogglePremieresFinales,
-                            shape = controlChipShape,
-                            minHeight = 32.dp,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            selectedContainerColor = CalendarToolbarActiveFill,
-                            selectedContentColor = MaterialTheme.colorScheme.onSurface,
-                            selectedBorderColor = CalendarToolbarActiveBorder,
-                            unselectedContainerColor = CalendarToolbarInactiveFill,
-                            unselectedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                            leadingIcon = {
-                                StyleKitIcon(
-                                    token = StyleKitIconToken.SMART_LISTS,
-                                    contentDescription = null,
-                                    tint = if (premieresFinalesOnly) TraktViolet else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            },
-                            modifier = Modifier.testTag("calendar_toggle_premieres_finales")
-                        )
-
-                        // 10. Circular icon-only Sync button
-                        TrakrIconOnlyChip(
-                            styleToken = StyleKitIconToken.SYNC,
-                            contentDescription = "Sync calendar",
-                            onClick = onSync,
-                            testTag = "calendar_sync_button",
-                            isLoading = isSyncing,
-                            size = 32.dp,
-                            iconSize = 15.dp,
-                            shape = CircleShape,
-                            containerColor = CalendarToolbarInactiveFill,
-                            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                        )
                     }
+
+                    // Center/Right single-row balanced controls (bounded cleanly inside viewport)
+                    val isMoviesMode = mediaType.equals("movies", ignoreCase = true) ||
+                        mediaType.equals("movie", ignoreCase = true)
+                    Surface(
+                        color = CalendarToolbarInactiveFill,
+                        shape = RoundedCornerShape(9.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CalendarIconOnlyMediaSegmentButton(
+                                iconToken = StyleKitIconToken.TV_SHOW,
+                                contentDescription = "Shows",
+                                selected = !isMoviesMode,
+                                onClick = { onSelectMediaType("shows") },
+                                tag = "calendar_media_shows"
+                            )
+                            CalendarIconOnlyMediaSegmentButton(
+                                iconToken = StyleKitIconToken.MOVIE,
+                                contentDescription = "Movies",
+                                selected = isMoviesMode,
+                                onClick = { onSelectMediaType("movies") },
+                                tag = "calendar_media_movies"
+                            )
+                        }
+                    }
+
+                    // 6. Calendar Layout Dropdown: Grid / Agenda
+                    CalendarViewDropdownChip(
+                        selectedLabel = if (isAgenda) "Agenda" else "Grid",
+                        selectedId = if (isAgenda) "agenda" else "grid",
+                        leadingIcon = if (isAgenda) StyleKitIconToken.AGENDA_VIEW else StyleKitIconToken.GRID_VIEW,
+                        options = viewDropdownOptions,
+                        shape = controlChipShape,
+                        onSelect = { chosen -> onSelectViewMode(chosen.id) }
+                    )
+
+                    // 7. Watchlist 2-State Toggle
+                    TvSelectableChip(
+                        label = "Watchlist",
+                        selected = watchlistFilterEnabled,
+                        onClick = onToggleWatchlistFilter,
+                        shape = controlChipShape,
+                        minHeight = 32.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        selectedContainerColor = CalendarToolbarActiveFill,
+                        selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                        selectedBorderColor = CalendarToolbarActiveBorder,
+                        unselectedContainerColor = CalendarToolbarInactiveFill,
+                        unselectedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                        leadingIcon = {
+                            StyleKitIcon(
+                                token = if (watchlistFilterEnabled) StyleKitIconToken.WATCHLIST_FILLED else StyleKitIconToken.WATCHLIST,
+                                contentDescription = null,
+                                tint = if (watchlistFilterEnabled) TraktViolet else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("calendar_toggle_watchlist")
+                    )
+
+                    // 8. Watched 2-State Toggle: Show Watched <-> Hide Watched
+                    val isHideWatched = watchedFilter == WatchedFilterMode.HIDE_WATCHED
+                    TvSelectableChip(
+                        label = if (isHideWatched) "Hide Watched" else "Show Watched",
+                        selected = isHideWatched,
+                        onClick = onToggleWatchedFilter,
+                        shape = controlChipShape,
+                        minHeight = 32.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        selectedContainerColor = CalendarToolbarActiveFill,
+                        selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                        selectedBorderColor = CalendarToolbarActiveBorder,
+                        unselectedContainerColor = CalendarToolbarInactiveFill,
+                        unselectedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                        leadingIcon = {
+                            StyleKitIcon(
+                                token = if (isHideWatched) StyleKitIconToken.VISIBLE_OFF else StyleKitIconToken.VISIBLE,
+                                contentDescription = null,
+                                tint = if (isHideWatched) TraktViolet else EmeraldWatched,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("calendar_toggle_watched")
+                    )
+
+                    // 9. Key Episodes Toggle (Premieres & Finales)
+                    TvSelectableChip(
+                        label = "Key Episodes",
+                        selected = premieresFinalesOnly,
+                        onClick = onTogglePremieresFinales,
+                        shape = controlChipShape,
+                        minHeight = 32.dp,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        selectedContainerColor = CalendarToolbarActiveFill,
+                        selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                        selectedBorderColor = CalendarToolbarActiveBorder,
+                        unselectedContainerColor = CalendarToolbarInactiveFill,
+                        unselectedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                        leadingIcon = {
+                            StyleKitIcon(
+                                token = StyleKitIconToken.SMART_LISTS,
+                                contentDescription = null,
+                                tint = if (premieresFinalesOnly) TraktViolet else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("calendar_toggle_premieres_finales")
+                    )
+
+                    // 10. Circular icon-only Sync button
+                    TrakrIconOnlyChip(
+                        styleToken = StyleKitIconToken.SYNC,
+                        contentDescription = "Sync calendar",
+                        onClick = onSync,
+                        testTag = "calendar_sync_button",
+                        isLoading = isSyncing,
+                        size = 32.dp,
+                        iconSize = 15.dp,
+                        shape = CircleShape,
+                        containerColor = CalendarToolbarInactiveFill,
+                        borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CalendarWeekStepperSegmentButton(
+    iconToken: StyleKitIconToken,
+    contentDescription: String,
+    testTag: String,
+    shape: RoundedCornerShape,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    Surface(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = shape,
+        color = if (focused) TraktViolet.copy(alpha = 0.30f) else CalendarToolbarActiveFill,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (focused) Color.Transparent else CalendarToolbarActiveBorder
+        ),
+        modifier = modifier
+            .width(30.dp)
+            .height(32.dp)
+            .tvFocusBorderOverlay(
+                focused = focused,
+                shape = shape,
+                focusScale = 1.0f
+            )
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            StyleKitIcon(
+                token = iconToken,
+                contentDescription = contentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(17.dp)
+            )
         }
     }
 }

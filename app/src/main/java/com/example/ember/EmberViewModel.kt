@@ -7089,6 +7089,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val imdbStr = enrichment?.imdbRating?.takeIf { it.isNotBlank() }
             ?: card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }
             ?: ""
+        val rtStr = enrichment?.rottenTomatoes?.trim()?.takeIf { it.isNotBlank() }
+            ?: card.rt?.takeIf { it > 0.0 }?.let { "${it.roundToInt()}%" }
+            ?: ""
+        val metaStr = enrichment?.metascore?.trim()?.takeIf { it.isNotBlank() }
+            ?: card.mc?.takeIf { it > 0.0 }?.let { it.roundToInt().toString() }
+            ?: ""
         val yearStr = enrichment?.yearDisplay?.takeIf { it.isNotBlank() }
             ?: card.year?.toString().orEmpty()
         val contentRatingStr = enrichment?.contentRating?.takeIf { it.isNotBlank() }
@@ -7197,7 +7203,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     nextEpisodeCode = epCode,
                     unwatchedAvailableCount = unwatchedAvailable,
                     movieStatus = "",
-                    runtimeMinutes = runtimeMin
+                    runtimeMinutes = runtimeMin,
+                    rottenTomatoes = rtStr,
+                    metascore = metaStr
                 )
             } else {
                 // Top-Level TV Show in focus (Watchlists, Search, Trending/Catalog rails):
@@ -7251,7 +7259,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     nextEpisodeCode = nextEpCode,
                     unwatchedAvailableCount = unwatchedAvailable,
                     movieStatus = "",
-                    runtimeMinutes = runtimeMin
+                    runtimeMinutes = runtimeMin,
+                    rottenTomatoes = rtStr,
+                    metascore = metaStr
                 )
             }
         } else {
@@ -7302,7 +7312,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 nextEpisodeCode = "",
                 unwatchedAvailableCount = 0,
                 movieStatus = resolvedMovieStatus,
-                runtimeMinutes = runtimeMin
+                runtimeMinutes = runtimeMin,
+                rottenTomatoes = rtStr,
+                metascore = metaStr
             )
         }
     }
@@ -10607,7 +10619,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     releaseDateIso = item.releaseDate.ifBlank { card.year?.let { "$it-01-01" } }
                 )
             } else "",
-            runtimeMinutes = initialRuntimeMin
+            runtimeMinutes = initialRuntimeMin,
+            rottenTomatoes = item.rottenTomatoes.trim().ifBlank {
+                cachedEnrichment?.rottenTomatoes.orEmpty().ifBlank {
+                    card.rt?.takeIf { it > 0.0 }?.let { "${it.roundToInt()}%" }.orEmpty()
+                }
+            },
+            metascore = item.metascore.trim().ifBlank {
+                cachedEnrichment?.metascore.orEmpty().ifBlank {
+                    card.mc?.takeIf { it > 0.0 }?.let { it.roundToInt().toString() }.orEmpty()
+                }
+            }
         )
 
         _uiState.update {
@@ -10673,7 +10695,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 built.copy(
                     description = built.description.ifBlank { item.overview },
                     imdbRating = item.imdbRating.ifBlank { built.imdbRating },
-                    originalAirDate = item.expectedReleaseLabel.ifBlank { built.originalAirDate }
+                    originalAirDate = item.expectedReleaseLabel.ifBlank { built.originalAirDate },
+                    rottenTomatoes = item.rottenTomatoes.trim().ifBlank { built.rottenTomatoes },
+                    metascore = item.metascore.trim().ifBlank { built.metascore }
                 )
             }
 

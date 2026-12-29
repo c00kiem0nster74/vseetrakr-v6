@@ -167,7 +167,9 @@ data class FocusedMediaHeroUiModel(
     val nextEpisodeCode: String = "",
     val unwatchedAvailableCount: Int = 0,
     val movieStatus: String = "",
-    val runtimeMinutes: Int = 0
+    val runtimeMinutes: Int = 0,
+    val rottenTomatoes: String = "",
+    val metascore: String = ""
 )
 
 /**

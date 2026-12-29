@@ -1352,6 +1352,10 @@ private fun EmberScreenHost(
     }
 }
 
+internal val SidebarVerticalPaddingDp = 10.dp
+internal val SidebarBottomProfileButtonSizeDp = 42.dp
+internal val SidebarBottomSettingsTopOffsetDp = SidebarVerticalPaddingDp + SidebarBottomProfileButtonSizeDp
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun EmberSidebar(
@@ -1382,8 +1386,8 @@ internal fun EmberSidebar(
     homeNavRequester: AttachedFocusRequester? = null,
     mainPaneEntryRequester: AttachedFocusRequester? = null
 ) {
-    // Icon-only fixed-width left navigation rail matching the Home Screen design:
-    // Glossy V emblem at top -> Home, Discover (sparkles), Calendar, Lists -> Profile badge & Settings gear at bottom.
+    // Icon-only fixed-width left navigation rail:
+    // Brand emblem at top -> main navigation icons -> single Profile-to-Settings button at bottom.
     val sidebarWidth = UiScalingConfig.SIDEBAR_COLLAPSED_WIDTH_DP
     val navLeafRequesters = remember { mutableMapOf<EmberScreen, AttachedFocusRequester>() }
     val settingsLeafRequester = remember { AttachedFocusRequester() }
@@ -1397,7 +1401,7 @@ internal fun EmberSidebar(
             .fillMaxHeight()
             .width(sidebarWidth)
             .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 6.dp, vertical = 10.dp)
+            .padding(horizontal = 6.dp, vertical = SidebarVerticalPaddingDp)
             .focusProperties {
                 enter = {
                     val homeTarget = (homeNavRequester ?: navLeafRequesters[EmberScreen.Home])
@@ -1510,68 +1514,71 @@ internal fun EmberSidebar(
 
         Spacer(modifier = Modifier.weight(1f))
 
-        // Bottom-left Active Profile Circular Badge ("P")
-        val profilePillInteraction = remember { MutableInteractionSource() }
-        val profilePillFocused by profilePillInteraction.collectIsFocusedAsState()
-        Surface(
-            onClick = onOpenProfilePicker,
-            interactionSource = profilePillInteraction,
-            shape = CircleShape,
-            color = Color.Transparent,
-            modifier = Modifier
-                .size(42.dp)
-                .tvFocusBorderOverlay(focused = profilePillFocused, shape = CircleShape)
-                .testTag("sidebar_active_profile_pill")
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                ProfileAvatarBadge(
-                    initials = activeProfile.avatarInitials,
-                    colorHex = activeProfile.avatarColorHex,
-                    size = 36.dp,
-                    isKidsProfile = activeProfile.isKidsProfile,
-                    isPinProtected = activeProfile.isPinProtected,
-                    isFocused = profilePillFocused,
-                    ringWidth = 2.2.dp,
-                    avatarUrl = activeProfileAvatarUrl
-                )
-            }
-        }
-
-        // Bottom-left Settings Gear Icon Button
+        // Bottom-left Single Profile-to-Settings Button:
+        // Displays active profile avatar image or initials badge and opens Settings directly.
+        // Falls back to the Settings gear icon when neither an avatar image nor initials exist.
         val settingsSelected = current == EmberScreen.Settings
         val userInteraction = remember { MutableInteractionSource() }
         val userFocused by userInteraction.collectIsFocusedAsState()
-        val userShape = RoundedCornerShape(10.dp)
+        val normalizedAvatarUrl = activeProfileAvatarUrl?.trim()?.takeIf { it.isNotBlank() }
+        val cleanInitials = activeProfile.avatarInitials.trim()
+        val showProfileAvatar = normalizedAvatarUrl != null || cleanInitials.isNotBlank()
+        val buttonShape = if (showProfileAvatar) CircleShape else RoundedCornerShape(10.dp)
         Surface(
             onClick = onOpenSettings,
             interactionSource = userInteraction,
-            shape = userShape,
-            color = if (settingsSelected) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
+            shape = buttonShape,
+            color = when {
+                showProfileAvatar && settingsSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                showProfileAvatar -> Color.Transparent
+                settingsSelected -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.surfaceVariant
             },
-            border = BorderStroke(
-                width = 1.dp,
-                color = if (settingsSelected) {
-                    MaterialTheme.colorScheme.primary
+            border = if (showProfileAvatar) {
+                if (settingsSelected && !userFocused) {
+                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
                 } else {
-                    MaterialTheme.colorScheme.outline
+                    null
                 }
-            ),
+            } else {
+                BorderStroke(
+                    width = 1.dp,
+                    color = if (settingsSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.outline
+                    }
+                )
+            },
             modifier = Modifier
-                .size(42.dp)
+                .size(SidebarBottomProfileButtonSizeDp)
                 .attachSafeFocusRequester(settingsLeafRequester)
-                .tvFocusBorderOverlay(focused = userFocused, shape = userShape)
+                .tvFocusBorderOverlay(focused = userFocused, shape = buttonShape)
                 .testTag("sidebar_user_settings_chip")
         ) {
             Box(contentAlignment = Alignment.Center) {
-                StyleKitIcon(
-                    token = StyleKitIconToken.SETTINGS,
-                    contentDescription = "Settings",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
+                if (showProfileAvatar) {
+                    ProfileAvatarBadge(
+                        initials = cleanInitials,
+                        colorHex = activeProfile.avatarColorHex,
+                        size = 36.dp,
+                        isKidsProfile = activeProfile.isKidsProfile,
+                        isPinProtected = activeProfile.isPinProtected,
+                        isFocused = userFocused || settingsSelected,
+                        ringWidth = 2.2.dp,
+                        avatarUrl = normalizedAvatarUrl,
+                        modifier = Modifier.testTag("sidebar_profile_settings_avatar")
+                    )
+                } else {
+                    StyleKitIcon(
+                        token = StyleKitIconToken.SETTINGS,
+                        contentDescription = "Settings",
+                        tint = Color.White,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .testTag("sidebar_settings_gear_fallback")
+                    )
+                }
             }
         }
     }

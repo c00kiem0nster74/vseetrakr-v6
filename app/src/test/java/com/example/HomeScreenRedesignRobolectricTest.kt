@@ -92,22 +92,22 @@ class HomeScreenRedesignRobolectricTest {
         composeRule.onNodeWithText("Home").assertDoesNotExist()
         composeRule.onNodeWithText("Discover").assertDoesNotExist()
 
-        // Vertical ordering: Emblem -> Home (House) -> Smart Lists (Stars) -> Calendar -> Discover (Compass) -> Profile("P") -> Settings
+        // Vertical ordering: Emblem -> Home (House) -> Smart Lists (Stars) -> Calendar -> Discover (Compass) -> Single Profile/Settings button
         val emblemBounds = composeRule.onNodeWithTag("sidebar_brand_emblem").assertIsDisplayed().getBoundsInRoot()
         val homeBounds = composeRule.onNodeWithTag("nav_home").assertIsDisplayed().getBoundsInRoot()
         val listsBounds = composeRule.onNodeWithTag("nav_lists").assertIsDisplayed().getBoundsInRoot()
         val calendarBounds = composeRule.onNodeWithTag("nav_calendar").assertIsDisplayed().getBoundsInRoot()
         val discoverBounds = composeRule.onNodeWithTag("nav_discover").assertIsDisplayed().getBoundsInRoot()
-        val profileBounds = composeRule.onNodeWithTag("sidebar_active_profile_pill").assertIsDisplayed().getBoundsInRoot()
+        composeRule.onNodeWithTag("sidebar_active_profile_pill").assertDoesNotExist()
         val settingsBounds = composeRule.onNodeWithTag("sidebar_user_settings_chip").assertIsDisplayed().getBoundsInRoot()
 
         assertTrue(emblemBounds.bottom <= homeBounds.top)
         assertTrue(homeBounds.bottom <= listsBounds.top)
         assertTrue(listsBounds.bottom <= calendarBounds.top)
         assertTrue(calendarBounds.bottom <= discoverBounds.top)
-        assertTrue(discoverBounds.bottom <= profileBounds.top)
-        assertTrue(profileBounds.bottom <= settingsBounds.top)
+        assertTrue(discoverBounds.bottom <= settingsBounds.top)
 
+        composeRule.onNodeWithTag("sidebar_profile_settings_avatar", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("P").assertIsDisplayed()
 
         composeRule.onNodeWithTag("nav_discover").performClick()
@@ -116,11 +116,9 @@ class HomeScreenRedesignRobolectricTest {
         composeRule.onNodeWithTag("nav_lists").performClick()
         assertEquals(EmberScreen.Lists, selectedScreen)
 
-        composeRule.onNodeWithTag("sidebar_active_profile_pill").performClick()
-        assertTrue(openedProfilePicker)
-
         composeRule.onNodeWithTag("sidebar_user_settings_chip").performClick()
         assertTrue(openedSettings)
+        assertTrue(!openedProfilePicker)
     }
 
     @Test
