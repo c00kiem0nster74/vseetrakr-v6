@@ -476,8 +476,8 @@ class ChangeList2ParityTmdbCalendarRobolectricTest {
         composeRule.onNodeWithTag("calendar_control_top_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("calendar_preview_poster").assertIsDisplayed()
         val calPosterBounds = composeRule.onNodeWithTag("calendar_preview_poster").getBoundsInRoot()
-        assertEquals(UiScalingConfig.HERO_POSTER_WIDTH_DP.value, (calPosterBounds.right - calPosterBounds.left).value, 1.5f)
-        assertEquals(UiScalingConfig.HERO_POSTER_HEIGHT_DP.value, (calPosterBounds.bottom - calPosterBounds.top).value, 1.5f)
+        assertEquals(com.example.ember.ui.CalendarCompactHeroPosterWidth.value, (calPosterBounds.right - calPosterBounds.left).value, 1.5f)
+        assertEquals(com.example.ember.ui.CalendarCompactHeroPosterHeight.value, (calPosterBounds.bottom - calPosterBounds.top).value, 1.5f)
         composeRule.onNodeWithTag("calendar_preview_parent_title").assertTextContains("MAX DRAMA")
     }
 

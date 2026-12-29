@@ -1229,14 +1229,12 @@ fun WatchlistPickerDialog(
                     }
                 }
                 if (showCreate) {
-                    androidx.compose.material3.OutlinedTextField(
+                    TvClickOnlyOutlinedTextField(
                         value = newName,
                         onValueChange = { newName = it },
                         label = { Text("New Watchlist Name") },
                         singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .tvSelectionOutline(shape = MaterialTheme.shapes.small)
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Button(
                         onClick = {

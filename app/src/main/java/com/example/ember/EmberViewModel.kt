@@ -1939,6 +1939,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             runCatching {
                 api.search(query = state.query, filters = state.filters, page = targetPage)
             }.onSuccess { resp ->
+                val roomAvailability = roomAvailabilityByCompositeKeyFlow.value
                 val normalizedResults = resp.results.map { rawCard ->
                     val resolved = resolvedPosterCache[rawCard.key]
                         ?: EmberCard.resolvePosterUrl(rawCard.poster, width = 342)
@@ -1947,11 +1948,18 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         title = rawCard.title,
                         explicitCamFlag = rawCard.isCam
                     )
+                    val compositeKey = rawCard.tmdbId.takeIf { it > 0 }?.let { it to rawCard.isShow }
+                    val roomRecord = compositeKey?.let { roomAvailability[it] }
+                    val verifiedAvailable = roomRecord?.isStreamingNow == true || rawCard.availableOnVseeBox
                     rawCard.copy(
                         poster = resolved ?: rawCard.poster,
                         isCam = detectedCam,
-                        availableOnVseeBox = true,
-                        catalogStatus = VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW
+                        availableOnVseeBox = verifiedAvailable,
+                        catalogStatus = if (verifiedAvailable) {
+                            VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW
+                        } else {
+                            ""
+                        }
                     )
                 }.filter { card ->
                     state.filters.matchesCamPolicy(card) &&
@@ -1961,9 +1969,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         ))
                 }
                 val merged = if (reset) normalizedResults else (state.cards + normalizedResults).distinctBy { it.key }
-                if (normalizedResults.isNotEmpty()) {
+                val verifiedCards = normalizedResults.filter { it.availableOnVseeBox }
+                if (verifiedCards.isNotEmpty()) {
                     vseeCatalogCardsFlow.update { existing ->
-                        (existing + normalizedResults).distinctBy { it.key }
+                        (existing + verifiedCards).distinctBy { it.key }
                     }
                 }
                 _uiState.update {
@@ -4320,7 +4329,56 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
-        }.awaitAll()
+        }.awaitAll().let { hydrated ->
+            // Enforce hardcoded global English audio filter before emitting Calendar entries
+            // while never silently dropping items already in user-owned Watchlists or History.
+            val englishEligible = metadataRepo.filterEnglishAudio(
+                items = hydrated,
+                caller = "hydrateCalendarEntries",
+                isShowSelector = { it.mediaType == MediaType.SHOW },
+                tmdbIdSelector = { it.tmdbId }
+            )
+            val englishIds = englishEligible.map { it.id }.toSet()
+            val cwAliasKeys = buildSet {
+                state.continueWatchingItems.forEach { item ->
+                    if (item.card.key.isNotBlank()) add(item.card.key)
+                    if (item.card.tmdbId > 0) {
+                        if (item.card.isShow) {
+                            add("show/${item.card.tmdbId}")
+                            add("tv_${item.card.tmdbId}")
+                            add("show_${item.card.tmdbId}")
+                        } else {
+                            add("movie/${item.card.tmdbId}")
+                            add("movie_${item.card.tmdbId}")
+                        }
+                    }
+                }
+            }
+            val roomAvailKeys = roomAvailability.keys
+            hydrated.filter { entry ->
+                val isPersonal = entry.isTracked ||
+                    com.example.ember.ui.CalendarWeekEngine.isEntryInContinueWatchingOrHistory(
+                        entry = entry,
+                        continueWatchingKeys = cwAliasKeys,
+                        watchedEpisodeKeys = watchedEps,
+                        movieWatchedMap = watchedMoviesMap,
+                        showWatchedKeys = state.showWatchedMap.keys
+                    )
+                val passesEnglish = entry.id in englishIds || isPersonal
+                val passesVod = com.example.ember.ui.CalendarWeekEngine.passesVodAvailabilityGate(
+                    entry = entry,
+                    roomVodAvailabilityKeys = roomAvailKeys,
+                    watchlistMediaKeys = allWatchlistKeys,
+                    watchlistMembershipByKey = state.watchlistMembershipByKey,
+                    vseeLists = state.vseeLists,
+                    continueWatchingKeys = cwAliasKeys,
+                    watchedEpisodeKeys = watchedEps,
+                    movieWatchedMap = watchedMoviesMap,
+                    showWatchedKeys = state.showWatchedMap.keys
+                )
+                passesEnglish && passesVod
+            }
+        }
     }
 
     fun openCalendarEntry(entry: CalendarEntry, itemIndex: Int = -1) {
@@ -6009,14 +6067,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             index = vseeCatalogIndex,
                             todayIso = todayIso
                         )
-                        val keptUnfiltered = crossReferenced.isNotEmpty() && filtered.isEmpty()
                         com.example.data.remote.TmdbDebugLogger.logComingSoonFilter(
                             caller = "HomeRailPipeline(${spec.railId})",
                             rawCount = crossReferenced.size,
                             filteredCount = filtered.size,
-                            keptUnfiltered = keptUnfiltered
+                            keptUnfiltered = false
                         )
-                        if (keptUnfiltered) crossReferenced else filtered
+                        filtered
                     } else {
                         com.example.data.repository.VSeeBoxCatalogCrossReferencer.applyBrowseVodAvailabilityGate(
                             cards = crossReferenced,
@@ -6479,22 +6536,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         index = localVodIndex,
                         todayIso = todayIso
                     )
-                    val keptUnfiltered = mappedCards.isNotEmpty() && filtered.isEmpty()
-                    val previousCached = builtinRailCardsFlow.value[railId].orEmpty()
-                    val retainedCache = if (!keptUnfiltered && filtered.isEmpty()) previousCached else emptyList()
                     com.example.data.remote.TmdbDebugLogger.logComingSoonFilter(
                         caller = "ensureBuiltinRailLoaded($railId)",
                         rawCount = mappedCards.size,
                         filteredCount = filtered.size,
-                        keptUnfiltered = keptUnfiltered,
-                        retainedCacheCount = retainedCache.size
+                        keptUnfiltered = false,
+                        retainedCacheCount = 0
                     )
-                    when {
-                        keptUnfiltered -> mappedCards
-                        filtered.isNotEmpty() -> filtered
-                        retainedCache.isNotEmpty() -> retainedCache
-                        else -> filtered
-                    }
+                    filtered
                 } else {
                     mappedCards
                 }
@@ -9753,6 +9802,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         hideCam: Boolean,
         pageNum: Int
     ): EmberSearchResponse {
+        val roomAvailability = roomAvailabilityByCompositeKeyFlow.value
+        val tmdbPage = metadataRepo.fetchTmdbCatalogPage(
+            mediaType = queryMediaType,
+            page = pageNum,
+            hideCam = hideCam
+        )
+        if (tmdbPage.results.isNotEmpty()) {
+            val joined = VSeeBoxCatalogCrossReferencer.joinRoomAvailability(
+                cards = tmdbPage.results,
+                availabilityIndex = roomAvailability
+            )
+            return tmdbPage.copy(results = joined)
+        }
         val vseePage = runCatching {
             api.search(
                 query = "",
@@ -9764,22 +9826,22 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             )
         }.getOrNull()
         if (vseePage != null && vseePage.results.isNotEmpty()) {
-            val marked = vseePage.results.map { card ->
-                card.copy(
-                    availableOnVseeBox = true,
-                    catalogStatus = VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW
-                )
+            // Cross-check Room availability instead of blindly marking api.search() cards available.
+            val crossChecked = VSeeBoxCatalogCrossReferencer.joinRoomAvailability(
+                cards = vseePage.results,
+                availabilityIndex = roomAvailability
+            )
+            val verifiedCards = crossChecked.filter { it.availableOnVseeBox }
+            if (verifiedCards.isNotEmpty()) {
+                vseeCatalogCardsFlow.update { existing ->
+                    (existing + verifiedCards).distinctBy { it.key }
+                }
             }
-            vseeCatalogCardsFlow.update { existing ->
-                (existing + marked).distinctBy { it.key }
-            }
-            return vseePage.copy(results = marked, per = marked.size.coerceAtMost(20).coerceAtLeast(1))
+            return vseePage.copy(
+                results = crossChecked,
+                per = crossChecked.size.coerceAtMost(20).coerceAtLeast(1)
+            )
         }
-        val tmdbPage = metadataRepo.fetchTmdbCatalogPage(
-            mediaType = queryMediaType,
-            page = pageNum,
-            hideCam = hideCam
-        )
         return tmdbPage
     }
 
@@ -10327,22 +10389,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             index = localVodIndex,
                             todayIso = todayIso
                         )
-                        val keptUnfiltered = rawForType.isNotEmpty() && filtered.isEmpty()
-                        val previousCached = discoverCategoryCache[discoverCacheKey].orEmpty()
-                        val retainedCache = if (!keptUnfiltered && filtered.isEmpty()) previousCached else emptyList()
                         com.example.data.remote.TmdbDebugLogger.logComingSoonFilter(
                             caller = "loadDiscoverItems($queryMediaType)",
                             rawCount = rawForType.size,
                             filteredCount = filtered.size,
-                            keptUnfiltered = keptUnfiltered,
-                            retainedCacheCount = retainedCache.size
+                            keptUnfiltered = false,
+                            retainedCacheCount = 0
                         )
-                        when {
-                            keptUnfiltered -> rawForType
-                            filtered.isNotEmpty() -> filtered
-                            retainedCache.isNotEmpty() -> retainedCache
-                            else -> filtered
-                        }
+                        filtered
                     }
                     DiscoverCategory.SEASONAL_PICKS -> rawItems.map { item ->
                         // Attach Heat VOD / VOD Ultra availability metadata without dropping unmatched seasonal titles

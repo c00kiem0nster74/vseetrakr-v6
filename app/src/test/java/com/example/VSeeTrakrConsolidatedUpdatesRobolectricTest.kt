@@ -14,9 +14,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyPress
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.requestFocus
+import com.example.ui.components.TvClickOnlyOutlinedTextField
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.UserProfileEntity
 import com.example.data.remote.GoogleDriveAvatarResult
@@ -758,7 +766,8 @@ class VSeeTrakrConsolidatedUpdatesRobolectricTest {
     }
 
     @Test
-    fun composeUi_settingsScreen_omitsImdbInLivePreview_andRendersUnifiedControls() {
+    fun composeUi_settingsHub_navigatesAllFiveSubpages_search_advanced_andOmitsImdbInLivePreview() {
+        var checkUpdatesCount = 0
         composeTestRule.setContent {
             VSeeTrakrTheme {
                 EmberSettingsScreen(
@@ -771,21 +780,144 @@ class VSeeTrakrConsolidatedUpdatesRobolectricTest {
                     onSetAutoPlayOnLaunch = {},
                     onOpenAccessibilitySettings = {},
                     onOpenVseeSignIn = {},
-                    onSignOutVsee = {}
+                    onSignOutVsee = {},
+                    onCheckForUpdates = { checkUpdatesCount++ }
                 )
             }
         }
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("ember_settings_screen")
-            .performScrollToNode(hasTestTag("settings_voice_app_card"))
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag("settings_voice_app_system_default").assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag("ember_settings_screen")
-            .performScrollToNode(hasTestTag("settings_scaling_live_preview"))
+        // Hub header & top rows
+        composeTestRule.onNodeWithText("Settings").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Account, sync & device.").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_check_updates_button").assertIsDisplayed().performClick()
+        assertEquals(1, checkUpdatesCount)
+        composeTestRule.onNodeWithTag("settings_search_input").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_advanced_toggle_row").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_cat_advanced_diagnostics").assertDoesNotExist()
+
+        // Show advanced settings reveals diagnostics row
+        composeTestRule.onNodeWithTag("settings_advanced_toggle_row").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_cat_advanced_diagnostics"))
+        composeTestRule.onNodeWithTag("settings_cat_advanced_diagnostics").assertIsDisplayed()
+
+        // 1. Modules & Sync sub-page (Voice Search App + Account Sync + Home Watchlists + Live TV)
+        composeTestRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_cat_modules_sync"))
+        composeTestRule.onNodeWithTag("settings_cat_modules_sync").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_modules_sync").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_subpage_modules_sync")
+            .performScrollToNode(hasTestTag("settings_voice_app_card"))
+        composeTestRule.onNodeWithTag("settings_voice_app_system_default").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_subpage_modules_sync")
+            .performScrollToNode(hasTestTag("settings_subpage_back_button"))
+        composeTestRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // 2. Account & Profiles sub-page
+        composeTestRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_cat_account_profiles"))
+        composeTestRule.onNodeWithTag("settings_cat_account_profiles").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_account_profiles").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_ask_on_launch_switch").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // 3. Playback & Autopilot sub-page
+        composeTestRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_cat_playback_autopilot"))
+        composeTestRule.onNodeWithTag("settings_cat_playback_autopilot").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_playback_autopilot").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("threshold_chip_85").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // 4. Display & Scaling sub-page (IMDb-free Live Preview)
+        composeTestRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_cat_display_scaling"))
+        composeTestRule.onNodeWithTag("settings_cat_display_scaling").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_display_scaling")
+            .performScrollToNode(hasTestTag("settings_scaling_live_preview"))
         composeTestRule.onNodeWithTag("settings_scaling_live_preview").assertIsDisplayed()
         composeTestRule.onNodeWithText("Sci-Fi • 2h 46m • ★ 8.5").assertIsDisplayed()
         composeTestRule.onNodeWithText("★ 8.5 IMDb", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("settings_subpage_display_scaling")
+            .performScrollToNode(hasTestTag("settings_subpage_back_button"))
+        composeTestRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // 5. About sub-page (Overview, Privacy Policy dialog, TMDB attribution, Advanced Diagnostics)
+        composeTestRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_cat_about"))
+        composeTestRule.onNodeWithTag("settings_cat_about").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_about").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_subpage_about")
+            .performScrollToNode(hasTestTag("settings_about_privacy_row"))
+        composeTestRule.onNodeWithTag("settings_about_privacy_row").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_legal_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_legal_dialog_close").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_about")
+            .performScrollToNode(hasTestTag("settings_about_advanced_diagnostics"))
+        composeTestRule.onNodeWithTag("settings_about_advanced_diagnostics").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_subpage_about")
+            .performScrollToNode(hasTestTag("settings_subpage_back_button"))
+        composeTestRule.onNodeWithTag("settings_subpage_back_button").performClick()
+        composeTestRule.waitForIdle()
+
+        // Search settings requires explicit click before text input, then filters and jumps directly to Display & Scaling
+        composeTestRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_search_input"))
+        composeTestRule.onNodeWithTag("settings_search_input").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_search_input").performTextInput("poster")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_search_result_display_scaling"))
+        composeTestRule.onNodeWithTag("settings_search_result_display_scaling")
+            .assertIsDisplayed()
+            .performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_subpage_display_scaling").assertIsDisplayed()
+    }
+
+    @Test
+    fun composeUi_clickOnlyTextField_doesNotOpenKeyboardOnFocus_opensOnClick() {
+        var latestValue = ""
+        composeTestRule.setContent {
+            VSeeTrakrTheme {
+                var draft by remember { mutableStateOf("") }
+                TvClickOnlyOutlinedTextField(
+                    value = draft,
+                    onValueChange = {
+                        draft = it
+                        latestValue = it
+                    },
+                    singleLine = true,
+                    placeholder = { androidx.compose.material3.Text("Search settings") },
+                    modifier = Modifier.testTag("click_only_input")
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        // Focus alone keeps resting surface displayed (no live IME/TextField takeover)
+        composeTestRule.onNodeWithTag("click_only_input").requestFocus()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("click_only_input").assertIsFocused()
+
+        // Explicit click enters edit mode and accepts typed input
+        composeTestRule.onNodeWithTag("click_only_input").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("click_only_input").performTextInput("trakt")
+        composeTestRule.waitForIdle()
+        assertEquals("trakt", latestValue)
     }
 }

@@ -322,7 +322,7 @@ private fun SignInActionPanel(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    androidx.compose.material3.OutlinedTextField(
+                    com.example.ui.components.TvClickOnlyOutlinedTextField(
                         value = manualGoogleEmail,
                         onValueChange = { manualGoogleEmail = it },
                         label = { Text("Google Email (e.g. name@gmail.com)") },

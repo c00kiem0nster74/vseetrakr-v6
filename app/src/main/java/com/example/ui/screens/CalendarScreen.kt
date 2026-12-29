@@ -91,7 +91,10 @@ fun CalendarScreen(
     onLaunchVod: (VodAppTarget, VodTitle, Int?, Int?) -> Unit,
     onPlayOnTv: (VodTitle, Int?, Int?, String?) -> Unit,
     onToggleEpisodeWatched: (VodTitle, Int, Int, String, Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    roomVodAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet(),
+    watchlistMediaKeys: Set<String> = emptySet(),
+    continueWatchingKeys: Set<String> = emptySet()
 ) {
     var selectedMediaTypeName by rememberSaveable { mutableStateOf(MediaType.SHOW.name) }
     val selectedMediaType = remember(selectedMediaTypeName) { MediaType.fromRaw(selectedMediaTypeName) }
@@ -159,7 +162,15 @@ fun CalendarScreen(
     val movieCount = remember(entries) { entries.count { it.mediaType == MediaType.MOVIE } }
     val showCount = remember(entries) { entries.count { it.mediaType == MediaType.SHOW } }
 
-    val filtered = remember(entries, selectedMediaType, windowFilter, onlyTracked) {
+    val filtered = remember(
+        entries,
+        selectedMediaType,
+        windowFilter,
+        onlyTracked,
+        roomVodAvailabilityKeys,
+        watchlistMediaKeys,
+        continueWatchingKeys
+    ) {
         entries.filter { e ->
             val notCam = !(e.isCam ||
                 com.example.data.repository.CamVideoDetector.isCam(title = e.title) ||
@@ -174,7 +185,14 @@ fun CalendarScreen(
                 else -> true
             }
             val trackedOk = !onlyTracked || e.isTracked
-            notCam && typeOk && windowOk && trackedOk
+            val vodGateOk = e.isTracked ||
+                com.example.ember.ui.CalendarWeekEngine.passesVodAvailabilityGate(
+                    entry = e,
+                    roomVodAvailabilityKeys = roomVodAvailabilityKeys,
+                    watchlistMediaKeys = watchlistMediaKeys,
+                    continueWatchingKeys = continueWatchingKeys
+                )
+            notCam && typeOk && windowOk && trackedOk && vodGateOk
         }.let { list ->
             if (windowFilter == 1) list.sortedByDescending { it.airDate } else list.sortedBy { it.airDate }
         }

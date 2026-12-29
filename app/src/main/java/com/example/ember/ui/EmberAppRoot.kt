@@ -55,7 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.TvClickOnlyOutlinedTextField as OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -1168,6 +1168,7 @@ private fun EmberScreenHost(
             onToggleEntryWatched = viewModel::toggleCalendarEntryWatched,
             onWatchHeatVod = viewModel::launchCalendarEntryOnHeatVod,
             onWatchVodUltra = viewModel::launchCalendarEntryOnVodUltra,
+            onQuickToggleWatchlist = viewModel::quickToggleWatchlist,
             onOpenPersonProfile = viewModel::openPersonProfile,
             onLongPressCard = onLongPressCard,
             onLongPressEntryWithContext = { entryKey, itemIdx, card ->
@@ -1327,7 +1328,8 @@ private fun EmberScreenHost(
             onExportToGoogleDrive = viewModel::exportWatchlistToGoogleDrive,
             onSetProfileAvatar = viewModel::setProfileAvatar,
             onStartAvatarQrServer = viewModel::startAvatarQrUploadServer,
-            onImportAvatarFromGoogleDrive = viewModel::importProfileAvatarFromGoogleDrive
+            onImportAvatarFromGoogleDrive = viewModel::importProfileAvatarFromGoogleDrive,
+            onCleanReinstallUpdate = viewModel::launchCleanReinstallAppUpdate
         )
     }
 }

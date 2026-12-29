@@ -296,7 +296,10 @@ data class PreviewMetadataSnapshot(
     val voteAverage: Double = 0.0,
     val originatingService: String = "",
     val usStreamingServices: List<String> = emptyList(),
-    val showStatus: String = ""
+    val showStatus: String = "",
+    val firstAirYear: Int? = null,
+    val lastAirYear: Int? = null,
+    val airedSeasonsCount: Int = 0
 )
 
 class MetadataRepository(
@@ -936,6 +939,9 @@ class MetadataRepository(
                 networkNames = networkNames,
                 watchProviders = dto.watchProviders
             )
+            val airedSeasons = ShowStatusFormatter.countAiredSeasons(dto.seasons)
+                .takeIf { it > 0 }
+                ?: dto.seasons.count { it.seasonNumber > 0 && it.episodeCount > 0 }
             PreviewMetadataSnapshot(
                 mainCast = cast,
                 overview = dto.overview.trim(),
@@ -944,7 +950,10 @@ class MetadataRepository(
                 voteAverage = dto.voteAverage ?: 0.0,
                 originatingService = originating,
                 usStreamingServices = combinedUs,
-                showStatus = dto.status?.trim().orEmpty()
+                showStatus = dto.status?.trim().orEmpty(),
+                firstAirYear = dto.firstAirDate?.take(4)?.toIntOrNull(),
+                lastAirYear = dto.lastAirDate?.take(4)?.toIntOrNull(),
+                airedSeasonsCount = airedSeasons
             )
         } else {
             val dto = runCatching {
@@ -962,7 +971,8 @@ class MetadataRepository(
                 runtimeMinutes = dto.runtime ?: 0,
                 voteAverage = dto.voteAverage ?: 0.0,
                 originatingService = originating,
-                usStreamingServices = usServices
+                usStreamingServices = usServices,
+                firstAirYear = dto.releaseDate?.take(4)?.toIntOrNull()
             )
         }
     }
@@ -3381,24 +3391,14 @@ class MetadataRepository(
             TmdbDebugLogger.logWarn("fetchComingSoon(${mediaType ?: "all"}): TMDB API key not configured")
         }
 
-        if (collected.isEmpty() && unfilteredTmdb.isNotEmpty()) {
-            TmdbDebugLogger.logComingSoonFilter(
-                caller = "MetadataRepository.fetchComingSoon(${mediaType ?: "all"})/eligibility",
-                rawCount = unfilteredTmdb.size,
-                filteredCount = 0,
-                keptUnfiltered = true
-            )
-            unfilteredTmdb.values.forEach { collected.putIfAbsent(it.card.key, it) }
-        }
-
-        if (collected.isEmpty()) {
+        if (collected.isEmpty() && !isTmdbConfigured()) {
             ResilientCuratedFallbackCatalog.forDiscoverCategory(
                 category = DiscoverCategory.COMING_SOON,
                 mediaType = mediaType,
                 hideCam = hideCam,
                 todayIso = todayIso,
                 limit = limit,
-                fallbackReason = if (!isTmdbConfigured()) "tmdb_api_key_unconfigured" else "tmdb_coming_soon_empty"
+                fallbackReason = "tmdb_api_key_unconfigured"
             ).forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
@@ -3408,14 +3408,13 @@ class MetadataRepository(
             index = excludedCatalogIndex,
             todayIso = todayIso
         )
-        val keptUnfiltered = rawList.isNotEmpty() && filteredList.isEmpty()
         TmdbDebugLogger.logComingSoonFilter(
             caller = "MetadataRepository.fetchComingSoon(${mediaType ?: "all"})",
-            rawCount = rawList.size,
+            rawCount = maxOf(rawList.size, unfilteredTmdb.size),
             filteredCount = filteredList.size,
-            keptUnfiltered = keptUnfiltered
+            keptUnfiltered = false
         )
-        (if (keptUnfiltered) rawList else filteredList)
+        filteredList
             .sortedBy { it.releaseDate }
             .take(limit.coerceAtLeast(1))
     }
@@ -3822,24 +3821,14 @@ class MetadataRepository(
             TmdbDebugLogger.logWarn("fetchUpcomingMovies: TMDB API key not configured")
         }
 
-        if (collected.isEmpty() && unfilteredTmdb.isNotEmpty()) {
-            TmdbDebugLogger.logComingSoonFilter(
-                caller = "MetadataRepository.fetchUpcomingMovies/eligibility",
-                rawCount = unfilteredTmdb.size,
-                filteredCount = 0,
-                keptUnfiltered = true
-            )
-            unfilteredTmdb.values.forEach { collected.putIfAbsent(it.card.key, it) }
-        }
-
-        if (collected.isEmpty()) {
+        if (collected.isEmpty() && !isTmdbConfigured()) {
             ResilientCuratedFallbackCatalog.forRail(
                 railId = com.example.ember.HomeRailConfigItem.BUILTIN_UPCOMING_MOVIES,
                 mediaType = "movie",
                 hideCam = hideCam,
                 todayIso = todayIso,
                 limit = capped,
-                fallbackReason = if (!isTmdbConfigured()) "tmdb_api_key_unconfigured" else "tmdb_upcoming_movies_empty"
+                fallbackReason = "tmdb_api_key_unconfigured"
             ).forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
@@ -3849,14 +3838,13 @@ class MetadataRepository(
             index = excludedCatalogIndex,
             todayIso = todayIso
         )
-        val keptUnfilteredMovies = rawMovies.isNotEmpty() && filteredMovies.isEmpty()
         TmdbDebugLogger.logComingSoonFilter(
             caller = "MetadataRepository.fetchUpcomingMovies",
             rawCount = rawMovies.size,
             filteredCount = filteredMovies.size,
-            keptUnfiltered = keptUnfilteredMovies
+            keptUnfiltered = false
         )
-        (if (keptUnfilteredMovies) rawMovies else filteredMovies)
+        filteredMovies
             .sortedBy { it.releaseDate }
             .take(capped)
     }
@@ -3943,24 +3931,14 @@ class MetadataRepository(
             TmdbDebugLogger.logWarn("fetchUpcomingTvShows: TMDB API key not configured")
         }
 
-        if (collected.isEmpty() && unfilteredTmdb.isNotEmpty()) {
-            TmdbDebugLogger.logComingSoonFilter(
-                caller = "MetadataRepository.fetchUpcomingTvShows/eligibility",
-                rawCount = unfilteredTmdb.size,
-                filteredCount = 0,
-                keptUnfiltered = true
-            )
-            unfilteredTmdb.values.forEach { collected.putIfAbsent(it.card.key, it) }
-        }
-
-        if (collected.isEmpty()) {
+        if (collected.isEmpty() && !isTmdbConfigured()) {
             ResilientCuratedFallbackCatalog.forRail(
                 railId = com.example.ember.HomeRailConfigItem.BUILTIN_UPCOMING_TV_SHOWS,
                 mediaType = "show",
                 hideCam = hideCam,
                 todayIso = todayIso,
                 limit = capped,
-                fallbackReason = if (!isTmdbConfigured()) "tmdb_api_key_unconfigured" else "tmdb_upcoming_tv_empty"
+                fallbackReason = "tmdb_api_key_unconfigured"
             ).forEach { collected.putIfAbsent(it.card.key, it) }
         }
 
@@ -3970,14 +3948,13 @@ class MetadataRepository(
             index = excludedCatalogIndex,
             todayIso = todayIso
         )
-        val keptUnfilteredShows = rawShows.isNotEmpty() && filteredShows.isEmpty()
         TmdbDebugLogger.logComingSoonFilter(
             caller = "MetadataRepository.fetchUpcomingTvShows",
             rawCount = rawShows.size,
             filteredCount = filteredShows.size,
-            keptUnfiltered = keptUnfilteredShows
+            keptUnfiltered = false
         )
-        (if (keptUnfilteredShows) rawShows else filteredShows)
+        filteredShows
             .sortedBy { it.releaseDate }
             .take(capped)
     }

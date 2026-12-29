@@ -191,6 +191,7 @@ object TmdbDebugLogger {
             keptUnfiltered -> logWarn("$summary -> filter emptied non-empty response; keeping $rawCount unfiltered upcoming items")
             retainedCacheCount > 0 -> logWarn("$summary -> empty response; retaining $retainedCacheCount cached items")
             rawCount == 0 -> logWarn("$summary -> upstream returned 0 upcoming items")
+            rawCount > 0 && filteredCount == 0 -> logWarn("$summary -> strict filter excluded all $rawCount items")
             else -> logDebug(summary)
         }
     }

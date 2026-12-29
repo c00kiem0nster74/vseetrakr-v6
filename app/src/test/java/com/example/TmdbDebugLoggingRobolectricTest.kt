@@ -275,8 +275,10 @@ class TmdbDebugLoggingRobolectricTest {
                 excludedCatalogIndex = localIndex
             )
 
-            assertTrue("Coming Soon guard must keep unfiltered upcoming items instead of blanking UI", results.isNotEmpty())
-            assertEquals("Upcoming Sci-Fi Hit", results.first().card.title)
+            assertTrue(
+                "Strict Coming Soon filter must not fail-open with already-cataloged items",
+                results.isEmpty()
+            )
 
             val logs = DebugLogBuffer.snapshotEntries(TmdbDebugLogger.TAG)
             assertTrue("Expected ComingSoon filter warning logged to DebugLogBuffer", logs.any {
