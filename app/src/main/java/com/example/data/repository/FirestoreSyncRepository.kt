@@ -16,11 +16,13 @@ import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.concurrent.ConcurrentHashMap
 
 class FirestoreSyncRepository(
     private val dbOrNull: FirebaseFirestore?,
@@ -52,8 +55,60 @@ class FirestoreSyncRepository(
         auth?.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
+    private val knownExistingDocPaths = ConcurrentHashMap.newKeySet<String>()
+
     private fun sanitizeDocId(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { "doc_default" }
+
+    /**
+     * Writes an existing document in a single network round-trip without a blocking pre-write
+     * server `ref.get().await()`:
+     * - When the document is known in session memory or local Firestore cache (`Source.CACHE`,
+     *   zero network I/O), uses `SetOptions.merge()` with [updateFields] so immutable fields like
+     *   `createdAt` (and untouched fields such as `userRating`) are preserved automatically; if the
+     *   document was removed remotely (`PERMISSION_DENIED` on implicit create), falls back once to
+     *   creating via `SetOptions.merge()` with [createFields].
+     * - When not yet known locally, attempts `ref.update(updateFields)` directly and only falls
+     *   back to `ref.set(createFields, SetOptions.merge())` on `NOT_FOUND`.
+     */
+    private suspend fun mergeOrCreateWithoutPreRead(
+        ref: DocumentReference,
+        updateFields: Map<String, Any>,
+        createFields: Map<String, Any>
+    ) {
+        val docPath = ref.path
+        val knownLocally = (docPath in knownExistingDocPaths) ||
+            runCatching { ref.get(Source.CACHE).await().exists() }.getOrDefault(false)
+
+        if (knownLocally) {
+            try {
+                ref.set(updateFields, SetOptions.merge()).await()
+                knownExistingDocPaths.add(docPath)
+                return
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED &&
+                    e.code != FirebaseFirestoreException.Code.NOT_FOUND
+                ) {
+                    throw e
+                }
+                knownExistingDocPaths.remove(docPath)
+            }
+            ref.set(createFields, SetOptions.merge()).await()
+            knownExistingDocPaths.add(docPath)
+            return
+        }
+
+        try {
+            ref.update(updateFields).await()
+            knownExistingDocPaths.add(docPath)
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.NOT_FOUND) {
+                throw e
+            }
+            ref.set(createFields, SetOptions.merge()).await()
+            knownExistingDocPaths.add(docPath)
+        }
+    }
 
     // --- OBSERVE STREAMS ---
 
@@ -134,7 +189,10 @@ class FirestoreSyncRepository(
         emitAll(
             db.collection("users").document(userId).collection("watched_history")
                 .snapshots()
-                .map { snap -> snap.toObjects(WatchedRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { snap ->
+                    snap.documents.forEach { knownExistingDocPaths.add(it.reference.path) }
+                    snap.toObjects(WatchedRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
                 .catch { error ->
                     handleStreamError(error, OperationType.LIST, path, userId)
                     throw error
@@ -151,7 +209,10 @@ class FirestoreSyncRepository(
         emitAll(
             db.collection("users").document(userId).collection("episode_progress")
                 .snapshots()
-                .map { snap -> snap.toObjects(EpisodeProgress::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .map { snap ->
+                    snap.documents.forEach { knownExistingDocPaths.add(it.reference.path) }
+                    snap.toObjects(EpisodeProgress::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
                 .catch { error ->
                     handleStreamError(error, OperationType.LIST, path, userId)
                     throw error
@@ -640,51 +701,62 @@ class FirestoreSyncRepository(
             val docId = sanitizeDocId("${profileId}_${title.mediaKey}")
             val ref = db.collection("users").document(uid).collection("watched_history").document(docId)
             path = ref.path
-            val existingSnap = ref.get().await()
-            val resolvedRating = (userRating ?: (existingSnap.getLong("userRating")?.toInt() ?: 0)).coerceIn(0, 10).toLong()
+            val safeTitle = title.title.trim().take(200).ifBlank { "Untitled" }
+            val safePosterUrl = title.posterUrl?.take(500)
+            val safeGenresCsv = title.genres.joinToString(",").take(200)
+            val safeReleaseYear = title.releaseYear.coerceIn(0, 2100).toLong()
+            val safeProgress = progressPercent.coerceIn(0, 100).toLong()
+            val safeRuntime = title.runtimeMinutes.coerceIn(0, 600).toLong()
+            val safeLastSeason = lastSeason.coerceIn(0, 200).toLong()
+            val safeLastEpisode = lastEpisode.coerceIn(0, 2000).toLong()
+            val safeTmdbId = title.tmdbId.coerceAtLeast(0).toLong()
+            val safeTraktId = title.traktId.coerceAtLeast(0).toLong()
 
-            if (existingSnap.exists()) {
-                val updates = mutableMapOf<String, Any?>(
-                    "title" to title.title.trim().take(200).ifBlank { "Untitled" },
-                    "posterUrl" to title.posterUrl?.take(500),
-                    "genresCsv" to title.genres.joinToString(",").take(200),
-                    "releaseYear" to title.releaseYear.coerceIn(0, 2100).toLong(),
-                    "userRating" to resolvedRating,
-                    "watchedCompleted" to watchedCompleted,
-                    "progressPercent" to progressPercent.coerceIn(0, 100).toLong(),
-                    "runtimeMinutes" to title.runtimeMinutes.coerceIn(0, 600).toLong(),
-                    "lastSeason" to lastSeason.coerceIn(0, 200).toLong(),
-                    "lastEpisode" to lastEpisode.coerceIn(0, 2000).toLong(),
-                    "tmdbId" to title.tmdbId.coerceAtLeast(0).toLong(),
-                    "traktId" to title.traktId.coerceAtLeast(0).toLong(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
-                @Suppress("UNCHECKED_CAST")
-                ref.update(updates as Map<String, Any>).await()
-            } else {
-                val createMap = mapOf(
-                    "userId" to uid,
-                    "profileId" to profileId.take(64),
-                    "mediaKey" to title.mediaKey.take(80),
-                    "mediaType" to title.mediaType.apiValue,
-                    "tmdbId" to title.tmdbId.coerceAtLeast(0).toLong(),
-                    "traktId" to title.traktId.coerceAtLeast(0).toLong(),
-                    "title" to title.title.trim().take(200).ifBlank { "Untitled" },
-                    "posterUrl" to title.posterUrl?.take(500),
-                    "genresCsv" to title.genres.joinToString(",").take(200),
-                    "releaseYear" to title.releaseYear.coerceIn(0, 2100).toLong(),
-                    "userRating" to resolvedRating,
-                    "watchedCompleted" to watchedCompleted,
-                    "progressPercent" to progressPercent.coerceIn(0, 100).toLong(),
-                    "runtimeMinutes" to title.runtimeMinutes.coerceIn(0, 600).toLong(),
-                    "lastSeason" to lastSeason.coerceIn(0, 200).toLong(),
-                    "lastEpisode" to lastEpisode.coerceIn(0, 2000).toLong(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null }
-                @Suppress("UNCHECKED_CAST")
-                ref.set(createMap as Map<String, Any>).await()
-            }
+            // Omit userRating when null on update/merge so any existing server rating is preserved
+            // without a pre-write server read.
+            val updateFields = mutableMapOf<String, Any?>(
+                "title" to safeTitle,
+                "posterUrl" to safePosterUrl,
+                "genresCsv" to safeGenresCsv,
+                "releaseYear" to safeReleaseYear,
+                "userRating" to userRating?.coerceIn(0, 10)?.toLong(),
+                "watchedCompleted" to watchedCompleted,
+                "progressPercent" to safeProgress,
+                "runtimeMinutes" to safeRuntime,
+                "lastSeason" to safeLastSeason,
+                "lastEpisode" to safeLastEpisode,
+                "tmdbId" to safeTmdbId,
+                "traktId" to safeTraktId,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            val createFields = mapOf(
+                "userId" to uid,
+                "profileId" to profileId.take(64),
+                "mediaKey" to title.mediaKey.take(80),
+                "mediaType" to title.mediaType.apiValue,
+                "tmdbId" to safeTmdbId,
+                "traktId" to safeTraktId,
+                "title" to safeTitle,
+                "posterUrl" to safePosterUrl,
+                "genresCsv" to safeGenresCsv,
+                "releaseYear" to safeReleaseYear,
+                "userRating" to (userRating ?: 0).coerceIn(0, 10).toLong(),
+                "watchedCompleted" to watchedCompleted,
+                "progressPercent" to safeProgress,
+                "runtimeMinutes" to safeRuntime,
+                "lastSeason" to safeLastSeason,
+                "lastEpisode" to safeLastEpisode,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            @Suppress("UNCHECKED_CAST")
+            mergeOrCreateWithoutPreRead(
+                ref = ref,
+                updateFields = updateFields as Map<String, Any>,
+                createFields = createFields as Map<String, Any>
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -711,31 +783,29 @@ class FirestoreSyncRepository(
             val epDocId = sanitizeDocId("${profileId}_${showMediaKey}_s${seasonNumber}_e${episodeNumber}")
             val ref = db.collection("users").document(uid).collection("episode_progress").document(epDocId)
             path = ref.path
-            val exists = ref.get().await().exists()
-            if (exists) {
-                ref.update(
-                    mapOf(
-                        "episodeTitle" to episodeTitle.take(200),
-                        "watched" to watched,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                ref.set(
-                    mapOf(
-                        "userId" to uid,
-                        "profileId" to profileId.take(64),
-                        "showMediaKey" to showMediaKey.take(80),
-                        "tmdbShowId" to tmdbShowId.coerceAtLeast(0).toLong(),
-                        "seasonNumber" to seasonNumber.coerceIn(0, 200).toLong(),
-                        "episodeNumber" to episodeNumber.coerceIn(0, 2000).toLong(),
-                        "episodeTitle" to episodeTitle.take(200),
-                        "watched" to watched,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
+            val safeEpisodeTitle = episodeTitle.take(200)
+            val updateFields = mapOf<String, Any>(
+                "episodeTitle" to safeEpisodeTitle,
+                "watched" to watched,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val createFields = mapOf<String, Any>(
+                "userId" to uid,
+                "profileId" to profileId.take(64),
+                "showMediaKey" to showMediaKey.take(80),
+                "tmdbShowId" to tmdbShowId.coerceAtLeast(0).toLong(),
+                "seasonNumber" to seasonNumber.coerceIn(0, 200).toLong(),
+                "episodeNumber" to episodeNumber.coerceIn(0, 2000).toLong(),
+                "episodeTitle" to safeEpisodeTitle,
+                "watched" to watched,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            mergeOrCreateWithoutPreRead(
+                ref = ref,
+                updateFields = updateFields,
+                createFields = createFields
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

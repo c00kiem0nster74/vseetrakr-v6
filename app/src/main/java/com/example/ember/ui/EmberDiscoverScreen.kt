@@ -297,8 +297,6 @@ fun EmberDiscoverScreen(
             state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW)
 
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val hostView = LocalView.current
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
     val categoryDropdownFocusRequester = remember { FocusRequester() }
     val filterButtonFocusRequester = rememberAttachedFocusRequester()
@@ -311,29 +309,6 @@ fun EmberDiscoverScreen(
 
     LaunchedEffect(Unit) {
         onAutoRefreshLists()
-    }
-
-    val showTvKeyboard = remember(hostView, keyboardController) {
-        {
-            keyboardController?.show()
-            val imm = hostView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(hostView, InputMethodManager.SHOW_IMPLICIT)
-        }
-    }
-
-    val voiceLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-                ?.trim()
-            if (!spoken.isNullOrBlank()) {
-                onQueryChange(spoken)
-                onShowMessage("Filtering Discover for \"$spoken\"")
-            }
-        }
     }
 
     val watchedKeys = remember(

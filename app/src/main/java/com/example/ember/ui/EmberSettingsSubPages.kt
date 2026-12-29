@@ -1160,7 +1160,8 @@ internal fun SettingsAccountAndProfilesSubPage(
     onImportFromGoogleDrive: () -> Unit,
     onExportToGoogleDrive: (String, String) -> Unit,
     onResetHomeRails: () -> Unit,
-    onRestoreDismissedContinueWatching: () -> Unit
+    onRestoreDismissedContinueWatching: () -> Unit,
+    onOpenGoogleCloudSync: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val backFocusRequester = remember { FocusRequester() }
@@ -1477,28 +1478,18 @@ internal fun SettingsAccountAndProfilesSubPage(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (gUser != null) {
-                        OutlinedButton(
-                            onClick = { onSignOutGoogle(context) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
-                                .testTag("settings_account_google_signout")
-                        ) {
-                            Text("Sign Out of Google")
-                        }
-                    } else {
-                        Button(
-                            onClick = { onSignInGoogle(context) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
-                                .testTag("settings_account_google_signin")
-                        ) {
-                            Text("Sign in with Google")
-                        }
+                    OutlinedButton(
+                        onClick = onOpenGoogleCloudSync,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .tvSelectionOutline(shape = RoundedCornerShape(12.dp))
+                            .testTag("settings_account_open_google_sync")
+                    ) {
+                        Text(
+                            if (gUser != null) "Manage Google & Cloud Sync"
+                            else "Open Google & Cloud Sync"
+                        )
                     }
                     if (state.isTraktConnected) {
                         OutlinedButton(

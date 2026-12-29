@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -56,6 +57,7 @@ import com.example.ember.EmberSortOption
 import com.example.ui.components.AttachedFocusRequester
 import com.example.ui.components.LocalMainPaneEntryRequester
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.rememberAttachedFocusRequester
 import com.example.ui.components.safeDirectionalFocus
 import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
@@ -130,6 +132,10 @@ fun EmberSharedTopBar(
     val mainPaneEntry = LocalMainPaneEntryRequester.current
     val internalEntryLeaf = remember { AttachedFocusRequester() }
     val activeEntryLeaf = entryLeafRequester ?: mainPaneEntry ?: internalEntryLeaf
+    val searchBarIdleRequester = rememberAttachedFocusRequester()
+    val searchBarInputRequester = rememberAttachedFocusRequester()
+    var isSearchBarFocusPinned by remember { mutableStateOf(false) }
+    var isSearchBarEditing by remember { mutableStateOf(false) }
     val downModifier = if (resolveDownFocusRequester != null || downFocusRequester != null) {
         Modifier.safeDirectionalFocus(
             downTarget = { resolveDownFocusRequester?.invoke() ?: downFocusRequester }
@@ -146,11 +152,19 @@ fun EmberSharedTopBar(
                 .height(TrakrStyle.TopBarHeight)
                 .then(if (applyClockSafeArea) Modifier.tvTopBarClockSafeArea() else Modifier)
                 .focusProperties {
-                    enter = {
+                    enter = { direction ->
                         when {
+                            isSearchBarFocusPinned && isSearchBarEditing && searchBarInputRequester.isAttached ->
+                                searchBarInputRequester.requester
+                            isSearchBarFocusPinned && !isSearchBarEditing && searchBarIdleRequester.isAttached ->
+                                searchBarIdleRequester.requester
+                            isSearchBarFocusPinned -> FocusRequester.Default
                             suppressEntryFocus -> FocusRequester.Cancel
-                            activeEntryLeaf.isAttached -> activeEntryLeaf.requester
-                            filterButtonAttachedRequester?.isAttached == true -> filterButtonAttachedRequester.requester
+                            (direction == FocusDirection.Right || direction == FocusDirection.Up) && activeEntryLeaf.isAttached ->
+                                activeEntryLeaf.requester
+                            (direction == FocusDirection.Right || direction == FocusDirection.Up) &&
+                                filterButtonAttachedRequester?.isAttached == true ->
+                                filterButtonAttachedRequester.requester
                             else -> FocusRequester.Default
                         }
                     }
@@ -291,6 +305,10 @@ fun EmberSharedTopBar(
                 inputTestTag = searchInputTestTag,
                 clearTestTag = searchClearTestTag,
                 micTestTag = searchMicTestTag,
+                idleFocusRequester = searchBarIdleRequester,
+                inputFocusRequester = searchBarInputRequester,
+                onSearchFocusHoldChanged = { pinned -> isSearchBarFocusPinned = pinned },
+                onEditingStateChanged = { editing -> isSearchBarEditing = editing },
                 modifier = downModifier
             )
 

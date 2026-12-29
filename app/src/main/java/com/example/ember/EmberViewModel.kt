@@ -83,6 +83,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -91,8 +92,11 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -704,7 +708,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private val builtinRailAttemptedIds = mutableSetOf<String>()
     private val appCloseSyncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastAppOpenSyncMs: Long = 0L
-    private var lastAppCloseSyncMs: Long = 0L
+    private val lastAppCloseSyncMs = AtomicLong(0L)
     private var activeDrillDownOrigin: DrillDownReturnTarget? = null
     private var activeLongPressOrigin: DrillDownReturnTarget? = null
     private val autoRefreshThrottle = AutoRefreshThrottle()
@@ -750,11 +754,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         streamingNowController.cancelActiveFill()
-        syncAllSyncedDataBeforeClose()
+        fullCatalogLoadJob?.cancel()
+        fullCatalogLoadJob = null
+        calendarAutoRefreshJob?.cancel()
+        calendarAutoRefreshJob = null
+        listsAutoRefreshJobs.values.forEach { it.cancel() }
+        listsAutoRefreshJobs.clear()
         stopCloudSyncListeners()
         googleDevicePollJob?.cancel()
+        googleDevicePollJob = null
         localImportServer?.stop()
         localImportServer = null
+        // Strictly fire-and-forget flush on appCloseSyncScope (never touches viewModelScope or _uiState)
+        syncAllSyncedDataBeforeClose()
         super.onCleared()
     }
 
@@ -5443,15 +5455,23 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 roomPosterMapFlow.value = map
             }
         }
+        // Single shared upstream Room observer for cached_media (deduplicates SQLite reads
+        // and availability index construction across availability updates & unified lists).
         @OptIn(FlowPreview::class)
+        val sharedCachedMediaFlow = db.dao().observeAllCachedMedia()
+            .debounce(300L)
+            .map { cachedRows ->
+                cachedRows to VSeeBoxCatalogCrossReferencer.buildRoomAvailabilityIndex(cachedRows)
+            }
+            .flowOn(Dispatchers.Default)
+            .shareIn(
+                scope = viewModelScope,
+                started = SharingStarted.Eagerly,
+                replay = 1
+            )
+
         viewModelScope.launch {
-            db.dao().observeAllCachedMedia()
-                .debounce(300L)
-                .flowOn(Dispatchers.Default)
-                .collectLatest { cachedRows ->
-                val availabilityIndex = withContext(Dispatchers.Default) {
-                    VSeeBoxCatalogCrossReferencer.buildRoomAvailabilityIndex(cachedRows)
-                }
+            sharedCachedMediaFlow.collectLatest { (_, availabilityIndex) ->
                 roomAvailabilityByCompositeKeyFlow.value = availabilityIndex
                 val existingFullCatalog = builtinRailCardsFlow.value[HomeRailConfigItem.BUILTIN_FULL_CATALOG].orEmpty()
                 if (existingFullCatalog.isNotEmpty() && availabilityIndex.isNotEmpty()) {
@@ -5834,18 +5854,17 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     vseeCardsMap = vseeCardsMap
                 )
             }
-            @OptIn(FlowPreview::class)
             val localDataFlow = combine(
                 userListsFlow,
                 builtinRailCardsFlow,
                 vseeCatalogCardsFlow,
-                db.dao().observeAllCachedMedia().debounce(300L),
+                sharedCachedMediaFlow,
                 prefs.combinedWatchlistsFlow
-            ) { snap, builtinMap, catalogCards, cachedMedia, combinedDefs ->
+            ) { snap, builtinMap, catalogCards, cachedMediaAndIndex, combinedDefs ->
                 Triple(
                     snap.copy(builtinRailCards = builtinMap, combinedWatchlists = combinedDefs),
                     catalogCards,
-                    cachedMedia
+                    cachedMediaAndIndex
                 )
             }
             combine(
@@ -5857,7 +5876,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             ) { localTriple, enabledRailIds, hasCustomSelection, customOrder, posterMap ->
                 val snapshot = localTriple.first
                 val catalogCards = localTriple.second
-                val cachedMedia = localTriple.third
+                val (cachedMedia, sharedAvailabilityIndex) = localTriple.third
                 val allVseeCatalogCards = buildList {
                     addAll(catalogCards)
                     snapshot.vseeCardsMap.values.forEach { addAll(it) }
@@ -5875,7 +5894,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     .map { HomeRailConfigItem.canonicalizeRailId(it) }
                     .distinct()
                 val orderMap = canonicalCustomOrder.withIndex().associate { it.value to it.index }
-                val roomAvailKeys = roomAvailabilityByCompositeKeyFlow.value.keys
+                val roomAvailKeys = sharedAvailabilityIndex.keys
 
                 val candidates = LinkedHashMap<String, RailCandidate>()
                 val unifiedSummaries = LinkedHashMap<String, UnifiedWatchlistSummary>()
@@ -8237,12 +8256,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun syncAllSyncedDataBeforeClose() {
         val now = System.currentTimeMillis()
-        if ((now - lastAppCloseSyncMs) < 5_000L) return
-        lastAppCloseSyncMs = now
+        val prev = lastAppCloseSyncMs.get()
+        if ((now - prev) < 5_000L || !lastAppCloseSyncMs.compareAndSet(prev, now)) return
+        val fallbackTraktActive = _uiState.value.isTraktActive
         runCatching { CloudTraktSyncWorker.enqueueNow(appContext) }
         runCatching { com.example.worker.OfflineSyncWorker.enqueueNow(appContext) }
         appCloseSyncScope.launch {
-            val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(_uiState.value.isTraktActive)
+            val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(fallbackTraktActive)
             if (traktActive) {
                 runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
             }

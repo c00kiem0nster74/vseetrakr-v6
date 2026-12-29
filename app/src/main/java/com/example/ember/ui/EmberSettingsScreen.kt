@@ -673,7 +673,13 @@ fun EmberSettingsScreen(
                 onImportFromGoogleDrive = onImportFromGoogleDrive,
                 onExportToGoogleDrive = onExportToGoogleDrive,
                 onResetHomeRails = onResetHomeRails,
-                onRestoreDismissedContinueWatching = onRestoreDismissedContinueWatching
+                onRestoreDismissedContinueWatching = onRestoreDismissedContinueWatching,
+                onOpenGoogleCloudSync = {
+                    modulesInitialTopic = "google"
+                    modulesInitialHomeWatchlistsExpanded = false
+                    lastOpenedCategory = SettingsSubPage.MODULES_AND_SYNC
+                    activeSubPage = SettingsSubPage.MODULES_AND_SYNC
+                }
             )
         }
 

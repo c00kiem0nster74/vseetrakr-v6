@@ -277,35 +277,8 @@ fun EmberHomeScreen(
     onOpenConfigureHomeWatchlists: () -> Unit = onOpenManageLists
 ) {
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val hostView = LocalView.current
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
     var quickMenuCard by remember { mutableStateOf<EmberCard?>(null) }
-    val searchFocusRequester = remember { FocusRequester() }
-
-    val showTvKeyboard = remember(hostView, keyboardController) {
-        {
-            keyboardController?.show()
-            val imm = hostView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(hostView, InputMethodManager.SHOW_IMPLICIT)
-        }
-    }
-
-    val voiceLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val rawSpoken = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-            val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(rawSpoken)
-            if (normalized.isNotBlank()) {
-                onQueryChange(normalized)
-                onSubmitSearch(normalized)
-                onShowMessage("Searching \"$normalized\"")
-            }
-        }
-    }
 
     val watchedKeys = remember(
         state.movieWatchedMap,

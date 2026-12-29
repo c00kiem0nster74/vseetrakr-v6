@@ -1578,106 +1578,6 @@ internal fun EmberSidebar(
 }
 
 @Composable
-private fun SidebarTreeChildItem(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    testTag: String,
-    onClick: () -> Unit,
-    expandable: Boolean = false,
-    isExpanded: Boolean = false
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(7.dp)
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = shape,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 36.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = UiScalingConfig.SIDEBAR_CHILD_NAV_SP,
-                    lineHeight = 19.sp
-                ),
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                softWrap = true,
-                overflow = TextOverflow.Visible,
-                modifier = Modifier.weight(1f)
-            )
-            if (expandable) {
-                StyleKitIcon(
-                    token = if (isExpanded) StyleKitIconToken.EXPAND_LESS else StyleKitIconToken.EXPAND_MORE,
-                    contentDescription = if (isExpanded) "Collapse $label" else "Expand $label",
-                    tint = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SidebarTreeLeafItem(
-    label: String,
-    selected: Boolean,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(6.dp)
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = shape,
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 32.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape)
-            .testTag(testTag)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = UiScalingConfig.SIDEBAR_LEAF_NAV_SP,
-                lineHeight = 17.5.sp
-            ),
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary
-            else if (focused) Color.White
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            softWrap = true,
-            overflow = TextOverflow.Visible,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp)
-        )
-    }
-}
-
-
-@Composable
 private fun TraktPairingDialog(
     isLoading: Boolean,
     deviceCode: TraktDeviceCode?,
@@ -2174,9 +2074,6 @@ internal fun GoogleDeviceQrDialog(
         }
     )
 }
-
-private fun screenIcon(screen: EmberScreen): ImageVector =
-    StyleKitIcons.vectorFor(StyleKitIcons.screenIconToken(screen))
 
 private fun screenSidebarLabel(screen: EmberScreen): String = when (screen) {
     EmberScreen.Lists -> "Smart Lists"

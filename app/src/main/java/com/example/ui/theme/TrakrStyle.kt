@@ -104,11 +104,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.withFrameNanos
 import com.example.ember.ui.GlobalClockOverlayTopPadding
 import com.example.ember.ui.GlobalClockPillHeight
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.StyleKitIcons
+import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.rememberAttachedFocusRequester
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvSelectionOutline
@@ -486,15 +490,18 @@ fun TrakrPersistentSearchBar(
     inputTestTag: String = "ember_search_input",
     clearTestTag: String = "ember_search_clear_button",
     micTestTag: String = "ember_voice_search_button",
+    idleFocusRequester: AttachedFocusRequester = rememberAttachedFocusRequester(),
+    inputFocusRequester: AttachedFocusRequester = rememberAttachedFocusRequester(),
+    onSearchFocusHoldChanged: ((Boolean) -> Unit)? = null,
+    onEditingStateChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val idleFocusRequester = remember { FocusRequester() }
-    val inputFocusRequester = remember { FocusRequester() }
     var isEditing by remember { mutableStateOf(false) }
     var hasInputReceivedFocus by remember { mutableStateOf(false) }
+    var pendingRestoreIdleFocus by remember { mutableStateOf(false) }
     var keyboardLaunchToken by remember { mutableIntStateOf(0) }
     var restoreIdleFocusToken by remember { mutableIntStateOf(0) }
 
@@ -511,6 +518,9 @@ fun TrakrPersistentSearchBar(
     }
 
     fun beginEditing() {
+        pendingRestoreIdleFocus = false
+        onSearchFocusHoldChanged?.invoke(true)
+        onEditingStateChanged?.invoke(true)
         if (!isEditing) {
             hasInputReceivedFocus = false
             isEditing = true
@@ -520,12 +530,24 @@ fun TrakrPersistentSearchBar(
 
     fun exitEditing(restoreFocusToBar: Boolean) {
         hideTvKeyboard()
+        onEditingStateChanged?.invoke(false)
         if (isEditing) {
+            if (restoreFocusToBar) {
+                pendingRestoreIdleFocus = true
+                onSearchFocusHoldChanged?.invoke(true)
+            } else {
+                pendingRestoreIdleFocus = false
+                onSearchFocusHoldChanged?.invoke(false)
+            }
             isEditing = false
             hasInputReceivedFocus = false
             if (restoreFocusToBar) {
                 restoreIdleFocusToken++
             }
+        } else if (restoreFocusToBar) {
+            pendingRestoreIdleFocus = true
+            onSearchFocusHoldChanged?.invoke(true)
+            restoreIdleFocusToken++
         }
     }
 
@@ -550,7 +572,12 @@ fun TrakrPersistentSearchBar(
             context = context,
             prompt = voicePrompt,
             preferredPackage = preferredVoiceAppPackage,
-            launcher = { intent -> voiceLauncher.launch(intent) }
+            launcher = { intent ->
+                if (!com.example.ember.VoiceSearchHelper.resolveActivityExists(context, intent)) {
+                    throw ActivityNotFoundException("No speech recognizer activity resolved")
+                }
+                voiceLauncher.launch(intent)
+            }
         )
         if (!launched) {
             onVoiceMessage("Voice search is not available on this device.")
@@ -565,14 +592,32 @@ fun TrakrPersistentSearchBar(
     // Only focus the live BasicTextField & open the soft keyboard when explicitly activated.
     LaunchedEffect(keyboardLaunchToken) {
         if (keyboardLaunchToken > 0 && isEditing) {
-            inputFocusRequester.safeRequestFocusAfterFrame()
+            var focused = false
+            repeat(4) {
+                withFrameNanos { }
+                if (!focused && inputFocusRequester.isAttached) {
+                    focused = inputFocusRequester.safeRequestFocus()
+                }
+            }
             showTvKeyboardExplicitly()
+            withFrameNanos { }
+            if (!pendingRestoreIdleFocus) {
+                onSearchFocusHoldChanged?.invoke(false)
+            }
         }
     }
 
     LaunchedEffect(restoreIdleFocusToken) {
         if (restoreIdleFocusToken > 0 && !isEditing) {
-            idleFocusRequester.safeRequestFocusAfterFrame()
+            var restored = false
+            repeat(4) {
+                withFrameNanos { }
+                if (!restored && idleFocusRequester.isAttached) {
+                    restored = idleFocusRequester.safeRequestFocus()
+                }
+            }
+            pendingRestoreIdleFocus = false
+            onSearchFocusHoldChanged?.invoke(false)
         }
     }
 
@@ -617,7 +662,7 @@ fun TrakrPersistentSearchBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .focusRequester(idleFocusRequester)
+                            .attachSafeFocusRequester(idleFocusRequester)
                             .onPreviewKeyEvent { ev ->
                                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (ev.key) {
@@ -637,7 +682,6 @@ fun TrakrPersistentSearchBar(
                                 indication = null,
                                 onClick = { beginEditing() }
                             )
-                            .focusable(interactionSource = idleInteraction)
                             .semantics { contentDescription = placeholder }
                             .testTag(inputTestTag)
                     ) {
@@ -698,11 +742,11 @@ fun TrakrPersistentSearchBar(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .focusRequester(inputFocusRequester)
+                            .attachSafeFocusRequester(inputFocusRequester)
                             .onFocusChanged { focusState ->
                                 if (focusState.isFocused) {
                                     hasInputReceivedFocus = true
-                                } else if (hasInputReceivedFocus && isEditing) {
+                                } else if (hasInputReceivedFocus && isEditing && !pendingRestoreIdleFocus) {
                                     exitEditing(restoreFocusToBar = false)
                                 }
                             }

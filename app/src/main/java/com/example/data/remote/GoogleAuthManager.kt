@@ -117,7 +117,11 @@ class GoogleAuthManager(
     private val tvClientIdProvider: () -> String = { BuildConfig.GOOGLE_TV_OAUTH_CLIENT_ID },
     private val tvClientSecretProvider: () -> String = { BuildConfig.GOOGLE_TV_OAUTH_CLIENT_SECRET },
     private val deviceCodeEndpoint: String = GOOGLE_DEVICE_CODE_URL,
-    private val tokenEndpoint: String = GOOGLE_TOKEN_URL
+    private val tokenEndpoint: String = GOOGLE_TOKEN_URL,
+    private val credentialFetcher: suspend (Activity, GetCredentialRequest) -> androidx.credentials.GetCredentialResponse =
+        { activity, request -> CredentialManager.create(activity).getCredential(activity, request) },
+    private val webClientIdProvider: (Context) -> String? =
+        { ctx -> com.example.auth.resolveDefaultWebClientId(ctx) }
 ) {
     companion object {
         private const val TAG = "GoogleAuthManager"
@@ -258,49 +262,43 @@ class GoogleAuthManager(
 
     /**
      * Interactive Sign in with Google via Jetpack Credential Manager (`GetSignInWithGoogleOption`).
-     * On Android TV boxes where no Google account is signed into Android Settings or Google Play
-     * Services is limited, cleanly returns `FallbackToDeviceQr` (if TV QR OAuth is configured) or
-     * `FallbackToAlternativeAuth` so the UI immediately offers manual email / Google Browser OAuth
-     * and Android TV Add Account without hitting a dead-end error.
+     * Always attempts the on-device Jetpack Credential Manager flow FIRST even when Play Services
+     * reports a non-fatal status warning. Only falls back to `GoogleDeviceQrDialog` / browser OAuth
+     * when Credential Manager explicitly throws [NoCredentialException],
+     * [GetCredentialUnsupportedException], or [GetCredentialProviderConfigurationException].
      */
     suspend fun signInWithCredentialManager(activityContext: Context): GoogleSignInResult {
         checkPendingWebAuthResult()?.let { return GoogleSignInResult.Success(it) }
 
         val playLimited = isPlayServicesLimited(activityContext)
-        val webClientId = com.example.auth.resolveDefaultWebClientId(activityContext).orEmpty()
+        val webClientId = webClientIdProvider(activityContext).orEmpty()
         if (webClientId.isBlank()) {
-            return buildFallbackResult(
-                reason = "Play Services sign-in is not available on this TV box. Sign in manually via Google Browser or TV QR below.",
-                isPlayServicesLimited = true
+            return GoogleSignInResult.Error(
+                "Google Sign-In client ID is missing in this build. Use Manual / Browser Sign-In or TV QR Sign-In instead."
             )
         }
 
         val activity = activityContext.findActivityOrNull()
-        if (activity == null) {
-            return buildFallbackResult(
-                reason = "System account picker could not attach to this window. Use Google Browser sign-in below.",
-                isPlayServicesLimited = playLimited
+            ?: return GoogleSignInResult.Error(
+                "System account picker could not attach to this window. Please retry or select Manual / Browser Sign-In."
             )
-        }
 
         return try {
             val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(signInOption)
                 .build()
-            val response = CredentialManager.create(activity).getCredential(activity, request)
+            val response = credentialFetcher(activity, request)
             val idToken = extractGoogleIdToken(response.credential)
-                ?: return buildFallbackResult(
-                    reason = "Google account picker returned an unsupported credential. Use Google Browser sign-in below.",
-                    isPlayServicesLimited = playLimited
+                ?: return GoogleSignInResult.Error(
+                    "Google account picker returned an unsupported credential. Please retry or use Manual / Browser Sign-In."
                 )
             val user = signInFirebaseWithTokens(idToken = idToken, accessToken = null)
             if (user != null) {
                 GoogleSignInResult.Success(user)
             } else {
-                buildFallbackResult(
-                    reason = "Firebase could not verify the system account token. Try Google Browser sign-in below.",
-                    isPlayServicesLimited = playLimited
+                GoogleSignInResult.Error(
+                    "Firebase could not verify the Google account token. Please retry or use Manual / Browser Sign-In."
                 )
             }
         } catch (e: CancellationException) {
@@ -327,15 +325,15 @@ class GoogleAuthManager(
             )
         } catch (e: GetCredentialException) {
             Log.w(TAG, "CredentialManager failed on TV: ${e.message}")
-            buildFallbackResult(
-                reason = "Google account picker could not complete on this TV box. Use Google Browser sign-in or TV Settings below.",
-                isPlayServicesLimited = playLimited
+            GoogleSignInResult.Error(
+                e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+                    ?: "Google account picker could not complete. Retry or select Manual / Browser Sign-In."
             )
         } catch (t: Throwable) {
             Log.w(TAG, "Unexpected CredentialManager error: ${t.message}")
-            buildFallbackResult(
-                reason = "System Google Sign-In is unavailable on this box. Use manual Google Browser sign-in below.",
-                isPlayServicesLimited = true
+            GoogleSignInResult.Error(
+                t.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Google Sign-In encountered an error. Retry or select Manual / Browser Sign-In."
             )
         }
     }

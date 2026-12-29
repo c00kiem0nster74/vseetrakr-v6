@@ -314,11 +314,14 @@ class MetadataRepository(
     companion object {
         private const val TAG = "MetadataRepository"
         val OMDB_TTL_MS: Long = TimeUnit.DAYS.toMillis(7)
+        const val OMDB_MEMORY_CACHE_MAX_SIZE = 500
+        val OMDB_MEMORY_EVICTION_INTERVAL_MS: Long = TimeUnit.MINUTES.toMillis(10)
         val DISCOVER_CACHE_TTL_MS: Long = TimeUnit.MINUTES.toMillis(10)
         val PERSON_PROFILE_CACHE_TTL_MS: Long = TimeUnit.MINUTES.toMillis(30)
         val CALENDAR_WEEK_CACHE_TTL_MS: Long = TimeUnit.MINUTES.toMillis(10)
         val ENGLISH_AUDIO_CACHE_TTL_MS: Long = TimeUnit.HOURS.toMillis(6)
         const val ENGLISH_AUDIO_CONCURRENCY = 5
+        const val DISCOVER_ENRICHMENT_CONCURRENCY = 6
 
         fun hasEnglishSpokenLanguage(movie: TmdbMovieDetailDto): Boolean =
             movie.spokenLanguages.any { it.iso6391.equals("en", ignoreCase = true) }
@@ -609,6 +612,7 @@ class MetadataRepository(
     )
 
     private val omdbMemoryCache = ConcurrentHashMap<String, OmdbCacheEntity>()
+    private val lastOmdbEvictionMs = java.util.concurrent.atomic.AtomicLong(0L)
     private val newlyAvailableCache = ConcurrentHashMap<String, TimedCacheEntry<List<CuratedDiscoverItem>>>()
     private val personProfileCache = ConcurrentHashMap<Int, TimedCacheEntry<CastCrewProfileUiModel>>()
     private val tmdbCalendarWeekCache = ConcurrentHashMap<String, TimedCacheEntry<TmdbCalendarWeekResult>>()
@@ -798,8 +802,41 @@ class MetadataRepository(
         omdbMemoryCache.entries.removeIf { (_, entry) -> (now - entry.cachedAtMs) >= OMDB_TTL_MS }
     }
 
+    internal fun trimOmdbMemoryCache(maxEntries: Int = OMDB_MEMORY_CACHE_MAX_SIZE) {
+        val cap = maxEntries.coerceAtLeast(1)
+        evictExpiredOmdbMemoryCache()
+        val excess = omdbMemoryCache.size - cap
+        if (excess > 0) {
+            omdbMemoryCache.entries
+                .sortedBy { it.value.cachedAtMs }
+                .take(excess)
+                .forEach { (key, value) -> omdbMemoryCache.remove(key, value) }
+        }
+    }
+
+    internal fun putOmdbMemoryCache(
+        key: String,
+        entity: OmdbCacheEntity,
+        maxEntries: Int = OMDB_MEMORY_CACHE_MAX_SIZE
+    ) {
+        omdbMemoryCache[key] = entity
+        val now = nowProvider()
+        val lastEviction = lastOmdbEvictionMs.get()
+        if (omdbMemoryCache.size > maxEntries) {
+            lastOmdbEvictionMs.set(now)
+            trimOmdbMemoryCache(maxEntries)
+        } else if ((now - lastEviction) >= OMDB_MEMORY_EVICTION_INTERVAL_MS &&
+            lastOmdbEvictionMs.compareAndSet(lastEviction, now)
+        ) {
+            evictExpiredOmdbMemoryCache()
+        }
+    }
+
+    internal fun omdbMemoryCacheSize(): Int = omdbMemoryCache.size
+
     fun clearOmdbMemoryCache() {
         omdbMemoryCache.clear()
+        lastOmdbEvictionMs.set(0L)
     }
 
     /**
@@ -824,7 +861,7 @@ class MetadataRepository(
         // 2. Durable L2 7-day Room cache check
         val cached = runCatching { omdbCacheDao.getByImdbId(cleanKey) }.getOrNull()
         if (cached != null && (now - cached.cachedAtMs) < OMDB_TTL_MS) {
-            omdbMemoryCache[cleanKey] = cached
+            putOmdbMemoryCache(cleanKey, cached)
             return@withContext cached to true
         }
 
@@ -859,13 +896,13 @@ class MetadataRepository(
                 plot = cleanOmdbField(response.plot),
                 cachedAtMs = now
             )
-            omdbMemoryCache[cleanKey] = entity
+            putOmdbMemoryCache(cleanKey, entity)
             runCatching { omdbCacheDao.upsert(entity) }
             // Also cache under actual episode imdbID if returned
             val returnedImdbId = cleanOmdbField(response.imdbId)
             if (returnedImdbId.startsWith("tt", true) && returnedImdbId != cleanKey) {
                 val aliasEntity = entity.copy(imdbId = returnedImdbId)
-                omdbMemoryCache[returnedImdbId] = aliasEntity
+                putOmdbMemoryCache(returnedImdbId, aliasEntity)
                 runCatching { omdbCacheDao.upsert(aliasEntity) }
             }
             return@withContext entity to false
@@ -1417,9 +1454,7 @@ class MetadataRepository(
         val runtimeMin = epDto?.runtime?.takeIf { it > 0 } ?: fallbackRuntime
 
         val existingEpEntity = runCatching {
-            watchProgressRepo.observeShowEpisodes(showMediaKey).first().firstOrNull {
-                it.seasonNumber == seasonNumber && it.episodeNumber == episodeNumber
-            }
+            watchProgressRepo.getEpisode(showMediaKey, seasonNumber, episodeNumber)
         }.getOrNull()
         val baseMilestones = EpisodeMilestoneTagger.computeFlags(
             seasonNumber = seasonNumber,
@@ -1451,11 +1486,9 @@ class MetadataRepository(
             )
         )
 
-        val epProgressEntity = runCatching {
-            watchProgressRepo.observeShowEpisodes(showMediaKey).first().firstOrNull {
-                it.seasonNumber == seasonNumber && it.episodeNumber == episodeNumber
-            }
-        }.getOrNull()
+        // Reuse the pre-read row directly: syncShowEpisodesMetadata with default preWatchedKeys
+        // strictly preserves isWatched, progress, lastWatchedAtMs, and milestone flags.
+        val epProgressEntity = existingEpEntity
 
         val progressFraction = when {
             epProgressEntity == null -> 0f
@@ -3276,6 +3309,7 @@ class MetadataRepository(
 
         val collected = LinkedHashMap<String, CuratedDiscoverItem>()
         val unfilteredTmdb = LinkedHashMap<String, CuratedDiscoverItem>()
+        val eligibleBases = LinkedHashMap<String, CuratedDiscoverItem>()
 
         if (isTmdbConfigured()) {
             if (includeTv) {
@@ -3331,7 +3365,7 @@ class MetadataRepository(
                                     todayIso = todayIso
                                 )
                             ) {
-                                collected.putIfAbsent(base.card.key, enrichDiscoverItemWithImdbAndTrailer(base))
+                                eligibleBases.putIfAbsent(base.card.key, base)
                             }
                         }
                     }
@@ -3381,10 +3415,26 @@ class MetadataRepository(
                                     todayIso = todayIso
                                 )
                             ) {
-                                collected.putIfAbsent(base.card.key, enrichDiscoverItemWithImdbAndTrailer(base))
+                                eligibleBases.putIfAbsent(base.card.key, base)
                             }
                         }
                     }
+                }
+            }
+
+            if (eligibleBases.isNotEmpty()) {
+                val sem = Semaphore(DISCOVER_ENRICHMENT_CONCURRENCY)
+                val enrichedItems = coroutineScope {
+                    eligibleBases.values.map { base ->
+                        async {
+                            sem.withPermit {
+                                enrichDiscoverItemWithImdbAndTrailer(base)
+                            }
+                        }
+                    }.awaitAll()
+                }
+                enrichedItems.forEach { enriched ->
+                    collected.putIfAbsent(enriched.card.key, enriched)
                 }
             }
         } else {
@@ -3429,24 +3479,39 @@ class MetadataRepository(
         catalogFallbackCards: List<EmberCard> = emptyList(),
         limit: Int = DEFAULT_DISCOVER_LIMIT
     ): List<CuratedDiscoverItem> = withContext(Dispatchers.IO) {
+        val targetLimit = limit.coerceAtLeast(1)
         val results = mutableListOf<CuratedDiscoverItem>()
         if (isTmdbConfigured()) {
             val nowPlaying = runCatching {
                 tmdbService.getNowPlayingMovies(page = 1, region = "US")
             }.getOrNull()?.results.orEmpty()
 
-            for (dto in nowPlaying) {
-                if (results.size >= limit.coerceAtLeast(1)) break
+            val baseCandidates = nowPlaying.mapNotNull { dto ->
                 val base = mapTmdbSearchItemToCurated(
                     dto = dto,
                     isShow = false,
                     categoryTag = DiscoverCategory.IN_THEATRES_NOW.label,
                     sourceReason = "In Theatres Now"
                 )
-                if (!CamVideoDetector.shouldInclude(base.isCam, hideCam)) continue
-                val enriched = enrichDiscoverItemWithImdbAndTrailer(base)
-                if (!CamVideoDetector.shouldInclude(enriched.isCam, hideCam)) continue
-                results += enriched
+                base.takeIf { CamVideoDetector.shouldInclude(it.isCam, hideCam) }
+            }
+
+            if (baseCandidates.isNotEmpty()) {
+                val sem = Semaphore(DISCOVER_ENRICHMENT_CONCURRENCY)
+                val enrichedCandidates = coroutineScope {
+                    baseCandidates.map { base ->
+                        async {
+                            sem.withPermit {
+                                enrichDiscoverItemWithImdbAndTrailer(base)
+                            }
+                        }
+                    }.awaitAll()
+                }
+                for (enriched in enrichedCandidates) {
+                    if (results.size >= targetLimit) break
+                    if (!CamVideoDetector.shouldInclude(enriched.isCam, hideCam)) continue
+                    results += enriched
+                }
             }
         }
         if (results.isNotEmpty()) return@withContext results
