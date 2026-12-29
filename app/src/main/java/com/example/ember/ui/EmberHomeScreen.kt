@@ -1809,7 +1809,7 @@ internal fun FixedHeroMetaChip(
     text: String,
     width: Dp,
     testTag: String,
-    height: Dp = 26.dp,
+    height: Dp = 16.dp,
     containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     borderColor: Color = MaterialTheme.colorScheme.outline.copy(alpha = 0.72f),
