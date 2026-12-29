@@ -134,7 +134,7 @@ object TrakrStyle {
     /** Standard control height inside top rows (`34.dp`), centered vertically inside `38.dp`. */
     val TopBarControlHeight: Dp = 34.dp
     /** Standard compact chip/button height for secondary rows and detail hero actions. */
-    val CompactChipHeight: Dp = 32.dp
+    val CompactChipHeight: Dp = 16.dp
     /** Standard horizontal page inset for top-level TV screens. */
     val ScreenHorizontalPadding: Dp = 14.dp
     /** Fixed hero height on Home & Discover (`192.dp` 2:3 poster + `6.dp` vertical padding). */
