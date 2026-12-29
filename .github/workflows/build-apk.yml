@@ -92,7 +92,7 @@ jobs:
       - name: Rename release APK
         run: |
           SRC_APK=$(ls app/build/outputs/apk/release/*.apk | head -n 1)
-          OUT_APK="app-vseetrakr-${VERSION_NAME}.apk"
+          OUT_APK="app-vseetrakr.apk"
           cp "$SRC_APK" "$OUT_APK"
           echo "OUT_APK=${OUT_APK}" >> "$GITHUB_ENV"
           ls -lh "$OUT_APK"
