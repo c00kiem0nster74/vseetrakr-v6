@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -86,9 +87,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -144,7 +148,9 @@ import com.example.ui.components.attachSafeFocusRequester
 import com.example.ui.components.computeRowStartIndexForPinning
 import com.example.ui.components.detectLazyGridColumns
 import com.example.ui.components.pinFocusedPosterRowIfClipped
+import com.example.ui.components.rememberAttachedFocusRequester
 import com.example.ui.components.requestAttachedFocusForKey
+import com.example.ui.components.safeDirectionalFocus
 import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
@@ -237,6 +243,7 @@ private data class HomeRailTab(
     val count: Int get() = if (isContinueWatching) continueWatchingItems.size else cards.size
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun EmberHomeScreen(
     state: EmberUiState,
@@ -792,6 +799,7 @@ fun EmberHomeScreen(
                 title = card.title,
                 isShow = card.isShow,
                 yearDisplay = card.year?.toString().orEmpty(),
+                contentRating = card.rated.orEmpty(),
                 imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
                 episodeCode = if (isCwEpisodeFallback && firstCw != null) {
                     EpisodeCodeFormatter.format(firstCw.seasonNumber ?: 1, firstCw.episodeNumber ?: 1)
@@ -819,7 +827,7 @@ fun EmberHomeScreen(
                 focusMode = focusMode,
                 originatingService = card.originatingService(),
                 genres = card.genres,
-                airedSeasonsCount = 0,
+                airedSeasonsCount = if (card.isShow) (card.seasons ?: 0) else 0,
                 nextEpisodeCode = fallbackNextEp,
                 unwatchedAvailableCount = fallbackUnwatched,
                 movieStatus = if (!card.isShow) {
@@ -844,168 +852,156 @@ fun EmberHomeScreen(
         }
     }
 
-    Column(
+    val keyEpisodeMilestoneLookup = remember(state.traktCalendar, state.discoverItems) {
+        HomeKeyEpisodeBadgeResolver.buildMilestoneLookup(
+            calendarEntries = state.traktCalendar,
+            discoverItems = state.discoverItems
+        )
+    }
+
+    val searchBarIdleRequester = rememberAttachedFocusRequester()
+
+    fun resolveRightGridTargetRequester(): FocusRequester? {
+        val targetKey = state.focusedHomeHero?.cardKey
+            ?: state.focusedHomeCard?.key
+            ?: activeTab?.let { tab ->
+                if (tab.isContinueWatching) tab.continueWatchingItems.firstOrNull()?.card?.key
+                else tab.cards.firstOrNull()?.key
+            }
+        return targetKey
+            ?.let { cardFocusRequesters[it] }
+            ?.takeIf { it.isAttached }
+            ?.requester
+            ?: activeTab?.let { tab ->
+                val firstKey = if (tab.isContinueWatching) {
+                    tab.continueWatchingItems.firstOrNull()?.card?.key
+                } else {
+                    tab.cards.firstOrNull()?.key
+                }
+                firstKey?.let { cardFocusRequesters[it] }?.takeIf { it.isAttached }?.requester
+            }
+    }
+
+    // Split Vertical Home Workspace (~60% Left Hero & Stacked Controls | ~40% Right 2-Column Vertical Poster List)
+    Row(
         modifier = modifier
             .fillMaxSize()
             .padding(
                 start = TrakrStyle.ScreenHorizontalPadding,
                 end = TrakrStyle.ScreenHorizontalPadding,
                 top = TrakrStyle.TopBarTopPadding,
-                bottom = 6.dp
+                bottom = 8.dp
             )
             .testTag("ember_home_screen"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. Top Header Row: Left-aligned bold focused title on one horizontal row with right-pinned Clock/Date pill
-        FocusedTitleTopHeaderRow(
-            title = resolvedHero?.title.orEmpty(),
-            fallbackTitle = if (activeMediaTypeKey == "movie") "Movies" else "Shows",
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // 2. Fixed Ambient Hero Info Zone (flush with poster bottom edge; identical geometry across Shows/Movies/Discover)
-        NaboFocusedHeroBanner(
-            hero = resolvedHero,
+        // LEFT COLUMN (~60%): Focused Hero Metadata, Progress Card & Stacked Controls + Full-Width Search
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(TrakrStyle.HeroBannerFixedHeight)
-        )
-
-        // 3. Single-Row Action / Filter Control Bar directly BELOW the Hero Zone
-        EmberSharedTopBar(
-            selectedMediaType = activeMediaTypeKey,
-            onSelectMediaType = { chosen ->
-                val normalized = if (chosen.equals("movie", ignoreCase = true) || chosen.equals("movies", ignoreCase = true)) {
-                    "movie"
-                } else {
-                    "show"
-                }
-                onUpdateFilters { it.copy(type = normalized) }
-            },
-            filters = homeFilters,
-            onOpenTraktFilters = onOpenTraktFilters,
-            isInlineAdvancedFiltersExpanded = isAdvancedFiltersExpanded,
-            onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
-            onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
-            onClearSort = { onUpdateFilters { it.clearSort() } },
-            searchQuery = state.query,
-            onSearchQueryChange = onQueryChange,
-            onVoiceMessage = onShowMessage,
-            onSubmitSearch = onSubmitSearch,
-            searchPlaceholder = "Search",
-            searchVoicePrompt = "Say a movie or TV show title",
-            onClearSearchWhenEmpty = {
-                if (state.filters.advancedFilterCount > 0) onResetFilters()
-            },
-            onResetFilters = onResetFilters,
-            onRefresh = onRefresh,
-            topBarTestTag = "ember_home_top_bar",
-            applyClockSafeArea = false,
-            leadingSlot = {
-                if (watchlistDropdownOptions.isNotEmpty()) {
-                    val activeLabel = activeTab?.let { tab ->
-                        if (tab.count > 0) "${tab.title} (${tab.count})" else tab.title
-                    } ?: "Lists"
-                    TrakrDropdownSelector(
-                        dialogTitle = "Select List",
-                        selectedLabel = activeLabel,
-                        options = watchlistDropdownOptions,
-                        selectedId = activeTab?.key,
-                        onSelect = { chosen ->
-                            hasManualRailChoiceForType = true
-                            selectedRailKey = chosen.id
-                            val matchedTab = railTabs.firstOrNull { it.key == chosen.id }
-                            if (matchedTab != null) {
-                                if (!matchedTab.isSearchResults) {
-                                    onSelectHomeRail(chosen.id)
-                                }
-                                if (matchedTab.isContinueWatching) {
-                                    matchedTab.continueWatchingItems.firstOrNull()?.let { onContinueWatchingFocused(it) }
-                                } else {
-                                    matchedTab.cards.firstOrNull()?.let { onCardFocused(it) }
-                                }
-                            }
-                        },
-                        leadingIcon = if (activeTab?.isContinueWatching == true) StyleKitIcons.vectorFor(StyleKitIconToken.TRAILER) else null,
-                        isHighlighted = true,
-                        height = TrakrStyle.TopBarControlHeight,
-                        shape = TrakrStyle.PillShape,
-                        triggerTestTag = "home_watchlist_dropdown_trigger",
-                        dialogTestTag = "home_watchlist_dropdown_dialog",
-                        optionTestTagPrefix = "home_rail_pill",
-                        focusRequester = watchlistDropdownFocusRequester,
-                        secondaryActionLabel = "Manage",
-                        secondaryActionTestTag = "select_list_manage_chip",
-                        onSecondaryAction = onOpenConfigureHomeWatchlists,
-                        modifier = Modifier
-                            .width(188.dp)
-                            .testTag("home_rail_selector_strip")
-                    )
-                }
-            },
-            showManageLists = false,
-            onOpenManageLists = onOpenManageLists,
-            manageListsTestTag = "home_manage_lists_button",
-            onSyncNow = null,
-            isSyncing = state.isCloudSyncing,
-            syncTestTag = "home_sync_now_button",
-            filterBadgeTestTag = "home_filter_count_badge",
-            showSortPicker = true,
-            sortTestTag = "home_sort_picker_button",
-            searchTriggerTestTag = "home_search_icon_button",
-            searchInputTestTag = "ember_search_input",
-            searchClearTestTag = "ember_search_clear_button",
-            searchMicTestTag = "ember_voice_search_button",
-            showRefreshButton = true,
-            isRefreshing = state.isCatalogLoading,
-            refreshTestTag = "ember_refresh_button",
-            refreshContentDescription = "Refresh catalog",
-            resolveDownFocusRequester = {
-                val targetKey = state.focusedHomeHero?.cardKey
-                    ?: state.focusedHomeCard?.key
-                    ?: activeTab?.let { tab ->
-                        if (tab.isContinueWatching) tab.continueWatchingItems.firstOrNull()?.card?.key
-                        else tab.cards.firstOrNull()?.key
-                    }
-                targetKey
-                    ?.let { cardFocusRequesters[it] }
-                    ?.takeIf { it.isAttached }
-                    ?.requester
-            },
-            suppressEntryFocus = activeHomeReturnTarget != null
-        )
-
-        if (isAdvancedFiltersExpanded) {
-            EmberBasicAndAdvancedFilterBar(
-                filters = state.filters,
-                facets = state.facets,
-                isAdvancedExpanded = true,
-                onToggleAdvanced = { isAdvancedFiltersExpanded = false },
-                onUpdateFilters = onUpdateFilters,
-                onResetFilters = onResetFilters,
-                showMediaPills = false,
-                showSliderButton = false,
-                showResetAction = false
-            )
-        }
-
-        if (state.isCatalogLoading) {
-            LinearProgressIndicator(
+                .weight(0.60f)
+                .fillMaxHeight()
+                .testTag("home_left_column"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HomeSplitHeroPanel(
+                hero = resolvedHero,
+                fallbackTitle = if (activeMediaTypeKey == "movie") "Movies" else "Shows",
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .height(2.5.dp)
             )
+
+            if (state.isCatalogLoading) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                )
+            }
+
+            val activeWatchlistLabel = activeTab?.let { tab ->
+                if (tab.count > 0) "${tab.title} (${tab.count})" else tab.title
+            } ?: "Lists"
+
+            HomeSplitControlsPanel(
+                watchlistDropdownOptions = watchlistDropdownOptions,
+                activeWatchlistId = activeTab?.key,
+                activeWatchlistLabel = activeWatchlistLabel,
+                activeWatchlistIsContinueWatching = activeTab?.isContinueWatching == true,
+                onSelectWatchlist = { chosen ->
+                    hasManualRailChoiceForType = true
+                    selectedRailKey = chosen.id
+                    val matchedTab = railTabs.firstOrNull { it.key == chosen.id }
+                    if (matchedTab != null) {
+                        if (!matchedTab.isSearchResults) {
+                            onSelectHomeRail(chosen.id)
+                        }
+                        if (matchedTab.isContinueWatching) {
+                            matchedTab.continueWatchingItems.firstOrNull()?.let { onContinueWatchingFocused(it) }
+                        } else {
+                            matchedTab.cards.firstOrNull()?.let { onCardFocused(it) }
+                        }
+                    }
+                },
+                onOpenConfigureHomeWatchlists = onOpenConfigureHomeWatchlists,
+                watchlistDropdownFocusRequester = watchlistDropdownFocusRequester,
+                selectedMediaType = activeMediaTypeKey,
+                onSelectMediaType = { normalized ->
+                    onUpdateFilters { it.copy(type = normalized) }
+                },
+                filters = homeFilters,
+                onOpenTraktFilters = onOpenTraktFilters,
+                isInlineAdvancedFiltersExpanded = isAdvancedFiltersExpanded,
+                onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
+                onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
+                onClearSort = { onUpdateFilters { it.clearSort() } },
+                onResetFilters = onResetFilters,
+                onRefresh = onRefresh,
+                isRefreshing = state.isCatalogLoading,
+                searchQuery = state.query,
+                onSearchQueryChange = onQueryChange,
+                onSubmitSearch = onSubmitSearch,
+                onVoiceMessage = onShowMessage,
+                resolveRightGridFocusRequester = { resolveRightGridTargetRequester() },
+                searchBarIdleRequester = searchBarIdleRequester,
+                suppressEntryFocus = activeHomeReturnTarget != null,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (isAdvancedFiltersExpanded) {
+                EmberBasicAndAdvancedFilterBar(
+                    filters = state.filters,
+                    facets = state.facets,
+                    isAdvancedExpanded = true,
+                    onToggleAdvanced = { isAdvancedFiltersExpanded = false },
+                    onUpdateFilters = onUpdateFilters,
+                    onResetFilters = onResetFilters,
+                    showMediaPills = false,
+                    showSliderButton = false,
+                    showResetAction = false
+                )
+            }
         }
 
-        // 4. Filtered Multi-Row Wrapped 2:3 Poster Grid (strictly capped at max 10 columns across)
+        // RIGHT COLUMN (~40%): 2-Column Vertical Poster List with top clearance below upper-right Date • Time clock pill
         Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
+                .weight(0.40f)
+                .fillMaxHeight()
+                .padding(top = TrakrStyle.TopBarHeight + 4.dp)
+                .focusProperties {
+                    enter = { direction ->
+                        if (direction == FocusDirection.Right) {
+                            resolveRightGridTargetRequester() ?: FocusRequester.Default
+                        } else {
+                            FocusRequester.Default
+                        }
+                    }
+                }
                 .focusGroup()
+                .testTag("home_right_column")
         ) {
             val currentTab = activeTab
-            val posterScale = LocalPosterScale.current
 
             when {
                 currentTab == null -> {
@@ -1044,7 +1040,7 @@ fun EmberHomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(top = 12.dp),
+                            .padding(top = 8.dp),
                         contentAlignment = Alignment.TopStart
                     ) {
                         Surface(
@@ -1081,7 +1077,8 @@ fun EmberHomeScreen(
                                         "No titles currently in ${currentTab.title}."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                             if (state.query.isNotBlank() || state.filters.advancedFilterCount > 0) {
                                 OutlinedButton(
@@ -1104,7 +1101,8 @@ fun EmberHomeScreen(
                         currentTab.continueWatchingItems,
                         state.unwatchedEpisodeCounts,
                         state.movieProgressMap,
-                        watchlistKeys
+                        watchlistKeys,
+                        keyEpisodeMilestoneLookup
                     ) {
                         if (!currentTab.isContinueWatching) emptyList()
                         else currentTab.continueWatchingItems.mapIndexed { idx, item ->
@@ -1124,7 +1122,12 @@ fun EmberHomeScreen(
                                     queuedContinueWatching = item,
                                     fallbackCategory = "Continue Watching"
                                 ),
-                                isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys
+                                isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
+                                keyEpisodeBadge = HomeKeyEpisodeBadgeResolver.resolveForCard(
+                                    card = item.card,
+                                    continueWatchingItem = item,
+                                    milestoneLookup = keyEpisodeMilestoneLookup
+                                )
                             )
                         }
                     }
@@ -1137,7 +1140,8 @@ fun EmberHomeScreen(
                         state.unwatchedEpisodeCounts,
                         state.movieProgressMap,
                         watchedKeys,
-                        watchlistKeys
+                        watchlistKeys,
+                        keyEpisodeMilestoneLookup
                     ) {
                         if (currentTab.isContinueWatching) emptyList()
                         else currentTab.cards.mapIndexed { idx, card ->
@@ -1157,7 +1161,12 @@ fun EmberHomeScreen(
                                     fallbackCategory = currentTab.title
                                 ),
                                 isWatched = mediaKey in watchedKeys || card.key in watchedKeys,
-                                isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys
+                                isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys,
+                                keyEpisodeBadge = HomeKeyEpisodeBadgeResolver.resolveForCard(
+                                    card = card,
+                                    continueWatchingItem = matchedCw,
+                                    milestoneLookup = keyEpisodeMilestoneLookup
+                                )
                             )
                         }
                     }
@@ -1182,7 +1191,7 @@ fun EmberHomeScreen(
                     LaunchedEffect(pendingPostLoadFocusIndex, displayedItemKeys.size) {
                         val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
                         if (targetIndex < 0 || targetIndex >= displayedItemKeys.size) return@LaunchedEffect
-                        val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                        val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
                         val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
                         runCatching { gridState.scrollToItem(rowStart) }
                         if (currentTab.isContinueWatching && targetIndex < displayedCwItems.size) {
@@ -1207,16 +1216,19 @@ fun EmberHomeScreen(
                         pendingPostLoadFocusIndex = null
                     }
 
+                    val leftReturnFromCol0Modifier = Modifier.safeDirectionalFocus(
+                        leftTarget = {
+                            searchBarIdleRequester.takeIf { it.isAttached }?.requester
+                                ?: watchlistDropdownFocusRequester
+                        }
+                    )
+
                     LazyVerticalGrid(
                         state = gridState,
-                        columns = UiScalingConfig.cappedPosterGridCells(
-                            legacyBaseDp = 72.dp,
-                            posterScale = posterScale,
-                            maxColumns = UiScalingConfig.MAX_GRID_COLUMNS
-                        ),
+                        columns = GridCells.Fixed(2),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 140.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 36.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .focusGroup()
@@ -1232,17 +1244,17 @@ fun EmberHomeScreen(
                                 val cardRequester = remember(item.card.key) {
                                     cardFocusRequesters.getOrPut(item.card.key) { AttachedFocusRequester() }
                                 }
+                                val colLeftMod = if (prepared.index % 2 == 0) leftReturnFromCol0Modifier else Modifier
                                 Box(modifier = Modifier.testTag("cw_item_${item.card.key}")) {
-                                    EmberPosterCard(
+                                    HomeSplitPosterListCard(
                                         card = item.card,
-                                        modifier = Modifier.attachSafeFocusRequester(cardRequester),
-                                        subtitleOverride = prepared.subtitleOverride,
-                                        unwatchedCount = prepared.unwatchedCount,
+                                        modifier = Modifier
+                                            .attachSafeFocusRequester(cardRequester)
+                                            .then(colLeftMod),
                                         progressFraction = prepared.progressFraction,
                                         isWatched = false,
                                         isInWatchlist = prepared.isInWatchlist,
-                                        compact = true,
-                                        landscapeMode = false,
+                                        keyEpisodeBadge = prepared.keyEpisodeBadge,
                                         onFocused = {
                                             onContinueWatchingFocused(item)
                                             coroutineScope.launch {
@@ -1276,7 +1288,7 @@ fun EmberHomeScreen(
                                     key = "home_cw_load_more_footer",
                                     span = { GridItemSpan(maxLineSpan) }
                                 ) {
-                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
                                     val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
                                         currentCount = displayedCwItems.size,
                                         columns = liveCols
@@ -1305,16 +1317,16 @@ fun EmberHomeScreen(
                                 val cardRequester = remember(card.key) {
                                     cardFocusRequesters.getOrPut(card.key) { AttachedFocusRequester() }
                                 }
-                                EmberPosterCard(
+                                val colLeftMod = if (prepared.index % 2 == 0) leftReturnFromCol0Modifier else Modifier
+                                HomeSplitPosterListCard(
                                     card = card,
-                                    modifier = Modifier.attachSafeFocusRequester(cardRequester),
-                                    subtitleOverride = prepared.subtitleOverride,
-                                    unwatchedCount = prepared.unwatchedCount,
+                                    modifier = Modifier
+                                        .attachSafeFocusRequester(cardRequester)
+                                        .then(colLeftMod),
                                     progressFraction = prepared.progressFraction,
                                     isWatched = prepared.isWatched,
                                     isInWatchlist = prepared.isInWatchlist,
-                                    compact = true,
-                                    landscapeMode = false,
+                                    keyEpisodeBadge = prepared.keyEpisodeBadge,
                                     onFocused = {
                                         onCardFocused(card)
                                         coroutineScope.launch {
@@ -1348,7 +1360,7 @@ fun EmberHomeScreen(
                                     key = "home_full_catalog_load_more_footer",
                                     span = { GridItemSpan(maxLineSpan) }
                                 ) {
-                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
                                     val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
                                         currentCount = displayedTabCards.size,
                                         columns = liveCols
@@ -1373,7 +1385,7 @@ fun EmberHomeScreen(
                                     key = "home_search_load_more_footer",
                                     span = { GridItemSpan(maxLineSpan) }
                                 ) {
-                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
                                     val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
                                         currentCount = displayedTabCards.size,
                                         columns = liveCols
@@ -1395,7 +1407,7 @@ fun EmberHomeScreen(
                                     key = "home_list_load_more_footer_${currentTab.key}",
                                     span = { GridItemSpan(maxLineSpan) }
                                 ) {
-                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 6)
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
                                     val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
                                         currentCount = displayedTabCards.size,
                                         columns = liveCols
@@ -2226,7 +2238,8 @@ private data class PreparedHomeCwItem(
     val unwatchedCount: Int,
     val progressFraction: Float,
     val subtitleOverride: String?,
-    val isInWatchlist: Boolean
+    val isInWatchlist: Boolean,
+    val keyEpisodeBadge: String? = null
 )
 
 private data class PreparedHomePosterItem(
@@ -2237,5 +2250,6 @@ private data class PreparedHomePosterItem(
     val progressFraction: Float,
     val subtitleOverride: String?,
     val isWatched: Boolean,
-    val isInWatchlist: Boolean
+    val isInWatchlist: Boolean,
+    val keyEpisodeBadge: String? = null
 )
