@@ -912,6 +912,11 @@ fun EmberAppRoot(
         val isInContinueWatching = state.continueWatchingItems.any {
             it.card.toProgressMediaKey() == mediaKey || it.card.key == selectedCard.key
         }
+        val matchedDiscoverItem = state.discoverItems.firstOrNull { it.card.key == selectedCard.key }
+        val roomHasCard = (selectedCard.tmdbId to selectedCard.isShow) in state.roomVodAvailabilityKeys
+        val resolvedHasHeatVod = matchedDiscoverItem?.hasHeatVod
+            ?: (selectedCard.availableOnVseeBox || roomHasCard)
+        val resolvedHasVodUltra = matchedDiscoverItem?.hasVodUltra ?: false
         GlobalWatchlistQuickActionDialog(
             card = selectedCard,
             isWatched = isWatched,
@@ -919,6 +924,9 @@ fun EmberAppRoot(
             watchlistCount = if (watchlistCount > 0) watchlistCount else if (isInWatchlist) 1 else 0,
             isInContinueWatching = isInContinueWatching,
             unifiedWatchlists = modalWatchlistsForGlobalPicker,
+            showPlayAction = true,
+            hasHeatVod = resolvedHasHeatVod,
+            hasVodUltra = resolvedHasVodUltra,
             onToggleDefaultWatchlist = {
                 globalQuickActionCard = null
                 globalWatchlistPickerCard = selectedCard
@@ -926,6 +934,16 @@ fun EmberAppRoot(
             onMarkWatched = {
                 globalQuickActionCard = null
                 viewModel.toggleCardWatchedFromQuickMenu(selectedCard)
+                viewModel.restoreFocusAfterLongPress()
+            },
+            onWatchHeatVod = {
+                globalQuickActionCard = null
+                viewModel.quickLaunchOnHeatVod(selectedCard)
+                viewModel.restoreFocusAfterLongPress()
+            },
+            onWatchVodUltra = {
+                globalQuickActionCard = null
+                viewModel.quickLaunchOnVodUltra(selectedCard)
                 viewModel.restoreFocusAfterLongPress()
             },
             onResumeContinueWatching = if (isInContinueWatching) {

@@ -54,11 +54,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ember.EmberCard
+import com.example.ember.PlayTarget
 import com.example.ember.UnifiedWatchlistSummary
+import com.example.ember.VodAvailability
 import com.example.ui.BrandEmblemRole
 import com.example.ui.StyleKitEmblem
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
+import com.example.ui.components.VodPlayActionButton
 import com.example.ui.components.tvFocusBorderOverlay
 import com.example.ui.components.safeRequestFocus
 import com.example.ui.components.safeRequestFocusAfterFrame
@@ -151,7 +154,10 @@ fun GlobalWatchlistQuickActionDialog(
     isInContinueWatching: Boolean = false,
     onResumeContinueWatching: (() -> Unit)? = null,
     onRemoveFromContinueWatching: () -> Unit = {},
-    watchlistCount: Int = if (isInWatchlist) 1 else 0
+    watchlistCount: Int = if (isInWatchlist) 1 else 0,
+    showPlayAction: Boolean = false,
+    hasHeatVod: Boolean = card.availableOnVseeBox || !card.isCam,
+    hasVodUltra: Boolean = false
 ) {
     val neutralFocusRequester = remember { FocusRequester() }
     val firstOptionFocusRequester = remember { FocusRequester() }
@@ -294,6 +300,30 @@ fun GlobalWatchlistQuickActionDialog(
                                 showFocusHighlight = hasUserDpadInput,
                                 testTag = "quick_action_remove_continue_watching",
                                 onClick = onRemoveFromContinueWatching
+                            )
+                        }
+                    }
+
+                    if (showPlayAction) {
+                        item(key = "quick_resolved_play_action") {
+                            val resolvedPlayTarget = remember(hasHeatVod, hasVodUltra) {
+                                VodAvailability.resolvePlayTarget(
+                                    hasHeatVod = hasHeatVod,
+                                    hasVodUltra = hasVodUltra
+                                )
+                            }
+                            VodPlayActionButton(
+                                playTarget = resolvedPlayTarget,
+                                height = 46.dp,
+                                testTag = "quick_action_play",
+                                modifier = Modifier.fillMaxWidth(),
+                                onPlay = { target ->
+                                    when (target) {
+                                        PlayTarget.HEAT_VOD -> onWatchHeatVod()
+                                        PlayTarget.VOD_ULTRA -> onWatchVodUltra()
+                                        PlayTarget.UNAVAILABLE -> Unit
+                                    }
+                                }
                             )
                         }
                     }

@@ -294,13 +294,14 @@ fun EmberSharedTopBar(
                 modifier = downModifier
             )
 
-            // Refresh circular icon button (shown on Home, omitted on Discover)
+            // Refresh circular icon button with crisp white icon tint matching Mic tint
             if (showRefreshButton) {
                 TrakrIconOnlyChip(
                     iconToken = TrakrIconToken.REFRESH,
                     contentDescription = refreshContentDescription,
                     onClick = onRefresh,
                     isLoading = isRefreshing,
+                    contentColor = Color.White,
                     testTag = refreshTestTag,
                     modifier = downModifier
                 )
