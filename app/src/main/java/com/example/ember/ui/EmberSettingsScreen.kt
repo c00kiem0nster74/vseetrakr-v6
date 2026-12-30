@@ -234,14 +234,10 @@ fun EmberSettingsScreen(
     val hubListState = rememberLazyListState()
     val checkUpdatesFocusRequester = remember { FocusRequester() }
     val categoryFocusRequesters = remember {
-        mapOf(
-            SettingsSubPage.MODULES_AND_SYNC to FocusRequester(),
-            SettingsSubPage.ACCOUNT_AND_PROFILES to FocusRequester(),
-            SettingsSubPage.PLAYBACK_AND_AUTOPILOT to FocusRequester(),
-            SettingsSubPage.DISPLAY_AND_SCALING to FocusRequester(),
-            SettingsSubPage.ABOUT to FocusRequester()
-        )
+        SettingsSubPage.entries.associateWith { FocusRequester() }
     }
+    fun categoryFocusRequesterFor(page: SettingsSubPage): FocusRequester =
+        categoryFocusRequesters[page] ?: checkUpdatesFocusRequester
 
     var activeSubPage by remember {
         mutableStateOf(
@@ -521,7 +517,7 @@ fun EmberSettingsScreen(
                             activeSubPage = SettingsSubPage.MODULES_AND_SYNC
                         },
                         modifier = Modifier
-                            .focusRequester(categoryFocusRequesters.getValue(SettingsSubPage.MODULES_AND_SYNC))
+                            .focusRequester(categoryFocusRequesterFor(SettingsSubPage.MODULES_AND_SYNC))
                             .testTag("settings_cat_modules_sync")
                     )
                 }
@@ -539,7 +535,7 @@ fun EmberSettingsScreen(
                             activeSubPage = SettingsSubPage.ACCOUNT_AND_PROFILES
                         },
                         modifier = Modifier
-                            .focusRequester(categoryFocusRequesters.getValue(SettingsSubPage.ACCOUNT_AND_PROFILES))
+                            .focusRequester(categoryFocusRequesterFor(SettingsSubPage.ACCOUNT_AND_PROFILES))
                             .testTag("settings_cat_account_profiles")
                     )
                 }
@@ -557,7 +553,7 @@ fun EmberSettingsScreen(
                             activeSubPage = SettingsSubPage.PLAYBACK_AND_AUTOPILOT
                         },
                         modifier = Modifier
-                            .focusRequester(categoryFocusRequesters.getValue(SettingsSubPage.PLAYBACK_AND_AUTOPILOT))
+                            .focusRequester(categoryFocusRequesterFor(SettingsSubPage.PLAYBACK_AND_AUTOPILOT))
                             .testTag("settings_cat_playback_autopilot")
                     )
                 }
@@ -575,7 +571,7 @@ fun EmberSettingsScreen(
                             activeSubPage = SettingsSubPage.DISPLAY_AND_SCALING
                         },
                         modifier = Modifier
-                            .focusRequester(categoryFocusRequesters.getValue(SettingsSubPage.DISPLAY_AND_SCALING))
+                            .focusRequester(categoryFocusRequesterFor(SettingsSubPage.DISPLAY_AND_SCALING))
                             .testTag("settings_cat_display_scaling")
                     )
                 }
@@ -593,7 +589,7 @@ fun EmberSettingsScreen(
                             activeSubPage = SettingsSubPage.ABOUT
                         },
                         modifier = Modifier
-                            .focusRequester(categoryFocusRequesters.getValue(SettingsSubPage.ABOUT))
+                            .focusRequester(categoryFocusRequesterFor(SettingsSubPage.ABOUT))
                             .testTag("settings_cat_about")
                     )
                 }
@@ -612,7 +608,7 @@ fun EmberSettingsScreen(
                                 activeSubPage = SettingsSubPage.ERROR_LOG
                             },
                             modifier = Modifier
-                                .focusRequester(categoryFocusRequesters.getValue(SettingsSubPage.ERROR_LOG))
+                                .focusRequester(categoryFocusRequesterFor(SettingsSubPage.ERROR_LOG))
                                 .testTag("settings_cat_error_log")
                         )
                     }

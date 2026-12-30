@@ -869,7 +869,10 @@ fun TrakrDropdownSelector(
     focusRequester: FocusRequester? = null,
     secondaryActionLabel: String? = null,
     secondaryActionTestTag: String = "trakr_dropdown_secondary_action",
-    onSecondaryAction: (() -> Unit)? = null
+    onSecondaryAction: (() -> Unit)? = null,
+    dialogMessage: String? = null,
+    dialogMessageTestTag: String = "trakr_dropdown_dialog_message",
+    hideOptionChipsInDialog: Boolean = false
 ) {
     var expanded by remember { mutableStateOf(false) }
     val triggerInteraction = remember { MutableInteractionSource() }
@@ -878,7 +881,7 @@ fun TrakrDropdownSelector(
     com.example.ember.ui.UnscaledChipScope {
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             Surface(
-                onClick = { if (options.isNotEmpty()) expanded = true },
+                onClick = { if (options.isNotEmpty() || !dialogMessage.isNullOrBlank()) expanded = true },
                 interactionSource = triggerInteraction,
                 shape = shape,
                 color = if (isHighlighted) {
@@ -937,14 +940,20 @@ fun TrakrDropdownSelector(
 
     if (expanded) {
         BackHandler(enabled = true) { expanded = false }
+        val showOptionChips = !hideOptionChipsInDialog && options.isNotEmpty()
         val optionFocusRequesters = remember(options) {
             options.associate { it.id to FocusRequester() }
         }
-        LaunchedEffect(expanded) {
-            val targetId = selectedId?.takeIf { id -> options.any { it.id == id } }
-                ?: options.firstOrNull()?.id
-            if (targetId != null) {
-                optionFocusRequesters[targetId].safeRequestFocusAfterFrame()
+        val closeButtonFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(expanded, showOptionChips) {
+            if (showOptionChips) {
+                val targetId = selectedId?.takeIf { id -> options.any { it.id == id } }
+                    ?: options.firstOrNull()?.id
+                if (targetId != null) {
+                    optionFocusRequesters[targetId].safeRequestFocusAfterFrame()
+                }
+            } else {
+                closeButtonFocusRequester.safeRequestFocusAfterFrame()
             }
         }
 
@@ -962,14 +971,29 @@ fun TrakrDropdownSelector(
                 )
             },
             text = {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .focusGroup()
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(options, key = { it.id }) { option ->
+                    if (!dialogMessage.isNullOrBlank()) {
+                        Text(
+                            text = dialogMessage,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag(dialogMessageTestTag)
+                        )
+                    }
+                    if (showOptionChips) {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .focusGroup()
+                        ) {
+                            items(options, key = { it.id }) { option ->
                         val isSelected = option.id == selectedId
                         val rowInteraction = remember { MutableInteractionSource() }
                         val rowFocused by rowInteraction.collectIsFocusedAsState()
@@ -1061,6 +1085,8 @@ fun TrakrDropdownSelector(
                             }
                         }
                     }
+                        }
+                    }
                 }
             },
             dismissButton = if (!secondaryActionLabel.isNullOrBlank() && onSecondaryAction != null) {
@@ -1109,6 +1135,7 @@ fun TrakrDropdownSelector(
                         shape = TrakrStyle.ChipShape,
                         modifier = Modifier
                             .heightIn(min = 40.dp)
+                            .focusRequester(closeButtonFocusRequester)
                             .tvSelectionOutline(shape = TrakrStyle.ChipShape, focusScale = 1.0f)
                     ) {
                         Text("Close")

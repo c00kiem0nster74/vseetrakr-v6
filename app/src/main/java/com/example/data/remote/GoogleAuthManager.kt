@@ -122,7 +122,9 @@ class GoogleAuthManager(
     private val credentialFetcher: suspend (Activity, GetCredentialRequest) -> androidx.credentials.GetCredentialResponse =
         { activity, request -> CredentialManager.create(activity).getCredential(activity, request) },
     private val webClientIdProvider: (Context) -> String? =
-        { ctx -> com.example.auth.resolveDefaultWebClientId(ctx) }
+        { ctx -> com.example.auth.resolveDefaultWebClientId(ctx) },
+    private val authProvider: (Context?) -> FirebaseAuth? =
+        { ctx -> auth ?: com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(ctx) }
 ) {
     companion object {
         private const val TAG = "GoogleAuthManager"
@@ -212,8 +214,14 @@ class GoogleAuthManager(
         )
     }
 
+    private fun resolveAuth(context: Context? = null): FirebaseAuth? =
+        runCatching { authProvider(context) }.getOrNull()
+
     val currentUser: GoogleUserSummary?
-        get() = runCatching { auth?.currentUser?.let { toUserSummary(it) } }.getOrNull()
+        get() = runCatching { resolveAuth()?.currentUser?.let { toUserSummary(it) } }.getOrNull()
+
+    fun currentUserFor(context: Context?): GoogleUserSummary? =
+        runCatching { resolveAuth(context)?.currentUser?.let { toUserSummary(it) } }.getOrNull()
 
     fun isDeviceFlowConfigured(): Boolean {
         val id = tvClientIdProvider().trim()
@@ -223,8 +231,8 @@ class GoogleAuthManager(
     /**
      * Checks if a previous Firebase browser OAuth sign-in finished while the Activity was recreated.
      */
-    suspend fun checkPendingWebAuthResult(): GoogleUserSummary? {
-        val firebaseAuth = auth ?: return null
+    suspend fun checkPendingWebAuthResult(context: Context? = null): GoogleUserSummary? {
+        val firebaseAuth = resolveAuth(context) ?: return null
         runCatching { firebaseAuth.currentUser }.getOrNull()?.let { return toUserSummary(it) }
         return try {
             val pending = firebaseAuth.pendingAuthResult?.awaitResult()
@@ -243,11 +251,12 @@ class GoogleAuthManager(
      * Never shows an intrusive prompt on TV launch.
      */
     suspend fun trySilentSignIn(activityContext: Context): GoogleUserSummary? {
-        checkPendingWebAuthResult()?.let { return it }
-        val webClientId = com.example.auth.resolveDefaultWebClientId(activityContext).orEmpty()
+        checkPendingWebAuthResult(activityContext)?.let { return it }
+        val webClientId = webClientIdProvider(activityContext).orEmpty()
         if (webClientId.isBlank()) return null
 
         return try {
+            val credentialContext: Context = activityContext.findActivityOrNull() ?: activityContext
             val googleIdOption = GetGoogleIdOption.Builder()
                 .setServerClientId(webClientId)
                 .setFilterByAuthorizedAccounts(true)
@@ -256,9 +265,9 @@ class GoogleAuthManager(
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(googleIdOption)
                 .build()
-            val response = CredentialManager.create(activityContext).getCredential(activityContext, request)
+            val response = CredentialManager.create(credentialContext).getCredential(credentialContext, request)
             val idToken = extractGoogleIdToken(response.credential) ?: return null
-            signInFirebaseWithTokens(idToken = idToken, accessToken = null)
+            signInFirebaseWithTokens(idToken = idToken, accessToken = null, context = activityContext).getOrNull()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Throwable) {
@@ -275,7 +284,7 @@ class GoogleAuthManager(
      */
     suspend fun signInWithCredentialManager(activityContext: Context): GoogleSignInResult {
         logAuth("Starting Credential Manager Google Sign-In")
-        checkPendingWebAuthResult()?.let {
+        checkPendingWebAuthResult(activityContext)?.let {
             logAuth("Resumed pending Firebase web auth session for ${it.email.ifBlank { it.uid }}")
             return GoogleSignInResult.Success(it)
         }
@@ -285,6 +294,11 @@ class GoogleAuthManager(
         logAuth("PlayServicesLimited=$playLimited, webClientIdPresent=${webClientId.isNotBlank()}, deviceFlowConfigured=${isDeviceFlowConfigured()}")
         if (webClientId.isBlank()) {
             logAuth("Error: default_web_client_id is blank/missing in build resources")
+            com.example.diagnostics.ErrorLogStore.recordError(
+                category = "GOOGLE_AUTH",
+                message = "default_web_client_id missing from build resources",
+                context = "GoogleAuthManager.signInWithCredentialManager"
+            )
             return GoogleSignInResult.Error(
                 "Google Sign-In client ID is missing in this build. Use Manual / Browser Sign-In or TV QR Sign-In instead."
             )
@@ -313,14 +327,21 @@ class GoogleAuthManager(
                 )
             }
             logAuth("Received Google ID token; exchanging with FirebaseAuth…")
-            val user = signInFirebaseWithTokens(idToken = idToken, accessToken = null)
+            val exchangeResult = signInFirebaseWithTokens(
+                idToken = idToken,
+                accessToken = null,
+                context = activityContext
+            )
+            val user = exchangeResult.getOrNull()
             if (user != null) {
                 logAuth("Sign-In succeeded via CredentialManager (${user.email.ifBlank { user.uid }})")
                 GoogleSignInResult.Success(user)
             } else {
-                logAuth("Error: FirebaseAuth rejected or failed to verify Google ID token")
+                val failureMsg = exchangeResult.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
+                logAuth("Error: FirebaseAuth rejected or failed to verify Google ID token (${failureMsg ?: "unknown"})")
                 GoogleSignInResult.Error(
-                    "Firebase could not verify the Google account token. Please retry or use Manual / Browser Sign-In."
+                    failureMsg?.let { "Firebase could not verify the Google account token ($it). Retry or use Manual / Browser Sign-In." }
+                        ?: "Firebase could not verify the Google account token. Please retry or use Manual / Browser Sign-In."
                 )
             }
         } catch (e: CancellationException) {
@@ -353,13 +374,37 @@ class GoogleAuthManager(
             Log.w(TAG, "CredentialManager failed on TV: ${e.message}")
             val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message ?: e.type
             logAuth("Error (GetCredentialException/${e.type}): $detail")
-            GoogleSignInResult.Error(
-                e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
-                    ?: "Google account picker could not complete. Retry or select Manual / Browser Sign-In."
+            com.example.diagnostics.ErrorLogStore.recordError(
+                category = "GOOGLE_AUTH",
+                message = "CredentialManager GetCredentialException: $detail",
+                context = "GoogleAuthManager.signInWithCredentialManager",
+                throwable = e
             )
+            if (detail.contains("28444") ||
+                detail.contains("28436") ||
+                detail.contains("10:") ||
+                detail.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+                detail.contains("Cannot find a matching credential", ignoreCase = true)
+            ) {
+                buildFallbackResult(
+                    reason = "Google Play Services account picker could not verify this build ($detail). Use Google Browser sign-in below.",
+                    isPlayServicesLimited = playLimited
+                )
+            } else {
+                GoogleSignInResult.Error(
+                    e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+                        ?: "Google account picker could not complete. Retry or select Manual / Browser Sign-In."
+                )
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Unexpected CredentialManager error: ${t.message}")
             logAuth("Error (${t.javaClass.simpleName}): ${t.localizedMessage ?: "unexpected failure"}")
+            com.example.diagnostics.ErrorLogStore.recordError(
+                category = "GOOGLE_AUTH",
+                message = "Unexpected CredentialManager error",
+                context = "GoogleAuthManager.signInWithCredentialManager",
+                throwable = t
+            )
             GoogleSignInResult.Error(
                 t.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: "Google Sign-In encountered an error. Retry or select Manual / Browser Sign-In."
@@ -377,7 +422,7 @@ class GoogleAuthManager(
         emailHint: String? = null
     ): GoogleSignInResult {
         logAuth("Starting Firebase Web OAuth Google Sign-In (emailHintProvided=${!emailHint.isNullOrBlank()})")
-        checkPendingWebAuthResult()?.let {
+        checkPendingWebAuthResult(activityContext)?.let {
             logAuth("Resumed pending Web OAuth session (${it.email.ifBlank { it.uid }})")
             return GoogleSignInResult.Success(it)
         }
@@ -400,9 +445,14 @@ class GoogleAuthManager(
             providerBuilder.addCustomParameter("login_hint", cleanEmail)
         }
 
-        val firebaseAuth = auth
+        val firebaseAuth = resolveAuth(activityContext)
         if (firebaseAuth == null) {
             logAuth("Error: FirebaseAuth instance unavailable in build")
+            com.example.diagnostics.ErrorLogStore.recordError(
+                category = "GOOGLE_AUTH",
+                message = "FirebaseAuth unavailable during Web OAuth",
+                context = "GoogleAuthManager.signInWithWebOAuth"
+            )
             return GoogleSignInResult.Error("Cloud sync is not configured in this build. Local Room storage remains active.")
         }
 
@@ -432,6 +482,12 @@ class GoogleAuthManager(
                 GoogleSignInResult.Cancelled
             } else {
                 logAuth("Error (Web OAuth ${t.javaClass.simpleName}): ${raw.ifBlank { "unknown error" }}")
+                com.example.diagnostics.ErrorLogStore.recordError(
+                    category = "GOOGLE_AUTH",
+                    message = "Web OAuth sign-in failed",
+                    context = "GoogleAuthManager.signInWithWebOAuth",
+                    throwable = t
+                )
                 GoogleSignInResult.Error(
                     raw.ifBlank {
                         "Browser sign-in could not complete. Verify internet connectivity and a TV browser, or add a Google account in TV Settings."
@@ -561,11 +617,16 @@ class GoogleAuthManager(
                     if (idToken == null && accessToken == null) {
                         return@withContext GoogleDevicePollResult.Error("Google token response contained no ID or access token.")
                     }
-                    val user = signInFirebaseWithTokens(idToken = idToken, accessToken = accessToken)
+                    val exchange = signInFirebaseWithTokens(idToken = idToken, accessToken = accessToken)
+                    val user = exchange.getOrNull()
                     if (user != null) {
                         GoogleDevicePollResult.Authorized(user)
                     } else {
-                        GoogleDevicePollResult.Error("Firebase rejected the Google TV token. Verify the TV OAuth Client ID is listed in Firebase Auth Google provider.")
+                        val reason = exchange.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
+                        GoogleDevicePollResult.Error(
+                            reason?.let { "Firebase rejected the Google TV token ($it). Verify the TV OAuth Client ID is listed in Firebase Auth Google provider." }
+                                ?: "Firebase rejected the Google TV token. Verify the TV OAuth Client ID is listed in Firebase Auth Google provider."
+                        )
                     }
                 } else {
                     when (json.optString("error").lowercase()) {
@@ -596,7 +657,7 @@ class GoogleAuthManager(
             CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
         }
         runCatching {
-            auth?.signOut()
+            resolveAuth(context)?.signOut()
         }
     }
 
@@ -612,27 +673,37 @@ class GoogleAuthManager(
 
     private suspend fun signInFirebaseWithTokens(
         idToken: String?,
-        accessToken: String?
-    ): GoogleUserSummary? {
-        val firebaseAuth = auth
+        accessToken: String?,
+        context: Context? = null
+    ): Result<GoogleUserSummary> {
+        val firebaseAuth = resolveAuth(context)
         if (firebaseAuth == null) {
             logAuth("Error: FirebaseAuth is null during token exchange")
-            return null
+            com.example.diagnostics.ErrorLogStore.recordError(
+                category = "GOOGLE_AUTH",
+                message = "FirebaseAuth unavailable during Google ID token exchange",
+                context = "GoogleAuthManager.signInFirebaseWithTokens"
+            )
+            return Result.failure(IllegalStateException("FirebaseAuth is not initialized in this build"))
         }
         return runCatching {
             val firebaseCred = GoogleAuthProvider.getCredential(idToken, accessToken)
             val result = firebaseAuth.signInWithCredential(firebaseCred).awaitResult()
-            result?.user?.let { toUserSummary(it) }
+            val firebaseUser = result?.user ?: firebaseAuth.currentUser
+                ?: throw IllegalStateException("FirebaseAuth returned no active user")
+            toUserSummary(firebaseUser)
         }.onSuccess { user ->
-            if (user != null) {
-                logAuth("FirebaseAuth signInWithCredential succeeded (uid=${user.uid.take(8)}…)")
-            } else {
-                logAuth("Error: FirebaseAuth signInWithCredential returned null user")
-            }
-        }.onFailure {
-            Log.w(TAG, "Firebase Google credential sign-in failed: ${it.message}")
-            logAuth("Error: FirebaseAuth token exchange failed (${it.javaClass.simpleName}): ${it.message ?: "unknown"}")
-        }.getOrNull()
+            logAuth("FirebaseAuth signInWithCredential succeeded (uid=${user.uid.take(8)}…)")
+        }.onFailure { err ->
+            Log.w(TAG, "Firebase Google credential sign-in failed: ${err.message}")
+            logAuth("Error: FirebaseAuth token exchange failed (${err.javaClass.simpleName}): ${err.message ?: "unknown"}")
+            com.example.diagnostics.ErrorLogStore.recordError(
+                category = "GOOGLE_AUTH",
+                message = "FirebaseAuth token exchange failed",
+                context = "GoogleAuthManager.signInFirebaseWithTokens",
+                throwable = err
+            )
+        }
     }
 }
 

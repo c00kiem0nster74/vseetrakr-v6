@@ -995,6 +995,7 @@ internal fun HomeSplitControlsPanel(
     showManageAction: Boolean = true,
     watchlistHelperText: String? = null,
     watchlistHelperTextTestTag: String = "home_continue_watching_helper_text",
+    hideWatchlistOptionChipsInDialog: Boolean = false,
     watchlistLeadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     watchlistDialogTitle: String = "Select List",
     watchlistTriggerTestTag: String = "home_watchlist_dropdown_trigger",
@@ -1015,10 +1016,11 @@ internal fun HomeSplitControlsPanel(
     val searchBarInputRequester = rememberAttachedFocusRequester()
     var isSearchBarFocusPinned by remember { mutableStateOf(false) }
     var isSearchBarEditing by remember { mutableStateOf(false) }
+    val hasWatchlistTrigger = watchlistDropdownOptions.isNotEmpty() || !watchlistHelperText.isNullOrBlank()
 
     val downToRow2Modifier = Modifier.safeDirectionalFocus(
         downTarget = {
-            if (watchlistDropdownOptions.isNotEmpty()) watchlistDropdownFocusRequester
+            if (hasWatchlistTrigger) watchlistDropdownFocusRequester
             else searchBarIdleRequester.takeIf { it.isAttached }?.requester
         }
     )
@@ -1167,7 +1169,7 @@ internal fun HomeSplitControlsPanel(
                     )
                 }
 
-                // Row 2: Full-width Watchlist selector dropdown
+                // Row 2: Full-width Watchlist selector dropdown (matches Discover's clean pill template)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1176,7 +1178,7 @@ internal fun HomeSplitControlsPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (watchlistDropdownOptions.isNotEmpty()) {
+                    if (hasWatchlistTrigger) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -1189,9 +1191,7 @@ internal fun HomeSplitControlsPanel(
                                 options = watchlistDropdownOptions,
                                 selectedId = activeWatchlistId,
                                 onSelect = onSelectWatchlist,
-                                leadingIcon = watchlistLeadingIcon ?: if (activeWatchlistIsContinueWatching) {
-                                    com.example.ui.StyleKitIcons.vectorFor(StyleKitIconToken.CONTINUE_WATCHING)
-                                } else null,
+                                leadingIcon = watchlistLeadingIcon,
                                 isHighlighted = true,
                                 height = TrakrStyle.TopBarControlHeight,
                                 shape = TrakrStyle.PillShape,
@@ -1202,6 +1202,9 @@ internal fun HomeSplitControlsPanel(
                                 secondaryActionLabel = if (showManageAction) "Manage" else null,
                                 secondaryActionTestTag = manageChipTestTag,
                                 onSecondaryAction = if (showManageAction) onOpenConfigureHomeWatchlists else null,
+                                dialogMessage = watchlistHelperText,
+                                dialogMessageTestTag = watchlistHelperTextTestTag,
+                                hideOptionChipsInDialog = hideWatchlistOptionChipsInDialog,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .then(upToRow1Modifier)
@@ -1212,23 +1215,6 @@ internal fun HomeSplitControlsPanel(
                     } else {
                         Spacer(modifier = Modifier.weight(1f))
                     }
-                }
-
-                if (!watchlistHelperText.isNullOrBlank()) {
-                    Text(
-                        text = watchlistHelperText,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp)
-                            .testTag(watchlistHelperTextTestTag)
-                    )
                 }
 
                 // Row 3: Full-width inline Search bar (bottom edge aligned with top of sidebar Settings/Profile button)
@@ -1251,7 +1237,7 @@ internal fun HomeSplitControlsPanel(
                     onSearchFocusHoldChanged = { pinned -> isSearchBarFocusPinned = pinned },
                     onEditingStateChanged = { editing -> isSearchBarEditing = editing },
                     upFocusTarget = {
-                        if (watchlistDropdownOptions.isNotEmpty()) {
+                        if (hasWatchlistTrigger) {
                             watchlistDropdownFocusRequester
                         } else {
                             activeEntryLeaf.takeIf { it.isAttached }?.requester

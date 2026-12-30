@@ -5,12 +5,14 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.CachedMediaEntity
@@ -32,9 +34,12 @@ import com.example.ember.UnifiedWatchlistSummary
 import com.example.ember.ui.CONTINUE_WATCHING_HELPER_TEXT
 import com.example.ember.ui.EmberDiscoverScreen
 import com.example.ember.ui.EmberHomeScreen
+import com.example.ember.ui.EmberSettingsScreen
 import com.example.ember.ui.EmberSidebar
 import com.example.ember.ui.EmberWatchlistsSplitScreen
+import com.example.ember.ui.SHOW_SMART_LISTS_IN_SIDEBAR
 import com.example.ember.ui.SettingsErrorLogSubPage
+import com.example.ember.ui.buildSidebarScreens
 import com.example.ember.ui.resolveEnabledCuratedDiscoverCategories
 import com.example.ember.ui.resolveEnabledUserWatchlists
 import com.example.ember.ui.screenSidebarLabel
@@ -152,6 +157,58 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
         composeRule.onNodeWithTag("settings_error_log_clear_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         assertEquals(0, ErrorLogStore.entryCount())
+    }
+
+    @Test
+    fun settingsHub_togglingAdvancedSettingsOn_doesNotCrashAndOpensErrorLog() {
+        composeRule.setContent {
+            VSeeTrakrTheme(darkTheme = true) {
+                EmberSettingsScreen(
+                    state = EmberUiState(),
+                    onRefreshStatus = {},
+                    onConnectTrakt = {},
+                    onDisconnectTrakt = {},
+                    onRefreshTrakt = {},
+                    onSetAutoScrobbleTrakt = {},
+                    onSetAutoPlayOnLaunch = {},
+                    onOpenAccessibilitySettings = {},
+                    onOpenVseeSignIn = {},
+                    onSignOutVsee = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Toggle Show advanced settings ON -> must NOT throw NoSuchElementException for ERROR_LOG
+        composeRule.onNodeWithTag("settings_advanced_toggle_row").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("ember_settings_screen")
+            .performScrollToNode(hasTestTag("settings_cat_error_log"))
+        composeRule.onNodeWithTag("settings_cat_error_log").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subpage_error_log").assertIsDisplayed()
+    }
+
+    @Test
+    fun googleSignIn_resolvesDefaultWebClientId_andSupportsSafeFallbackWhenCredentialProviderUnavailable() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clientId = com.example.auth.resolveDefaultWebClientId(context)
+        assertNotNull("default_web_client_id from google-services.json should resolve", clientId)
+        assertTrue(clientId!!.contains(".apps.googleusercontent.com"))
+
+        // When Credential Manager hits Play Services developer/config error (28444), GoogleAuthManager
+        // safely falls back to alternative browser/TV auth instead of getting stuck.
+        val manager = com.example.data.remote.GoogleAuthManager(
+            auth = null,
+            tvClientIdProvider = { "" },
+            webClientIdProvider = { clientId },
+            credentialFetcher = { _, _ ->
+                throw androidx.credentials.exceptions.GetCredentialUnknownException("28444: DEVELOPER_ERROR")
+            }
+        )
+        val result = manager.signInWithCredentialManager(composeRule.activity)
+        assertTrue(result is com.example.data.remote.GoogleSignInResult.FallbackToAlternativeAuth)
     }
 
     // 2. TMDB v3 Curated Windows, Language Filter, VOD Union (Heat OR Ultra), Bypass & Room Local Index
@@ -293,18 +350,22 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
         assertEquals("Lists", screenSidebarLabel(EmberScreen.Watchlists))
         assertEquals("Smart Lists", screenSidebarLabel(EmberScreen.Lists))
 
-        val screens = listOf(
-            EmberScreen.Home,
-            EmberScreen.Watchlists,
-            EmberScreen.Discover,
-            EmberScreen.Calendar,
-            EmberScreen.Lists
+        assertFalse("Smart Lists should be hidden in sidebar by default flag", SHOW_SMART_LISTS_IN_SIDEBAR)
+        val defaultSidebarScreens = buildSidebarScreens(isLiveTvEnabled = false)
+        assertEquals(
+            listOf(EmberScreen.Home, EmberScreen.Watchlists, EmberScreen.Discover, EmberScreen.Calendar),
+            defaultSidebarScreens
         )
+        assertTrue(
+            "Smart Lists remains intact when visibility flag is enabled",
+            EmberScreen.Lists in buildSidebarScreens(isLiveTvEnabled = false, showSmartLists = true)
+        )
+
         var selectedScreen: EmberScreen? = null
         composeRule.setContent {
             VSeeTrakrTheme(darkTheme = true) {
                 EmberSidebar(
-                    screens = screens,
+                    screens = defaultSidebarScreens,
                     current = EmberScreen.Home,
                     isExpanded = false,
                     onToggleExpanded = {},
@@ -324,12 +385,12 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
         assertEquals(EmberScreen.Watchlists, selectedScreen)
         composeRule.onNodeWithTag("nav_discover").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_calendar").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_lists").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("nav_lists").fetchSemanticsNodes().size)
     }
 
     // 4. Home / Continue Watching Screen
     @Test
-    fun homeContinueWatching_showsOnlyCurrentlyWatchingWithoutManageChip_andExactHelperText() {
+    fun homeContinueWatching_hidesHelperTextBelowChip_andDisplaysItInsidePopupWithoutRedundantChip() {
         val cwShow = ContinueWatchingRailItem(
             card = EmberCard(key = "show/1", type = "show", title = "Severance", year = 2022, imdb = 8.7),
             badgeText = "S02 E03",
@@ -376,16 +437,18 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
         }
         composeRule.waitForIdle()
 
-        // Exact helper text rendered directly below the Watchlist chip
-        composeRule.onNodeWithTag("home_continue_watching_helper_text").assertIsDisplayed()
-        composeRule.onNodeWithText(CONTINUE_WATCHING_HELPER_TEXT).assertIsDisplayed()
+        // Helper text is NOT rendered underneath the Watchlist chip on screen
+        assertEquals(0, composeRule.onAllNodesWithTag("home_continue_watching_helper_text").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithText(CONTINUE_WATCHING_HELPER_TEXT).fetchSemanticsNodes().size)
 
-        // Open Watchlist popup -> ONLY Currently Watching option, NO Manage chip
+        // Clicking Watchlist chip displays helper text inside popup WITHOUT redundant selection chip or Manage chip
         composeRule.onNodeWithTag("home_watchlist_dropdown_trigger").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("home_watchlist_dropdown_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("home_rail_pill_continue_watching").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_continue_watching_helper_text").assertIsDisplayed()
+        composeRule.onNodeWithText(CONTINUE_WATCHING_HELPER_TEXT).assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("home_rail_pill_continue_watching").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithTag("select_list_manage_chip").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("My Favorites").fetchSemanticsNodes().size)
     }
@@ -528,7 +591,25 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
         )
 
         val enabledCurated = resolveEnabledCuratedDiscoverCategories(configs, activeMediaType = "show")
-        assertEquals(listOf(DiscoverCategory.POPULAR, DiscoverCategory.COMING_SOON), enabledCurated)
+        assertEquals(
+            listOf(DiscoverCategory.RECOMMENDED_FOR_YOU, DiscoverCategory.POPULAR, DiscoverCategory.COMING_SOON),
+            enabledCurated
+        )
+        // Explicitly disabling Recommended in Manage Lists config removes it when requested
+        val explicitDisabledRecommended = resolveEnabledCuratedDiscoverCategories(
+            configs + HomeRailConfigItem(
+                railId = HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU,
+                name = "Recommended",
+                source = "curated",
+                sourceLabel = "Curated",
+                itemCount = 20,
+                isEnabled = false,
+                sortOrder = 0,
+                isBuiltinCurated = true
+            ),
+            activeMediaType = "show"
+        )
+        assertEquals(listOf(DiscoverCategory.POPULAR, DiscoverCategory.COMING_SOON), explicitDisabledRecommended)
 
         val state = EmberUiState(
             activeMediaType = MediaType.SHOW,
@@ -565,6 +646,7 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("discover_category_dropdown_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("discover_category_dropdown_option_RECOMMENDED_FOR_YOU").assertIsDisplayed()
         composeRule.onNodeWithTag("discover_category_dropdown_option_POPULAR").assertIsDisplayed()
         composeRule.onNodeWithTag("discover_category_dropdown_option_COMING_SOON").assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithText("Personal Watchlist").fetchSemanticsNodes().size)

@@ -21,11 +21,13 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -452,12 +454,8 @@ fun EmberWatchlistsSplitScreen(
         }
     }
 
-    val activeWatchlistLabel = remember(activeUserList, filteredCards.size) {
-        when {
-            activeUserList == null -> "Lists"
-            filteredCards.isNotEmpty() -> "${activeUserList.label} (${filteredCards.size})"
-            else -> activeUserList.label
-        }
+    val activeWatchlistLabel = remember(activeUserList) {
+        activeUserList?.label?.ifBlank { "Lists" } ?: "No Lists Enabled"
     }
 
     fun resolveRightGridTargetRequester(): FocusRequester? {
@@ -601,38 +599,48 @@ fun EmberWatchlistsSplitScreen(
                     .testTag("lists_right_column")
             ) {
                 when {
-                    enabledUserLists.isEmpty() -> {
+                    state.isCatalogLoading && filteredCards.isEmpty() && enabledUserLists.isNotEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp)
-                                    .testTag("lists_no_user_lists_empty")
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(18.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                                Text(
+                                    text = "Loading ${activeUserList?.label ?: "Lists"}…",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    enabledUserLists.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("lists_no_user_lists_empty"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "No personal watchlists are currently enabled in Manage Lists.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Button(
+                                    onClick = onOpenManageLists,
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 44.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                                        .testTag("lists_empty_manage_button")
                                 ) {
-                                    Text(
-                                        text = "No personal watchlists are currently enabled in Manage Lists.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Button(
-                                        onClick = onOpenManageLists,
-                                        shape = RoundedCornerShape(22.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
-                                            .testTag("lists_empty_manage_button")
-                                    ) {
-                                        Text("Manage Lists", maxLines = 1, softWrap = false)
-                                    }
+                                    Text("Manage Lists", maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -640,12 +648,13 @@ fun EmberWatchlistsSplitScreen(
                     filteredCards.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(
+                                modifier = Modifier.padding(horizontal = 16.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Text(
                                     text = if (state.query.isNotBlank() || scopedFilters.advancedFilterCount > 0) {
-                                        "No titles matched your search or filters in ${activeUserList?.label ?: "this list"}."
+                                        "No titles match your current search and filters in ${activeUserList?.label ?: "this list"}."
                                     } else {
                                         val mediaLabel = if (activeMediaTypeKey == "movie") "movies" else "shows"
                                         "No $mediaLabel currently in ${activeUserList?.label ?: "this list"}."
@@ -654,17 +663,25 @@ fun EmberWatchlistsSplitScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
-                                if (state.query.isNotBlank() || scopedFilters.advancedFilterCount > 0) {
-                                    OutlinedButton(
-                                        onClick = onResetFilters,
-                                        shape = RoundedCornerShape(20.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .tvSelectionOutline(shape = RoundedCornerShape(20.dp), focusScale = 1.0f)
-                                            .testTag("lists_reset_filters_button")
-                                    ) {
-                                        Text("Reset Filters", maxLines = 1, softWrap = false)
-                                    }
+                                Button(
+                                    onClick = if (state.query.isNotBlank() || scopedFilters.advancedFilterCount > 0) onResetFilters else onRefresh,
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 44.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                                        .testTag(
+                                            if (state.query.isNotBlank() || scopedFilters.advancedFilterCount > 0) {
+                                                "lists_reset_filters_button"
+                                            } else {
+                                                "lists_empty_refresh_button"
+                                            }
+                                        )
+                                ) {
+                                    Text(
+                                        text = if (state.query.isNotBlank() || scopedFilters.advancedFilterCount > 0) "Reset Filters" else "Refresh",
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }

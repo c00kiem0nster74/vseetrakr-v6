@@ -71,6 +71,50 @@ jobs:
         run: |
           echo "$SIGNING_KEY" | base64 --decode > "${GITHUB_WORKSPACE}/vseetrakr.jks"
 
+      - name: Decode and verify google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          RAW_SECRET="${GOOGLE_SERVICES_JSON:-$GOOGLE_SERVICES_JSON_BASE64}"
+          if [[ -n "$RAW_SECRET" ]]; then
+            TRIMMED="$(printf '%s' "$RAW_SECRET" | sed -e 's/^[[:space:]]*//')"
+            if [[ "$TRIMMED" == \{* ]]; then
+              printf '%s' "$RAW_SECRET" > app/google-services.json
+              echo "Wrote raw JSON secret to app/google-services.json"
+            else
+              printf '%s' "$RAW_SECRET" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+              echo "Decoded base64 secret to app/google-services.json"
+            fi
+          else
+            echo "No GOOGLE_SERVICES_JSON secret provided; using checked-in app/google-services.json"
+          fi
+          python3 - <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path("app/google-services.json")
+          if not p.is_file():
+              print("ERROR: app/google-services.json is missing!", file=sys.stderr)
+              sys.exit(1)
+          data = json.loads(p.read_text(encoding="utf-8"))
+          clients = data.get("client") or []
+          pkg_ok = any(
+              (c.get("client_info") or {}).get("android_client_info", {}).get("package_name") == "com.aistudio.vseetrakr.kxmpzq"
+              for c in clients
+          )
+          web_client_ok = any(
+              oc.get("client_type") == 3 and bool((oc.get("client_id") or "").strip())
+              for c in clients
+              for oc in (c.get("oauth_client") or [])
+          )
+          if not pkg_ok:
+              print("ERROR: app/google-services.json does not contain package com.aistudio.vseetrakr.kxmpzq", file=sys.stderr)
+              sys.exit(1)
+          if not web_client_ok:
+              print("WARNING: app/google-services.json has no client_type=3 web OAuth client; Credential Manager Google Sign-In requires default_web_client_id.", file=sys.stderr)
+          else:
+              print("Verified app/google-services.json (package + web OAuth client_type=3 present).")
+          PY
+
       - name: Build signed release APK
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/vseetrakr.jks

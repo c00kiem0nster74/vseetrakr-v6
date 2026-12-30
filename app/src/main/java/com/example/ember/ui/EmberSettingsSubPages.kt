@@ -451,7 +451,7 @@ internal fun SettingsModulesAndSyncSubPage(
                         isActive = state.isTraktActive,
                         expanded = expandedTopic == "trakt",
                         iconToken = StyleKitIconToken.LINK,
-                        focusRequester = chipFocusRequesters.getValue("trakt"),
+                        focusRequester = chipFocusRequesters["trakt"] ?: FocusRequester.Default,
                         testTag = "settings_account_sync_chip_trakt",
                         onClick = { expandedTopic = if (expandedTopic == "trakt") null else "trakt" }
                     )
@@ -461,7 +461,7 @@ internal fun SettingsModulesAndSyncSubPage(
                         isActive = state.googleUser != null,
                         expanded = expandedTopic == "google",
                         iconToken = if (state.googleUser != null) StyleKitIconToken.CLOUD_DONE else StyleKitIconToken.CLOUD_QUEUE,
-                        focusRequester = chipFocusRequesters.getValue("google"),
+                        focusRequester = chipFocusRequesters["google"] ?: FocusRequester.Default,
                         testTag = "settings_account_sync_chip_google",
                         onClick = { expandedTopic = if (expandedTopic == "google") null else "google" }
                     )
@@ -471,7 +471,7 @@ internal fun SettingsModulesAndSyncSubPage(
                         isActive = state.vseeEmail != null,
                         expanded = expandedTopic == "vsee",
                         iconToken = StyleKitIconToken.TV_SHOW,
-                        focusRequester = chipFocusRequesters.getValue("vsee"),
+                        focusRequester = chipFocusRequesters["vsee"] ?: FocusRequester.Default,
                         testTag = "settings_account_sync_chip_vsee",
                         onClick = { expandedTopic = if (expandedTopic == "vsee") null else "vsee" }
                     )
@@ -481,7 +481,7 @@ internal fun SettingsModulesAndSyncSubPage(
                         isActive = false,
                         expanded = expandedTopic == "importer",
                         iconToken = StyleKitIconToken.UPLOAD_FILE,
-                        focusRequester = chipFocusRequesters.getValue("importer"),
+                        focusRequester = chipFocusRequesters["importer"] ?: FocusRequester.Default,
                         testTag = "settings_account_sync_chip_importer",
                         onClick = { expandedTopic = if (expandedTopic == "importer") null else "importer" }
                     )

@@ -608,7 +608,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         posterCacheDao = db.tmdbPosterCacheDao()
     )
     private val geminiRecommendationEngine = com.example.data.repository.GeminiRecommendationEngine()
-    private val googleAuthManager: GoogleAuthManager? = runCatching { GoogleAuthManager() }.getOrNull()
+    private val googleAuthManager: GoogleAuthManager? = runCatching {
+        com.example.data.repository.FirebaseRuntimeGuard.isFirebaseInitialized(appContext)
+        GoogleAuthManager(
+            auth = com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(appContext)
+        )
+    }.getOrNull()
     private val firestoreRepo: FirestoreSyncRepository? = runCatching { FirestoreSyncRepository(appContext) }.getOrNull()
     private val traktListSyncRepo = TraktListSyncRepository(
         watchlistDao = db.syncedWatchlistDao(),
@@ -642,10 +647,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<EmberUiState> = _uiState.asStateFlow()
 
     private fun isFirebaseSignedIn(): Boolean =
-        com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth()?.currentUser != null
+        com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(appContext)?.currentUser != null
 
     private fun currentFirebaseUid(): String? =
-        com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth()?.currentUser?.uid
+        com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(appContext)?.currentUser?.uid
 
     private var searchJob: Job? = null
     private var liveJob: Job? = null
@@ -727,7 +732,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val tmdbKey = BuildConfig.TMDB_API_KEY.trim().trim('"', '\'')
         val omdbKey = BuildConfig.OMDB_API_KEY.trim().trim('"', '\'')
         val defaultFilters = EmberFilters.fromQuery(session.defaultFilters)
-        val initialGoogleUser = googleAuthManager?.currentUser
+        val initialGoogleUser = googleAuthManager?.currentUserFor(appContext)
         _uiState.update {
             it.copy(
                 filters = defaultFilters,
@@ -749,6 +754,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         observeWatchProgressAndSyncedLists()
         if (initialGoogleUser != null) {
             startCloudSyncListeners(initialGoogleUser.uid)
+        } else {
+            viewModelScope.launch {
+                val resumed = runCatching {
+                    googleAuthManager?.checkPendingWebAuthResult(appContext)
+                }.getOrNull()
+                if (resumed != null && _uiState.value.googleUser == null) {
+                    onGoogleSignedIn(resumed)
+                }
+            }
         }
         loadCatalog(reset = true)
         syncAllSyncedDataOnAppOpen(force = true)
@@ -7673,6 +7687,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(isGoogleSigningIn = false) }
                 }
                 is GoogleSignInResult.Error -> {
+                    com.example.diagnostics.ErrorLogStore.recordError(
+                        category = "GOOGLE_AUTH",
+                        message = res.message,
+                        context = "EmberViewModel.signInWithGoogle"
+                    )
                     _uiState.update {
                         it.copy(
                             isGoogleSigningIn = false,

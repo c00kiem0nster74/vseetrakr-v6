@@ -35,21 +35,29 @@ import java.util.concurrent.ConcurrentHashMap
 
 class FirestoreSyncRepository(
     private val dbOrNull: FirebaseFirestore?,
-    private val authOrNull: FirebaseAuth? = FirebaseRuntimeGuard.safeFirebaseAuth()
+    private val authOrNull: FirebaseAuth? = FirebaseRuntimeGuard.safeFirebaseAuth(),
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
         FirebaseRuntimeGuard.safeFirestore(context),
-        FirebaseRuntimeGuard.safeFirebaseAuth(context)
+        FirebaseRuntimeGuard.safeFirebaseAuth(context),
+        context.applicationContext ?: context
     )
 
+    private fun resolvedDbOrNull(): FirebaseFirestore? =
+        dbOrNull ?: appContext?.let { FirebaseRuntimeGuard.safeFirestore(it) }
+
+    private fun resolvedAuthOrNull(): FirebaseAuth? =
+        authOrNull ?: FirebaseRuntimeGuard.safeFirebaseAuth(appContext)
+
     private val db: FirebaseFirestore
-        get() = dbOrNull ?: throw IllegalStateException("Firebase Firestore is not initialized.")
+        get() = resolvedDbOrNull() ?: throw IllegalStateException("Firebase Firestore is not initialized.")
 
     private val auth: FirebaseAuth?
-        get() = authOrNull
+        get() = resolvedAuthOrNull()
 
     val isAvailable: Boolean
-        get() = dbOrNull != null && authOrNull != null
+        get() = resolvedDbOrNull() != null && resolvedAuthOrNull() != null
 
     private fun requireUserId(): String =
         auth?.currentUser?.uid

@@ -17,7 +17,12 @@ import kotlin.math.abs
 object FirebaseRuntimeGuard {
     fun isFirebaseInitialized(context: Context? = null): Boolean = runCatching {
         if (context != null) {
-            FirebaseApp.getApps(context.applicationContext).isNotEmpty()
+            val appCtx = context.applicationContext ?: context
+            if (FirebaseApp.getApps(appCtx).isNotEmpty()) {
+                true
+            } else {
+                FirebaseApp.initializeApp(appCtx) != null || FirebaseApp.getApps(appCtx).isNotEmpty()
+            }
         } else {
             FirebaseApp.getInstance()
             true

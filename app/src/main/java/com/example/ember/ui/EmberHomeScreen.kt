@@ -727,11 +727,7 @@ fun EmberHomeScreen(
                     )
                 }
 
-                val activeWatchlistLabel = if (filteredContinueWatching.isNotEmpty()) {
-                    "Currently Watching (${filteredContinueWatching.size})"
-                } else {
-                    "Currently Watching"
-                }
+                val activeWatchlistLabel = "Currently Watching"
 
                 HomeSplitControlsPanel(
                     watchlistDropdownOptions = watchlistDropdownOptions,
@@ -766,9 +762,13 @@ fun EmberHomeScreen(
                     searchBarIdleRequester = searchBarIdleRequester,
                     suppressEntryFocus = activeHomeReturnTarget != null,
                     showManageAction = false,
+                    watchlistDialogTitle = "Currently Watching",
                     watchlistHelperText = CONTINUE_WATCHING_HELPER_TEXT,
                     watchlistHelperTextTestTag = "home_continue_watching_helper_text",
-                    watchlistLeadingIcon = StyleKitIcons.vectorFor(StyleKitIconToken.CONTINUE_WATCHING),
+                    hideWatchlistOptionChipsInDialog = true,
+                    watchlistLeadingIcon = null,
+                    searchPlaceholder = "Search Currently Watching",
+                    searchVoicePrompt = "Say a title to filter Currently Watching",
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -840,30 +840,56 @@ fun EmberHomeScreen(
                         }
                     }
                 }
+                currentTab.isContinueWatching && state.isCatalogLoading && currentTab.continueWatchingItems.isEmpty() -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                            Text(
+                                text = "Loading Currently Watching…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 currentTab.isContinueWatching && currentTab.continueWatchingItems.isEmpty() -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(top = 8.dp),
-                        contentAlignment = Alignment.TopStart
+                            .testTag("home_continue_watching_empty"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("home_continue_watching_empty")
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = ContinueWatchingSorter.EMPTY_STATE_MESSAGE,
-                                style = MaterialTheme.typography.bodySmall,
+                                text = if (state.query.isNotBlank() || homeFilters.advancedFilterCount > 0) {
+                                    "No titles match your current search and filters in Currently Watching."
+                                } else {
+                                    ContinueWatchingSorter.EMPTY_STATE_MESSAGE
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             )
+                            Button(
+                                onClick = if (state.query.isNotBlank() || homeFilters.advancedFilterCount > 0) onResetFilters else onRefresh,
+                                shape = RoundedCornerShape(22.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 44.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(22.dp), focusScale = 1.0f)
+                            ) {
+                                Text(
+                                    text = if (state.query.isNotBlank() || homeFilters.advancedFilterCount > 0) "Reset Filters" else "Refresh",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }

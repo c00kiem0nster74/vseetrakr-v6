@@ -121,13 +121,22 @@ internal fun resolveEnabledCuratedDiscoverCategories(
     if (configuredCurated.isEmpty()) {
         return DiscoverCategory.topBarCategories(if (isMovie) "movie" else "show")
     }
+    val hasExplicitRecommendedConfig = configuredCurated.any { cfg ->
+        com.example.ember.HomeRailConfigItem.canonicalizeRailId(cfg.railId) ==
+            com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU
+    }
     val enabled = configuredCurated
         .filter { it.isEnabled }
         .sortedBy { it.sortOrder }
         .mapNotNull { cfg -> DiscoverCategory.fromBuiltinRailId(cfg.railId) }
         .filter { cat -> isMovie || cat != DiscoverCategory.IN_THEATRES_NOW }
         .distinct()
-    return enabled
+    // Keep Gemini-powered Recommended inside Curated Lists on Discover unless explicitly disabled
+    return if (!hasExplicitRecommendedConfig && DiscoverCategory.RECOMMENDED_FOR_YOU !in enabled) {
+        listOf(DiscoverCategory.RECOMMENDED_FOR_YOU) + enabled
+    } else {
+        enabled
+    }
 }
 
 private data class DiscoverQuerySignature(

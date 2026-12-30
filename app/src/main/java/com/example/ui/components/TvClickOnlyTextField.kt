@@ -42,6 +42,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.editableText
+import androidx.compose.ui.semantics.insertTextAtCursor
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setText
 import androidx.compose.ui.text.AnnotatedString
@@ -136,6 +137,10 @@ fun TvClickOnlyOutlinedTextField(
                         if (enabled && !readOnly) {
                             setText { newText ->
                                 onValueChange(newText.text)
+                                true
+                            }
+                            insertTextAtCursor { newText ->
+                                onValueChange(value + newText.text)
                                 true
                             }
                         }

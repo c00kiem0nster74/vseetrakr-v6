@@ -127,7 +127,9 @@ class AuthFallbackUpdaterAndAutopilotParityRobolectricTest {
         composeRule.onNodeWithTag("google_fallback_add_account_button").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("google_fallback_retry_system_button").performScrollTo().assertIsDisplayed()
 
-        // Invalid email should not invoke browser sign-in callback
+        // Invalid email should not invoke browser sign-in callback (click first to enter TV edit mode)
+        composeRule.onNodeWithTag("google_fallback_email_input").performScrollTo().performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("google_fallback_email_input").performScrollTo().performTextInput("bad-email")
         composeRule.onNodeWithTag("google_fallback_web_signin_button").performScrollTo().performClick()
         assertEquals("UNSET", submittedHint)
@@ -156,8 +158,10 @@ class AuthFallbackUpdaterAndAutopilotParityRobolectricTest {
             }
         }
 
-        composeRule.onNodeWithTag("google_fallback_email_input").performTextInput("tvbox@gmail.com")
-        composeRule.onNodeWithTag("google_fallback_web_signin_button").performClick()
+        composeRule.onNodeWithTag("google_fallback_email_input").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("google_fallback_email_input").performScrollTo().performTextInput("tvbox@gmail.com")
+        composeRule.onNodeWithTag("google_fallback_web_signin_button").performScrollTo().performClick()
         assertEquals("tvbox@gmail.com", submittedHint)
     }
 

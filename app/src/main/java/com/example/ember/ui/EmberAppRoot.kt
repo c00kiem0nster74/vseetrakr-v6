@@ -141,6 +141,24 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * UI visibility flag controlling whether the Smart Lists destination icon appears in the sidebar.
+ * All Smart Lists routes, screens, and ViewModel functionality remain intact when false.
+ */
+internal const val SHOW_SMART_LISTS_IN_SIDEBAR: Boolean = false
+
+internal fun buildSidebarScreens(
+    isLiveTvEnabled: Boolean,
+    showSmartLists: Boolean = SHOW_SMART_LISTS_IN_SIDEBAR
+): List<EmberScreen> = buildList {
+    add(EmberScreen.Home)
+    add(EmberScreen.Watchlists)
+    add(EmberScreen.Discover)
+    add(EmberScreen.Calendar)
+    if (showSmartLists) add(EmberScreen.Lists)
+    if (isLiveTvEnabled) add(EmberScreen.Live)
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun EmberAppRoot(
@@ -393,17 +411,13 @@ fun EmberAppRoot(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 720.dp
                 // Main icon-only sidebar navigation:
-                // Continue Watching (Home) -> Lists (Watchlists) -> Discover -> Calendar -> Smart Lists (-> optional Live TV).
+                // Continue Watching (Home) -> Lists (Watchlists) -> Discover -> Calendar (-> Smart Lists if enabled -> optional Live TV).
                 // Profile-to-Settings button sits at the bottom of the rail.
                 val sidebarScreens = remember(state.isLiveTvEnabled) {
-                    buildList {
-                        add(EmberScreen.Home)
-                        add(EmberScreen.Watchlists)
-                        add(EmberScreen.Discover)
-                        add(EmberScreen.Calendar)
-                        add(EmberScreen.Lists)
-                        if (state.isLiveTvEnabled) add(EmberScreen.Live)
-                    }
+                    buildSidebarScreens(
+                        isLiveTvEnabled = state.isLiveTvEnabled,
+                        showSmartLists = SHOW_SMART_LISTS_IN_SIDEBAR
+                    )
                 }
 
                 val hasModalOverlayOpen = state.showTraktFiltersDrawer ||
@@ -2048,7 +2062,7 @@ internal fun GoogleDeviceQrDialog(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    OutlinedTextField(
+                                    com.example.ui.components.TvClickOnlyOutlinedTextField(
                                         value = manualEmail,
                                         onValueChange = {
                                             manualEmail = it

@@ -125,9 +125,14 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 internal fun resolveDefaultWebClientId(context: Context): String? {
-    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-    if (resId == 0) return null
-    val raw = runCatching { context.getString(resId).trim() }.getOrDefault("")
+    val direct = runCatching { context.getString(R.string.default_web_client_id).trim() }.getOrDefault("")
+    val raw = if (direct.isNotBlank()) {
+        direct
+    } else {
+        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        if (resId == 0) return null
+        runCatching { context.getString(resId).trim() }.getOrDefault("")
+    }
     if (raw.isBlank() ||
         raw.startsWith("placeholder", ignoreCase = true) ||
         raw.startsWith("MY_", ignoreCase = true) ||
@@ -181,7 +186,8 @@ fun attemptAutoSignIn(
             .addCredentialOption(googleIdOption)
             .build()
         try {
-            val cred = credentialManager.getCredential(context, request).credential
+            val credentialContext = context.findActivity() ?: context
+            val cred = credentialManager.getCredential(credentialContext, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 firebaseAuth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -249,10 +255,22 @@ fun onGoogleSignInClicked(
             launchGoogleWebOAuth(context, onAuthSuccess, onAuthError, scope)
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In via Credential Manager failed: ${e.message}", e)
+            com.example.diagnostics.ErrorLogStore.recordError(
+                category = "GOOGLE_AUTH",
+                message = "Credential Manager Google Sign-In failed",
+                context = "GoogleAuthHelper.onGoogleSignInClicked",
+                throwable = e
+            )
             // On Android TV / sideloaded builds, Credential Manager may reject with developer/API errors;
             // automatically try Firebase Web OAuth for Google before giving up.
             val msg = e.localizedMessage.orEmpty()
-            if (msg.contains("28444") || msg.contains("10:") || msg.contains("DEVELOPER_ERROR", true)) {
+            if (msg.contains("28444") ||
+                msg.contains("28436") ||
+                msg.contains("10:") ||
+                msg.contains("16:") ||
+                msg.contains("DEVELOPER_ERROR", true) ||
+                msg.contains("Cannot find a matching credential", true)
+            ) {
                 launchGoogleWebOAuth(context, onAuthSuccess, onAuthError, scope)
             } else {
                 onAuthError(
@@ -316,6 +334,12 @@ fun launchGoogleWebOAuth(
             )
         } catch (e: Exception) {
             Log.e("Auth", "Google Web OAuth failed", e)
+            com.example.diagnostics.ErrorLogStore.recordError(
+                category = "GOOGLE_AUTH",
+                message = "Google Web OAuth failed",
+                context = "GoogleAuthHelper.launchGoogleWebOAuth",
+                throwable = e
+            )
             onAuthError(
                 e.localizedMessage
                     ?: "Browser sign-in failed. Verify a web browser is available on this TV and internet is connected."
