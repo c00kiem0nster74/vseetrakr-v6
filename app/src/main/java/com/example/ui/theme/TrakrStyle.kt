@@ -144,8 +144,8 @@ object TrakrStyle {
     /** Fixed control strip height on Calendar screen so vertical grid anchors never jump. */
     val CalendarControlStripFixedHeight: Dp = 46.dp
 
-    /** Standard metadata chip height across Calendar, Home, and Discover (matches Calendar chips). */
-    val MetadataChipHeight: Dp = 24.dp
+    /** Standard metadata chip height across Calendar, Home, and Discover (compact 20.dp height). */
+    val MetadataChipHeight: Dp = 20.dp
 
     val PillShape: RoundedCornerShape = RoundedCornerShape(50)
     val ChipShape: RoundedCornerShape = RoundedCornerShape(10.dp)
@@ -1164,3 +1164,177 @@ fun TrakrOriginatingServiceBadge(
         }
     }
 }
+
+/**
+ * Formats integer vote counts compactly (e.g. `12500 -> "12.5K"`, `1420000 -> "1.4M"`, `842 -> "842"`).
+ */
+fun formatCompactVoteCount(votes: Int?): String {
+    val count = votes ?: return ""
+    if (count <= 0) return ""
+    return when {
+        count >= 1_000_000 -> String.format(java.util.Locale.US, "%.1fM", count / 1_000_000.0).replace(".0M", "M")
+        count >= 1_000 -> String.format(java.util.Locale.US, "%.1fK", count / 1_000.0).replace(".0K", "K")
+        else -> count.toString()
+    }
+}
+
+/**
+ * Normalizes raw OMDb/TMDB vote strings (e.g., `"1,234,567"`, `"42.1K"`, `"N/A"`) into a clean display label.
+ */
+fun normalizeVoteCountLabel(rawVotes: String?, fallbackIntVotes: Int? = null): String {
+    val trimmed = rawVotes?.trim().orEmpty()
+    if (trimmed.isNotBlank() && !trimmed.equals("N/A", ignoreCase = true) && trimmed != "0") {
+        val numeric = trimmed.replace(",", "").toIntOrNull()
+        if (numeric != null) return formatCompactVoteCount(numeric)
+        return trimmed
+    }
+    return formatCompactVoteCount(fallbackIntVotes)
+}
+
+/**
+ * Formats the global IMDb chip text WITHOUT literal "IMDb": numeric score + optional `(vote count)`.
+ * Example: `"8.7 (142.3K)"` or `"8.7"`.
+ */
+fun formatImdbRatingWithVotes(rating: String, votes: String = ""): String {
+    val cleanRating = rating.trim()
+        .removePrefix("IMDb")
+        .removePrefix("IMDB")
+        .removePrefix("imdb")
+        .trim()
+    if (cleanRating.isBlank() || cleanRating.equals("N/A", ignoreCase = true)) return ""
+    val cleanVotes = normalizeVoteCountLabel(votes)
+    return if (cleanVotes.isNotBlank()) "$cleanRating ($cleanVotes)" else cleanRating
+}
+
+/**
+ * Global IMDb rating chip rendering ONLY gold star icon + numeric rating + `(vote count)`
+ * without any literal "IMDb" prefix text.
+ */
+@Composable
+fun TrakrImdbRatingChip(
+    rating: String,
+    votes: String = "",
+    modifier: Modifier = Modifier,
+    testTag: String = "imdb_rating_chip",
+    height: Dp = TrakrStyle.MetadataChipHeight
+) {
+    val displayText = remember(rating, votes) { formatImdbRatingWithVotes(rating, votes) }
+    if (displayText.isBlank()) return
+    val imdbGold = Color(0xFFF5C518)
+    com.example.ember.ui.UnscaledChipScope {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+            shape = TrakrStyle.BadgeShape,
+            border = BorderStroke(1.dp, imdbGold.copy(alpha = 0.65f)),
+            modifier = modifier
+                .height(height)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Rating $displayText"
+                }
+                .testTag(testTag)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                StyleKitIcon(
+                    token = StyleKitIconToken.STAR,
+                    contentDescription = null,
+                    tint = imdbGold,
+                    modifier = Modifier.size(11.dp)
+                )
+                Text(
+                    text = displayText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Determines whether a movie should show the comedy-and-tragedy theater masks badge
+ * (theatrical release not available on Heat VOD / VOD Ultra).
+ */
+fun isTheatricalOnlyMovie(
+    isShow: Boolean,
+    availableOnVseeBox: Boolean,
+    catalogStatus: String? = null,
+    movieStatus: String? = null,
+    isTheatreCategory: Boolean = false
+): Boolean {
+    if (isShow || availableOnVseeBox) return false
+    if (isTheatreCategory) return true
+    val statusCombined = "${catalogStatus.orEmpty()} ${movieStatus.orEmpty()}".lowercase(java.util.Locale.US)
+    if (statusCombined.contains("theatr") || statusCombined.contains("theater") || statusCombined.contains("cinema")) {
+        return true
+    }
+    return false
+}
+
+/**
+ * Comedy-and-tragedy theater masks badge (`R.drawable.ic_theatrical_masks`) indicating a theatrical
+ * (non-VOD) movie release on posters, chips, and hero bars.
+ */
+@Composable
+fun TheatricalReleaseBadge(
+    modifier: Modifier = Modifier,
+    compactIconOnly: Boolean = false,
+    label: String = "In Theatres",
+    testTag: String = "theatrical_masks_badge"
+) {
+    val theaterGold = Color(0xFFFFD54F)
+    com.example.ember.ui.UnscaledChipScope {
+        Surface(
+            color = Color(0xFF1F1A2E).copy(alpha = 0.94f),
+            shape = TrakrStyle.BadgeShape,
+            border = BorderStroke(1.dp, theaterGold.copy(alpha = 0.72f)),
+            modifier = modifier
+                .then(if (compactIconOnly) Modifier.size(20.dp) else Modifier.height(TrakrStyle.MetadataChipHeight))
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Theatrical release"
+                }
+                .testTag(testTag)
+        ) {
+            if (compactIconOnly) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_theatrical_masks),
+                        contentDescription = null,
+                        tint = Color.Unspecified,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_theatrical_masks),
+                        contentDescription = null,
+                        tint = Color.Unspecified,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = FontWeight.Bold,
+                        color = theaterGold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+

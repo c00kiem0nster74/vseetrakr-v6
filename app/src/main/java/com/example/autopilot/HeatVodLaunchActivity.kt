@@ -51,7 +51,8 @@ object HeatVodLauncher {
         tmdbId: Int = 0,
         imdbId: String = "",
         seasonNumber: Int? = episode?.season,
-        episodeNumber: Int? = episode?.episode
+        episodeNumber: Int? = episode?.episode,
+        isBounceRetry: Boolean = false
     ): Boolean {
         if (!isInstalled(context, HEAT_VOD)) return false
         AutopilotStateHolder.armHeatVodLaunch(
@@ -77,6 +78,7 @@ object HeatVodLauncher {
             .putExtra(HeatVodLaunchActivity.EXTRA_SHOW, isShow)
             .putExtra(HeatVodLaunchActivity.EXTRA_YEAR, year)
             .putExtra(HeatVodLaunchActivity.EXTRA_AUTO_PLAY, autoPlay)
+            .putExtra(HeatVodLaunchActivity.EXTRA_IS_BOUNCE_RETRY, isBounceRetry)
         seasonNumber?.let { intent.putExtra(HeatVodLaunchActivity.EXTRA_SEASON, it) }
         episodeNumber?.let { intent.putExtra(HeatVodLaunchActivity.EXTRA_EPISODE, it) }
         if (episode != null) {
@@ -282,6 +284,7 @@ class HeatVodLaunchActivity : ComponentActivity() {
         val imdbId = intent.getStringExtra(EXTRA_IMDB_ID).orEmpty()
         val autoPlay = intent.getBooleanExtra(EXTRA_AUTO_PLAY, true)
         val skipSplash = intent.getBooleanExtra(EXTRA_SKIP_SPLASH, false)
+        val isBounceRetry = intent.getBooleanExtra(EXTRA_IS_BOUNCE_RETRY, false)
         val reqSeason = intent.getIntExtra(EXTRA_SEASON, 0).takeIf { it > 0 }
         val reqEpisode = intent.getIntExtra(EXTRA_EPISODE, 0).takeIf { it > 0 }
         if (id.isNullOrBlank()) {
@@ -352,6 +355,30 @@ class HeatVodLaunchActivity : ComponentActivity() {
 
         val hasDirectEpisodePlayPayload =
             ids != null && titles != null && index in ids.indices && titles.size == ids.size
+
+        val bounceTarget = VodBounceTarget(
+            targetPackage = HeatVodLauncher.HEAT_VOD,
+            contentId = id,
+            title = title,
+            isShow = show,
+            year = year,
+            autoPlay = autoPlay,
+            seasonNumber = reqSeason,
+            episodeNumber = reqEpisode,
+            tmdbId = tmdbId,
+            imdbId = imdbId,
+            episodePayload = if (hasDirectEpisodePlayPayload) {
+                EpisodeLaunchPayload(
+                    season = reqSeason ?: 0,
+                    episode = reqEpisode ?: 0,
+                    index = index,
+                    ids = ArrayList(ids),
+                    titles = ArrayList(titles)
+                )
+            } else {
+                null
+            }
+        )
 
         // An explicit episode launch with direct Heat episode IDs goes straight to PlayActivity;
         // a show opening DetailActivity with a target Season & Episode arms VSeeAutopilotService
@@ -430,7 +457,7 @@ class HeatVodLaunchActivity : ComponentActivity() {
             Log.i(TAG, "Heat VOD home ready / in front: opening title directly")
             AutopilotStateHolder.clearHeatVodLaunch()
             armEpisodeAutopilotIfNeeded()
-            open(first, detail, title)
+            open(first, detail, title, bounceTarget, isBounceRetry)
             return
         }
 
@@ -441,7 +468,7 @@ class HeatVodLaunchActivity : ComponentActivity() {
             Log.w(TAG, "Couldn't start Heat VOD splash; trying direct open", e)
             AutopilotStateHolder.clearHeatVodLaunch()
             armEpisodeAutopilotIfNeeded()
-            open(first, detail, title)
+            open(first, detail, title, bounceTarget, isBounceRetry)
             return
         }
 
@@ -451,13 +478,13 @@ class HeatVodLaunchActivity : ComponentActivity() {
                 AutopilotStateHolder.clearHeatVodLaunch()
                 handler.postDelayed({
                     armEpisodeAutopilotIfNeeded()
-                    open(first, detail, title)
+                    open(first, detail, title, bounceTarget, isBounceRetry)
                 }, READY_DELAY_MS)
             }
             handler.postDelayed({
                 AutopilotStateHolder.clearHeatVodLaunch()
                 armEpisodeAutopilotIfNeeded()
-                open(first, detail, title)
+                open(first, detail, title, bounceTarget, isBounceRetry)
             }, WATCHED_MAX_WAIT_MS)
         } else if (AutopilotController.hasUsageStatsPermission(this)) {
             // Accessibility disabled: poll UsageStatsManager for Heat VOD Splash -> MainActivity transition
@@ -467,7 +494,7 @@ class HeatVodLaunchActivity : ComponentActivity() {
                     if (AutopilotController.isHeatVodHomeVisibleViaUsageStats(this@HeatVodLaunchActivity)) {
                         Log.i(TAG, "Heat VOD MainActivity detected via UsageStatsManager fallback")
                         AutopilotStateHolder.clearHeatVodLaunch()
-                        handler.postDelayed({ open(first, detail, title) }, READY_DELAY_MS)
+                        handler.postDelayed({ open(first, detail, title, bounceTarget, isBounceRetry) }, READY_DELAY_MS)
                     } else {
                         handler.postDelayed(this, USAGE_STATS_POLL_MS)
                     }
@@ -477,13 +504,13 @@ class HeatVodLaunchActivity : ComponentActivity() {
             // 4.5-second safety fallback if firmware suppresses UsageEvents
             handler.postDelayed({
                 AutopilotStateHolder.clearHeatVodLaunch()
-                open(first, detail, title)
+                open(first, detail, title, bounceTarget, isBounceRetry)
             }, HeatVodLauncher.SPLASH_WAIT_MS)
         } else {
             // 4.5-second safety fallback when both Accessibility and UsageStats are unavailable
             handler.postDelayed({
                 AutopilotStateHolder.clearHeatVodLaunch()
-                open(first, detail, title)
+                open(first, detail, title, bounceTarget, isBounceRetry)
             }, HeatVodLauncher.SPLASH_WAIT_MS)
         }
     }
@@ -509,7 +536,24 @@ class HeatVodLaunchActivity : ComponentActivity() {
         val autoPlay = intent.getBooleanExtra(EXTRA_AUTO_PLAY, true)
         val season = intent.getIntExtra(EXTRA_SEASON, -1).takeIf { it >= 0 }
         val episode = intent.getIntExtra(EXTRA_EPISODE, -1).takeIf { it > 0 }
+        val isBounceRetry = intent.getBooleanExtra(EXTRA_IS_BOUNCE_RETRY, false)
         if (title.isNotBlank()) {
+            if (!isBounceRetry) {
+                VodBounceRetryManager.recordLaunch(
+                    VodBounceTarget(
+                        targetPackage = HeatVodLauncher.VOD_ULTRA,
+                        contentId = intent.getStringExtra(EXTRA_ID).orEmpty(),
+                        title = title,
+                        isShow = isShow,
+                        year = year ?: 0,
+                        autoPlay = autoPlay,
+                        seasonNumber = season,
+                        episodeNumber = episode
+                    )
+                )
+            } else {
+                VodBounceRetryManager.markRetryDispatched()
+            }
             UltraAutopilot.launchAndAutopilot(
                 context = this,
                 title = title,
@@ -525,11 +569,26 @@ class HeatVodLaunchActivity : ComponentActivity() {
         finish()
     }
 
-    private fun open(first: Intent, detail: Intent, title: String) {
+    private fun open(
+        first: Intent,
+        detail: Intent,
+        title: String,
+        bounceTarget: VodBounceTarget,
+        isBounceRetry: Boolean
+    ) {
         if (opened) return
         opened = true
         AutopilotController.onHeatVodHome = null
         handler.removeCallbacksAndMessages(null)
+        if (isBounceRetry) {
+            VodBounceRetryManager.markRetryDispatched()
+            com.example.diagnostics.DebugLogBuffer.add(
+                "VOD_RETRY",
+                "Dispatching Heat VOD bounce retry #${VodBounceRetryManager.currentRetryCount()} for \"$title\""
+            )
+        } else {
+            VodBounceRetryManager.recordLaunch(bounceTarget)
+        }
         try {
             startActivity(first)
         } catch (e: Exception) {
@@ -538,7 +597,12 @@ class HeatVodLaunchActivity : ComponentActivity() {
                 startActivity(detail)
             } catch (e2: Exception) {
                 Log.w(TAG, "Heat VOD detail refused; searching instead", e2)
-                HeatVodLauncher.searchInHeatVod(this, title)
+                if (!HeatVodLauncher.searchInHeatVod(this, title)) {
+                    VodBounceRetryManager.returnToVSeeTrakrHome(
+                        this,
+                        "Heat VOD could not open \"$title\" — returned to vSeeTrakr."
+                    )
+                }
             }
         }
         finish()
@@ -567,6 +631,7 @@ class HeatVodLaunchActivity : ComponentActivity() {
         const val EXTRA_TMDB_ID = "tmdb_id"
         const val EXTRA_IMDB_ID = "imdb_id"
         const val EXTRA_SKIP_SPLASH = "skip_splash"
+        const val EXTRA_IS_BOUNCE_RETRY = "is_bounce_retry"
 
         private const val READY_DELAY_MS = 400L
         private const val USAGE_STATS_POLL_MS = 300L

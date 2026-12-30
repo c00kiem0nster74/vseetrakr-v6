@@ -1,0 +1,35 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Tragedy mask (rear-right, muted crimson/purple tint) -->
+    <path
+        android:fillColor="#E11D48"
+        android:pathData="M11.5,4.2C14.8,3.2 18.7,3.9 20.6,5.3C21.3,5.8 21.7,6.6 21.5,7.5L20.5,12.8C19.9,16.1 17.1,18.7 13.7,18.9C11.9,19.0 10.2,18.3 9.1,17.0L11.5,4.2Z" />
+    <!-- Tragedy eyes & frown -->
+    <path
+        android:fillColor="#111827"
+        android:pathData="M13.3,9.2L15.1,8.5L15.4,9.5L13.6,10.2Z" />
+    <path
+        android:fillColor="#111827"
+        android:pathData="M17.1,9.0L19.0,9.5L18.7,10.5L16.8,10.0Z" />
+    <path
+        android:fillColor="#111827"
+        android:pathData="M13.4,14.6C14.5,13.1 16.7,13.1 17.9,14.5L17.1,15.3C16.2,14.3 14.9,14.3 14.2,15.3Z" />
+
+    <!-- Comedy mask (front-left, bright theatrical gold) -->
+    <path
+        android:fillColor="#FFD54F"
+        android:pathData="M3.2,6.4C5.4,4.8 9.4,4.5 12.6,5.8C13.4,6.1 13.9,7.0 13.8,7.9L13.2,13.4C12.8,17.0 9.8,19.8 6.4,19.7C3.2,19.6 1.2,16.7 1.6,13.1L2.2,7.8C2.3,7.2 2.7,6.7 3.2,6.4Z" />
+    <!-- Comedy happy eyes & wide smile -->
+    <path
+        android:fillColor="#111827"
+        android:pathData="M4.2,10.7C4.7,9.6 6.0,9.6 6.5,10.7L5.7,11.1C5.5,10.6 5.2,10.6 5.0,11.1Z" />
+    <path
+        android:fillColor="#111827"
+        android:pathData="M8.6,10.8C9.1,9.7 10.4,9.7 10.9,10.8L10.1,11.2C9.9,10.7 9.6,10.7 9.4,11.2Z" />
+    <path
+        android:fillColor="#111827"
+        android:pathData="M4.6,13.8C5.9,15.8 9.0,15.9 10.4,13.9L11.2,14.6C9.4,17.3 5.5,17.2 3.8,14.5Z" />
+</vector>

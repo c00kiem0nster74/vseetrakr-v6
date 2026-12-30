@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         val isTv = runCatching { isTelevisionHardware() }.getOrDefault(false)
         if (!isTv) {
             runCatching { enableEdgeToEdge() }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
@@ -98,6 +99,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1881,205 +1884,269 @@ internal fun GoogleDeviceQrDialog(
     }
     val btnShape = RoundedCornerShape(20.dp)
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("google_device_qr_dialog"),
-        title = {
-            Text(
-                if (deviceCode != null) "Sign in with Google (TV QR)"
-                else "Sign in with Google"
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (!fallbackReason.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = fallbackReason,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(10.dp)
-                        )
-                    }
-                }
-                when {
-                    isLoading -> {
-                        CircularProgressIndicator()
-                        Text("Connecting to Google Sign-In…")
-                    }
-                    deviceCode != null -> {
-                        Text(
-                            text = "Scan the QR code or visit ${deviceCode.verificationUrl} and enter:",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text(
-                                text = deviceCode.userCode,
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
-                            )
-                        }
-                        qrBitmap?.let { bmp ->
-                            Surface(
-                                color = Color.White,
-                                shape = RoundedCornerShape(16.dp)
-                            ) {
-                                Image(
-                                    bitmap = bmp,
-                                    contentDescription = "Google TV sign-in QR code",
-                                    modifier = Modifier
-                                        .padding(14.dp)
-                                        .size(180.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Waiting for Google approval on your phone or computer…",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 18.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val wideLayout = maxWidth >= 780.dp
 
-                if (!error.isNullOrBlank()) {
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
-                // Manual Google Account Entry + Alternative Browser / TV Settings Sign-In
+            val authSheet: @Composable (Modifier) -> Unit = { sheetModifier ->
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    modifier = sheetModifier.testTag("google_device_qr_dialog")
                 ) {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp)
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "Manual / Browser Google Sign-In",
-                            style = MaterialTheme.typography.labelLarge,
+                            text = if (deviceCode != null) "Sign in with Google (TV QR)" else "Sign in with Google",
+                            style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Text(
-                            text = "No Google account on this box or limited Play Services? Enter your Google email (optional) to pre-fill browser sign-in, or add your Google account in TV Settings.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        OutlinedTextField(
-                            value = manualEmail,
-                            onValueChange = {
-                                manualEmail = it
-                                emailValidationError = null
-                            },
-                            label = { Text("Google Email (optional)") },
-                            placeholder = { Text("you@gmail.com") },
-                            singleLine = true,
-                            isError = emailValidationError != null,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("google_fallback_email_input")
-                        )
-                        emailValidationError?.let { validationErr ->
-                            Text(
-                                text = validationErr,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                val trimmed = manualEmail.trim()
-                                if (trimmed.isNotEmpty() && !com.example.data.remote.GoogleAuthManager.isValidEmailFormat(trimmed)) {
-                                    emailValidationError = "Enter a valid Google email address or leave blank."
-                                } else {
-                                    emailValidationError = null
-                                    onWebOAuthSignIn(trimmed.takeIf { it.isNotEmpty() })
+                                .heightIn(max = 430.dp)
+                                .verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (!fallbackReason.isNullOrBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = fallbackReason,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(10.dp)
+                                    )
                                 }
-                            },
-                            enabled = !isLoading,
-                            shape = btnShape,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
-                                .testTag("google_fallback_web_signin_button")
-                        ) {
-                            Text("Sign in via Google Browser", maxLines = 1, softWrap = false)
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedButton(
-                                onClick = onOpenAddAccount,
-                                shape = btnShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
-                                    .testTag("google_fallback_add_account_button")
-                            ) {
-                                Text("Add TV Account", maxLines = 1, softWrap = false)
                             }
-                            OutlinedButton(
-                                onClick = onRetrySystemSignIn,
-                                enabled = !isLoading,
+                            when {
+                                isLoading -> {
+                                    CircularProgressIndicator()
+                                    Text("Connecting to Google Sign-In…")
+                                }
+                                deviceCode != null -> {
+                                    Text(
+                                        text = "Scan the QR code or visit ${deviceCode.verificationUrl} and enter:",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text(
+                                            text = deviceCode.userCode,
+                                            style = MaterialTheme.typography.headlineMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 10.dp)
+                                        )
+                                    }
+                                    qrBitmap?.let { bmp ->
+                                        Surface(
+                                            color = Color.White,
+                                            shape = RoundedCornerShape(16.dp)
+                                        ) {
+                                            Image(
+                                                bitmap = bmp,
+                                                contentDescription = "Google TV sign-in QR code",
+                                                modifier = Modifier
+                                                    .padding(14.dp)
+                                                    .size(180.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Waiting for Google approval on your phone or computer…",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            if (!error.isNullOrBlank()) {
+                                Text(
+                                    text = error,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+
+                            // Manual Google Account Entry + Alternative Browser / TV Settings Sign-In
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Manual / Browser Google Sign-In",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "No Google account on this box or limited Play Services? Enter your Google email (optional) to pre-fill browser sign-in, or add your Google account in TV Settings.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedTextField(
+                                        value = manualEmail,
+                                        onValueChange = {
+                                            manualEmail = it
+                                            emailValidationError = null
+                                        },
+                                        label = { Text("Google Email (optional)") },
+                                        placeholder = { Text("you@gmail.com") },
+                                        singleLine = true,
+                                        isError = emailValidationError != null,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("google_fallback_email_input")
+                                    )
+                                    emailValidationError?.let { validationErr ->
+                                        Text(
+                                            text = validationErr,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    Button(
+                                        onClick = {
+                                            val trimmed = manualEmail.trim()
+                                            if (trimmed.isNotEmpty() && !com.example.data.remote.GoogleAuthManager.isValidEmailFormat(trimmed)) {
+                                                emailValidationError = "Enter a valid Google email address or leave blank."
+                                            } else {
+                                                emailValidationError = null
+                                                onWebOAuthSignIn(trimmed.takeIf { it.isNotEmpty() })
+                                            }
+                                        },
+                                        enabled = !isLoading,
+                                        shape = btnShape,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                                            .testTag("google_fallback_web_signin_button")
+                                    ) {
+                                        Text("Sign in via Google Browser", maxLines = 1, softWrap = false)
+                                    }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onOpenAddAccount,
+                                            shape = btnShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                                                .testTag("google_fallback_add_account_button")
+                                        ) {
+                                            Text("Add TV Account", maxLines = 1, softWrap = false)
+                                        }
+                                        OutlinedButton(
+                                            onClick = onRetrySystemSignIn,
+                                            enabled = !isLoading,
+                                            shape = btnShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                                                .testTag("google_fallback_retry_system_button")
+                                        ) {
+                                            Text("Retry System", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = onDismiss,
                                 shape = btnShape,
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
-                                    .testTag("google_fallback_retry_system_button")
-                            ) {
-                                Text("Retry System", maxLines = 1, softWrap = false)
+                                    .testTag("google_fallback_cancel_button")
+                            ) { Text("Close", maxLines = 1, softWrap = false) }
+                            if (isTvOAuthConfigured && deviceCode == null && !isLoading) {
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = onRetry,
+                                    shape = btnShape,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
+                                        .testTag("google_fallback_qr_button")
+                                ) { Text("Use TV QR Code", maxLines = 1, softWrap = false) }
                             }
                         }
                     }
                 }
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shape = btnShape,
-                modifier = Modifier
-                    .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
-                    .testTag("google_fallback_cancel_button")
-            ) { Text("Close", maxLines = 1, softWrap = false) }
-        },
-        confirmButton = {
-            if (isTvOAuthConfigured && deviceCode == null && !isLoading) {
-                OutlinedButton(
-                    onClick = onRetry,
-                    shape = btnShape,
+
+            if (wideLayout) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top,
+                    modifier = Modifier.widthIn(max = 900.dp)
+                ) {
+                    authSheet(Modifier.widthIn(min = 380.dp, max = 520.dp))
+                    AuthDebugLogPanel(
+                        errorSummary = error ?: fallbackReason,
+                        modifier = Modifier.width(340.dp),
+                        testTag = "google_auth_debug_panel"
+                    )
+                }
+            } else {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .tvSelectionOutline(shape = btnShape, focusScale = 1.0f)
-                        .testTag("google_fallback_qr_button")
-                ) { Text("Use TV QR Code", maxLines = 1, softWrap = false) }
+                        .widthIn(max = 520.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    authSheet(Modifier.fillMaxWidth())
+                    AuthDebugLogPanel(
+                        errorSummary = error ?: fallbackReason,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "google_auth_debug_panel"
+                    )
+                }
             }
         }
-    )
+    }
 }
 
 private fun screenSidebarLabel(screen: EmberScreen): String = when (screen) {

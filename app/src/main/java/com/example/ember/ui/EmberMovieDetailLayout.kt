@@ -532,6 +532,23 @@ internal fun MovieReferenceDetailLayout(
                                 }
                                 addedMeta = true
                             }
+                            val isTheatricalOnlyMovieDetail = !card.availableOnVseeBox && !canShowHeatButton && !canShowUltraButton &&
+                                com.example.ui.theme.isTheatricalOnlyMovie(
+                                    isShow = false,
+                                    availableOnVseeBox = false,
+                                    catalogStatus = card.catalogStatus,
+                                    movieStatus = if (isUnreleasedMovie) "UPCOMING" else "THEATRICAL"
+                                )
+                            if (isTheatricalOnlyMovieDetail) {
+                                if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
+                                Box(Modifier.align(Alignment.CenterVertically)) {
+                                    com.example.ui.theme.TheatricalReleaseBadge(
+                                        compactIconOnly = false,
+                                        testTag = "movie_detail_theatrical_badge"
+                                    )
+                                }
+                                addedMeta = true
+                            }
                             if (isCamRelease) {
                                 if (addedMeta) Box(Modifier.align(Alignment.CenterVertically)) { HeaderPipeDivider() }
                                 Box(Modifier.align(Alignment.CenterVertically)) {

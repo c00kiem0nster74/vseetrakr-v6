@@ -804,6 +804,12 @@ internal fun SettingsModulesAndSyncSubPage(
                                         }
                                     }
 
+                                    AuthDebugLogPanel(
+                                        errorSummary = state.googleSignInError ?: state.googleFallbackReason,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        testTag = "settings_auth_debug_panel"
+                                    )
+
                                     Surface(
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                         shape = RoundedCornerShape(12.dp),

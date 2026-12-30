@@ -60,7 +60,7 @@ object VSeeBoxCatalogCrossReferencer {
     fun buildIndex(catalogCards: Collection<EmberCard>): CatalogIndex {
         val byKey = LinkedHashMap<String, EmberCard>(catalogCards.size)
         val byImdb = LinkedHashMap<String, EmberCard>(catalogCards.size)
-        val byTitle = LinkedHashMap<String, MutableList<EmberCard>>(catalogCards.size)
+        val byTitle = LinkedHashMap<String, MutableList<EmberCard>>(catalogCards.size * 2)
 
         catalogCards.forEach { card ->
             byKey.putIfAbsent(card.key.lowercase(Locale.US), card)
@@ -68,25 +68,23 @@ object VSeeBoxCatalogCrossReferencer {
             if (imdb.startsWith("tt")) {
                 byImdb.putIfAbsent(imdb, card)
             }
-            val titleKey = normalizeTitleKey(card.title, card.isShow)
-            if (titleKey.isNotBlank()) {
+            normalizeTitleVariants(card.title, card.isShow).forEach { titleKey ->
                 byTitle.getOrPut(titleKey) { mutableListOf() }.add(card)
             }
         }
         return CatalogIndex(byKey = byKey, byImdbId = byImdb, byTitleKey = byTitle)
     }
 
-    fun findMatch(card: EmberCard, index: CatalogIndex): EmberCard? {
-        index.byKey[card.key.lowercase(Locale.US)]?.let { return it }
-        val imdb = card.imdbId?.trim()?.lowercase(Locale.US).orEmpty()
-        if (imdb.startsWith("tt")) {
-            index.byImdbId[imdb]?.let { return it }
-        }
-        val titleKey = normalizeTitleKey(card.title, card.isShow)
-        if (titleKey.isNotBlank()) {
-            val candidates = index.byTitleKey[titleKey].orEmpty()
+    fun findMatchByTitle(
+        title: String,
+        isShow: Boolean,
+        year: Int? = null,
+        index: CatalogIndex
+    ): EmberCard? {
+        val variants = normalizeTitleVariants(title, isShow)
+        for (variantKey in variants) {
+            val candidates = index.byTitleKey[variantKey].orEmpty()
             if (candidates.isNotEmpty()) {
-                val year = card.year
                 if (year != null && year > 1900) {
                     candidates.firstOrNull { c ->
                         val cy = c.year
@@ -98,6 +96,20 @@ object VSeeBoxCatalogCrossReferencer {
             }
         }
         return null
+    }
+
+    fun findMatch(card: EmberCard, index: CatalogIndex): EmberCard? {
+        index.byKey[card.key.lowercase(Locale.US)]?.let { return it }
+        val imdb = card.imdbId?.trim()?.lowercase(Locale.US).orEmpty()
+        if (imdb.startsWith("tt")) {
+            index.byImdbId[imdb]?.let { return it }
+        }
+        return findMatchByTitle(
+            title = card.title,
+            isShow = card.isShow,
+            year = card.year,
+            index = index
+        )
     }
 
     /**
@@ -505,23 +517,35 @@ object VSeeBoxCatalogCrossReferencer {
         cards: List<EmberCard>,
         index: CatalogIndex? = null,
         roomAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet(),
-        isExemptWindow: Boolean = false
+        isExemptWindow: Boolean = false,
+        preserveUnmatchedWhenSparse: Boolean = false,
+        minMatchedThreshold: Int = 4
     ): List<EmberCard> {
         if (cards.isEmpty() || isExemptWindow) return cards
-        return cards.mapNotNull { card ->
+        val matched = ArrayList<EmberCard>(cards.size)
+        val unmatched = ArrayList<EmberCard>()
+        cards.forEach { card ->
             val matchedCard = index?.let { findMatch(card, it) }
             val matchedRoom = card.tmdbId > 0 && (card.tmdbId to card.isShow) in roomAvailabilityKeys
             if (card.availableOnVseeBox || matchedCard != null || matchedRoom) {
-                card.copy(
-                    availableOnVseeBox = true,
-                    catalogStatus = STATUS_STREAMING_NOW,
-                    poster = card.poster?.takeIf { it.isNotBlank() } ?: matchedCard?.poster,
-                    imdb = card.imdb ?: matchedCard?.imdb,
-                    imdbId = card.imdbId?.takeIf { it.isNotBlank() } ?: matchedCard?.imdbId
+                matched.add(
+                    card.copy(
+                        availableOnVseeBox = true,
+                        catalogStatus = STATUS_STREAMING_NOW,
+                        poster = card.poster?.takeIf { it.isNotBlank() } ?: matchedCard?.poster,
+                        imdb = card.imdb ?: matchedCard?.imdb,
+                        imdbId = card.imdbId?.takeIf { it.isNotBlank() } ?: matchedCard?.imdbId
+                    )
                 )
             } else {
-                null
+                unmatched.add(card)
             }
+        }
+        val threshold = minMatchedThreshold.coerceAtLeast(1)
+        return if (preserveUnmatchedWhenSparse && matched.size < threshold && unmatched.isNotEmpty()) {
+            matched + unmatched
+        } else {
+            matched
         }
     }
 
@@ -532,26 +556,86 @@ object VSeeBoxCatalogCrossReferencer {
         items: List<CuratedDiscoverItem>,
         index: CatalogIndex? = null,
         roomAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet(),
-        isExemptWindow: Boolean = false
+        isExemptWindow: Boolean = false,
+        preserveUnmatchedWhenSparse: Boolean = false,
+        minMatchedThreshold: Int = 4
     ): List<CuratedDiscoverItem> {
         if (items.isEmpty() || isExemptWindow) return items
-        return items.mapNotNull { item ->
+        val matched = ArrayList<CuratedDiscoverItem>(items.size)
+        val unmatched = ArrayList<CuratedDiscoverItem>()
+        items.forEach { item ->
             val matchedCard = index?.let { findMatch(item.card, it) }
             val matchedRoom = item.card.tmdbId > 0 && (item.card.tmdbId to item.card.isShow) in roomAvailabilityKeys
             if (item.card.availableOnVseeBox || matchedCard != null || matchedRoom) {
-                item.copy(
-                    card = item.card.copy(
-                        availableOnVseeBox = true,
-                        catalogStatus = STATUS_STREAMING_NOW,
-                        poster = item.card.poster?.takeIf { it.isNotBlank() } ?: matchedCard?.poster,
-                        imdb = item.card.imdb ?: matchedCard?.imdb,
-                        imdbId = item.card.imdbId?.takeIf { it.isNotBlank() } ?: matchedCard?.imdbId
+                matched.add(
+                    item.copy(
+                        card = item.card.copy(
+                            availableOnVseeBox = true,
+                            catalogStatus = STATUS_STREAMING_NOW,
+                            poster = item.card.poster?.takeIf { it.isNotBlank() } ?: matchedCard?.poster,
+                            imdb = item.card.imdb ?: matchedCard?.imdb,
+                            imdbId = item.card.imdbId?.takeIf { it.isNotBlank() } ?: matchedCard?.imdbId
+                        )
                     )
                 )
             } else {
-                null
+                unmatched.add(item)
             }
         }
+        val threshold = minMatchedThreshold.coerceAtLeast(1)
+        return if (preserveUnmatchedWhenSparse && matched.size < threshold && unmatched.isNotEmpty()) {
+            matched + unmatched
+        } else {
+            matched
+        }
+    }
+
+    /**
+     * Produces normalized title lookup keys covering camelCase splitting ("BinnelAnders" -> "binnel anders" &
+     * "binnelanders"), diacritics (NFD), "&" <-> "and", stripped parentheticals, and stripped leading articles.
+     */
+    fun normalizeTitleVariants(title: String, isShow: Boolean): List<String> {
+        val raw = title.trim()
+        if (raw.isBlank()) return emptyList()
+        val prefix = if (isShow) "show" else "movie"
+        val folded = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        val camelSplit = folded.replace(Regex("([a-z0-9])([A-Z])"), "$1 $2")
+        val noParens = camelSplit.replace(Regex("\\s*[\\(\\[].*?[\\)\\]]\\s*"), " ")
+
+        val rawForms = linkedSetOf(
+            folded,
+            camelSplit,
+            noParens,
+            camelSplit.replace("&", " and "),
+            camelSplit.replace(Regex("\\band\\b", RegexOption.IGNORE_CASE), "&"),
+            noParens.replace("&", " and ")
+        )
+
+        val keys = LinkedHashSet<String>()
+        rawForms.forEach { form ->
+            val lower = form.lowercase(Locale.US)
+            val compact = lower.replace(Regex("[^a-z0-9]"), "").trim()
+            if (compact.isNotBlank()) {
+                keys.add("$prefix:$compact")
+            }
+            val words = lower.replace(Regex("[^a-z0-9\\s]"), " ")
+                .trim()
+                .replace(Regex("\\s+"), " ")
+            if (words.isNotBlank()) {
+                keys.add("$prefix:w:$words")
+                val withoutArticle = words
+                    .removePrefix("the ")
+                    .removePrefix("a ")
+                    .removePrefix("an ")
+                    .trim()
+                if (withoutArticle.isNotBlank() && withoutArticle != words) {
+                    keys.add("$prefix:${withoutArticle.replace(" ", "")}")
+                    keys.add("$prefix:w:$withoutArticle")
+                }
+            }
+        }
+        return keys.toList()
     }
 
     private fun normalizeTitleKey(title: String, isShow: Boolean): String {

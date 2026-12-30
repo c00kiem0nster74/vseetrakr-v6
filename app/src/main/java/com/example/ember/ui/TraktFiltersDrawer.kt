@@ -73,6 +73,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -1796,7 +1801,14 @@ internal fun StreamingServicesPopupDialog(
                                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                 keyboardActions = KeyboardActions(
-                                    onSearch = { keyboardController?.hide() }
+                                    onSearch = {
+                                        searchEditing = false
+                                        keyboardController?.hide()
+                                    },
+                                    onDone = {
+                                        searchEditing = false
+                                        keyboardController?.hide()
+                                    }
                                 ),
                                 decorationBox = { inner ->
                                     Box(modifier = Modifier.fillMaxWidth()) {
@@ -1813,6 +1825,17 @@ internal fun StreamingServicesPopupDialog(
                                 modifier = Modifier
                                     .weight(1f)
                                     .focusRequester(searchInputRequester)
+                                    .onPreviewKeyEvent { keyEvent ->
+                                        if (keyEvent.type == KeyEventType.KeyDown &&
+                                            (keyEvent.key == Key.Back || keyEvent.key == Key.Escape)
+                                        ) {
+                                            searchEditing = false
+                                            keyboardController?.hide()
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
                                     .testTag("streaming_services_search_input")
                             )
                             Surface(

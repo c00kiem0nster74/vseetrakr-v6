@@ -485,6 +485,24 @@ fun EmberPosterCard(
                     }
                 }
 
+                // Element 2.5: Bottom-Left Comedy/Tragedy Theatrical Masks Badge for non-VOD theatrical movies
+                val showTheatricalMasks = remember(card.isShow, card.availableOnVseeBox, card.catalogStatus) {
+                    com.example.ui.theme.isTheatricalOnlyMovie(
+                        isShow = card.isShow,
+                        availableOnVseeBox = card.availableOnVseeBox,
+                        catalogStatus = card.catalogStatus
+                    )
+                }
+                if (showTheatricalMasks) {
+                    com.example.ui.theme.TheatricalReleaseBadge(
+                        compactIconOnly = true,
+                        testTag = "theatrical_badge_${card.key}",
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(if (compact) 4.dp else 6.dp)
+                    )
+                }
+
                 // Element 3: Bottom Trakt Violet % Watched Progress Bar (Movies & Partially Watched Episodes)
                 if (!isWatched && progressFraction > 0.01f && progressFraction < 0.995f) {
                     LinearProgressIndicator(

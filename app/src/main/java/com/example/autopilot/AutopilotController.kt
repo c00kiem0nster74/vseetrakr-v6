@@ -583,6 +583,10 @@ object AutopilotController {
         _fallbackGuidance.value = null
     }
 
+    fun publishStatus(message: String) {
+        _statusMessage.value = message
+    }
+
     /**
      * Builds concise, deterministic Android TV D-pad remote key-press prompts tailored to
      * Heat VOD (`com.google.heatvod`) or VOD Ultra (`com.google.heatvodultra`), current
@@ -720,4 +724,183 @@ object AutopilotStateHolder {
         _pendingHeatVodLaunch.value = null
     }
 }
+
+/**
+ * Snapshot of an active VOD launch monitored for unexpected bounce-back to the VOD app's home
+ * screen or TV launcher during initial stream load.
+ */
+@androidx.annotation.Keep
+data class VodBounceTarget(
+    val targetPackage: String,
+    val contentId: String,
+    val title: String,
+    val isShow: Boolean,
+    val year: Int,
+    val autoPlay: Boolean,
+    val seasonNumber: Int? = null,
+    val episodeNumber: Int? = null,
+    val tmdbId: Int = 0,
+    val imdbId: String = "",
+    val episodePayload: EpisodeLaunchPayload? = null
+)
+
+sealed class VodBounceDecision {
+    data object Ignore : VodBounceDecision()
+    data class Retry(
+        val target: VodBounceTarget,
+        val attempt: Int,
+        val maxRetries: Int
+    ) : VodBounceDecision()
+    data class ReturnToApp(
+        val target: VodBounceTarget,
+        val totalAttempts: Int
+    ) : VodBounceDecision()
+}
+
+/**
+ * Tracks newly launched VOD playback sessions and automatically retries up to [MAX_BOUNCE_RETRIES]
+ * times if Heat VOD / VOD Ultra unexpectedly bounces back to its home screen or exits to the TV
+ * launcher during startup. If all retries bounce, instructs the service to return cleanly to
+ * vSeeTrakr's MainActivity instead of stranding the user in the external app.
+ */
+@androidx.annotation.Keep
+object VodBounceRetryManager {
+    const val MAX_BOUNCE_RETRIES = 3
+    const val BOUNCE_WINDOW_MS = 12_000L
+    const val MIN_BOUNCE_ELAPSED_MS = 350L
+
+    private val lock = Any()
+    private var activeTarget: VodBounceTarget? = null
+    private var retryCount: Int = 0
+    private var lastLaunchAtMs: Long = 0L
+    private var playerOrDetailSeen: Boolean = false
+
+    fun recordLaunch(target: VodBounceTarget, nowMs: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            activeTarget = target
+            retryCount = 0
+            lastLaunchAtMs = nowMs
+            playerOrDetailSeen = false
+        }
+    }
+
+    fun markRetryDispatched(nowMs: Long = System.currentTimeMillis()) {
+        synchronized(lock) {
+            if (activeTarget != null) {
+                lastLaunchAtMs = nowMs
+                playerOrDetailSeen = false
+            }
+        }
+    }
+
+    fun currentRetryCount(): Int = synchronized(lock) { retryCount }
+
+    fun activeTarget(): VodBounceTarget? = synchronized(lock) { activeTarget }
+
+    fun clear() {
+        synchronized(lock) {
+            activeTarget = null
+            retryCount = 0
+            lastLaunchAtMs = 0L
+            playerOrDetailSeen = false
+        }
+    }
+
+    fun onWindowTransition(
+        foregroundPackage: String,
+        className: String?,
+        ownPackage: String,
+        nowMs: Long = System.currentTimeMillis(),
+        hasPendingTwoStageLaunch: Boolean = false
+    ): VodBounceDecision = synchronized(lock) {
+        val target = activeTarget ?: return VodBounceDecision.Ignore
+        val cls = className.orEmpty()
+
+        // Own trampoline launching the target is expected; returning to MainActivity disarms.
+        if (foregroundPackage == ownPackage) {
+            if (cls.contains("HeatVodLaunchActivity", ignoreCase = true)) {
+                return VodBounceDecision.Ignore
+            }
+            clear()
+            return VodBounceDecision.Ignore
+        }
+
+        val elapsedMs = nowMs - lastLaunchAtMs
+        if (elapsedMs > BOUNCE_WINDOW_MS) {
+            // Playback/detail stayed open stably past the initial load window.
+            clear()
+            return VodBounceDecision.Ignore
+        }
+
+        if (foregroundPackage == target.targetPackage) {
+            val isPlaybackOrDetail = cls.contains("PlayActivity", ignoreCase = true) ||
+                cls.contains("PlayerActivity", ignoreCase = true) ||
+                cls.contains("DetailActivity", ignoreCase = true)
+            if (isPlaybackOrDetail) {
+                playerOrDetailSeen = true
+                return VodBounceDecision.Ignore
+            }
+            if (cls.contains("Splash", ignoreCase = true) || cls.contains("Login", ignoreCase = true)) {
+                return VodBounceDecision.Ignore
+            }
+            val isVodHome = cls.endsWith(".MainActivity") ||
+                cls.endsWith(".HomeActivity") ||
+                cls.contains("HomeActivity", ignoreCase = true)
+            if (!isVodHome || hasPendingTwoStageLaunch) {
+                return VodBounceDecision.Ignore
+            }
+            if (!playerOrDetailSeen && elapsedMs < MIN_BOUNCE_ELAPSED_MS) {
+                return VodBounceDecision.Ignore
+            }
+            return handleBounceLocked(target, nowMs)
+        }
+
+        val pkgLower = foregroundPackage.lowercase(Locale.US)
+        val isLauncherOrCrashDialog = pkgLower.contains("launcher") ||
+            pkgLower == "android" ||
+            cls.contains("AppErrorDialog", ignoreCase = true)
+        if (isLauncherOrCrashDialog && elapsedMs >= MIN_BOUNCE_ELAPSED_MS) {
+            return handleBounceLocked(target, nowMs)
+        }
+
+        VodBounceDecision.Ignore
+    }
+
+    private fun handleBounceLocked(target: VodBounceTarget, nowMs: Long): VodBounceDecision {
+        retryCount += 1
+        return if (retryCount <= MAX_BOUNCE_RETRIES) {
+            lastLaunchAtMs = nowMs
+            playerOrDetailSeen = false
+            VodBounceDecision.Retry(
+                target = target,
+                attempt = retryCount,
+                maxRetries = MAX_BOUNCE_RETRIES
+            )
+        } else {
+            clear()
+            VodBounceDecision.ReturnToApp(
+                target = target,
+                totalAttempts = MAX_BOUNCE_RETRIES
+            )
+        }
+    }
+
+    fun returnToVSeeTrakrHome(context: Context, reason: String) {
+        clear()
+        com.example.diagnostics.DebugLogBuffer.add("VOD_RETRY", reason)
+        AutopilotController.publishStatus(reason)
+        runCatching {
+            val intent = Intent(context, com.example.MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+            }
+            context.startActivity(intent)
+        }
+    }
+}
+
 

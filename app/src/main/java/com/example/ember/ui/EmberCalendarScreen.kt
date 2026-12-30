@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -87,6 +88,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -449,13 +455,21 @@ object CalendarWeekEngine {
     }
 
     /**
-     * Returns true when [entry] belongs to an Upcoming, Coming Soon, or In Theatre release window
-     * that is exempt from the Heat VOD / VOD Ultra availability gate.
+     * Returns true when [entry] belongs to a Movie theatrical/upcoming release window that is
+     * exempt from the Heat VOD / VOD Ultra availability gate.
+     *
+     * TV Shows are NEVER exempt purely for airing in the future (so unavailable future-airing shows
+     * like uncataloged foreign/niche series do not leak past the VOD availability gate); TV Shows
+     * must either be on a Watchlist, in Continue Watching / Watch History, or matched in Heat VOD /
+     * VOD Ultra.
      */
     fun isVodGateExemptReleaseWindow(
         entry: CalendarEntry,
         today: LocalDate = LocalDate.now()
     ): Boolean {
+        if (entry.mediaType != MediaType.MOVIE) {
+            return false
+        }
         if (!entry.isReleased) return true
         val parsedAirDate = parseAirDate(entry.airDate)
         if (parsedAirDate != null && parsedAirDate.isAfter(today)) return true
@@ -476,14 +490,16 @@ object CalendarWeekEngine {
 
     /**
      * Calendar Heat VOD (`com.google.heatvod`) / VOD Ultra (`com.google.heatvodultra`) availability gate:
-     * - Always preserves Upcoming, Coming Soon, In Theatre, and future release-window entries with full TMDB metadata.
+     * - Always preserves Upcoming, Coming Soon, and In Theatre MOVIE release-window entries with full TMDB metadata.
      * - Always preserves entries in user-saved Watchlists or Continue Watching / Watch History.
-     * - Excludes all other released entries that are not matched on Heat VOD or VOD Ultra.
+     * - Requires Heat VOD / VOD Ultra availability match (flag, Room availability, or catalog title/ID cross-reference)
+     *   for all other entries including future-airing TV shows.
      */
     fun passesVodAvailabilityGate(
         entry: CalendarEntry,
         today: LocalDate = LocalDate.now(),
         roomVodAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet(),
+        vodCatalogIndex: com.example.data.repository.VSeeBoxCatalogCrossReferencer.CatalogIndex? = null,
         watchlistMediaKeys: Set<String> = emptySet(),
         watchlistMembershipByKey: Map<String, Set<String>> = emptyMap(),
         vseeLists: List<EmberWatchList> = emptyList(),
@@ -493,7 +509,7 @@ object CalendarWeekEngine {
         movieWatchedMap: Map<String, Boolean> = emptyMap(),
         showWatchedKeys: Set<String> = emptySet()
     ): Boolean {
-        // 1. Upcoming / Coming Soon / In Theatre release-window exception (full TMDB metadata preserved)
+        // 1. Movie Upcoming / Coming Soon / In Theatre release-window exception (full TMDB metadata preserved)
         if (isVodGateExemptReleaseWindow(entry, today)) return true
         // 2. Never drop user-saved Watchlists
         if (isEntryOnAnyWatchlist(
@@ -513,13 +529,27 @@ object CalendarWeekEngine {
                 showWatchedKeys = showWatchedKeys
             )
         ) return true
-        // 4. Require Heat VOD / VOD Ultra availability match
+        // 4. Require Heat VOD / VOD Ultra availability match (explicit flags, Room table, or catalog index alias match)
         if (entry.hasHeatVod || entry.hasVodUltra || entry.resolvedHasHeatVod || entry.resolvedHasVodUltra) {
             return true
         }
         val isShow = entry.mediaType == MediaType.SHOW
         if (entry.tmdbId > 0 && (entry.tmdbId to isShow) in roomVodAvailabilityKeys) {
             return true
+        }
+        if (vodCatalogIndex != null) {
+            val imdb = entry.imdbId.trim().lowercase(Locale.US)
+            if (imdb.startsWith("tt") && imdb in vodCatalogIndex.byImdbId) return true
+            val year = entry.airDate.take(4).toIntOrNull()
+            if (com.example.data.repository.VSeeBoxCatalogCrossReferencer.findMatchByTitle(
+                    title = entry.title,
+                    isShow = isShow,
+                    year = year,
+                    index = vodCatalogIndex
+                ) != null
+            ) {
+                return true
+            }
         }
         return false
     }
@@ -544,6 +574,7 @@ object CalendarWeekEngine {
         serviceCacheByKey: Map<String, com.example.ember.CachedCardServiceInfo> = emptyMap(),
         enforceVodAvailabilityGate: Boolean = false,
         roomVodAvailabilityKeys: Set<Pair<Int, Boolean>> = emptySet(),
+        vodCatalogIndex: com.example.data.repository.VSeeBoxCatalogCrossReferencer.CatalogIndex? = null,
         continueWatchingKeys: Set<String> = emptySet(),
         showWatchedKeys: Set<String> = emptySet(),
         today: LocalDate = LocalDate.now()
@@ -568,6 +599,7 @@ object CalendarWeekEngine {
                     entry = entry,
                     today = today,
                     roomVodAvailabilityKeys = roomVodAvailabilityKeys,
+                    vodCatalogIndex = vodCatalogIndex,
                     watchlistMediaKeys = watchlistMediaKeys,
                     watchlistMembershipByKey = watchlistMembershipByKey,
                     vseeLists = vseeLists,
@@ -988,7 +1020,16 @@ internal fun EmberCalendarSection(
             "$weekMonday|$mediaType|$watchedFilter|$watchlistFilterEnabled|${state.calendarSelectedWatchlistIds?.sorted()?.joinToString(",").orEmpty()}|$premieresOnly|${activeStreamingServices.joinToString(",")}"
         }
 
-        // 1. FIXED-HEIGHT TOP FOCUSED PREVIEW PANEL (Flush borderless metadata hero: poster, title, air time, originating service, premiere/finale, status, synopsis)
+        // 1. FIXED-HEIGHT TOP FOCUSED PREVIEW PANEL (3-line hierarchy: Title / Episode or Release Date / Home-Discover Metadata)
+        val matchedFocusedCard = remember(focusedEntry?.id, state.cards) {
+            val target = focusedEntry ?: return@remember null
+            val kind = if (target.mediaType == MediaType.SHOW) "show" else "movie"
+            val targetKey = if (target.tmdbId > 0) "$kind/${target.tmdbId}" else target.mediaKey
+            state.cards.firstOrNull { card ->
+                card.key.equals(targetKey, ignoreCase = true) ||
+                    (target.tmdbId > 0 && card.tmdbId == target.tmdbId && card.isShow == (target.mediaType == MediaType.SHOW))
+            }
+        }
         CalendarFocusedPreviewPanel(
             entry = focusedEntry,
             previewSnapshot = focusedEntry?.let { entry ->
@@ -1001,7 +1042,8 @@ internal fun EmberCalendarSection(
                 if (entry.mediaType == MediaType.SHOW && entry.tmdbId > 0 && entry.seasonNumber != null && entry.episodeNumber != null) {
                     state.episodePreviewCache["tv_${entry.tmdbId}_s${entry.seasonNumber}_e${entry.episodeNumber}"]
                 } else null
-            }
+            },
+            matchedCard = matchedFocusedCard
         )
 
         // 2. FIXED-HEIGHT CONTROL STRIP (Today circle -> < Range > -> Icon-Only Shows/Movies -> View Dropdown -> Watchlist -> Watched -> Key Episodes -> Sync circle)
@@ -1203,11 +1245,13 @@ internal fun EmberCalendarSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CalendarFocusedPreviewPanel(
     entry: CalendarEntry?,
     previewSnapshot: PreviewMetadataSnapshot?,
-    episodeSnapshot: PreviewMetadataSnapshot?
+    episodeSnapshot: PreviewMetadataSnapshot?,
+    matchedCard: EmberCard? = null
 ) {
     Surface(
         color = Color.Transparent,
@@ -1355,27 +1399,27 @@ private fun CalendarFocusedPreviewPanel(
                 }
             }
 
-            // Right Details: Top Line center-aligned with global upper-right clock chip
+            // Right Details: Strictly 3-line hierarchy aligned with Home & Discover metadata
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Row 1: Title | Originating Service | Year-Span | Seasons | Air Time | Runtime | ★ Rating | Premiere/Finale | ENDED/CANCELED
+                // Line 1: Media Title ONLY (clock-cleared)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(TrakrStyle.TopBarHeight)
-                        .tvTopBarClockSafeArea(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .tvTopBarClockSafeArea()
+                        .testTag("calendar_preview_line_1"),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = entry.title,
                         style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = 28.sp,
-                            lineHeight = 32.sp,
+                            fontSize = 26.sp,
+                            lineHeight = 30.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1386,111 +1430,46 @@ private fun CalendarFocusedPreviewPanel(
                             .weight(1f, fill = false)
                             .testTag("calendar_preview_parent_title")
                     )
-
-                    if (resolvedOriginatingService.isNotBlank()) {
-                        HeaderPipeDivider()
-                        TrakrOriginatingServiceBadge(
-                            serviceName = resolvedOriginatingService,
-                            testTag = "calendar_preview_originating_service"
-                        )
-                    }
-
-                    if (!yearSpanLabel.isNullOrBlank()) {
-                        HeaderPipeDivider()
-                        UnscaledChipScope {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .semantics(mergeDescendants = true) {}
-                                    .testTag("calendar_preview_year_span")
-                            ) {
-                                Text(
-                                    text = yearSpanLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (!seasonsAvailableLabel.isNullOrBlank()) {
-                        HeaderPipeDivider()
-                        UnscaledChipScope {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                                modifier = Modifier
-                                    .semantics(mergeDescendants = true) {}
-                                    .testTag("calendar_preview_seasons_available")
-                            ) {
-                                Text(
-                                    text = seasonsAvailableLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (endedOrCanceledBadge != null) {
-                        HeaderPipeDivider()
-                        val isCanceled = endedOrCanceledBadge == "CANCELED"
-                        val statusColor = if (isCanceled) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                        UnscaledChipScope {
-                            Surface(
-                                color = statusColor.copy(alpha = 0.22f),
-                                shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(0.8.dp, statusColor.copy(alpha = 0.72f)),
-                                modifier = Modifier
-                                    .semantics(mergeDescendants = true) {}
-                                    .testTag("calendar_preview_show_status_badge")
-                            ) {
-                                Text(
-                                    text = endedOrCanceledBadge,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        letterSpacing = 0.6.sp
-                                    ),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (isCanceled) Color(0xFFFCA5A5) else Color.White,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
                 }
 
-                // Row 2: Episode Code & Title (for shows) + Air Time + Runtime + ★ Rating + Premiere/Finale
+                // Line 2: Shows -> S## : E## · Episode Name | Movies -> Release Date
+                val line2Text = remember(entry) {
+                    if (entry.mediaType == MediaType.SHOW) {
+                        val code = entry.codeLabel?.trim().orEmpty()
+                        val epName = entry.episodeTitle.trim()
+                        when {
+                            code.isNotBlank() && epName.isNotBlank() -> "$code · $epName"
+                            code.isNotBlank() -> code
+                            epName.isNotBlank() -> epName
+                            else -> com.example.data.repository.WatchProgressRepository.formatIsoAirDate(entry.airDate)
+                                .ifBlank { entry.airDate.take(10) }
+                        }
+                    } else {
+                        com.example.data.repository.WatchProgressRepository.formatIsoAirDate(entry.airDate)
+                            .ifBlank { entry.airDate.take(10) }
+                    }
+                }
+                val isFutureDate = remember(entry.airDate) {
+                    com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(entry.airDate)
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .tvTopBarClockSafeArea(),
+                        .tvTopBarClockSafeArea()
+                        .testTag("calendar_preview_line_2"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (entry.mediaType == MediaType.SHOW) {
+                    if (line2Text.isNotBlank()) {
                         Text(
-                            text = headline,
+                            text = line2Text,
                             style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (entry.mediaType == MediaType.MOVIE && isFutureDate) {
+                                com.example.ui.theme.FutureReleaseDateGold
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
@@ -1499,73 +1478,209 @@ private fun CalendarFocusedPreviewPanel(
                                 .testTag("calendar_preview_headline")
                         )
                     }
+                }
 
-                    if (formattedAirTime.isNotBlank()) {
-                        val isFutureAirDate = com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(entry.airDate)
-                        val airDateTint = if (isFutureAirDate) {
-                            com.example.ui.theme.FutureReleaseDateGold
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                // Line 3: Home & Discover-aligned metadata (plain purple Genre text, Service, Theatrical Masks,
+                // Year Span, Seasons, Status, Runtime, IMDb star + score + (votes), RT, MC, Milestone)
+                val genreLine = remember(matchedCard?.genres) {
+                    matchedCard?.genres.orEmpty().map { it.trim() }.filter { it.isNotBlank() }.take(3).joinToString(" • ")
+                }
+                val isTheatricalOnly = remember(entry, matchedCard) {
+                    val hasVod = entry.hasHeatVod || entry.hasVodUltra || entry.resolvedHasHeatVod || entry.resolvedHasVodUltra ||
+                        (matchedCard?.availableOnVseeBox == true)
+                    com.example.ui.theme.isTheatricalOnlyMovie(
+                        isShow = entry.mediaType == MediaType.SHOW,
+                        availableOnVseeBox = hasVod,
+                        catalogStatus = matchedCard?.catalogStatus,
+                        movieStatus = entry.episodeType.ifBlank { if (!entry.isReleased) "UPCOMING" else "THEATRICAL" }
+                    )
+                }
+                val runtimeLabel = remember(entry.runtimeMinutes, matchedCard?.runtime) {
+                    val mins = entry.runtimeMinutes.takeIf { it > 0 } ?: (matchedCard?.runtime ?: 0)
+                    com.example.data.repository.MetadataRepository.formatRuntimeHrMin(mins)
+                        .takeUnless { it == "N/A" }
+                }
+                val resolvedImdbScore = remember(entry.imdbRating, matchedCard?.imdb) {
+                    val score = entry.imdbRating.takeIf { it > 0.0 } ?: (matchedCard?.imdb ?: 0.0)
+                    if (score > 0.0) String.format(Locale.US, "%.1f", score) else ""
+                }
+                val resolvedImdbVotes = remember(matchedCard?.votes) {
+                    com.example.ui.theme.formatCompactVoteCount(matchedCard?.votes)
+                }
+                val resolvedRt = remember(entry.rtScore, matchedCard?.rt) {
+                    val score = entry.rtScore.takeIf { it > 0 } ?: matchedCard?.rt?.toInt()
+                    score?.takeIf { it > 0 }?.let { "RT $it%" }.orEmpty()
+                }
+                val resolvedMc = remember(matchedCard?.mc) {
+                    matchedCard?.mc?.toInt()?.takeIf { it > 0 }?.let { "MC $it" }.orEmpty()
+                }
+                UnscaledChipScope {
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("calendar_preview_line_3"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (genreLine.isNotBlank()) {
+                            Text(
+                                text = genreLine,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("calendar_preview_genres")
+                            )
                         }
-                        UnscaledChipScope {
+                        if (resolvedOriginatingService.isNotBlank()) {
+                            TrakrOriginatingServiceBadge(
+                                serviceName = resolvedOriginatingService,
+                                testTag = "calendar_preview_originating_service",
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                        if (isTheatricalOnly) {
+                            com.example.ui.theme.TheatricalReleaseBadge(
+                                compactIconOnly = false,
+                                testTag = "calendar_preview_theatrical_badge",
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                        if (!yearSpanLabel.isNullOrBlank()) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.testTag("calendar_preview_air_time")
+                                shape = TrakrStyle.BadgeShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .height(TrakrStyle.MetadataChipHeight)
+                                    .align(Alignment.CenterVertically)
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("calendar_preview_year_span")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
                                 ) {
-                                    StyleKitIcon(
-                                        token = StyleKitIconToken.SCHEDULE,
-                                        contentDescription = null,
-                                        tint = airDateTint,
-                                        modifier = Modifier.size(12.dp)
-                                    )
                                     Text(
-                                        text = formattedAirTime,
+                                        text = yearSpanLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = airDateTint,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         softWrap = false
                                     )
                                 }
                             }
                         }
-                    }
-
-                    val runtimeLabel = remember(entry.runtimeMinutes) {
-                        com.example.data.repository.MetadataRepository.formatRuntimeHrMin(entry.runtimeMinutes)
-                            .takeUnless { it == "N/A" }
-                    }
-                    if (!runtimeLabel.isNullOrBlank()) {
-                        MetaBadge(text = runtimeLabel, testTag = "calendar_preview_runtime")
-                    }
-
-                    if (entry.imdbRating > 0.0) {
-                        UnscaledChipScope {
+                        if (!seasonsAvailableLabel.isNullOrBlank()) {
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                                modifier = Modifier.testTag("calendar_preview_rating")
+                                shape = TrakrStyle.BadgeShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .height(TrakrStyle.MetadataChipHeight)
+                                    .align(Alignment.CenterVertically)
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("calendar_preview_seasons_available")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
                                 ) {
-                                    StyleKitIcon(
-                                        token = StyleKitIconToken.STAR,
-                                        contentDescription = "Rating",
-                                        tint = Color(0xFFF59E0B),
-                                        modifier = Modifier.size(12.dp)
-                                    )
                                     Text(
-                                        text = String.format(Locale.US, "%.1f", entry.imdbRating),
+                                        text = seasonsAvailableLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                        if (endedOrCanceledBadge != null) {
+                            val isCanceled = endedOrCanceledBadge == "CANCELED"
+                            val statusColor = if (isCanceled) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            Surface(
+                                color = statusColor.copy(alpha = 0.22f),
+                                shape = TrakrStyle.BadgeShape,
+                                border = BorderStroke(0.8.dp, statusColor.copy(alpha = 0.72f)),
+                                modifier = Modifier
+                                    .height(TrakrStyle.MetadataChipHeight)
+                                    .align(Alignment.CenterVertically)
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("calendar_preview_show_status_badge")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = endedOrCanceledBadge,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.5.sp),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isCanceled) Color(0xFFFCA5A5) else Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                        if (!runtimeLabel.isNullOrBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = TrakrStyle.BadgeShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .height(TrakrStyle.MetadataChipHeight)
+                                    .align(Alignment.CenterVertically)
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("calendar_preview_runtime")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = runtimeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                        if (resolvedImdbScore.isNotBlank()) {
+                            com.example.ui.theme.TrakrImdbRatingChip(
+                                rating = resolvedImdbScore,
+                                votes = resolvedImdbVotes,
+                                testTag = "calendar_preview_rating",
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                        if (resolvedRt.isNotBlank()) {
+                            Surface(
+                                color = Color(0xFFEF4444).copy(alpha = 0.16f),
+                                shape = TrakrStyle.BadgeShape,
+                                border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .height(TrakrStyle.MetadataChipHeight)
+                                    .align(Alignment.CenterVertically)
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("calendar_preview_rt_rating")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = resolvedRt,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface,
@@ -1575,46 +1690,76 @@ private fun CalendarFocusedPreviewPanel(
                                 }
                             }
                         }
-                    }
-
-                    if (!milestoneTag.isNullOrBlank()) {
-                        val milestoneColor = when {
-                            milestoneTag.contains("SERIES PREMIERE", ignoreCase = true) -> Color(0xFF059669)
-                            milestoneTag.contains("PREMIERE", ignoreCase = true) -> Color(0xFF0284C7)
-                            milestoneTag.contains("SERIES FINALE", ignoreCase = true) -> Color(0xFFDC2626)
-                            else -> Color(0xFFD97706)
+                        if (resolvedMc.isNotBlank()) {
+                            Surface(
+                                color = EmeraldWatched.copy(alpha = 0.18f),
+                                shape = TrakrStyle.BadgeShape,
+                                border = BorderStroke(1.dp, EmeraldWatched.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .height(TrakrStyle.MetadataChipHeight)
+                                    .align(Alignment.CenterVertically)
+                                    .semantics(mergeDescendants = true) {}
+                                    .testTag("calendar_preview_mc_rating")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = resolvedMc,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
-                        UnscaledChipScope {
+                        if (!milestoneTag.isNullOrBlank()) {
+                            val milestoneColor = when {
+                                milestoneTag.contains("SERIES PREMIERE", ignoreCase = true) -> Color(0xFF059669)
+                                milestoneTag.contains("PREMIERE", ignoreCase = true) -> Color(0xFF0284C7)
+                                milestoneTag.contains("SERIES FINALE", ignoreCase = true) -> Color(0xFFDC2626)
+                                else -> Color(0xFFD97706)
+                            }
                             Surface(
                                 color = milestoneColor.copy(alpha = 0.24f),
-                                shape = RoundedCornerShape(6.dp),
+                                shape = TrakrStyle.BadgeShape,
                                 border = BorderStroke(0.8.dp, milestoneColor.copy(alpha = 0.78f)),
-                                modifier = Modifier.testTag("calendar_preview_milestone_badge")
+                                modifier = Modifier
+                                    .height(TrakrStyle.MetadataChipHeight)
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("calendar_preview_milestone_badge")
                             ) {
-                                Text(
-                                    text = milestoneTag,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        letterSpacing = 0.6.sp
-                                    ),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 6.dp)
+                                ) {
+                                    Text(
+                                        text = milestoneTag,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            letterSpacing = 0.5.sp
+                                        ),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                // Concise Plot Synopsis (compact 2–3 lines prevents layout shift and clipping)
+                // Concise Plot Synopsis (compact 2 lines prevents layout shift and clipping)
                 Text(
                     text = synopsis,
-                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 16.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 15.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    minLines = 2,
-                    maxLines = 3,
+                    minLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("calendar_preview_synopsis")
                 )
@@ -2545,36 +2690,28 @@ private fun WeeklyGridCellCard(
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Top Row: Air Time + Watchlist Bookmark / Network
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+            // Top Row: Watchlist Bookmark + Theatrical Masks (non-VOD movies only) — air time ("TBA") and streaming service badges omitted from calendar show chips
+            val isTheatricalOnlyMovieCard = remember(entry) {
+                val hasVod = entry.hasHeatVod || entry.hasVodUltra || entry.resolvedHasHeatVod || entry.resolvedHasVodUltra
+                com.example.ui.theme.isTheatricalOnlyMovie(
+                    isShow = entry.mediaType == MediaType.SHOW,
+                    availableOnVseeBox = hasVod,
+                    movieStatus = entry.episodeType.ifBlank { if (!entry.isReleased) "UPCOMING" else "THEATRICAL" }
+                )
+            }
+            if (isInWatchlist || isTheatricalOnlyMovieCard) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    StyleKitIcon(
-                        token = StyleKitIconToken.SCHEDULE,
-                        contentDescription = null,
-                        tint = TraktViolet,
-                        modifier = Modifier.size(11.dp)
-                    )
-                    Text(
-                        text = entry.airTimeLabel.ifBlank {
-                            if (entry.mediaType == MediaType.MOVIE) "Release" else "TBA"
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = TraktViolet,
-                        maxLines = 1
-                    )
-                }
-                Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    if (isTheatricalOnlyMovieCard) {
+                        com.example.ui.theme.TheatricalReleaseBadge(
+                            compactIconOnly = true,
+                            testTag = "calendar_theatrical_badge_${entry.id}"
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
                     if (isInWatchlist) {
                         Surface(
                             color = TraktViolet.copy(alpha = 0.92f),
@@ -2588,22 +2725,6 @@ private fun WeeklyGridCellCard(
                                 modifier = Modifier
                                     .padding(2.5.dp)
                                     .size(10.dp)
-                            )
-                        }
-                    }
-                    if (entry.network.isNotBlank()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f),
-                            shape = RoundedCornerShape(4.dp)
-                        ) {
-                            Text(
-                                text = entry.network,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                             )
                         }
                     }
@@ -2865,26 +2986,28 @@ private fun AgendaTextOnlyCard(
                     .alpha(if (dimForWatched) 0.68f else 1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                val isTheatricalOnlyAgendaMovie = remember(entry) {
+                    val hasVod = entry.hasHeatVod || entry.hasVodUltra || entry.resolvedHasHeatVod || entry.resolvedHasVodUltra
+                    com.example.ui.theme.isTheatricalOnlyMovie(
+                        isShow = entry.mediaType == MediaType.SHOW,
+                        availableOnVseeBox = hasVod,
+                        movieStatus = entry.episodeType.ifBlank { if (!entry.isReleased) "UPCOMING" else "THEATRICAL" }
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (entry.airTimeLabel.isNotBlank()) {
-                        CalendarBadgePill(
-                            text = entry.airTimeLabel,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (entry.network.isNotBlank()) {
-                        CalendarBadgePill(
-                            text = entry.network,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
                     CalendarBadgePill(
                         text = if (entry.mediaType == MediaType.SHOW) "SHOW" else "MOVIE",
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (isTheatricalOnlyAgendaMovie) {
+                        com.example.ui.theme.TheatricalReleaseBadge(
+                            compactIconOnly = true,
+                            testTag = "calendar_agenda_theatrical_badge_${entry.id}"
+                        )
+                    }
                     entry.premiereOrFinaleLabel?.let { flag ->
                         CalendarBadgePill(
                             text = flag,
@@ -3127,7 +3250,7 @@ private fun CalendarEmptyState(
  * Watchlist, smart Mark as Watched / Mark as Unwatched, and chip-styled Open Details.
  */
 @Composable
-private fun CalendarItemActionMenuDialog(
+internal fun CalendarItemActionMenuDialog(
     entry: CalendarEntry,
     isWatched: Boolean,
     isInWatchlist: Boolean,
@@ -3136,9 +3259,14 @@ private fun CalendarItemActionMenuDialog(
     onOpenDetails: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    // Neutral initial focus sink: when long-pressing OK opens this dialog, NO menu action button is
+    // pre-focused (so releasing/tapping OK never accidentally triggers Watchlist/Watched/Details).
+    // Pressing D-pad Down/Right moves to the first option; Up/Left moves to the last option.
+    val neutralSinkFocusRequester = remember { FocusRequester() }
     val firstChipFocusRequester = remember { FocusRequester() }
+    val lastChipFocusRequester = remember { FocusRequester() }
     LaunchedEffect(entry.id) {
-        firstChipFocusRequester.safeRequestFocusAfterFrame()
+        neutralSinkFocusRequester.safeRequestFocusAfterFrame()
     }
 
     val subtitleText = remember(entry) {
@@ -3188,6 +3316,28 @@ private fun CalendarItemActionMenuDialog(
                     .focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(1.dp)
+                        .focusRequester(neutralSinkFocusRequester)
+                        .onPreviewKeyEvent { keyEvent ->
+                            if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (keyEvent.key) {
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> true
+                                Key.DirectionDown, Key.DirectionRight -> {
+                                    runCatching { firstChipFocusRequester.requestFocus() }
+                                    true
+                                }
+                                Key.DirectionUp, Key.DirectionLeft -> {
+                                    runCatching { lastChipFocusRequester.requestFocus() }
+                                    true
+                                }
+                                else -> false
+                            }
+                        }
+                        .focusable()
+                        .testTag("calendar_menu_neutral_focus_sink")
+                )
                 CalendarMenuActionChip(
                     label = if (isInWatchlist) "Remove from Watchlist" else "Add to Watchlist",
                     iconToken = if (isInWatchlist) StyleKitIconToken.WATCHLIST_FILLED else StyleKitIconToken.WATCHLIST,
@@ -3210,7 +3360,9 @@ private fun CalendarItemActionMenuDialog(
                     iconToken = StyleKitIconToken.INFO,
                     highlighted = false,
                     onClick = onOpenDetails,
-                    modifier = Modifier.testTag("calendar_menu_open_details")
+                    modifier = Modifier
+                        .focusRequester(lastChipFocusRequester)
+                        .testTag("calendar_menu_open_details")
                 )
             }
         },

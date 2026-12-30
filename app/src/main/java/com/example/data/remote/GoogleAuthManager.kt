@@ -19,6 +19,7 @@ import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.BuildConfig
 import com.example.R
+import com.example.diagnostics.DebugLogBuffer
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -125,10 +126,15 @@ class GoogleAuthManager(
 ) {
     companion object {
         private const val TAG = "GoogleAuthManager"
+        private const val DEBUG_TAG = "AUTH_DEBUG"
         const val GOOGLE_DEVICE_CODE_URL = "https://oauth2.googleapis.com/device/code"
         const val GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
         private const val TV_OAUTH_SCOPES = "openid email profile"
         private val EMAIL_REGEX = Regex("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+
+        private fun logAuth(message: String) {
+            DebugLogBuffer.add(DEBUG_TAG, message)
+        }
 
         fun isValidEmailFormat(raw: String?): Boolean {
             val trimmed = raw?.trim().orEmpty()
@@ -268,35 +274,51 @@ class GoogleAuthManager(
      * [GetCredentialUnsupportedException], or [GetCredentialProviderConfigurationException].
      */
     suspend fun signInWithCredentialManager(activityContext: Context): GoogleSignInResult {
-        checkPendingWebAuthResult()?.let { return GoogleSignInResult.Success(it) }
+        logAuth("Starting Credential Manager Google Sign-In")
+        checkPendingWebAuthResult()?.let {
+            logAuth("Resumed pending Firebase web auth session for ${it.email.ifBlank { it.uid }}")
+            return GoogleSignInResult.Success(it)
+        }
 
         val playLimited = isPlayServicesLimited(activityContext)
         val webClientId = webClientIdProvider(activityContext).orEmpty()
+        logAuth("PlayServicesLimited=$playLimited, webClientIdPresent=${webClientId.isNotBlank()}, deviceFlowConfigured=${isDeviceFlowConfigured()}")
         if (webClientId.isBlank()) {
+            logAuth("Error: default_web_client_id is blank/missing in build resources")
             return GoogleSignInResult.Error(
                 "Google Sign-In client ID is missing in this build. Use Manual / Browser Sign-In or TV QR Sign-In instead."
             )
         }
 
         val activity = activityContext.findActivityOrNull()
-            ?: return GoogleSignInResult.Error(
+        if (activity == null) {
+            logAuth("Error: could not resolve host Activity from Context for Credential Manager")
+            return GoogleSignInResult.Error(
                 "System account picker could not attach to this window. Please retry or select Manual / Browser Sign-In."
             )
+        }
 
         return try {
             val signInOption = GetSignInWithGoogleOption.Builder(webClientId).build()
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(signInOption)
                 .build()
+            logAuth("Requesting GetSignInWithGoogleOption via Jetpack CredentialManager…")
             val response = credentialFetcher(activity, request)
             val idToken = extractGoogleIdToken(response.credential)
-                ?: return GoogleSignInResult.Error(
+            if (idToken == null) {
+                logAuth("Error: CredentialManager returned unsupported credential type=${response.credential.type}")
+                return GoogleSignInResult.Error(
                     "Google account picker returned an unsupported credential. Please retry or use Manual / Browser Sign-In."
                 )
+            }
+            logAuth("Received Google ID token; exchanging with FirebaseAuth…")
             val user = signInFirebaseWithTokens(idToken = idToken, accessToken = null)
             if (user != null) {
+                logAuth("Sign-In succeeded via CredentialManager (${user.email.ifBlank { user.uid }})")
                 GoogleSignInResult.Success(user)
             } else {
+                logAuth("Error: FirebaseAuth rejected or failed to verify Google ID token")
                 GoogleSignInResult.Error(
                     "Firebase could not verify the Google account token. Please retry or use Manual / Browser Sign-In."
                 )
@@ -304,33 +326,40 @@ class GoogleAuthManager(
         } catch (e: CancellationException) {
             throw e
         } catch (_: GetCredentialCancellationException) {
+            logAuth("CredentialManager sign-in cancelled by user")
             GoogleSignInResult.Cancelled
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google credentials on TV box: ${e.message}")
+            logAuth("Fallback (NoCredentialException): ${e.errorMessage ?: e.message ?: "no Google account on device"}")
             buildFallbackResult(
                 reason = "No Google account found on this box. Enter your Google email to sign in via browser, or add an account in TV Settings.",
                 isPlayServicesLimited = playLimited
             )
         } catch (e: GetCredentialUnsupportedException) {
             Log.w(TAG, "CredentialManager unsupported on TV: ${e.message}")
+            logAuth("Fallback (GetCredentialUnsupportedException): ${e.errorMessage ?: e.message ?: "unsupported on device"}")
             buildFallbackResult(
                 reason = "Google Play Services account picker is limited on this box. Use Google Browser sign-in below.",
                 isPlayServicesLimited = true
             )
         } catch (e: GetCredentialProviderConfigurationException) {
             Log.w(TAG, "CredentialManager provider missing on TV: ${e.message}")
+            logAuth("Fallback (ProviderConfigurationException): ${e.errorMessage ?: e.message ?: "provider missing"}")
             buildFallbackResult(
                 reason = "Google credential provider is unavailable on this box. Use Google Browser sign-in below.",
                 isPlayServicesLimited = true
             )
         } catch (e: GetCredentialException) {
             Log.w(TAG, "CredentialManager failed on TV: ${e.message}")
+            val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message ?: e.type
+            logAuth("Error (GetCredentialException/${e.type}): $detail")
             GoogleSignInResult.Error(
                 e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
                     ?: "Google account picker could not complete. Retry or select Manual / Browser Sign-In."
             )
         } catch (t: Throwable) {
             Log.w(TAG, "Unexpected CredentialManager error: ${t.message}")
+            logAuth("Error (${t.javaClass.simpleName}): ${t.localizedMessage ?: "unexpected failure"}")
             GoogleSignInResult.Error(
                 t.localizedMessage?.takeIf { it.isNotBlank() }
                     ?: "Google Sign-In encountered an error. Retry or select Manual / Browser Sign-In."
@@ -347,15 +376,23 @@ class GoogleAuthManager(
         activityContext: Context,
         emailHint: String? = null
     ): GoogleSignInResult {
-        checkPendingWebAuthResult()?.let { return GoogleSignInResult.Success(it) }
+        logAuth("Starting Firebase Web OAuth Google Sign-In (emailHintProvided=${!emailHint.isNullOrBlank()})")
+        checkPendingWebAuthResult()?.let {
+            logAuth("Resumed pending Web OAuth session (${it.email.ifBlank { it.uid }})")
+            return GoogleSignInResult.Success(it)
+        }
 
         val cleanEmail = emailHint?.trim().orEmpty()
         if (cleanEmail.isNotEmpty() && !isValidEmailFormat(cleanEmail)) {
+            logAuth("Validation error: invalid email hint format")
             return GoogleSignInResult.Error("Please enter a valid Google email address (e.g. name@gmail.com) or leave it blank.")
         }
 
         val activity = activityContext.findActivityOrNull()
-            ?: return GoogleSignInResult.Error("Unable to open browser sign-in from this screen. Please reopen Settings and try again.")
+        if (activity == null) {
+            logAuth("Error: could not resolve host Activity for Web OAuth")
+            return GoogleSignInResult.Error("Unable to open browser sign-in from this screen. Please reopen Settings and try again.")
+        }
 
         val providerBuilder = OAuthProvider.newBuilder("google.com")
             .addCustomParameter("prompt", "select_account")
@@ -364,19 +401,26 @@ class GoogleAuthManager(
         }
 
         val firebaseAuth = auth
-            ?: return GoogleSignInResult.Error("Cloud sync is not configured in this build. Local Room storage remains active.")
+        if (firebaseAuth == null) {
+            logAuth("Error: FirebaseAuth instance unavailable in build")
+            return GoogleSignInResult.Error("Cloud sync is not configured in this build. Local Room storage remains active.")
+        }
 
         return try {
             val result = firebaseAuth.startActivityForSignInWithProvider(activity, providerBuilder.build()).awaitResult()
             val user = result?.user ?: firebaseAuth.currentUser
             if (user != null) {
-                GoogleSignInResult.Success(toUserSummary(user))
+                val summary = toUserSummary(user)
+                logAuth("Web OAuth sign-in succeeded (${summary.email.ifBlank { summary.uid }})")
+                GoogleSignInResult.Success(summary)
             } else {
+                logAuth("Error: Web OAuth returned without an active FirebaseUser")
                 GoogleSignInResult.Error("Google browser sign-in finished without an active session. Please retry.")
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: ActivityNotFoundException) {
+            logAuth("Error (ActivityNotFoundException): no browser found on TV box")
             GoogleSignInResult.Error(
                 "No web browser was found on this TV box. Install a TV browser or select 'Add Google Account in TV Settings' below."
             )
@@ -384,8 +428,10 @@ class GoogleAuthManager(
             val raw = t.localizedMessage.orEmpty()
             Log.w(TAG, "Google Web OAuth fallback failed: $raw", t)
             if (raw.contains("canceled", ignoreCase = true) || raw.contains("cancelled", ignoreCase = true)) {
+                logAuth("Web OAuth cancelled by user")
                 GoogleSignInResult.Cancelled
             } else {
+                logAuth("Error (Web OAuth ${t.javaClass.simpleName}): ${raw.ifBlank { "unknown error" }}")
                 GoogleSignInResult.Error(
                     raw.ifBlank {
                         "Browser sign-in could not complete. Verify internet connectivity and a TV browser, or add a Google account in TV Settings."
@@ -568,13 +614,24 @@ class GoogleAuthManager(
         idToken: String?,
         accessToken: String?
     ): GoogleUserSummary? {
-        val firebaseAuth = auth ?: return null
+        val firebaseAuth = auth
+        if (firebaseAuth == null) {
+            logAuth("Error: FirebaseAuth is null during token exchange")
+            return null
+        }
         return runCatching {
             val firebaseCred = GoogleAuthProvider.getCredential(idToken, accessToken)
             val result = firebaseAuth.signInWithCredential(firebaseCred).awaitResult()
             result?.user?.let { toUserSummary(it) }
+        }.onSuccess { user ->
+            if (user != null) {
+                logAuth("FirebaseAuth signInWithCredential succeeded (uid=${user.uid.take(8)}…)")
+            } else {
+                logAuth("Error: FirebaseAuth signInWithCredential returned null user")
+            }
         }.onFailure {
             Log.w(TAG, "Firebase Google credential sign-in failed: ${it.message}")
+            logAuth("Error: FirebaseAuth token exchange failed (${it.javaClass.simpleName}): ${it.message ?: "unknown"}")
         }.getOrNull()
     }
 }

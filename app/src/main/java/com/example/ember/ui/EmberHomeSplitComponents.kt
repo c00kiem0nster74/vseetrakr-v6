@@ -457,17 +457,31 @@ internal fun HomeSplitHeroPanel(
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         if (genreSummary.isNotBlank()) {
-                            HomeCompactMetaBadge(
+                            Text(
                                 text = genreSummary,
-                                testTag = "hero_genres",
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                                contentColor = MaterialTheme.colorScheme.onSurface
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("hero_genres")
                             )
                         }
                         if (hero.originatingService.isNotBlank()) {
                             TrakrOriginatingServiceBadge(
                                 serviceName = hero.originatingService,
-                                testTag = "hero_originating_service_badge"
+                                testTag = "hero_originating_service_badge",
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                        if (hero.isTheatricalRelease) {
+                            com.example.ui.theme.TheatricalReleaseBadge(
+                                compactIconOnly = false,
+                                testTag = "hero_theatrical_badge",
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
                         if (isMovieHero) {
@@ -591,12 +605,11 @@ internal fun HomeSplitHeroPanel(
                                 )
                             }
                             if (hero.imdbRating.isNotBlank()) {
-                                HomeCompactMetaBadge(
-                                    text = "IMDb ${hero.imdbRating}",
-                                    borderColor = SplitHeroImdbGold.copy(alpha = 0.65f),
-                                    leadingIconToken = StyleKitIconToken.STAR,
-                                    leadingIconTint = SplitHeroImdbGold,
-                                    testTag = "hero_imdb_rating"
+                                com.example.ui.theme.TrakrImdbRatingChip(
+                                    rating = hero.imdbRating,
+                                    votes = hero.imdbVotes,
+                                    testTag = "hero_imdb_rating",
+                                    modifier = Modifier.align(Alignment.CenterVertically)
                                 )
                             }
                             if (cleanRt.isNotBlank()) {
@@ -987,17 +1000,21 @@ internal fun HomeSplitControlsPanel(
     val internalEntryLeaf = remember { AttachedFocusRequester() }
     val activeEntryLeaf = mainPaneEntry ?: internalEntryLeaf
 
-    val sortButtonRequester = rememberAttachedFocusRequester()
+    val filterButtonRequester = rememberAttachedFocusRequester()
     val searchBarInputRequester = rememberAttachedFocusRequester()
     var isSearchBarFocusPinned by remember { mutableStateOf(false) }
     var isSearchBarEditing by remember { mutableStateOf(false) }
 
     val downToRow2Modifier = Modifier.safeDirectionalFocus(
-        downTarget = { sortButtonRequester.takeIf { it.isAttached }?.requester }
+        downTarget = {
+            if (watchlistDropdownOptions.isNotEmpty()) watchlistDropdownFocusRequester
+            else searchBarIdleRequester.takeIf { it.isAttached }?.requester
+        }
     )
     val upToRow1Modifier = Modifier.safeDirectionalFocus(
         upTarget = {
-            activeEntryLeaf.takeIf { it.isAttached }?.requester ?: watchlistDropdownFocusRequester
+            activeEntryLeaf.takeIf { it.isAttached }?.requester
+                ?: filterButtonRequester.takeIf { it.isAttached }?.requester
         }
     )
     val downToSearchModifier = Modifier.safeDirectionalFocus(
@@ -1031,7 +1048,7 @@ internal fun HomeSplitControlsPanel(
                     .testTag("ember_home_top_bar"),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Row 1: Icon-only [Shows | Movies] toggle + Watchlist selector dropdown
+                // Row 1: Icon-only [Shows | Movies] toggle + Filter, Sort, (+ optional Reset), and Refresh (@sync)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1056,6 +1073,98 @@ internal fun HomeSplitControlsPanel(
                         pillDownModifier = downToRow2Modifier
                     )
 
+                    // Filter icon chip with badge + long-press reset dialog
+                    val filterLongPressMod = Modifier.tvLongPressOk { showClearFiltersDialog = true }
+                    if (onOpenTraktFilters != null) {
+                        TrakrIconOnlyChip(
+                            iconToken = TrakrIconToken.FILTER,
+                            contentDescription = "Open Filters",
+                            onClick = onOpenTraktFilters,
+                            badgeCount = activeFilterCount,
+                            badgeTestTag = "home_filter_count_badge",
+                            isActive = activeFilterCount > 0,
+                            testTag = "open_trakt_filters_button",
+                            modifier = Modifier
+                                .attachSafeFocusRequester(filterButtonRequester)
+                                .then(downToRow2Modifier)
+                                .then(filterLongPressMod)
+                        )
+                    } else {
+                        TrakrIconOnlyChip(
+                            iconToken = TrakrIconToken.FILTER,
+                            contentDescription = if (isInlineAdvancedFiltersExpanded) "Hide filters" else "Show filters",
+                            onClick = onToggleInlineAdvancedFilters,
+                            badgeCount = activeFilterCount,
+                            badgeTestTag = "home_filter_count_badge",
+                            isActive = isInlineAdvancedFiltersExpanded || activeFilterCount > 0,
+                            testTag = "filter_slider_toggle_button",
+                            modifier = Modifier
+                                .attachSafeFocusRequester(filterButtonRequester)
+                                .then(downToRow2Modifier)
+                                .then(filterLongPressMod)
+                        )
+                    }
+
+                    // Sort picker
+                    EmberSortPickerButton(
+                        filters = filters,
+                        onToggleSort = onToggleSort,
+                        onClearSort = onClearSort,
+                        testTag = "home_sort_picker_button",
+                        modifier = downToRow2Modifier
+                    )
+
+                    // Compact Reset action when advanced filters are active
+                    if (activeFilterCount > 0) {
+                        val resetInteraction = remember { MutableInteractionSource() }
+                        val resetFocused by resetInteraction.collectIsFocusedAsState()
+                        Surface(
+                            onClick = onResetFilters,
+                            interactionSource = resetInteraction,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (resetFocused) Color.Transparent else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .size(TrakrStyle.TopBarControlHeight)
+                                .then(downToRow2Modifier)
+                                .tvFocusBorderOverlay(focused = resetFocused, shape = CircleShape, focusScale = 1.0f)
+                                .testTag("home_reset_filters_chip")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = TrakrIcons.Clear,
+                                    contentDescription = "Reset filters",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Refresh button using @sync icon with white tint
+                    TrakrIconOnlyChip(
+                        iconToken = TrakrIconToken.SYNC,
+                        contentDescription = "Refresh catalog",
+                        onClick = onRefresh,
+                        isLoading = isRefreshing,
+                        contentColor = Color.White,
+                        testTag = "ember_refresh_button",
+                        modifier = downToRow2Modifier.then(rightToGridModifier)
+                    )
+                }
+
+                // Row 2: Full-width Watchlist selector dropdown
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(TrakrStyle.TopBarControlHeight)
+                        .testTag("home_controls_row_2"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     if (watchlistDropdownOptions.isNotEmpty()) {
                         Box(
                             modifier = Modifier
@@ -1084,103 +1193,14 @@ internal fun HomeSplitControlsPanel(
                                 onSecondaryAction = onOpenConfigureHomeWatchlists,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .then(downToRow2Modifier)
+                                    .then(upToRow1Modifier)
+                                    .then(downToSearchModifier)
                                     .then(rightToGridModifier)
                             )
                         }
                     } else {
                         Spacer(modifier = Modifier.weight(1f))
                     }
-                }
-
-                // Row 2: Sort picker, Filter button (+ optional Reset), and Refresh button (@sync)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(TrakrStyle.TopBarControlHeight)
-                        .testTag("home_controls_row_2"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Sort picker
-                    EmberSortPickerButton(
-                        filters = filters,
-                        onToggleSort = onToggleSort,
-                        onClearSort = onClearSort,
-                        testTag = "home_sort_picker_button",
-                        modifier = Modifier
-                            .attachSafeFocusRequester(sortButtonRequester)
-                            .then(upToRow1Modifier)
-                            .then(downToSearchModifier)
-                    )
-
-                    // Filter icon chip with badge + long-press reset dialog
-                    val filterLongPressMod = Modifier.tvLongPressOk { showClearFiltersDialog = true }
-                    if (onOpenTraktFilters != null) {
-                        TrakrIconOnlyChip(
-                            iconToken = TrakrIconToken.FILTER,
-                            contentDescription = "Open Filters",
-                            onClick = onOpenTraktFilters,
-                            badgeCount = activeFilterCount,
-                            badgeTestTag = "home_filter_count_badge",
-                            isActive = activeFilterCount > 0,
-                            testTag = "open_trakt_filters_button",
-                            modifier = upToRow1Modifier.then(downToSearchModifier).then(filterLongPressMod)
-                        )
-                    } else {
-                        TrakrIconOnlyChip(
-                            iconToken = TrakrIconToken.FILTER,
-                            contentDescription = if (isInlineAdvancedFiltersExpanded) "Hide filters" else "Show filters",
-                            onClick = onToggleInlineAdvancedFilters,
-                            badgeCount = activeFilterCount,
-                            badgeTestTag = "home_filter_count_badge",
-                            isActive = isInlineAdvancedFiltersExpanded || activeFilterCount > 0,
-                            testTag = "filter_slider_toggle_button",
-                            modifier = upToRow1Modifier.then(downToSearchModifier).then(filterLongPressMod)
-                        )
-                    }
-
-                    // Compact Reset action when advanced filters are active
-                    if (activeFilterCount > 0) {
-                        val resetInteraction = remember { MutableInteractionSource() }
-                        val resetFocused by resetInteraction.collectIsFocusedAsState()
-                        Surface(
-                            onClick = onResetFilters,
-                            interactionSource = resetInteraction,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (resetFocused) Color.Transparent else MaterialTheme.colorScheme.outline
-                            ),
-                            modifier = Modifier
-                                .size(TrakrStyle.TopBarControlHeight)
-                                .then(upToRow1Modifier)
-                                .then(downToSearchModifier)
-                                .tvFocusBorderOverlay(focused = resetFocused, shape = CircleShape, focusScale = 1.0f)
-                                .testTag("home_reset_filters_chip")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = TrakrIcons.Clear,
-                                    contentDescription = "Reset filters",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    // Refresh button using @sync icon with white tint
-                    TrakrIconOnlyChip(
-                        iconToken = TrakrIconToken.SYNC,
-                        contentDescription = "Refresh catalog",
-                        onClick = onRefresh,
-                        isLoading = isRefreshing,
-                        contentColor = Color.White,
-                        testTag = "ember_refresh_button",
-                        modifier = upToRow1Modifier.then(downToSearchModifier).then(rightToGridModifier)
-                    )
                 }
 
                 // Row 3: Full-width inline Search bar (bottom edge aligned with top of sidebar Settings/Profile button)
@@ -1203,8 +1223,12 @@ internal fun HomeSplitControlsPanel(
                     onSearchFocusHoldChanged = { pinned -> isSearchBarFocusPinned = pinned },
                     onEditingStateChanged = { editing -> isSearchBarEditing = editing },
                     upFocusTarget = {
-                        sortButtonRequester.takeIf { it.isAttached }?.requester
-                            ?: watchlistDropdownFocusRequester
+                        if (watchlistDropdownOptions.isNotEmpty()) {
+                            watchlistDropdownFocusRequester
+                        } else {
+                            activeEntryLeaf.takeIf { it.isAttached }?.requester
+                                ?: filterButtonRequester.takeIf { it.isAttached }?.requester
+                        }
                     },
                     rightFocusTarget = resolveRightGridFocusRequester,
                     modifier = Modifier.fillMaxWidth()
@@ -1795,6 +1819,24 @@ internal fun HomeSplitPosterListCard(
                                 modifier = Modifier.size(24.dp)
                             )
                         }
+                    }
+
+                    // Compact comedy/tragedy theatrical masks badge on non-VOD theatrical movies
+                    val showTheatricalBadge = remember(card.isShow, card.availableOnVseeBox, card.catalogStatus) {
+                        com.example.ui.theme.isTheatricalOnlyMovie(
+                            isShow = card.isShow,
+                            availableOnVseeBox = card.availableOnVseeBox,
+                            catalogStatus = card.catalogStatus
+                        )
+                    }
+                    if (showTheatricalBadge) {
+                        com.example.ui.theme.TheatricalReleaseBadge(
+                            compactIconOnly = true,
+                            testTag = "home_card_theatrical_badge_${card.key}",
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(3.dp)
+                        )
                     }
 
                     // Bottom slim watch progress bar on thumbnail when partially watched

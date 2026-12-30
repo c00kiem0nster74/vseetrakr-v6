@@ -193,6 +193,60 @@ class VSeeAutopilotService : AccessibilityService() {
             val pkg = event?.packageName?.toString()
             if (!pkg.isNullOrBlank() && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
                 WatchSessionTracker.onForegroundPackageChanged(pkg)
+                val hasPendingTwoStage = AutopilotController.onHeatVodHome != null ||
+                    AutopilotStateHolder.peekHeatVodLaunch() != null
+                when (
+                    val bounceDecision = VodBounceRetryManager.onWindowTransition(
+                        foregroundPackage = pkg,
+                        className = event.className?.toString(),
+                        ownPackage = packageName,
+                        hasPendingTwoStageLaunch = hasPendingTwoStage
+                    )
+                ) {
+                    is VodBounceDecision.Retry -> {
+                        val target = bounceDecision.target
+                        val msg = "VOD bounced on \"${target.title}\" — retrying (${bounceDecision.attempt}/${bounceDecision.maxRetries})…"
+                        com.example.diagnostics.DebugLogBuffer.add("VOD_RETRY", msg)
+                        AutopilotController.publishStatus(msg)
+                        handler.postDelayed({
+                            if (target.targetPackage == HeatVodLauncher.HEAT_VOD) {
+                                HeatVodLauncher.openInHeatVod(
+                                    context = applicationContext,
+                                    contentId = target.contentId,
+                                    title = target.title,
+                                    isShow = target.isShow,
+                                    year = target.year,
+                                    autoPlay = target.autoPlay,
+                                    episode = target.episodePayload,
+                                    tmdbId = target.tmdbId,
+                                    imdbId = target.imdbId,
+                                    seasonNumber = target.seasonNumber,
+                                    episodeNumber = target.episodeNumber,
+                                    isBounceRetry = true
+                                )
+                            } else {
+                                UltraAutopilot.launchAndAutopilot(
+                                    context = applicationContext,
+                                    title = target.title,
+                                    mediaType = if (target.isShow) com.example.model.MediaType.SHOW else com.example.model.MediaType.MOVIE,
+                                    releaseYear = target.year.takeIf { it > 1900 },
+                                    seasonNumber = target.seasonNumber,
+                                    episodeNumber = target.episodeNumber,
+                                    autoPlay = target.autoPlay
+                                )
+                            }
+                        }, 650L)
+                        return
+                    }
+                    is VodBounceDecision.ReturnToApp -> {
+                        VodBounceRetryManager.returnToVSeeTrakrHome(
+                            context = applicationContext,
+                            reason = "VOD bounced ${bounceDecision.totalAttempts} times for \"${bounceDecision.target.title}\" — returned to vSeeTrakr."
+                        )
+                        return
+                    }
+                    VodBounceDecision.Ignore -> Unit
+                }
             }
             // Dynamic Kotlin package filter (XML intentionally omits android:packageNames)
             if (pkg != null && pkg !in TARGET_PACKAGES) return

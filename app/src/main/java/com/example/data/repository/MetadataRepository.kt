@@ -2400,16 +2400,14 @@ class MetadataRepository(
                         page = 1
                     )
                 }.getOrNull()?.results.orEmpty()
-                val tvResults = primaryTv.ifEmpty {
-                    runCatching {
-                        tmdbService.discoverTv(
-                            sortBy = "popularity.desc",
-                            withNetworks = HALLMARK_NETWORK_IDS,
-                            page = 1
-                        )
-                    }.getOrNull()?.results.orEmpty()
-                }
-                tvResults.forEach { dto ->
+                val networkTv = runCatching {
+                    tmdbService.discoverTv(
+                        sortBy = "popularity.desc",
+                        withNetworks = HALLMARK_NETWORK_IDS,
+                        page = 1
+                    )
+                }.getOrNull()?.results.orEmpty()
+                (primaryTv + networkTv).distinctBy { it.id }.forEach { dto ->
                     val item = mapTmdbSearchItemToCurated(
                         dto = dto,
                         isShow = true,
@@ -2430,16 +2428,14 @@ class MetadataRepository(
                         page = 1
                     )
                 }.getOrNull()?.results.orEmpty()
-                val movieResults = primaryMovies.ifEmpty {
-                    runCatching {
-                        tmdbService.discoverMovies(
-                            sortBy = "popularity.desc",
-                            withCompanies = HALLMARK_COMPANY_IDS,
-                            page = 1
-                        )
-                    }.getOrNull()?.results.orEmpty()
-                }
-                movieResults.forEach { dto ->
+                val legacyMovies = runCatching {
+                    tmdbService.discoverMovies(
+                        sortBy = "popularity.desc",
+                        withCompanies = HALLMARK_COMPANY_IDS,
+                        page = 1
+                    )
+                }.getOrNull()?.results.orEmpty()
+                (primaryMovies + legacyMovies).distinctBy { it.id }.forEach { dto ->
                     val item = mapTmdbSearchItemToCurated(
                         dto = dto,
                         isShow = false,
@@ -2454,7 +2450,7 @@ class MetadataRepository(
             }
         }
 
-        if (collected.isEmpty()) {
+        if (collected.size < 6) {
             ResilientCuratedFallbackCatalog.forRail(
                 railId = com.example.ember.HomeRailConfigItem.BUILTIN_HALLMARK,
                 mediaType = mediaType,
@@ -2462,6 +2458,11 @@ class MetadataRepository(
                 limit = limit
             ).forEach { collected.putIfAbsent(it.card.key, it) }
         }
+
+        com.example.diagnostics.DebugLogBuffer.add(
+            "CURATED_AUDIT",
+            "fetchHallmarkCatalog(media=${mediaType ?: "all"}): collected=${collected.size}, tmdbConfigured=${isTmdbConfigured()}"
+        )
 
         collected.values.take(limit.coerceAtLeast(1))
     }
@@ -4292,6 +4293,7 @@ class MetadataRepository(
         railId: String,
         hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
         watchHistory: List<WatchHistorySeed> = emptyList(),
+        geminiProvider: GeminiRecommendationProvider? = null,
         traktRecommendations: List<EmberCard> = emptyList(),
         traktPopularMovies: List<EmberCard> = emptyList(),
         traktPopularShows: List<EmberCard> = emptyList(),
@@ -4357,6 +4359,7 @@ class MetadataRepository(
                     watchHistory = watchHistory,
                     mediaType = null,
                     hideCam = hideCam,
+                    geminiProvider = geminiProvider,
                     catalogFallbackCards = catalogFallbackCards,
                     limit = recommendedLimit,
                     excludedWatchedKeys = excludedWatchedKeys

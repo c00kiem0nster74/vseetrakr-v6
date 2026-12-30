@@ -838,7 +838,13 @@ fun EmberHomeScreen(
                 } else "",
                 runtimeMinutes = fallbackRuntimeMin,
                 rottenTomatoes = card.rt?.takeIf { it > 0.0 }?.let { "${it.roundToInt()}%" }.orEmpty(),
-                metascore = card.mc?.takeIf { it > 0.0 }?.let { it.roundToInt().toString() }.orEmpty()
+                metascore = card.mc?.takeIf { it > 0.0 }?.let { it.roundToInt().toString() }.orEmpty(),
+                imdbVotes = com.example.ui.theme.formatCompactVoteCount(card.votes),
+                isTheatricalRelease = com.example.ui.theme.isTheatricalOnlyMovie(
+                    isShow = card.isShow,
+                    availableOnVseeBox = card.availableOnVseeBox,
+                    catalogStatus = card.catalogStatus
+                )
             )
         }
     }

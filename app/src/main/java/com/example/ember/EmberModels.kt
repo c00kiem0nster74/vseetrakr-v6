@@ -169,7 +169,9 @@ data class FocusedMediaHeroUiModel(
     val movieStatus: String = "",
     val runtimeMinutes: Int = 0,
     val rottenTomatoes: String = "",
-    val metascore: String = ""
+    val metascore: String = "",
+    val imdbVotes: String = "",
+    val isTheatricalRelease: Boolean = false
 )
 
 /**
@@ -3617,10 +3619,10 @@ object EmberAvailability {
      * Builds a strictly ascending Heat VOD [com.example.autopilot.EpisodeLaunchPayload] for
      * `(targetSeasonNumber, targetEpisodeNumber)`.
      *
-     * Deduplicates and sorts episodes ascending within each season (and appends subsequent seasons'
-     * aired playable episodes in ascending `(season, episode)` order) so Heat VOD's built-in
-     * "Play Next" (`episodeIndex + 1`) always advances forward to the next episode in sequence
-     * rather than playing the previous episode when source APIs return descending episode arrays.
+     * Deduplicates and orders aired playable episodes across seasons in DESCENDING `(season, episode)`
+     * order (newest-first) to match Heat VOD's native `com.chuangkevideo.PlayActivity` playlist
+     * direction where D-pad Right / Play Next advances to `episodeIndex - 1` and D-pad Left /
+     * Play Previous steps back to `episodeIndex + 1`.
      */
     fun buildHeatVodEpisodePayload(
         seasons: List<EmberSeason>,
@@ -3630,15 +3632,12 @@ object EmberAvailability {
     ): com.example.autopilot.EpisodeLaunchPayload? {
         val orderedSeasons = seasons
             .distinctBy { it.number }
+            .filter { targetSeasonNumber == 0 || it.number > 0 }
             .sortedWith(compareBy<EmberSeason> { it.number == 0 }.thenBy { it.number })
-        val targetSeasonIdx = orderedSeasons.indexOfFirst { it.number == targetSeasonNumber }
-        if (targetSeasonIdx < 0) return null
+        if (orderedSeasons.none { it.number == targetSeasonNumber }) return null
 
-        val playlist = mutableListOf<Triple<Int, EmberEpisode, String>>()
-        for (sIdx in targetSeasonIdx until orderedSeasons.size) {
-            val season = orderedSeasons[sIdx]
-            // Don't auto-chain from regular seasons into Season 0 specials
-            if (targetSeasonNumber > 0 && season.number == 0) continue
+        val ascendingPlaylist = mutableListOf<Triple<Int, EmberEpisode, String>>()
+        for (season in orderedSeasons) {
             val sortedEps = season.episodes
                 .filter { it.heatId.isNotBlank() }
                 .distinctBy { it.episode }
@@ -3657,11 +3656,13 @@ object EmberAvailability {
                 } else {
                     "S%02dE%02d · %s".format(season.number, ep.episode, ep.title.ifBlank { "Episode ${ep.episode}" })
                 }
-                playlist += Triple(season.number, ep, titleLabel)
+                ascendingPlaylist += Triple(season.number, ep, titleLabel)
             }
         }
 
-        val targetIndex = playlist.indexOfFirst { (sNum, ep, _) ->
+        // Heat VOD PlayActivity steps Next -> index - 1 and Previous -> index + 1; newest-first aligns Right=Next & Left=Previous
+        val heatVodOrdered = ascendingPlaylist.asReversed()
+        val targetIndex = heatVodOrdered.indexOfFirst { (sNum, ep, _) ->
             sNum == targetSeasonNumber && ep.episode == targetEpisodeNumber
         }
         if (targetIndex < 0) return null
@@ -3670,8 +3671,8 @@ object EmberAvailability {
             season = targetSeasonNumber,
             episode = targetEpisodeNumber,
             index = targetIndex,
-            ids = ArrayList(playlist.map { it.second.heatId }),
-            titles = ArrayList(playlist.map { it.third })
+            ids = ArrayList(heatVodOrdered.map { it.second.heatId }),
+            titles = ArrayList(heatVodOrdered.map { it.third })
         )
     }
 

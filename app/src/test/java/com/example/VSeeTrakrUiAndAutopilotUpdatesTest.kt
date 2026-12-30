@@ -256,7 +256,8 @@ class VSeeTrakrUiAndAutopilotUpdatesTest {
             )
         )
 
-        // Launching S01E02: ids[index] must be S01E02 and ids[index + 1] must be S01E03 (NOT S01E01!)
+        // Heat VOD PlayActivity treats episodeList newest-first (descending):
+        // Next / Right moves to ids[index - 1] (S01E03), Previous / Left moves to ids[index + 1] (S01E01).
         val midSeasonPayload = EmberAvailability.buildHeatVodEpisodePayload(
             seasons = seasons,
             targetSeasonNumber = 1,
@@ -266,9 +267,10 @@ class VSeeTrakrUiAndAutopilotUpdatesTest {
         assertNotNull(midSeasonPayload)
         val payloadMid = midSeasonPayload!!
         assertEquals("id_s1e2", payloadMid.ids[payloadMid.index])
-        assertEquals("id_s1e3", payloadMid.ids[payloadMid.index + 1])
+        assertEquals("id_s1e3", payloadMid.ids[payloadMid.index - 1])
+        assertEquals("id_s1e1", payloadMid.ids[payloadMid.index + 1])
 
-        // Launching S01E03 (season finale): ids[index + 1] seamlessly advances forward to S02E01!
+        // Launching S01E03 (season finale): Next / Right (ids[index - 1]) seamlessly advances forward to S02E01!
         val finalePayload = EmberAvailability.buildHeatVodEpisodePayload(
             seasons = seasons,
             targetSeasonNumber = 1,
@@ -278,7 +280,8 @@ class VSeeTrakrUiAndAutopilotUpdatesTest {
         assertNotNull(finalePayload)
         val payloadFinale = finalePayload!!
         assertEquals("id_s1e3", payloadFinale.ids[payloadFinale.index])
-        assertEquals("id_s2e1", payloadFinale.ids[payloadFinale.index + 1])
+        assertEquals("id_s2e1", payloadFinale.ids[payloadFinale.index - 1])
+        assertEquals("id_s1e2", payloadFinale.ids[payloadFinale.index + 1])
     }
 
     @Test

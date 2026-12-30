@@ -606,6 +606,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         omdbCacheDao = db.omdbCacheDao(),
         posterCacheDao = db.tmdbPosterCacheDao()
     )
+    private val geminiRecommendationEngine = com.example.data.repository.GeminiRecommendationEngine()
     private val googleAuthManager: GoogleAuthManager? = runCatching { GoogleAuthManager() }.getOrNull()
     private val firestoreRepo: FirestoreSyncRepository? = runCatching { FirestoreSyncRepository(appContext) }.getOrNull()
     private val traktListSyncRepo = TraktListSyncRepository(
@@ -4367,6 +4368,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             val roomAvailKeys = roomAvailability.keys
+            val calendarVodIndex = com.example.data.repository.VSeeBoxCatalogCrossReferencer.buildIndex(vseeCatalogCardsFlow.value)
             hydrated.filter { entry ->
                 val isPersonal = entry.isTracked ||
                     com.example.ember.ui.CalendarWeekEngine.isEntryInContinueWatchingOrHistory(
@@ -4380,6 +4382,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 val passesVod = com.example.ember.ui.CalendarWeekEngine.passesVodAvailabilityGate(
                     entry = entry,
                     roomVodAvailabilityKeys = roomAvailKeys,
+                    vodCatalogIndex = calendarVodIndex,
                     watchlistMediaKeys = allWatchlistKeys,
                     watchlistMembershipByKey = state.watchlistMembershipByKey,
                     vseeLists = state.vseeLists,
@@ -6098,8 +6101,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             cards = crossReferenced,
                             index = vseeCatalogIndex,
                             roomAvailabilityKeys = roomAvailKeys,
-                            isExemptWindow = isExemptWindow
-                        )
+                            isExemptWindow = isExemptWindow,
+                            preserveUnmatchedWhenSparse = true
+                        ).also { gated ->
+                            if (crossReferenced.isNotEmpty()) {
+                                com.example.diagnostics.DebugLogBuffer.add(
+                                    "CURATED_AUDIT",
+                                    "HomeRail[${spec.railId}]: raw=${crossReferenced.size}, gated=${gated.size}, vodIndex=${vseeCatalogIndex.byKey.size}, tmdb=${_uiState.value.isTmdbConfigured}"
+                                )
+                            }
+                        }
                     }
                     val camFiltered = if (isSeasonalRail && hideCamActive) {
                         comingSoonFiltered.filter { card ->
@@ -6516,6 +6527,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     railId = railId,
                     hideCam = hideCam,
                     watchHistory = recommendationSeeds,
+                    geminiProvider = geminiRecommendationEngine,
                     traktRecommendations = traktRecCards,
                     traktPopularMovies = traktPopMovies,
                     traktPopularShows = traktPopShows,
@@ -9621,7 +9633,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val seeds = LinkedHashMap<String, WatchHistorySeed>()
-        fun addSeedFromKey(rawKey: String, priorityWeight: Long) {
+        fun addSeedFromKey(
+            rawKey: String,
+            priorityWeight: Long,
+            sourceCategory: String,
+            personalRating: Int? = null
+        ) {
             val aliases = WatchProgressRepository.expandWatchedMediaKeyAliases(rawKey)
             if (aliases.any { it in dislikedKeys }) return
             val matchedCard = aliases.firstNotNullOfOrNull { knownCardsByAlias[it] } ?: knownCardsByAlias[rawKey]
@@ -9634,7 +9651,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         isShow = matchedCard.isShow,
                         title = matchedCard.title,
                         genres = matchedCard.genres,
-                        lastWatchedAtMs = priorityWeight
+                        lastWatchedAtMs = priorityWeight,
+                        sourceCategory = sourceCategory,
+                        personalRating = personalRating ?: existing?.personalRating
                     )
                 }
                 return
@@ -9652,7 +9671,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     tmdbId = numericId,
                     isShow = isShow,
                     title = if (isShow) "TV Show" else "Movie",
-                    lastWatchedAtMs = priorityWeight
+                    lastWatchedAtMs = priorityWeight,
+                    sourceCategory = sourceCategory,
+                    personalRating = personalRating ?: existing?.personalRating
                 )
             }
         }
@@ -9660,8 +9681,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         // 1. Favorited & positively rated items (4 = Favorite/Loved weight 5000, 3 = Liked weight 4000)
         state.personalRatings.forEach { (mediaKey, rating) ->
             when {
-                rating >= 4 -> addSeedFromKey(mediaKey, priorityWeight = 5_000L)
-                rating == 3 -> addSeedFromKey(mediaKey, priorityWeight = 4_000L)
+                rating >= 4 -> addSeedFromKey(mediaKey, priorityWeight = 5_000L, sourceCategory = "rated", personalRating = 4)
+                rating == 3 -> addSeedFromKey(mediaKey, priorityWeight = 4_000L, sourceCategory = "rated", personalRating = 3)
             }
         }
 
@@ -9676,28 +9697,32 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         roomWatchlistItems.forEach { item ->
             val card = item.toEmberCard()
             registerCard(card)
-            addSeedFromKey(card.key, priorityWeight = 3_000L + (item.addedAtMs / 1_000_000_000L).coerceAtMost(500L))
+            addSeedFromKey(
+                rawKey = card.key,
+                priorityWeight = 3_000L + (item.addedAtMs / 1_000_000_000L).coerceAtMost(500L),
+                sourceCategory = "watchlist"
+            )
         }
         if (state.isTraktActive) {
             state.traktWatchlist.forEach { item ->
-                addSeedFromKey(item.emberCard.key, priorityWeight = 2_800L)
+                addSeedFromKey(item.emberCard.key, priorityWeight = 2_800L, sourceCategory = "watchlist")
             }
             state.traktCustomLists.forEach { list ->
                 list.items.forEach { item ->
-                    addSeedFromKey(item.emberCard.key, priorityWeight = 2_600L)
+                    addSeedFromKey(item.emberCard.key, priorityWeight = 2_600L, sourceCategory = "watchlist")
                 }
             }
         }
         state.vseeLists.forEach { wl ->
             wl.items.forEach { rawKey ->
-                addSeedFromKey(rawKey, priorityWeight = 2_500L)
+                addSeedFromKey(rawKey, priorityWeight = 2_500L, sourceCategory = "watchlist")
             }
         }
         state.watchlistMediaKeys.forEach { key ->
-            addSeedFromKey(key, priorityWeight = 2_400L)
+            addSeedFromKey(key, priorityWeight = 2_400L, sourceCategory = "watchlist")
         }
         state.watchlistMembershipByKey.keys.forEach { key ->
-            addSeedFromKey(key, priorityWeight = 2_400L)
+            addSeedFromKey(key, priorityWeight = 2_400L, sourceCategory = "watchlist")
         }
 
         // 3. vSeeBox-watched items & Room watch progress weighted by recency (seeds ONLY — strictly excluded from display)
@@ -9707,9 +9732,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         watchedMovies.forEach { m ->
             val recencyBonus = ((m.lastWatchedAtMs ?: m.updatedAtMs) / 1_000_000_000L).coerceIn(0L, 400L)
             if (m.tmdbId > 0) {
-                addSeedFromKey("movie/${m.tmdbId}", priorityWeight = 1_800L + recencyBonus)
+                addSeedFromKey("movie/${m.tmdbId}", priorityWeight = 1_800L + recencyBonus, sourceCategory = "watched")
             } else {
-                addSeedFromKey(m.mediaKey, priorityWeight = 1_800L + recencyBonus)
+                addSeedFromKey(m.mediaKey, priorityWeight = 1_800L + recencyBonus, sourceCategory = "watched")
             }
         }
         val watchedEpisodes = runCatching {
@@ -9721,14 +9746,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             val tmdbId = eps.firstOrNull { it.showTmdbId > 0 }?.showTmdbId ?: 0
             addSeedFromKey(
                 if (tmdbId > 0) "show/$tmdbId" else showKey,
-                priorityWeight = 1_800L + recencyBonus
+                priorityWeight = 1_800L + recencyBonus,
+                sourceCategory = "watched"
             )
         }
         state.watchedMediaKeys().forEach { key ->
-            addSeedFromKey(key, priorityWeight = 1_500L)
+            addSeedFromKey(key, priorityWeight = 1_500L, sourceCategory = "watched")
         }
         state.continueWatchingItems.forEach { cw ->
-            addSeedFromKey(cw.card.key, priorityWeight = 1_600L)
+            addSeedFromKey(cw.card.key, priorityWeight = 1_600L, sourceCategory = "watched")
         }
 
         seeds.values.sortedByDescending { it.lastWatchedAtMs }
@@ -10099,7 +10125,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             cards = joinedCards,
             index = null,
             roomAvailabilityKeys = roomAvailabilityByCompositeKeyFlow.value.keys,
-            isExemptWindow = false
+            isExemptWindow = false,
+            preserveUnmatchedWhenSparse = true
         )
         if (vodGatedCards.isNotEmpty()) {
             builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to vodGatedCards) }
@@ -10374,6 +10401,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         mediaType = queryMediaType,
                         hideCam = hideCam,
                         watchHistory = recommendationSeeds,
+                        geminiProvider = geminiRecommendationEngine,
                         catalogNewCards = catalogNew,
                         catalogFallbackCards = catalogPool,
                         excludedCatalogIndex = localVodIndex,
@@ -10400,6 +10428,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         mediaType = queryMediaType,
                         hideCam = hideCam,
                         watchHistory = recommendationSeeds,
+                        geminiProvider = geminiRecommendationEngine,
                         catalogNewCards = catalogNew,
                         catalogFallbackCards = catalogPool,
                         excludedCatalogIndex = localVodIndex,
@@ -10453,7 +10482,13 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     items = comingSoonEnforced,
                     index = localVodIndex,
                     roomAvailabilityKeys = roomAvailabilityByCompositeKeyFlow.value.keys,
-                    isExemptWindow = isVodGateExempt
+                    isExemptWindow = isVodGateExempt,
+                    preserveUnmatchedWhenSparse = true
+                )
+                com.example.diagnostics.DebugLogBuffer.add(
+                    "CURATED_AUDIT",
+                    "Discover[${category.name}|$queryMediaType]: fetched=${rawFetchedItems.size}, english=${rawItems.size}, " +
+                        "preGate=${comingSoonEnforced.size}, postGate=${vodGatedItems.size}, vodIndex=${localVodIndex.byKey.size}, tmdb=${_uiState.value.isTmdbConfigured}"
                 )
                 val kidsActive = _uiState.value.isKidsModeActive
                 val kidsFiltered = if (kidsActive) {

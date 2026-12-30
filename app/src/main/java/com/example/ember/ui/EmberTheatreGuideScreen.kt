@@ -824,7 +824,13 @@ private fun TheatreGuideHeroPanel(
                         // Show In Theaters Only pill when not yet on VOD (omit "Streaming Now" badge everywhere)
                         val isStreaming = item.isStreamingNow
                         val availabilityLabel = item.theatreAvailability.badgeLabel
-                        if (!isStreaming && availabilityLabel.isNotBlank()) {
+                        if (item.theatreAvailability == TheatreAvailabilityStatus.IN_THEATERS_ONLY) {
+                            com.example.ui.theme.TheatricalReleaseBadge(
+                                compactIconOnly = false,
+                                label = availabilityLabel,
+                                testTag = "theatre_hero_availability_badge"
+                            )
+                        } else if (!isStreaming && availabilityLabel.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = TheatreOnlyAmber.copy(alpha = 0.22f),
@@ -1270,7 +1276,7 @@ private fun TheatreGuidePosterCard(
                     )
             )
 
-            // Prominent red CAM badge on top-left when VOD source is CAM
+            // Prominent red CAM badge or comedy/tragedy Theatrical Masks badge on top-left
             if (isCam) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
@@ -1288,6 +1294,14 @@ private fun TheatreGuidePosterCard(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+            } else if (!isStreaming && item.theatreAvailability == TheatreAvailabilityStatus.IN_THEATERS_ONLY) {
+                com.example.ui.theme.TheatricalReleaseBadge(
+                    compactIconOnly = true,
+                    testTag = "theatre_card_masks_${card.key}",
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(7.dp)
+                )
             }
 
             // Availability status badge + clean icon-only Watchlist / Watched badges on top-right

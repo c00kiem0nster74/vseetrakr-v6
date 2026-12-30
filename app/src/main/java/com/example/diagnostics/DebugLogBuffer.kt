@@ -1,13 +1,16 @@
 package com.example.diagnostics
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
  * Thread-safe bounded in-memory ring buffer capturing diagnostic warnings and errors
- * (such as `TMDB_DEBUG` HTTP failures, empty results, parse exceptions, and catalog fallbacks)
- * for runtime inspection and [DiagnosticLogExporter] dumps.
+ * (such as `TMDB_DEBUG`, `AUTH_DEBUG`, `GEMINI_REC`, `CURATED_AUDIT`, and `VOD_RETRY`)
+ * for runtime inspection, live auth diagnostics, and [DiagnosticLogExporter] dumps.
  *
  * All entries are automatically scrubbed via [DiagnosticLogExporter.redactSensitiveData]
  * so tokens, API keys, and credentials are never stored.
@@ -17,6 +20,8 @@ object DebugLogBuffer {
 
     private val lock = Any()
     private val entries = ArrayDeque<Entry>(MAX_ENTRIES)
+    private val _entriesFlow = MutableStateFlow<List<Entry>>(emptyList())
+    val entriesFlow: StateFlow<List<Entry>> = _entriesFlow.asStateFlow()
 
     data class Entry(
         val timestampMs: Long,
@@ -40,12 +45,14 @@ object DebugLogBuffer {
             tag = cleanTag,
             message = cleanMessage
         )
-        synchronized(lock) {
+        val snapshot = synchronized(lock) {
             if (entries.size >= MAX_ENTRIES) {
                 entries.removeFirst()
             }
             entries.addLast(entry)
+            entries.toList()
         }
+        _entriesFlow.value = snapshot
     }
 
     fun snapshot(): List<String> = synchronized(lock) {
@@ -60,9 +67,19 @@ object DebugLogBuffer {
         }
     }
 
+    fun recentEntries(tags: Set<String>? = null, limit: Int = 40): List<Entry> = synchronized(lock) {
+        val filtered = if (tags.isNullOrEmpty()) {
+            entries.toList()
+        } else {
+            entries.filter { it.tag in tags }
+        }
+        filtered.takeLast(limit.coerceAtLeast(1))
+    }
+
     fun clear() {
         synchronized(lock) {
             entries.clear()
         }
+        _entriesFlow.value = emptyList()
     }
 }

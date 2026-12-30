@@ -722,7 +722,9 @@ data class WatchHistorySeed(
     val isShow: Boolean,
     val title: String,
     val genres: List<String> = emptyList(),
-    val lastWatchedAtMs: Long = 0L
+    val lastWatchedAtMs: Long = 0L,
+    val sourceCategory: String = "watched",
+    val personalRating: Int? = null
 )
 
 /**

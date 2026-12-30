@@ -514,7 +514,16 @@ fun EmberDiscoverScreen(
                     },
                     metascore = item.metascore.trim().ifBlank {
                         card.mc?.takeIf { it > 0.0 }?.let { it.roundToInt().toString() }.orEmpty()
-                    }
+                    },
+                    imdbVotes = com.example.ui.theme.normalizeVoteCountLabel(item.imdbVotes).ifBlank {
+                        com.example.ui.theme.formatCompactVoteCount(card.votes)
+                    },
+                    isTheatricalRelease = com.example.ui.theme.isTheatricalOnlyMovie(
+                        isShow = card.isShow,
+                        availableOnVseeBox = card.availableOnVseeBox,
+                        catalogStatus = card.catalogStatus,
+                        isTheatreCategory = state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW
+                    )
                 )
             }
         }
@@ -1106,17 +1115,17 @@ private fun DiscoverSplitControlsPanel(
     val internalEntryLeaf = remember { AttachedFocusRequester() }
     val activeEntryLeaf = mainPaneEntry ?: internalEntryLeaf
 
-    val sortButtonRequester = rememberAttachedFocusRequester()
     val searchBarInputRequester = rememberAttachedFocusRequester()
     var isSearchBarFocusPinned by remember { mutableStateOf(false) }
     var isSearchBarEditing by remember { mutableStateOf(false) }
 
     val downToRow2Modifier = Modifier.safeDirectionalFocus(
-        downTarget = { sortButtonRequester.takeIf { it.isAttached }?.requester }
+        downTarget = { categoryDropdownFocusRequester }
     )
     val upToRow1Modifier = Modifier.safeDirectionalFocus(
         upTarget = {
-            activeEntryLeaf.takeIf { it.isAttached }?.requester ?: categoryDropdownFocusRequester
+            activeEntryLeaf.takeIf { it.isAttached }?.requester
+                ?: filterButtonFocusRequester.takeIf { it.isAttached }?.requester
         }
     )
     val downToSearchModifier = Modifier.safeDirectionalFocus(
@@ -1150,7 +1159,7 @@ private fun DiscoverSplitControlsPanel(
                     .testTag("discover_top_bar"),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Row 1: Icon-only [Shows | Movies] toggle + Discover Feed dropdown (no Manage Lists)
+                // Row 1: Icon-only [Shows | Movies] toggle + Filter, Sort (+ optional Reset), and Refresh (@sync)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1173,52 +1182,6 @@ private fun DiscoverSplitControlsPanel(
                         pillDownModifier = downToRow2Modifier
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .widthIn(min = 140.dp)
-                    ) {
-                        TrakrDropdownSelector(
-                            dialogTitle = "Discover Feed",
-                            selectedLabel = activeCategoryLabel,
-                            options = discoverDropdownOptions,
-                            selectedId = selectedDropdownId,
-                            onSelect = onSelectFeed,
-                            isHighlighted = true,
-                            height = TrakrStyle.TopBarControlHeight,
-                            shape = TrakrStyle.PillShape,
-                            triggerTestTag = "discover_category_dropdown_trigger",
-                            dialogTestTag = "discover_category_dropdown_dialog",
-                            optionTestTagPrefix = "discover_category_dropdown_option",
-                            focusRequester = categoryDropdownFocusRequester,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(downToRow2Modifier)
-                                .then(rightToGridModifier)
-                        )
-                    }
-                }
-
-                // Row 2: Sort picker, Filter button (+ optional Reset), and Refresh button (@sync)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(TrakrStyle.TopBarControlHeight)
-                        .testTag("discover_controls_row_2"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    EmberSortPickerButton(
-                        filters = filters,
-                        onToggleSort = onToggleSort,
-                        onClearSort = onClearSort,
-                        testTag = "discover_sort_picker_button",
-                        modifier = Modifier
-                            .attachSafeFocusRequester(sortButtonRequester)
-                            .then(upToRow1Modifier)
-                            .then(downToSearchModifier)
-                    )
-
                     val filterLongPressMod = Modifier.tvLongPressOk { showClearFiltersDialog = true }
                     if (onOpenTraktFilters != null) {
                         TrakrIconOnlyChip(
@@ -1231,8 +1194,7 @@ private fun DiscoverSplitControlsPanel(
                             testTag = "open_trakt_filters_button",
                             modifier = Modifier
                                 .attachSafeFocusRequester(filterButtonFocusRequester)
-                                .then(upToRow1Modifier)
-                                .then(downToSearchModifier)
+                                .then(downToRow2Modifier)
                                 .then(filterLongPressMod)
                         )
                     } else {
@@ -1246,11 +1208,18 @@ private fun DiscoverSplitControlsPanel(
                             testTag = "filter_slider_toggle_button",
                             modifier = Modifier
                                 .attachSafeFocusRequester(filterButtonFocusRequester)
-                                .then(upToRow1Modifier)
-                                .then(downToSearchModifier)
+                                .then(downToRow2Modifier)
                                 .then(filterLongPressMod)
                         )
                     }
+
+                    EmberSortPickerButton(
+                        filters = filters,
+                        onToggleSort = onToggleSort,
+                        onClearSort = onClearSort,
+                        testTag = "discover_sort_picker_button",
+                        modifier = downToRow2Modifier
+                    )
 
                     if (activeFilterCount > 0) {
                         val resetInteraction = remember { MutableInteractionSource() }
@@ -1266,8 +1235,7 @@ private fun DiscoverSplitControlsPanel(
                             ),
                             modifier = Modifier
                                 .size(TrakrStyle.TopBarControlHeight)
-                                .then(upToRow1Modifier)
-                                .then(downToSearchModifier)
+                                .then(downToRow2Modifier)
                                 .tvFocusBorderOverlay(focused = resetFocused, shape = CircleShape, focusScale = 1.0f)
                                 .testTag("discover_reset_filters_chip")
                         ) {
@@ -1289,8 +1257,44 @@ private fun DiscoverSplitControlsPanel(
                         isLoading = isRefreshing,
                         contentColor = Color.White,
                         testTag = "discover_refresh_button",
-                        modifier = upToRow1Modifier.then(downToSearchModifier).then(rightToGridModifier)
+                        modifier = downToRow2Modifier.then(rightToGridModifier)
                     )
+                }
+
+                // Row 2: Full-width Discover Feed / Watchlist selector dropdown (no Manage Lists)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(TrakrStyle.TopBarControlHeight)
+                        .testTag("discover_controls_row_2"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .widthIn(min = 140.dp)
+                    ) {
+                        TrakrDropdownSelector(
+                            dialogTitle = "Discover Feed",
+                            selectedLabel = activeCategoryLabel,
+                            options = discoverDropdownOptions,
+                            selectedId = selectedDropdownId,
+                            onSelect = onSelectFeed,
+                            isHighlighted = true,
+                            height = TrakrStyle.TopBarControlHeight,
+                            shape = TrakrStyle.PillShape,
+                            triggerTestTag = "discover_category_dropdown_trigger",
+                            dialogTestTag = "discover_category_dropdown_dialog",
+                            optionTestTagPrefix = "discover_category_dropdown_option",
+                            focusRequester = categoryDropdownFocusRequester,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(upToRow1Modifier)
+                                .then(downToSearchModifier)
+                                .then(rightToGridModifier)
+                        )
+                    }
                 }
 
                 // Row 3: Full-width inline Search bar aligned with top of sidebar Settings/Profile button
@@ -1312,10 +1316,7 @@ private fun DiscoverSplitControlsPanel(
                     inputFocusRequester = searchBarInputRequester,
                     onSearchFocusHoldChanged = { pinned -> isSearchBarFocusPinned = pinned },
                     onEditingStateChanged = { editing -> isSearchBarEditing = editing },
-                    upFocusTarget = {
-                        sortButtonRequester.takeIf { it.isAttached }?.requester
-                            ?: categoryDropdownFocusRequester
-                    },
+                    upFocusTarget = { categoryDropdownFocusRequester },
                     rightFocusTarget = resolveRightGridFocusRequester,
                     modifier = Modifier.fillMaxWidth()
                 )
