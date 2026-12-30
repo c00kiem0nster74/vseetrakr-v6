@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DoneAll
@@ -122,10 +123,12 @@ enum class StyleKitIconToken(
 
     // Primary Navigation & Sidebar tokens
     HOME("@home", null, Icons.Rounded.Home),
+    CONTINUE_WATCHING("@continue_watching", null, Icons.Rounded.PlayCircle),
+    NAV_LISTS("@nav_lists", R.drawable.ic_nav_lists, Icons.AutoMirrored.Rounded.ViewList),
     SMART_LISTS("@smart_lists", null, Icons.Rounded.AutoAwesome),
     CALENDAR("@calendar", null, Icons.Rounded.CalendarMonth),
     DISCOVER("@discover", null, Icons.Rounded.Explore),
-    WATCHLISTS("@watchlists", null, Icons.Rounded.Bookmarks),
+    WATCHLISTS("@watchlists", R.drawable.ic_nav_lists, Icons.Rounded.Bookmarks),
     LIVE_TV("@live_tv", null, Icons.Rounded.LiveTv),
     SETTINGS("@settings", null, Icons.Rounded.Settings),
     PROFILE("@profile", null, Icons.Rounded.AccountCircle),
@@ -160,6 +163,7 @@ enum class StyleKitIconToken(
     REMOVE_DONE("@remove_done", null, Icons.Rounded.RemoveDone),
     REMOVE_CIRCLE("@remove_circle", null, Icons.Rounded.RemoveCircleOutline),
     CANCEL("@cancel", null, Icons.Rounded.Cancel),
+    CONTENT_COPY("@content_copy", null, Icons.Rounded.ContentCopy),
     EXIT("@exit", null, Icons.AutoMirrored.Rounded.ExitToApp),
 
     // View Modes & Expansion tokens
@@ -299,12 +303,12 @@ object StyleKitIcons {
     }
 
     fun screenIconToken(screen: EmberScreen): StyleKitIconToken = when (screen) {
-        EmberScreen.Home -> StyleKitIconToken.HOME
-        EmberScreen.Lists -> StyleKitIconToken.SMART_LISTS
-        EmberScreen.Calendar -> StyleKitIconToken.CALENDAR
+        EmberScreen.Home -> StyleKitIconToken.CONTINUE_WATCHING
+        EmberScreen.Watchlists -> StyleKitIconToken.NAV_LISTS
         EmberScreen.Discover -> StyleKitIconToken.DISCOVER
+        EmberScreen.Calendar -> StyleKitIconToken.CALENDAR
+        EmberScreen.Lists -> StyleKitIconToken.SMART_LISTS
         EmberScreen.Trakt -> StyleKitIconToken.SYNC
-        EmberScreen.Watchlists -> StyleKitIconToken.WATCHLISTS
         EmberScreen.Live -> StyleKitIconToken.LIVE_TV
         EmberScreen.Settings -> StyleKitIconToken.SETTINGS
     }

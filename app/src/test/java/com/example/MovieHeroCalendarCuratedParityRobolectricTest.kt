@@ -405,6 +405,7 @@ class MovieHeroCalendarCuratedParityRobolectricTest {
                 sortBy: String,
                 watchRegion: String?,
                 withWatchMonetizationTypes: String?,
+                withOriginalLanguage: String?,
                 includeAdult: Boolean,
                 page: Int
             ) = TmdbSearchResponseDto(
@@ -424,6 +425,7 @@ class MovieHeroCalendarCuratedParityRobolectricTest {
                 watchRegion: String?,
                 withWatchMonetizationTypes: String?,
                 withReleaseType: String?,
+                withOriginalLanguage: String?,
                 includeAdult: Boolean,
                 page: Int
             ) = TmdbSearchResponseDto(

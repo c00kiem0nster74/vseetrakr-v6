@@ -411,10 +411,9 @@ object VSeeBoxCatalogCrossReferencer {
     }
 
     /**
-     * Strict Coming Soon eligibility predicate:
-     * returns true ONLY when the item has a future release date (`releaseDate > todayIso`),
-     * is NOT already marked released/available, and is NOT present in the local
-     * Heat VOD (`com.google.heatvod`) or VOD Ultra (`com.google.heatvodultra`) catalog index.
+     * Coming Soon window eligibility predicate:
+     * returns true when the item has a release/air date within `today..today+60d` (or future year),
+     * bypassing VOD availability checks so upcoming titles are never zeroed out.
      */
     fun isEligibleForComingSoon(
         card: EmberCard,
@@ -422,13 +421,14 @@ object VSeeBoxCatalogCrossReferencer {
         releaseDateIso: String? = card.releaseDate,
         todayIso: String = WatchProgressRepository.todayIsoDate()
     ): Boolean {
-        if (isReleasedOrAvailable(card = card, releaseDateIso = releaseDateIso, todayIso = todayIso)) {
-            return false
+        val window = CuratedDateWindowPolicy.comingSoonWindow(todayIso)
+        val cleanDate = WatchProgressRepository.normalizeValidIsoDate(releaseDateIso ?: card.releaseDate)
+        if (cleanDate != null) {
+            return cleanDate in window.startIso..window.endIso
         }
-        if (index != null && isPresentInCatalog(card, index)) {
-            return false
-        }
-        return true
+        val todayYear = todayIso.take(4).toIntOrNull()
+        val cardYear = card.year
+        return cardYear != null && todayYear != null && cardYear >= todayYear
     }
 
     fun filterComingSoonCards(
@@ -547,6 +547,65 @@ object VSeeBoxCatalogCrossReferencer {
         } else {
             matched
         }
+    }
+
+    /**
+     * Verifies curated [cards] against the local Room catalog index using normalized
+     * `(tmdbId, isTvShow)` composite keys and returns titles available on Heat VOD OR VOD Ultra
+     * (union, NOT intersection).
+     *
+     * **Bypass Exception:** When [isExemptWindow] is true (Coming Soon, In Theatres Now),
+     * returns [cards] intact without filtering so upcoming/theatrical titles are never zeroed out.
+     */
+    fun verifyCuratedVodAvailability(
+        cards: List<EmberCard>,
+        roomAvailabilityIndex: Map<Pair<Int, Boolean>, RoomVodAvailability>,
+        index: CatalogIndex? = null,
+        isExemptWindow: Boolean = false,
+        preserveUnmatchedWhenSparse: Boolean = false,
+        minMatchedThreshold: Int = 4
+    ): List<EmberCard> {
+        if (cards.isEmpty() || isExemptWindow) return cards
+        val unionRoomKeys = roomAvailabilityIndex.entries
+            .filter { (_, avail) -> avail.hasHeatVod || avail.hasVodUltra }
+            .map { it.key }
+            .toSet()
+        return applyBrowseVodAvailabilityGate(
+            cards = cards,
+            index = index,
+            roomAvailabilityKeys = unionRoomKeys,
+            isExemptWindow = false,
+            preserveUnmatchedWhenSparse = preserveUnmatchedWhenSparse,
+            minMatchedThreshold = minMatchedThreshold
+        )
+    }
+
+    /**
+     * Discover-item overload of [verifyCuratedVodAvailability] enforcing Heat VOD OR VOD Ultra
+     * union verification with mandatory bypass for Coming Soon & In Theatres Now.
+     */
+    fun verifyCuratedVodAvailabilityItems(
+        items: List<CuratedDiscoverItem>,
+        roomAvailabilityIndex: Map<Pair<Int, Boolean>, RoomVodAvailability>,
+        index: CatalogIndex? = null,
+        category: DiscoverCategory? = null,
+        isExemptWindow: Boolean = category?.let { isVodGateExemptCategory(it) } ?: false,
+        preserveUnmatchedWhenSparse: Boolean = false,
+        minMatchedThreshold: Int = 4
+    ): List<CuratedDiscoverItem> {
+        if (items.isEmpty() || isExemptWindow) return items
+        val unionRoomKeys = roomAvailabilityIndex.entries
+            .filter { (_, avail) -> avail.hasHeatVod || avail.hasVodUltra }
+            .map { it.key }
+            .toSet()
+        return applyBrowseVodAvailabilityGateItems(
+            items = items,
+            index = index,
+            roomAvailabilityKeys = unionRoomKeys,
+            isExemptWindow = false,
+            preserveUnmatchedWhenSparse = preserveUnmatchedWhenSparse,
+            minMatchedThreshold = minMatchedThreshold
+        )
     }
 
     /**

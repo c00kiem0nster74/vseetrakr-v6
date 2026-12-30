@@ -103,7 +103,12 @@ object TmdbDebugLogger {
         val suffix = throwable?.let {
             " (${it.javaClass.simpleName}: ${redactText(it.message).ifBlank { "no message" }})"
         }.orEmpty()
-        DebugLogBuffer.add(TAG, "ERROR: $safe$suffix")
+        DebugLogBuffer.add(TAG, "ERROR: $safe$suffix", bridgeToErrorLog = false)
+        com.example.diagnostics.ErrorLogStore.recordError(
+            category = TAG,
+            message = safe,
+            throwable = throwable
+        )
     }
 
     /**

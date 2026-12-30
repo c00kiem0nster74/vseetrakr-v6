@@ -420,13 +420,107 @@ enum class SeasonalHoliday(
 }
 
 /**
+ * Reusable TMDB curated-list language filter configuration.
+ *
+ * Defaults to [Mode.ORIGINAL_ENGLISH] (`with_original_language=en`) across all curated
+ * TMDB v3 endpoints, while keeping a clean seam for a future English-dubbed filter mode
+ * ([Mode.ENGLISH_OR_DUBBED]) without refactoring endpoint signatures.
+ */
+object TmdbLanguageFilter {
+    const val ORIGINAL_LANGUAGE_ENGLISH = "en"
+
+    enum class Mode {
+        ORIGINAL_ENGLISH,
+        ENGLISH_OR_DUBBED
+    }
+
+    @Volatile
+    var activeMode: Mode = Mode.ORIGINAL_ENGLISH
+
+    /**
+     * Returns the TMDB v3 `with_original_language` query value for the requested [mode].
+     * Returns `"en"` for [Mode.ORIGINAL_ENGLISH] and `null` when broadened for future
+     * English-dubbed filtering.
+     */
+    fun withOriginalLanguageParam(mode: Mode = activeMode): String? = when (mode) {
+        Mode.ORIGINAL_ENGLISH -> ORIGINAL_LANGUAGE_ENGLISH
+        Mode.ENGLISH_OR_DUBBED -> null
+    }
+
+    /**
+     * Client-side safety filter for TMDB endpoints that do not accept `with_original_language`
+     * (such as `/movie/popular`, `/tv/popular`, `/movie/upcoming`, `/movie/now_playing`).
+     */
+    fun matchesOriginalLanguage(
+        originalLanguage: String?,
+        hasEnglishDubAudio: Boolean = false,
+        mode: Mode = activeMode
+    ): Boolean {
+        val norm = originalLanguage?.trim()?.lowercase(java.util.Locale.US).orEmpty()
+        if (norm.isBlank()) return true
+        val isEnglishOriginal = norm == ORIGINAL_LANGUAGE_ENGLISH || norm.startsWith("en-")
+        return when (mode) {
+            Mode.ORIGINAL_ENGLISH -> isEnglishOriginal
+            Mode.ENGLISH_OR_DUBBED -> isEnglishOriginal || hasEnglishDubAudio
+        }
+    }
+}
+
+/**
+ * Canonical release/air date windows for TMDB v3 curated lists:
+ * - Newly Available: `today - 60 days` .. `today`
+ * - Coming Soon: `today` .. `today + 60 days`
+ * - In Theatres Now: `today - 30 days` .. `today + 7 days`
+ */
+object CuratedDateWindowPolicy {
+    const val NEWLY_AVAILABLE_LOOKBACK_DAYS = 60L
+    const val COMING_SOON_LOOKAHEAD_DAYS = 60L
+    const val IN_THEATRES_LOOKBACK_DAYS = 30L
+    const val IN_THEATRES_LOOKAHEAD_DAYS = 7L
+
+    data class IsoDateWindow(val startIso: String, val endIso: String) {
+        fun contains(dateIso: String?): Boolean {
+            val clean = dateIso?.trim()?.take(10).orEmpty()
+            return clean.length == 10 && clean in startIso..endIso
+        }
+    }
+
+    fun shiftIsoDays(baseIso: String, deltaDays: Long): String {
+        val parsed = runCatching { java.time.LocalDate.parse(baseIso.trim().take(10)) }
+            .getOrElse { java.time.LocalDate.now() }
+        return parsed.plusDays(deltaDays).toString()
+    }
+
+    fun newlyAvailableWindow(todayIso: String = WatchProgressRepository.todayIsoDate()): IsoDateWindow =
+        IsoDateWindow(
+            startIso = shiftIsoDays(todayIso, -NEWLY_AVAILABLE_LOOKBACK_DAYS),
+            endIso = todayIso.trim().take(10)
+        )
+
+    fun comingSoonWindow(todayIso: String = WatchProgressRepository.todayIsoDate()): IsoDateWindow =
+        IsoDateWindow(
+            startIso = todayIso.trim().take(10),
+            endIso = shiftIsoDays(todayIso, COMING_SOON_LOOKAHEAD_DAYS)
+        )
+
+    fun inTheatresNowWindow(todayIso: String = WatchProgressRepository.todayIsoDate()): IsoDateWindow =
+        IsoDateWindow(
+            startIso = shiftIsoDays(todayIso, -IN_THEATRES_LOOKBACK_DAYS),
+            endIso = shiftIsoDays(todayIso, IN_THEATRES_LOOKAHEAD_DAYS)
+        )
+}
+
+/**
  * Curated Discover categories supported for TV Shows and Movies.
+ * Any curated list mapping to both Movies and TV Shows uses a single unified name here;
+ * the active [Shows | Movies] toggle is the sole source of truth for which endpoint is queried.
  */
 enum class DiscoverCategory(val key: String, val label: String) {
     FULL_CATALOG("full_catalog", "Full Catalog"),
     RECOMMENDED_FOR_YOU("recommended_for_you", "Recommended"),
     NEWLY_AVAILABLE("newly_available", "Newly Available"),
     POPULAR("popular", "Popular Now"),
+    TOP_RATED("top_rated", "Top Rated"),
     COMING_SOON("coming_soon", "Coming Soon"),
     IN_THEATRES_NOW("in_theatres_now", "In Theatres Now"),
     SEASONAL_PICKS("seasonal_picks", "Seasonal Picks"),
@@ -447,9 +541,9 @@ enum class DiscoverCategory(val key: String, val label: String) {
 
     companion object {
         fun categoriesFor(isShow: Boolean): List<DiscoverCategory> = if (isShow) {
-            listOf(FULL_CATALOG, RECOMMENDED_FOR_YOU, NEWLY_AVAILABLE, POPULAR, COMING_SOON)
+            listOf(FULL_CATALOG, RECOMMENDED_FOR_YOU, NEWLY_AVAILABLE, POPULAR, TOP_RATED, COMING_SOON)
         } else {
-            listOf(FULL_CATALOG, RECOMMENDED_FOR_YOU, NEWLY_AVAILABLE, POPULAR, COMING_SOON, IN_THEATRES_NOW)
+            listOf(FULL_CATALOG, RECOMMENDED_FOR_YOU, NEWLY_AVAILABLE, POPULAR, TOP_RATED, COMING_SOON, IN_THEATRES_NOW)
         }
 
         fun topBarCategories(mediaType: String): List<DiscoverCategory> = when {
@@ -458,6 +552,7 @@ enum class DiscoverCategory(val key: String, val label: String) {
                 RECOMMENDED_FOR_YOU,
                 NEWLY_AVAILABLE,
                 POPULAR,
+                TOP_RATED,
                 COMING_SOON,
                 IN_THEATRES_NOW,
                 SEASONAL_PICKS,
@@ -468,10 +563,30 @@ enum class DiscoverCategory(val key: String, val label: String) {
                 RECOMMENDED_FOR_YOU,
                 NEWLY_AVAILABLE,
                 POPULAR,
+                TOP_RATED,
                 COMING_SOON,
                 SEASONAL_PICKS,
                 HALLMARK
             )
+        }
+
+        /**
+         * Maps a curated built-in rail ID from Manage Lists to its canonical [DiscoverCategory]
+         * (single list name paired across Movies & Shows).
+         */
+        fun fromBuiltinRailId(railId: String): DiscoverCategory? = when (
+            com.example.ember.HomeRailConfigItem.canonicalizeRailId(railId)
+        ) {
+            com.example.ember.HomeRailConfigItem.BUILTIN_FULL_CATALOG -> FULL_CATALOG
+            com.example.ember.HomeRailConfigItem.BUILTIN_RECOMMENDED_FOR_YOU -> RECOMMENDED_FOR_YOU
+            com.example.ember.HomeRailConfigItem.BUILTIN_NEWLY_AVAILABLE -> NEWLY_AVAILABLE
+            com.example.ember.HomeRailConfigItem.BUILTIN_POPULAR_NOW -> POPULAR
+            com.example.ember.HomeRailConfigItem.BUILTIN_TOP_RATED -> TOP_RATED
+            com.example.ember.HomeRailConfigItem.BUILTIN_COMING_SOON -> COMING_SOON
+            com.example.ember.HomeRailConfigItem.BUILTIN_IN_THEATERS_NOW -> IN_THEATRES_NOW
+            com.example.ember.HomeRailConfigItem.BUILTIN_SEASONAL_PICKS -> SEASONAL_PICKS
+            com.example.ember.HomeRailConfigItem.BUILTIN_HALLMARK -> HALLMARK
+            else -> null
         }
     }
 }

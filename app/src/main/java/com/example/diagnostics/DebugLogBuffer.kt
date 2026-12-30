@@ -34,14 +34,15 @@ object DebugLogBuffer {
         }
     }
 
-    fun add(tag: String, message: String) {
+    fun add(tag: String, message: String, bridgeToErrorLog: Boolean = true) {
         val cleanTag = tag.trim().ifBlank { "DEBUG" }
         val cleanMessage = DiagnosticLogExporter.redactSensitiveData(message)
             .replace(Regex("[\\r\\n]+"), " ")
             .trim()
             .take(512)
+        val nowMs = System.currentTimeMillis()
         val entry = Entry(
-            timestampMs = System.currentTimeMillis(),
+            timestampMs = nowMs,
             tag = cleanTag,
             message = cleanMessage
         )
@@ -53,6 +54,13 @@ object DebugLogBuffer {
             entries.toList()
         }
         _entriesFlow.value = snapshot
+        if (bridgeToErrorLog && ErrorLogStore.isErrorTagOrMessage(cleanTag, cleanMessage)) {
+            ErrorLogStore.recordError(
+                category = cleanTag,
+                message = cleanMessage,
+                nowMs = nowMs
+            )
+        }
     }
 
     fun snapshot(): List<String> = synchronized(lock) {

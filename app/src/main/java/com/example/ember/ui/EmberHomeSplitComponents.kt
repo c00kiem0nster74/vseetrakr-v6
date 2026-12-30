@@ -991,7 +991,18 @@ internal fun HomeSplitControlsPanel(
     resolveRightGridFocusRequester: () -> FocusRequester?,
     searchBarIdleRequester: AttachedFocusRequester,
     suppressEntryFocus: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showManageAction: Boolean = true,
+    watchlistHelperText: String? = null,
+    watchlistHelperTextTestTag: String = "home_continue_watching_helper_text",
+    watchlistLeadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    watchlistDialogTitle: String = "Select List",
+    watchlistTriggerTestTag: String = "home_watchlist_dropdown_trigger",
+    watchlistDialogTestTag: String = "home_watchlist_dropdown_dialog",
+    watchlistOptionTestTagPrefix: String = "home_rail_pill",
+    manageChipTestTag: String = "select_list_manage_chip",
+    searchPlaceholder: String = "Search shows and movies",
+    searchVoicePrompt: String = "Say a movie or TV show title"
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
     var showClearFiltersDialog by remember { mutableStateOf(false) }
@@ -1173,24 +1184,24 @@ internal fun HomeSplitControlsPanel(
                                 .testTag("home_rail_selector_strip")
                         ) {
                             TrakrDropdownSelector(
-                                dialogTitle = "Select List",
+                                dialogTitle = watchlistDialogTitle,
                                 selectedLabel = activeWatchlistLabel,
                                 options = watchlistDropdownOptions,
                                 selectedId = activeWatchlistId,
                                 onSelect = onSelectWatchlist,
-                                leadingIcon = if (activeWatchlistIsContinueWatching) {
-                                    com.example.ui.StyleKitIcons.vectorFor(StyleKitIconToken.TRAILER)
+                                leadingIcon = watchlistLeadingIcon ?: if (activeWatchlistIsContinueWatching) {
+                                    com.example.ui.StyleKitIcons.vectorFor(StyleKitIconToken.CONTINUE_WATCHING)
                                 } else null,
                                 isHighlighted = true,
                                 height = TrakrStyle.TopBarControlHeight,
                                 shape = TrakrStyle.PillShape,
-                                triggerTestTag = "home_watchlist_dropdown_trigger",
-                                dialogTestTag = "home_watchlist_dropdown_dialog",
-                                optionTestTagPrefix = "home_rail_pill",
+                                triggerTestTag = watchlistTriggerTestTag,
+                                dialogTestTag = watchlistDialogTestTag,
+                                optionTestTagPrefix = watchlistOptionTestTagPrefix,
                                 focusRequester = watchlistDropdownFocusRequester,
-                                secondaryActionLabel = "Manage",
-                                secondaryActionTestTag = "select_list_manage_chip",
-                                onSecondaryAction = onOpenConfigureHomeWatchlists,
+                                secondaryActionLabel = if (showManageAction) "Manage" else null,
+                                secondaryActionTestTag = manageChipTestTag,
+                                onSecondaryAction = if (showManageAction) onOpenConfigureHomeWatchlists else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .then(upToRow1Modifier)
@@ -1203,14 +1214,31 @@ internal fun HomeSplitControlsPanel(
                     }
                 }
 
+                if (!watchlistHelperText.isNullOrBlank()) {
+                    Text(
+                        text = watchlistHelperText,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                            .testTag(watchlistHelperTextTestTag)
+                    )
+                }
+
                 // Row 3: Full-width inline Search bar (bottom edge aligned with top of sidebar Settings/Profile button)
                 HomeFullWidthSearchBar(
                     query = searchQuery,
                     onQueryChange = onSearchQueryChange,
                     onVoiceMessage = onVoiceMessage,
                     onSubmitSearch = onSubmitSearch,
-                    placeholder = "Search shows and movies",
-                    voicePrompt = "Say a movie or TV show title",
+                    placeholder = searchPlaceholder,
+                    voicePrompt = searchVoicePrompt,
                     onClearWhenEmpty = {
                         if (filters.advancedFilterCount > 0) onResetFilters()
                     },

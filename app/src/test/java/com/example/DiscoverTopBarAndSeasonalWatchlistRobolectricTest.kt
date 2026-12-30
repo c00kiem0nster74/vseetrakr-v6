@@ -747,6 +747,7 @@ class DiscoverTopBarAndSeasonalWatchlistRobolectricTest {
             primaryReleaseDateLte: String?,
             voteAverageGte: Double?,
             sortBy: String,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {
@@ -771,6 +772,7 @@ class DiscoverTopBarAndSeasonalWatchlistRobolectricTest {
             firstAirDateLte: String?,
             voteAverageGte: Double?,
             sortBy: String,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {

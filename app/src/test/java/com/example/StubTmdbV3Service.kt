@@ -62,6 +62,7 @@ open class StubTmdbV3Service : TmdbV3Service {
         watchRegion: String?,
         withWatchMonetizationTypes: String?,
         withReleaseType: String?,
+        withOriginalLanguage: String?,
         includeAdult: Boolean,
         page: Int
     ): TmdbSearchResponseDto = TmdbSearchResponseDto()
@@ -77,6 +78,7 @@ open class StubTmdbV3Service : TmdbV3Service {
         primaryReleaseDateLte: String?,
         voteAverageGte: Double?,
         sortBy: String,
+        withOriginalLanguage: String?,
         includeAdult: Boolean,
         page: Int
     ): TmdbSearchResponseDto = TmdbSearchResponseDto()
@@ -95,6 +97,7 @@ open class StubTmdbV3Service : TmdbV3Service {
         sortBy: String,
         watchRegion: String?,
         withWatchMonetizationTypes: String?,
+        withOriginalLanguage: String?,
         includeAdult: Boolean,
         page: Int
     ): TmdbSearchResponseDto = TmdbSearchResponseDto()
@@ -111,6 +114,7 @@ open class StubTmdbV3Service : TmdbV3Service {
         firstAirDateLte: String?,
         voteAverageGte: Double?,
         sortBy: String,
+        withOriginalLanguage: String?,
         includeAdult: Boolean,
         page: Int
     ): TmdbSearchResponseDto = TmdbSearchResponseDto()

@@ -24,7 +24,9 @@ typealias MediaItemEntity = CachedMediaEntity
 @Entity(
     tableName = "cached_media",
     indices = [
-        Index(value = ["mediaType", "isCam", "cachedAtMs"])
+        Index(value = ["mediaType", "isCam", "cachedAtMs"]),
+        Index(value = ["tmdbId", "mediaType"]),
+        Index(value = ["mediaType", "normalizedTitle"])
     ]
 )
 data class CachedMediaEntity(
@@ -56,7 +58,8 @@ data class CachedMediaEntity(
     val nextEpisodeLabel: String?,
     val pinnedForOffline: Boolean = false,
     val cachedAtMs: Long = System.currentTimeMillis(),
-    val isCam: Boolean = false
+    val isCam: Boolean = false,
+    val normalizedTitle: String = normalizeSearchTitle(title)
 ) {
     fun toVodTitle(): VodTitle = VodTitle(
         mediaKey = mediaKey,
@@ -92,6 +95,14 @@ data class CachedMediaEntity(
     )
 
     companion object {
+        fun normalizeSearchTitle(raw: String): String =
+            java.text.Normalizer.normalize(raw.trim(), java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+                .lowercase(java.util.Locale.US)
+                .replace(Regex("[^a-z0-9\\s]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+
         fun fromVodTitle(title: VodTitle, pinned: Boolean = title.isCachedOffline): CachedMediaEntity =
             CachedMediaEntity(
                 mediaKey = title.mediaKey,
@@ -122,8 +133,92 @@ data class CachedMediaEntity(
                 nextEpisodeLabel = title.nextEpisodeLabel,
                 pinnedForOffline = pinned,
                 cachedAtMs = System.currentTimeMillis(),
-                isCam = title.isCamRelease
+                isCam = title.isCamRelease,
+                normalizedTitle = normalizeSearchTitle(title.title)
             )
+
+        fun fromEmberCard(
+            card: com.example.ember.EmberCard,
+            vodPackages: Collection<String> = emptyList()
+        ): CachedMediaEntity {
+            val isShow = card.isShow
+            val mediaKey = card.toProgressMediaKey()
+            val normalizedApps = com.example.model.VodAvailabilityHelper.normalizePackageNames(vodPackages)
+            return CachedMediaEntity(
+                mediaKey = mediaKey,
+                title = card.title,
+                mediaType = if (isShow) MediaType.SHOW.apiValue else MediaType.MOVIE.apiValue,
+                tmdbId = card.tmdbId,
+                traktId = 0,
+                imdbId = card.imdbId.orEmpty(),
+                slug = "",
+                overview = "",
+                posterUrl = card.poster,
+                backdropUrl = null,
+                releaseYear = card.year ?: 0,
+                releaseDate = card.releaseDate.orEmpty(),
+                genresCsv = card.genres.joinToString(","),
+                contentRating = card.rated.orEmpty(),
+                tmdbRating = card.imdb ?: 0.0,
+                imdbRating = card.imdb ?: 0.0,
+                rtScore = card.rt?.toInt() ?: 0,
+                runtimeMinutes = card.runtime ?: 0,
+                totalSeasons = card.seasons ?: 0,
+                totalEpisodes = 0,
+                vodAppsCsv = normalizedApps.joinToString(","),
+                qualityBadgesCsv = card.quality.orEmpty(),
+                networksCsv = (card.networks + card.services).distinct().joinToString(","),
+                deepLinkUrl = null,
+                nextAirDate = card.lastAirDate,
+                nextEpisodeLabel = null,
+                pinnedForOffline = false,
+                cachedAtMs = System.currentTimeMillis(),
+                isCam = card.isCamRelease,
+                normalizedTitle = normalizeSearchTitle(card.title)
+            )
+        }
+    }
+
+    fun toEmberCard(): com.example.ember.EmberCard {
+        val isShow = mediaType.equals("show", ignoreCase = true) ||
+            mediaType.equals("tv", ignoreCase = true) ||
+            mediaKey.startsWith("tv_", ignoreCase = true) ||
+            mediaKey.startsWith("show/", ignoreCase = true)
+        val normalizedKey = when {
+            tmdbId > 0 -> "${if (isShow) "show" else "movie"}/$tmdbId"
+            mediaKey.startsWith("tv_") -> "show/${mediaKey.removePrefix("tv_")}"
+            mediaKey.startsWith("movie_") -> "movie/${mediaKey.removePrefix("movie_")}"
+            else -> mediaKey
+        }
+        val apps = com.example.model.VodAvailabilityHelper.normalizePackageNames(
+            vodAppsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        )
+        val hasVod = apps.any {
+            com.example.data.repository.VSeeBoxCatalogCrossReferencer.isHeatOrUltraVodApp(it)
+        }
+        return com.example.ember.EmberCard(
+            key = normalizedKey,
+            type = if (isShow) "show" else "movie",
+            title = title,
+            year = releaseYear.takeIf { it > 1900 },
+            poster = posterUrl,
+            imdb = imdbRating.takeIf { it > 0.0 } ?: tmdbRating.takeIf { it > 0.0 },
+            rt = rtScore.takeIf { it > 0 }?.toDouble(),
+            rated = contentRating.takeIf { it.isNotBlank() },
+            runtime = runtimeMinutes.takeIf { it > 0 },
+            seasons = totalSeasons.takeIf { it > 0 },
+            imdbId = imdbId.takeIf { it.isNotBlank() },
+            genres = genresCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+            networks = networksCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() },
+            quality = qualityBadgesCsv.split(",").firstOrNull { it.isNotBlank() },
+            isCam = isCam,
+            releaseDate = releaseDate.takeIf { it.isNotBlank() },
+            lastAirDate = nextAirDate?.takeIf { it.isNotBlank() },
+            availableOnVseeBox = hasVod,
+            catalogStatus = if (hasVod) {
+                com.example.data.repository.VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW
+            } else null
+        )
     }
 }
 
@@ -208,6 +303,33 @@ interface VSeeTrakrDao {
     @Query("SELECT * FROM cached_media WHERE title LIKE '%' || :query || '%' ORDER BY imdbRating DESC, tmdbRating DESC LIMIT 60")
     suspend fun searchCachedMedia(query: String): List<CachedMediaEntity>
 
+    @Query(
+        """
+        SELECT * FROM cached_media
+        WHERE (:mediaType IS NULL OR LOWER(mediaType) = LOWER(:mediaType)
+               OR (:mediaType = 'show' AND LOWER(mediaType) = 'tv')
+               OR (:mediaType = 'tv' AND LOWER(mediaType) = 'show'))
+          AND (:hideCam = 0 OR isCam = 0)
+          AND (normalizedTitle LIKE '%' || :normalizedQuery || '%' OR title LIKE '%' || :rawQuery || '%')
+        ORDER BY
+          CASE WHEN normalizedTitle LIKE :normalizedQuery || '%' THEN 0 ELSE 1 END ASC,
+          imdbRating DESC,
+          tmdbRating DESC,
+          cachedAtMs DESC
+        LIMIT :limit
+        """
+    )
+    suspend fun searchFullCatalogLocal(
+        normalizedQuery: String,
+        rawQuery: String = normalizedQuery,
+        mediaType: String? = null,
+        hideCam: Boolean = false,
+        limit: Int = 80
+    ): List<CachedMediaEntity>
+
+    @Query("SELECT COUNT(*) FROM cached_media")
+    suspend fun countFullCatalogMedia(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMedia(items: List<CachedMediaEntity>)
 
@@ -253,7 +375,7 @@ interface VSeeTrakrDao {
         UserProfileEntity::class,
         PendingScrobbleEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class VSeeTrakrDatabase : RoomDatabase() {
@@ -545,6 +667,20 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Version 9 -> 10: Adds normalized local search column and composite `(tmdbId, mediaType)`
+         * + `(mediaType, normalizedTitle)` indexes on `cached_media` to power fast off-main-thread
+         * Full Catalog local search and Heat VOD / VOD Ultra availability verification.
+         */
+        val MIGRATION_9_10 = object : androidx.room.migration.Migration(9, 10) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `cached_media` ADD COLUMN `normalizedTitle` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE `cached_media` SET `normalizedTitle` = LOWER(TRIM(`title`)) WHERE `normalizedTitle` = ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_cached_media_tmdbId_mediaType` ON `cached_media` (`tmdbId`, `mediaType`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_cached_media_mediaType_normalizedTitle` ON `cached_media` (`mediaType`, `normalizedTitle`)")
+            }
+        }
+
         fun getInstance(context: Context): VSeeTrakrDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -560,7 +696,8 @@ abstract class VSeeTrakrDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {

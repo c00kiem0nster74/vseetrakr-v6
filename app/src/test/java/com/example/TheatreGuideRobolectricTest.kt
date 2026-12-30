@@ -489,13 +489,13 @@ class TheatreGuideRobolectricTest {
             primaryReleaseDateGte: String?, primaryReleaseDateLte: String?,
             voteAverageGte: Double?, voteCountGte: Int?, sortBy: String,
             region: String?, watchRegion: String?, withWatchMonetizationTypes: String?,
-            withReleaseType: String?, includeAdult: Boolean, page: Int
+            withReleaseType: String?, withOriginalLanguage: String?, includeAdult: Boolean, page: Int
         ): TmdbSearchResponseDto = TmdbSearchResponseDto()
         override suspend fun discoverTv(
             withGenres: String?, withKeywords: String?, withNetworks: String?, withCompanies: String?,
             firstAirDateGte: String?, firstAirDateLte: String?, airDateGte: String?, airDateLte: String?,
             voteAverageGte: Double?, voteCountGte: Int?, sortBy: String,
-            watchRegion: String?, withWatchMonetizationTypes: String?, includeAdult: Boolean, page: Int
+            watchRegion: String?, withWatchMonetizationTypes: String?, withOriginalLanguage: String?, includeAdult: Boolean, page: Int
         ): TmdbSearchResponseDto = TmdbSearchResponseDto()
         override suspend fun getTvRecommendations(tvId: Int, page: Int): TmdbSearchResponseDto = TmdbSearchResponseDto()
     }

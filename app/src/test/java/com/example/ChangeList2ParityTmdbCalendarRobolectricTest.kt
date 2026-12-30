@@ -560,6 +560,7 @@ class ChangeList2ParityTmdbCalendarRobolectricTest {
             watchRegion: String?,
             withWatchMonetizationTypes: String?,
             withReleaseType: String?,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {
@@ -599,6 +600,7 @@ class ChangeList2ParityTmdbCalendarRobolectricTest {
             sortBy: String,
             watchRegion: String?,
             withWatchMonetizationTypes: String?,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {

@@ -463,6 +463,7 @@ class SeasonalPicksDiscoveryAndMergeRobolectricTest {
             primaryReleaseDateLte: String?,
             voteAverageGte: Double?,
             sortBy: String,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {
@@ -489,6 +490,7 @@ class SeasonalPicksDiscoveryAndMergeRobolectricTest {
             firstAirDateLte: String?,
             voteAverageGte: Double?,
             sortBy: String,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {

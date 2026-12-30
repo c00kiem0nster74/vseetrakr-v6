@@ -251,6 +251,7 @@ class VSeeTrakrApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         StartupCrashStore.install(this)
+        runCatching { com.example.diagnostics.ErrorLogStore.initialize(this) }
         // Restore pre-uninstall upgrade backup (if present in Downloads/vSeeTrakr_Backup/)
         // before UI state or ViewModels initialize so settings, profiles, Trakt tokens,
         // watchlists, and watch history come back seamlessly after a clean reinstall.

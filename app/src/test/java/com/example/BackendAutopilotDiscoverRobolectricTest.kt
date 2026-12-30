@@ -632,6 +632,7 @@ class BackendAutopilotDiscoverRobolectricTest {
             watchRegion: String?,
             withWatchMonetizationTypes: String?,
             withReleaseType: String?,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {
@@ -681,6 +682,7 @@ class BackendAutopilotDiscoverRobolectricTest {
             sortBy: String,
             watchRegion: String?,
             withWatchMonetizationTypes: String?,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {

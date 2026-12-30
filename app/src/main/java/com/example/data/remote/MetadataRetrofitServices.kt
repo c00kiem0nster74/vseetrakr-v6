@@ -239,7 +239,8 @@ data class TmdbSearchItemDto(
     @param:Json(name = "vote_average") val voteAverage: Double? = null,
     @param:Json(name = "vote_count") val voteCount: Int? = null,
     @param:Json(name = "popularity") val popularity: Double? = null,
-    @param:Json(name = "genre_ids") val genreIds: List<Int> = emptyList()
+    @param:Json(name = "genre_ids") val genreIds: List<Int> = emptyList(),
+    @param:Json(name = "original_language") val originalLanguage: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -410,6 +411,7 @@ interface TmdbV3Service {
         @Query("watch_region") watchRegion: String? = null,
         @Query("with_watch_monetization_types") withWatchMonetizationTypes: String? = null,
         @Query("with_release_type") withReleaseType: String? = null,
+        @Query("with_original_language") withOriginalLanguage: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
     ): TmdbSearchResponseDto
@@ -426,6 +428,7 @@ interface TmdbV3Service {
         @Query("primary_release_date.lte") primaryReleaseDateLte: String? = null,
         @Query("vote_average.gte") voteAverageGte: Double? = null,
         @Query("sort_by") sortBy: String = "popularity.desc",
+        @Query("with_original_language") withOriginalLanguage: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
     ): TmdbSearchResponseDto
@@ -445,6 +448,7 @@ interface TmdbV3Service {
         @Query("sort_by") sortBy: String = "popularity.desc",
         @Query("watch_region") watchRegion: String? = null,
         @Query("with_watch_monetization_types") withWatchMonetizationTypes: String? = null,
+        @Query("with_original_language") withOriginalLanguage: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
     ): TmdbSearchResponseDto
@@ -462,6 +466,7 @@ interface TmdbV3Service {
         @Query("first_air_date.lte") firstAirDateLte: String? = null,
         @Query("vote_average.gte") voteAverageGte: Double? = null,
         @Query("sort_by") sortBy: String = "popularity.desc",
+        @Query("with_original_language") withOriginalLanguage: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
     ): TmdbSearchResponseDto

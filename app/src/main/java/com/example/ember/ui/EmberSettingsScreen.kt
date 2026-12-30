@@ -109,6 +109,14 @@ private val SETTINGS_SEARCH_INDEX = listOf(
         iconToken = StyleKitIconToken.MIC
     ),
     SettingsSearchEntry(
+        id = "error_log",
+        title = "Error Log",
+        subtitle = "Advanced Settings • Plain-text runtime, API, sync & parsing errors with 1-click copy",
+        keywords = "error log debug crash copy clear diagnostics advanced",
+        targetSubPage = SettingsSubPage.ERROR_LOG,
+        iconToken = StyleKitIconToken.WARNING
+    ),
+    SettingsSearchEntry(
         id = "profiles",
         title = "Household Profiles & Who's Watching?",
         subtitle = "Account & Profiles • Create/edit profiles, PINs, Kids PG mode & custom avatars",
@@ -590,8 +598,24 @@ fun EmberSettingsScreen(
                     )
                 }
 
-                // Optional Advanced Diagnostics shortcut when Show advanced settings is ON
+                // Optional Advanced Diagnostics & Error Log shortcuts when Show advanced settings is ON
                 if (showAdvancedSettings) {
+                    item(key = "settings_cat_error_log") {
+                        SettingsHubRow(
+                            title = SettingsSubPage.ERROR_LOG.title,
+                            subtitle = SettingsSubPage.ERROR_LOG.subtitle,
+                            iconToken = StyleKitIconToken.ERROR_OUTLINE,
+                            trailingStatus = "${com.example.diagnostics.ErrorLogStore.entryCount()} logged",
+                            trailingStatusActive = com.example.diagnostics.ErrorLogStore.entryCount() > 0,
+                            onClick = {
+                                lastOpenedCategory = SettingsSubPage.ERROR_LOG
+                                activeSubPage = SettingsSubPage.ERROR_LOG
+                            },
+                            modifier = Modifier
+                                .focusRequester(categoryFocusRequesters.getValue(SettingsSubPage.ERROR_LOG))
+                                .testTag("settings_cat_error_log")
+                        )
+                    }
                     item(key = "settings_cat_advanced_diagnostics") {
                         SettingsHubRow(
                             title = "Developer & Diagnostics",
@@ -713,6 +737,12 @@ fun EmberSettingsScreen(
                 onBack = returnToHub,
                 onCheckForUpdates = onCheckForUpdates,
                 onCleanReinstallUpdate = onCleanReinstallUpdate
+            )
+        }
+
+        SettingsSubPage.ERROR_LOG -> {
+            SettingsErrorLogSubPage(
+                onBack = returnToHub
             )
         }
     }

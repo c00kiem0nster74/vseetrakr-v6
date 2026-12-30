@@ -113,6 +113,11 @@ internal enum class SettingsSubPage(
         title = "About",
         subtitle = "Account, version, device, server status, updates & legal",
         testTag = "settings_subpage_about"
+    ),
+    ERROR_LOG(
+        title = "Error Log",
+        subtitle = "Plain-text runtime, API, sync & parsing error log with 1-click copy",
+        testTag = "settings_subpage_error_log"
     )
 }
 
@@ -2287,6 +2292,11 @@ internal fun SettingsAboutSubPage(
         }
 
         if (showAdvancedSettings) {
+            item(key = "about_advanced_error_log") {
+                AdvancedErrorLogCard(
+                    modifier = Modifier.testTag("settings_about_error_log_card")
+                )
+            }
             item(key = "about_advanced_diagnostics") {
                 val recentLogs = remember { DebugLogBuffer.snapshot().takeLast(6) }
                 val lastCrash = remember(context) { StartupCrashStore.readLastCrash(context) }

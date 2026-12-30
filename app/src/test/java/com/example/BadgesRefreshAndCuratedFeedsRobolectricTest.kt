@@ -659,6 +659,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
             watchRegion: String?,
             withWatchMonetizationTypes: String?,
             withReleaseType: String?,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto = when {
@@ -690,6 +691,7 @@ class BadgesRefreshAndCuratedFeedsRobolectricTest {
             sortBy: String,
             watchRegion: String?,
             withWatchMonetizationTypes: String?,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto = when {

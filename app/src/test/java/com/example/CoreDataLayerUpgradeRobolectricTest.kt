@@ -693,6 +693,7 @@ class CoreDataLayerUpgradeRobolectricTest {
             watchRegion: String?,
             withWatchMonetizationTypes: String?,
             withReleaseType: String?,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto {
@@ -724,6 +725,7 @@ class CoreDataLayerUpgradeRobolectricTest {
             sortBy: String,
             watchRegion: String?,
             withWatchMonetizationTypes: String?,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto = TmdbSearchResponseDto(

@@ -393,11 +393,12 @@ fun EmberAppRoot(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val isWide = maxWidth >= 720.dp
                 // Main icon-only sidebar navigation:
-                // Home -> Discover -> Calendar -> Lists (-> optional Live TV).
-                // Profile badge and Settings gear sit at the bottom of the rail.
+                // Continue Watching (Home) -> Lists (Watchlists) -> Discover -> Calendar -> Smart Lists (-> optional Live TV).
+                // Profile-to-Settings button sits at the bottom of the rail.
                 val sidebarScreens = remember(state.isLiveTvEnabled) {
                     buildList {
                         add(EmberScreen.Home)
+                        add(EmberScreen.Watchlists)
                         add(EmberScreen.Discover)
                         add(EmberScreen.Calendar)
                         add(EmberScreen.Lists)
@@ -547,8 +548,8 @@ fun EmberAppRoot(
                                 compactScreens.forEach { screen ->
                                     val isSelected = when (screen) {
                                         EmberScreen.Lists -> state.currentScreen == EmberScreen.Lists ||
-                                            state.currentScreen == EmberScreen.Trakt ||
-                                            state.currentScreen == EmberScreen.Watchlists
+                                            state.currentScreen == EmberScreen.Trakt
+                                        EmberScreen.Watchlists -> state.currentScreen == EmberScreen.Watchlists
                                         else -> state.currentScreen == screen
                                     }
                                     NavigationBarItem(
@@ -1084,11 +1085,43 @@ private fun EmberScreenHost(
             onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
             onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly
         )
-        EmberScreen.Lists, EmberScreen.Trakt, EmberScreen.Watchlists -> EmberListsScreen(
+        EmberScreen.Watchlists -> EmberWatchlistsSplitScreen(
+            state = state,
+            onSelectUserList = viewModel::selectUnifiedWatchlist,
+            onQueryChange = viewModel::updateQuery,
+            onSubmitSearch = viewModel::submitSearch,
+            onUpdateFilters = viewModel::updateFilters,
+            onResetFilters = viewModel::resetFilters,
+            onRefresh = {
+                viewModel.syncAllCloudAndTraktNow()
+                viewModel.loadCatalog(reset = true)
+            },
+            onOpenTitle = { card -> viewModel.openTitle(card) },
+            onShowMessage = viewModel::showMessage,
+            onCardFocused = viewModel::onHomeCardFocused,
+            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
+            onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
+            onLongPressCard = onLongPressCard,
+            onLongPressCardWithContext = { listKey, itemIdx, card ->
+                onLongPressCardWithContext(card, EmberScreen.Watchlists, listKey, "watchlists", itemIdx)
+            },
+            onOpenTitleFromList = { listKey, itemIdx, card ->
+                viewModel.openTitleFromList(
+                    card = card,
+                    listKey = listKey,
+                    selectionMode = "watchlists",
+                    itemIndex = itemIdx
+                )
+            },
+            onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
+            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("watchlists") },
+            optionalSmartListsSeam = state.smartLists
+        )
+        // Architectural seam: Smart Lists remains its own sidebar destination for now and can be folded into Lists later.
+        EmberScreen.Lists, EmberScreen.Trakt -> EmberListsScreen(
             state = state,
             selectedSection = when (state.currentScreen) {
-                EmberScreen.Trakt -> if (state.showTraktHub) "trakt" else "watchlists"
-                EmberScreen.Watchlists -> "watchlists"
+                EmberScreen.Trakt -> if (state.showTraktHub) "trakt" else "smart_lists"
                 else -> state.selectedListsSection
             },
             onSelectSection = viewModel::selectListsSection,
@@ -1232,6 +1265,7 @@ private fun EmberScreenHost(
             onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
             onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
             onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly,
+            onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
             gridState = discoverGridState
         )
         EmberScreen.Live -> if (state.isLiveTvEnabled) {
@@ -1395,7 +1429,7 @@ internal fun EmberSidebar(
     val navLeafRequesters = remember { mutableMapOf<EmberScreen, AttachedFocusRequester>() }
     val settingsLeafRequester = remember { AttachedFocusRequester() }
     val activeSidebarScreen = when (current) {
-        EmberScreen.Trakt, EmberScreen.Watchlists -> EmberScreen.Lists
+        EmberScreen.Trakt -> EmberScreen.Lists
         else -> current
     }
 
@@ -1463,8 +1497,8 @@ internal fun EmberSidebar(
             screens.forEach { screen ->
                 val selected = when (screen) {
                     EmberScreen.Lists -> current == EmberScreen.Lists ||
-                        current == EmberScreen.Trakt ||
-                        current == EmberScreen.Watchlists
+                        current == EmberScreen.Trakt
+                    EmberScreen.Watchlists -> current == EmberScreen.Watchlists
                     EmberScreen.Calendar -> current == EmberScreen.Calendar
                     EmberScreen.Discover -> current == EmberScreen.Discover
                     else -> screen == current
@@ -2149,7 +2183,9 @@ internal fun GoogleDeviceQrDialog(
     }
 }
 
-private fun screenSidebarLabel(screen: EmberScreen): String = when (screen) {
+internal fun screenSidebarLabel(screen: EmberScreen): String = when (screen) {
+    EmberScreen.Home -> "Continue Watching"
+    EmberScreen.Watchlists -> "Lists"
     EmberScreen.Lists -> "Smart Lists"
     else -> screen.label
 }

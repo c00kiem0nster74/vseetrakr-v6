@@ -243,6 +243,9 @@ private data class HomeRailTab(
     val count: Int get() = if (isContinueWatching) continueWatchingItems.size else cards.size
 }
 
+internal const val CONTINUE_WATCHING_HELPER_TEXT: String =
+    "Want to search your saved shows or browse something new? Just pick Watchlist or Discover in the sidebar."
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun EmberHomeScreen(
@@ -310,9 +313,11 @@ fun EmberHomeScreen(
         state.filters.copy(type = activeMediaTypeKey)
     }
 
-    // Filter Continue Watching items strictly according to active global media type, CAM policy, query, and active filters
+    // Filter Continue Watching items strictly to resumable Movies or Shows with a resumable /
+    // next available unwatched episode, scoped to the active [Shows | Movies] toggle.
     val filteredContinueWatching = remember(
         state.continueWatchingItems,
+        state.watchedThreshold,
         state.query,
         homeFilters,
         watchlistKeys,
@@ -324,171 +329,36 @@ fun EmberHomeScreen(
             val cwFilters = homeFilters.copy(watchedFilter = com.example.ember.WatchedFilterMode.SHOW_WATCHED)
             val todayIso = com.example.ember.TraktFilterOptions.todayIsoDate()
             state.continueWatchingItems.filter { item ->
-                EmberCardFilterEngine.matches(
-                    card = item.card,
-                    query = state.query,
-                    filters = cwFilters,
-                    watchedKeys = emptySet(),
-                    watchlistedKeys = watchlistKeys,
-                    todayIso = todayIso,
-                    serviceCacheByKey = state.serviceEnrichmentByKey
-                )
-            }
-        }
-    }
-
-    // Fast lookup of queued next episode info for any show card across all rails
-    val continueWatchingByCardKey = remember(state.continueWatchingItems) {
-        state.continueWatchingItems.associateBy { it.card.key }
-    }
-
-    val resolvedHomeWatchlistRails = remember(
-        state.homeWatchlistRails,
-        state.unifiedWatchlists,
-        state.selectedUnifiedWatchlistId,
-        state.selectedUnifiedWatchlistCards
-    ) {
-        if (state.homeWatchlistRails.isNotEmpty()) {
-            state.homeWatchlistRails
-        } else if (state.selectedUnifiedWatchlistCards.isNotEmpty()) {
-            val activeWl = state.unifiedWatchlists.firstOrNull { it.id == state.selectedUnifiedWatchlistId }
-                ?: state.unifiedWatchlists.firstOrNull()
-            listOf(
-                com.example.ember.EmberHomeWatchlistRail(
-                    watchlistId = activeWl?.id ?: "watchlist_default",
-                    name = activeWl?.cleanName ?: "Watchlist",
-                    source = activeWl?.source ?: "local",
-                    items = state.selectedUnifiedWatchlistCards,
-                    isBuiltinCurated = false
-                )
-            )
-        } else {
-            emptyList()
-        }
-    }
-
-    val isDefaultBrowseMode = state.query.isBlank() && homeFilters.advancedFilterCount == 0
-    val visibleCatalogCards = remember(
-        state.cards,
-        homeFilters,
-        watchedKeys,
-        watchlistKeys,
-        isDefaultBrowseMode,
-        state.serviceEnrichmentByKey
-    ) {
-        if (isDefaultBrowseMode) emptyList()
-        else EmberCardFilterEngine.filterAndSort(
-            cards = state.cards,
-            query = "", // API already filtered catalog cards by state.query
-            filters = homeFilters,
-            watchedKeys = watchedKeys,
-            watchlistedKeys = watchlistKeys,
-            todayIso = com.example.ember.TraktFilterOptions.todayIsoDate(),
-            serviceCacheByKey = state.serviceEnrichmentByKey
-        )
-    }
-
-    val pinnedHomeSmartLists = remember(state.smartLists) {
-        state.smartLists.filter { it.showOnHome }
-    }
-    val allSmartListCandidateCards = remember(
-        pinnedHomeSmartLists,
-        state.cards,
-        state.homeWatchlistRails,
-        state.discoverItems,
-        state.selectedUnifiedWatchlistCards,
-        state.selectedSyncedWatchlistCards
-    ) {
-        if (pinnedHomeSmartLists.isEmpty()) emptyList() else state.allKnownCardsForSmartLists()
-    }
-
-    // Build ordered horizontal rail selector tabs strictly scoped to the active global media type:
-    // Continue Watching (Shows) -> enabled compatible curated & personal Watchlists -> opt-in pinned Smart Lists (+ Search Results when searching)
-    val railTabs = remember(
-        filteredContinueWatching,
-        resolvedHomeWatchlistRails,
-        visibleCatalogCards,
-        pinnedHomeSmartLists,
-        allSmartListCandidateCards,
-        state.query,
-        homeFilters,
-        activeMediaTypeKey,
-        watchedKeys,
-        watchlistKeys,
-        state.serviceEnrichmentByKey,
-        state.fullCatalogStreamingNowOnly,
-        state.roomVodAvailabilityKeys
-    ) {
-        val todayIso = com.example.ember.TraktFilterOptions.todayIsoDate()
-        buildList {
-            if (state.query.isNotBlank()) {
-                add(
-                    HomeRailTab(
-                        key = "catalog_search",
-                        title = "Search Results",
-                        isSearchResults = true,
-                        cards = visibleCatalogCards
-                    )
-                )
-            }
-            if (activeMediaTypeKey != "movie") {
-                add(
-                    HomeRailTab(
-                        key = "continue_watching",
-                        title = "Continue Watching",
-                        isContinueWatching = true,
-                        continueWatchingItems = filteredContinueWatching
-                    )
-                )
-            }
-            resolvedHomeWatchlistRails
-                .filter { rail ->
-                    HomeRailConfigItem.isHomeEligibleRailId(rail.watchlistId) &&
-                        HomeRailConfigItem.isRailCompatibleWithMediaType(rail.watchlistId, activeMediaTypeKey)
-                }
-                .forEach { rail ->
-                    val filteredItems = EmberCardFilterEngine.filterAndSort(
-                        cards = rail.items,
+                ContinueWatchingSorter.isEligible(item, state.watchedThreshold) &&
+                    EmberCardFilterEngine.matches(
+                        card = item.card,
                         query = state.query,
-                        filters = homeFilters,
-                        watchedKeys = watchedKeys,
+                        filters = cwFilters,
+                        watchedKeys = emptySet(),
                         watchlistedKeys = watchlistKeys,
                         todayIso = todayIso,
                         serviceCacheByKey = state.serviceEnrichmentByKey
                     )
-                    if (rail.isBuiltinCurated || filteredItems.isNotEmpty() || state.query.isBlank()) {
-                        add(
-                            HomeRailTab(
-                                key = rail.watchlistId,
-                                title = rail.name,
-                                isVipList = rail.isVipList,
-                                isBuiltinCurated = rail.isBuiltinCurated,
-                                cards = filteredItems
-                            )
-                        )
-                    }
-                }
-            // Opt-in pinned Smart Lists (always scoped strictly to active global media type — never combined)
-            pinnedHomeSmartLists.forEach { smartList ->
-                val effectiveFilters = smartList.filters.copy(type = activeMediaTypeKey)
-                val matchingSmartCards = EmberCardFilterEngine.filterAndSort(
-                    cards = allSmartListCandidateCards,
-                    query = state.query,
-                    filters = effectiveFilters,
-                    watchedKeys = watchedKeys,
-                    watchlistedKeys = watchlistKeys,
-                    todayIso = todayIso,
-                    serviceCacheByKey = state.serviceEnrichmentByKey
-                )
-                add(
-                    HomeRailTab(
-                        key = smartList.homeRailId,
-                        title = smartList.name,
-                        cards = matchingSmartCards
-                    )
-                )
             }
-        }.filter { HomeRailConfigItem.isHomeEligibleRailId(it.key) }
+        }
+    }
+
+    // Fast lookup of queued next episode info for any show card
+    val continueWatchingByCardKey = remember(state.continueWatchingItems) {
+        state.continueWatchingItems.associateBy { it.card.key }
+    }
+
+    // Home is dedicated exclusively to Continue Watching ("Currently Watching") for the active
+    // [Shows | Movies] toggle, preserving the exact 50/50 split layout.
+    val railTabs = remember(filteredContinueWatching) {
+        listOf(
+            HomeRailTab(
+                key = "continue_watching",
+                title = "Currently Watching",
+                isContinueWatching = true,
+                continueWatchingItems = filteredContinueWatching
+            )
+        )
     }
 
     val isMoviesMode = activeMediaTypeKey == "movie"
@@ -497,113 +367,25 @@ fun EmberHomeScreen(
     }
     val railTabKeys = remember(railTabs) { railTabs.map { it.key } }
     val railKeySignature = remember(railTabKeys) { railTabKeys.joinToString(",") }
-    val railFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val cardFocusRequesters = remember { mutableMapOf<String, AttachedFocusRequester>() }
-    val initialRailKey = remember(
-        railTabKeys,
-        state.lastViewedHomeRailId,
-        state.defaultStartupWatchlistId,
-        state.startupForceContinueWatching,
-        isMoviesMode,
-        activeHomeReturnTarget?.listKey
-    ) {
-        resolveInitialHomeRailKey(
-            railTabKeys = railTabKeys,
-            lastViewedRailId = state.lastViewedHomeRailId,
-            isMoviesMode = isMoviesMode,
-            returnRailKey = activeHomeReturnTarget?.listKey,
-            defaultStartupWatchlistId = state.defaultStartupWatchlistId,
-            forceContinueWatching = state.startupForceContinueWatching
-        )
-    }
 
-    var selectedRailKey by rememberSaveable {
-        mutableStateOf(
-            initialRailKey ?: if (!isMoviesMode && "continue_watching" in railTabKeys) {
-                "continue_watching"
-            } else {
-                railTabKeys.firstOrNull().orEmpty()
-            }
-        )
-    }
-    var hasManualRailChoiceForType by remember(state.filters.type) {
-        mutableStateOf(activeHomeReturnTarget != null)
-    }
-    var programmaticTargetKey by remember { mutableStateOf<String?>(null) }
-    var previousQueryBlank by remember { mutableStateOf(state.query.isBlank()) }
+    var selectedRailKey by rememberSaveable { mutableStateOf("continue_watching") }
     var lastOpenedCardIndex by rememberSaveable { mutableIntStateOf(-1) }
 
     LaunchedEffect(Unit) {
         onAutoRefreshLists()
     }
 
-    LaunchedEffect(state.query.isBlank()) {
-        val nowBlank = state.query.isBlank()
-        if (previousQueryBlank && !nowBlank) {
-            selectedRailKey = "catalog_search"
-        } else if (!previousQueryBlank && nowBlank && selectedRailKey == "catalog_search") {
-            selectedRailKey = resolveInitialHomeRailKey(
-                railTabKeys = railTabKeys,
-                lastViewedRailId = state.lastViewedHomeRailId,
-                isMoviesMode = isMoviesMode,
-                defaultStartupWatchlistId = state.defaultStartupWatchlistId,
-                forceContinueWatching = state.startupForceContinueWatching
-            ) ?: railTabKeys.firstOrNull().orEmpty()
-        }
-        previousQueryBlank = nowBlank
-    }
-
     val watchlistDropdownFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(
-        state.filters.type,
-        state.lastViewedHomeRailId,
-        state.defaultStartupWatchlistId,
-        state.startupForceContinueWatching,
-        railKeySignature,
-        state.query.isBlank(),
-        activeHomeReturnTarget?.token
-    ) {
-        if (state.query.isNotBlank() || railTabKeys.isEmpty()) return@LaunchedEffect
-        val returnTarget = activeHomeReturnTarget
-        if (returnTarget != null) {
-            val restoredRail = returnTarget.listKey?.takeIf { it in railTabKeys }
-                ?: resolveInitialHomeRailKey(
-                    railTabKeys = railTabKeys,
-                    lastViewedRailId = state.lastViewedHomeRailId,
-                    isMoviesMode = isMoviesMode,
-                    defaultStartupWatchlistId = state.defaultStartupWatchlistId,
-                    forceContinueWatching = state.startupForceContinueWatching
-                )
-            if (restoredRail != null) {
-                hasManualRailChoiceForType = true
-                programmaticTargetKey = restoredRail
-                selectedRailKey = restoredRail
-            }
-            return@LaunchedEffect
-        }
-        val currentValid = selectedRailKey in railTabKeys
-        val desired = if (!hasManualRailChoiceForType || !currentValid) {
-            resolveInitialHomeRailKey(
-                railTabKeys = railTabKeys,
-                lastViewedRailId = state.lastViewedHomeRailId,
-                isMoviesMode = isMoviesMode,
-                defaultStartupWatchlistId = state.defaultStartupWatchlistId,
-                forceContinueWatching = state.startupForceContinueWatching
-            )
-        } else {
-            selectedRailKey
-        }
-        if (desired != null) {
-            programmaticTargetKey = desired
-            selectedRailKey = desired
+    LaunchedEffect(railKeySignature) {
+        if (selectedRailKey != "continue_watching") {
+            selectedRailKey = "continue_watching"
         }
     }
 
-    val activeTab = remember(railTabs, selectedRailKey) {
-        railTabs.firstOrNull { it.key == selectedRailKey }
-            ?: railTabs.firstOrNull { it.count > 0 }
-            ?: railTabs.firstOrNull()
+    val activeTab = remember(railTabs) {
+        railTabs.firstOrNull()
     }
 
     var visibleItemCap by remember(activeTab?.key, activeMediaTypeKey, state.query, homeFilters) {
@@ -613,15 +395,12 @@ fun EmberHomeScreen(
         mutableStateOf<Int?>(null)
     }
 
-    // Restore both the previously selected list/rail and exact card focus after returning from EmberTitleOverlay
+    // Restore exact card focus after returning from EmberTitleOverlay
     LaunchedEffect(activeHomeReturnTarget?.token, activeTab?.key, activeTab?.count, state.isCatalogLoading) {
         val returnTarget = activeHomeReturnTarget ?: return@LaunchedEffect
         val tab = activeTab ?: return@LaunchedEffect
-        val desiredRail = returnTarget.listKey?.takeIf { it in railTabKeys }
-        if (desiredRail != null && tab.key != desiredRail) {
-            hasManualRailChoiceForType = true
-            selectedRailKey = desiredRail
-            return@LaunchedEffect
+        if (selectedRailKey != "continue_watching") {
+            selectedRailKey = "continue_watching"
         }
         val cardKeys = if (tab.isContinueWatching) {
             tab.continueWatchingItems.map { it.card.key }
@@ -849,15 +628,15 @@ fun EmberHomeScreen(
         }
     }
 
-    val watchlistDropdownOptions = remember(railTabs) {
-        railTabs.map { tab ->
+    val watchlistDropdownOptions = remember(filteredContinueWatching.size) {
+        listOf(
             TrakrDropdownOption(
-                id = tab.key,
-                label = tab.title,
-                count = tab.count.takeIf { it > 0 },
-                leadingIcon = if (tab.isContinueWatching) StyleKitIcons.vectorFor(StyleKitIconToken.TRAILER) else null
+                id = "continue_watching",
+                label = "Currently Watching",
+                count = filteredContinueWatching.size.takeIf { it > 0 },
+                leadingIcon = StyleKitIcons.vectorFor(StyleKitIconToken.CONTINUE_WATCHING)
             )
-        }
+        )
     }
 
     val keyEpisodeMilestoneLookup = remember(state.traktCalendar, state.discoverItems) {
@@ -948,29 +727,21 @@ fun EmberHomeScreen(
                     )
                 }
 
-                val activeWatchlistLabel = activeTab?.let { tab ->
-                    if (tab.count > 0) "${tab.title} (${tab.count})" else tab.title
-                } ?: "Lists"
+                val activeWatchlistLabel = if (filteredContinueWatching.isNotEmpty()) {
+                    "Currently Watching (${filteredContinueWatching.size})"
+                } else {
+                    "Currently Watching"
+                }
 
                 HomeSplitControlsPanel(
                     watchlistDropdownOptions = watchlistDropdownOptions,
-                    activeWatchlistId = activeTab?.key,
+                    activeWatchlistId = "continue_watching",
                     activeWatchlistLabel = activeWatchlistLabel,
-                    activeWatchlistIsContinueWatching = activeTab?.isContinueWatching == true,
+                    activeWatchlistIsContinueWatching = true,
                     onSelectWatchlist = { chosen ->
-                        hasManualRailChoiceForType = true
                         selectedRailKey = chosen.id
-                        val matchedTab = railTabs.firstOrNull { it.key == chosen.id }
-                        if (matchedTab != null) {
-                            if (!matchedTab.isSearchResults) {
-                                onSelectHomeRail(chosen.id)
-                            }
-                            if (matchedTab.isContinueWatching) {
-                                matchedTab.continueWatchingItems.firstOrNull()?.let { onContinueWatchingFocused(it) }
-                            } else {
-                                matchedTab.cards.firstOrNull()?.let { onCardFocused(it) }
-                            }
-                        }
+                        onSelectHomeRail(chosen.id)
+                        filteredContinueWatching.firstOrNull()?.let { onContinueWatchingFocused(it) }
                     },
                     onOpenConfigureHomeWatchlists = onOpenConfigureHomeWatchlists,
                     watchlistDropdownFocusRequester = watchlistDropdownFocusRequester,
@@ -994,6 +765,10 @@ fun EmberHomeScreen(
                     resolveRightGridFocusRequester = { resolveRightGridTargetRequester() },
                     searchBarIdleRequester = searchBarIdleRequester,
                     suppressEntryFocus = activeHomeReturnTarget != null,
+                    showManageAction = false,
+                    watchlistHelperText = CONTINUE_WATCHING_HELPER_TEXT,
+                    watchlistHelperTextTestTag = "home_continue_watching_helper_text",
+                    watchlistLeadingIcon = StyleKitIcons.vectorFor(StyleKitIconToken.CONTINUE_WATCHING),
                     modifier = Modifier.fillMaxWidth()
                 )
 

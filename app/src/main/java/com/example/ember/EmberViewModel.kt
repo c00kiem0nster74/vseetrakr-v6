@@ -337,6 +337,7 @@ data class EmberUiState(
     val discoverCategory: DiscoverCategory = DiscoverCategory.RECOMMENDED_FOR_YOU,
     val activeSeasonalHoliday: SeasonalHoliday = SeasonalHoliday.currentForIsoDate(),
     val discoverItems: List<CuratedDiscoverItem> = emptyList(),
+    val fullCatalogLocalSearchItems: List<CuratedDiscoverItem> = emptyList(),
     val discoverQuery: String = "",
     val discoverFilters: EmberFilters = EmberFilters(type = "show"),
     val isDiscoverLoading: Boolean = false,
@@ -720,6 +721,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private val streamingNowController =
         com.example.data.repository.FullCatalogStreamingNowController()
     private var fullCatalogLoadJob: Job? = null
+    private var fullCatalogLocalSearchJob: Job? = null
 
     init {
         val tmdbKey = BuildConfig.TMDB_API_KEY.trim().trim('"', '\'')
@@ -6086,7 +6088,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     ) {
                         val filtered = com.example.data.repository.VSeeBoxCatalogCrossReferencer.filterComingSoonCards(
                             cards = crossReferenced,
-                            index = vseeCatalogIndex,
+                            index = null,
                             todayIso = todayIso
                         )
                         com.example.data.remote.TmdbDebugLogger.logComingSoonFilter(
@@ -6097,10 +6099,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         )
                         filtered
                     } else {
-                        com.example.data.repository.VSeeBoxCatalogCrossReferencer.applyBrowseVodAvailabilityGate(
+                        com.example.data.repository.VSeeBoxCatalogCrossReferencer.verifyCuratedVodAvailability(
                             cards = crossReferenced,
+                            roomAvailabilityIndex = roomAvailabilityByCompositeKeyFlow.value,
                             index = vseeCatalogIndex,
-                            roomAvailabilityKeys = roomAvailKeys,
                             isExemptWindow = isExemptWindow,
                             preserveUnmatchedWhenSparse = true
                         ).also { gated ->
@@ -9840,6 +9842,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateDiscoverQuery(query: String) {
         _uiState.update { it.copy(discoverQuery = query) }
+        triggerFullCatalogLocalSearch(query = query, debounceMs = 120L)
     }
 
     /**
@@ -9848,6 +9851,96 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun submitDiscoverSearch(rawQuery: String) {
         val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(rawQuery)
         _uiState.update { it.copy(discoverQuery = normalized) }
+        triggerFullCatalogLocalSearch(query = normalized, debounceMs = 0L)
+    }
+
+    /**
+     * Executes fast off-main-thread local Room search against the normalized `cached_media`
+     * Full Catalog index so large catalog queries never block UI or D-pad navigation.
+     */
+    private fun triggerFullCatalogLocalSearch(query: String, debounceMs: Long) {
+        fullCatalogLocalSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) {
+            _uiState.update { it.copy(fullCatalogLocalSearchItems = emptyList()) }
+            return
+        }
+        val state = _uiState.value
+        if (state.discoverCategory != DiscoverCategory.FULL_CATALOG) {
+            if (state.fullCatalogLocalSearchItems.isNotEmpty()) {
+                _uiState.update { it.copy(fullCatalogLocalSearchItems = emptyList()) }
+            }
+            return
+        }
+        val mediaType = state.activeMediaTypeKey
+        val hideCam = state.discoverFilters.hideCam
+        fullCatalogLocalSearchJob = viewModelScope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+            val normalizedQuery = com.example.data.local.CachedMediaEntity.normalizeSearchTitle(trimmed)
+            val localRows = runCatching {
+                withContext(Dispatchers.IO) {
+                    db.dao().searchFullCatalogLocal(
+                        normalizedQuery = normalizedQuery.ifBlank { trimmed.lowercase(Locale.US) },
+                        rawQuery = trimmed,
+                        mediaType = mediaType,
+                        hideCam = hideCam,
+                        limit = 80
+                    )
+                }
+            }.onFailure { err ->
+                com.example.diagnostics.ErrorLogStore.recordError(
+                    category = "FullCatalogIndex",
+                    message = "Local Room search failed for '$trimmed'",
+                    throwable = err
+                )
+            }.getOrDefault(emptyList())
+            val joinedCards = joinFullCatalogAvailability(localRows.map { it.toEmberCard() })
+            _uiState.update { current ->
+                if (current.discoverQuery.trim().equals(trimmed, ignoreCase = true) &&
+                    current.discoverCategory == DiscoverCategory.FULL_CATALOG
+                ) {
+                    current.copy(fullCatalogLocalSearchItems = joinedCards.map { it.toFullCatalogDiscoverItem() })
+                } else {
+                    current
+                }
+            }
+        }
+    }
+
+    /**
+     * Asynchronously persists Full Catalog pages into the normalized Room `cached_media` index
+     * on Dispatchers.IO while preserving existing VOD app availability flags and deep links.
+     */
+    private fun indexFullCatalogCardsToRoom(cards: List<EmberCard>) {
+        if (cards.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dao = db.dao()
+                val entities = cards.map { card ->
+                    val base = com.example.data.local.CachedMediaEntity.fromEmberCard(card)
+                    val existing = dao.getCachedMedia(base.mediaKey)
+                    if (existing != null) {
+                        base.copy(
+                            vodAppsCsv = existing.vodAppsCsv.ifBlank { base.vodAppsCsv },
+                            deepLinkUrl = existing.deepLinkUrl ?: base.deepLinkUrl,
+                            pinnedForOffline = existing.pinnedForOffline,
+                            traktId = if (existing.traktId > 0) existing.traktId else base.traktId,
+                            overview = existing.overview.ifBlank { base.overview },
+                            backdropUrl = existing.backdropUrl ?: base.backdropUrl
+                        )
+                    } else {
+                        base
+                    }
+                }
+                dao.upsertMedia(entities)
+            }.onFailure { err ->
+                com.example.diagnostics.ErrorLogStore.recordError(
+                    category = "FullCatalogIndex",
+                    message = "Failed to index ${cards.size} Full Catalog items into Room",
+                    throwable = err
+                )
+            }
+        }
     }
 
     /**
@@ -9967,6 +10060,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (joinedCards.isNotEmpty()) {
             builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to joinedCards) }
+            indexFullCatalogCardsToRoom(joinedCards)
         }
         return joinedCards
     }
@@ -10130,6 +10224,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         )
         if (vodGatedCards.isNotEmpty()) {
             builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to vodGatedCards) }
+            indexFullCatalogCardsToRoom(vodGatedCards)
             backfillMissingPosters(vodGatedCards)
         }
         _uiState.update { state ->
@@ -10447,7 +10542,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         val filtered = com.example.data.repository.VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
                             items = rawForType,
-                            index = localVodIndex,
+                            index = null,
                             todayIso = todayIso
                         )
                         com.example.data.remote.TmdbDebugLogger.logComingSoonFilter(
@@ -10478,10 +10573,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 val isVodGateExempt = VSeeBoxCatalogCrossReferencer.isVodGateExemptCategory(category)
-                val vodGatedItems = VSeeBoxCatalogCrossReferencer.applyBrowseVodAvailabilityGateItems(
+                val vodGatedItems = VSeeBoxCatalogCrossReferencer.verifyCuratedVodAvailabilityItems(
                     items = comingSoonEnforced,
+                    roomAvailabilityIndex = roomAvailabilityByCompositeKeyFlow.value,
                     index = localVodIndex,
-                    roomAvailabilityKeys = roomAvailabilityByCompositeKeyFlow.value.keys,
+                    category = category,
                     isExemptWindow = isVodGateExempt,
                     preserveUnmatchedWhenSparse = true
                 )

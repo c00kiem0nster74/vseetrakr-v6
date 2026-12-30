@@ -40,7 +40,6 @@ import com.example.ember.EmberScreen
 import com.example.ember.EmberUiState
 import com.example.ember.PlayTarget
 import com.example.ember.VodAvailability
-import com.example.ember.ui.DISCOVER_CUSTOM_WATCHLIST_PREFIX
 import com.example.ember.ui.EmberCalendarSection
 import com.example.ember.ui.EmberDiscoverScreen
 import com.example.ember.ui.EmberSidebar
@@ -306,33 +305,19 @@ class DiscoverAndCalendarAlignmentRobolectricTest {
         composeRule.onNodeWithTag("discover_category_dropdown_option_SEASONAL_PICKS").assertExists()
         composeRule.onNodeWithTag("discover_category_dropdown_option_HALLMARK").assertExists()
 
-        // Select custom watchlist inside Discover Feed dropdown
-        composeRule.onNodeWithTag("discover_category_dropdown_option_${DISCOVER_CUSTOM_WATCHLIST_PREFIX}wl_scifi_faves")
-            .performClick()
-        composeRule.waitForIdle()
+        // Discover Feed dropdown lists Curated Lists only (user lists excluded) + Manage chip
+        assertEquals(0, composeRule.onAllNodesWithText("Sci-Fi Favorites").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("discover_select_list_manage_chip").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("discover_category_dropdown_trigger").assertTextContains("Sci-Fi Favorites")
-        composeRule.onNodeWithTag("hero_title").assertTextContains("The Last of Us")
-        composeRule.onNodeWithTag("poster_card_show/100088").assertIsDisplayed()
-        composeRule.onNodeWithTag("poster_card_movie/693134").assertDoesNotExist()
-
-        // Toggle to Movies: custom watchlist re-scopes strictly to Movies (only Dune: Part Two, zero seasons/episode artifacts)
-        composeRule.onNodeWithTag("filter_pill_movies").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("poster_card_movie/693134").assertIsDisplayed()
-        composeRule.onNodeWithTag("poster_card_show/100088").assertDoesNotExist()
-        composeRule.onNodeWithTag("hero_title").assertTextContains("Dune: Part Two")
-        composeRule.onNodeWithTag("hero_aired_seasons_badge").assertDoesNotExist()
-        composeRule.onNodeWithTag("watch_progress_next_ep").assertDoesNotExist()
-        composeRule.onNodeWithTag("home_card_year_movie/693134", useUnmergedTree = true).assertTextContains("Mar 1, 2024")
-
-        // Switch back from custom watchlist to Full Catalog via Discover Feed dropdown
-        composeRule.onNodeWithTag("discover_category_dropdown_trigger").performClick()
-        composeRule.waitForIdle()
+        // Switch to Full Catalog via Discover Feed dropdown
         composeRule.onNodeWithTag("discover_category_dropdown_option_FULL_CATALOG").performClick()
         composeRule.waitForIdle()
-        assertEquals("movie" to DiscoverCategory.FULL_CATALOG, selectedCategoryPair)
+        assertEquals("show" to DiscoverCategory.FULL_CATALOG, selectedCategoryPair)
+
+        // Toggle to Movies
+        composeRule.onNodeWithTag("filter_pill_movies").performClick()
+        composeRule.waitForIdle()
+        assertEquals("movie", selectedCategoryPair?.first)
     }
 
     @Test

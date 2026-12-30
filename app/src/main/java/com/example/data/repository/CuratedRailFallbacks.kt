@@ -233,6 +233,8 @@ object ResilientCuratedFallbackCatalog {
                 filterAndCap(newlyAvailable(todayIso), mediaType, hideCam, limit)
             DiscoverCategory.POPULAR ->
                 filterAndCap(popularMovies() + popularTvShows(), mediaType, hideCam, limit)
+            DiscoverCategory.TOP_RATED ->
+                filterAndCap(topRatedMovies() + topRatedTvShows(), mediaType, hideCam, limit)
             DiscoverCategory.COMING_SOON ->
                 filterAndCap(upcomingMovies(todayIso) + upcomingTvShows(todayIso), mediaType, hideCam, limit)
             DiscoverCategory.IN_THEATRES_NOW ->

@@ -546,6 +546,7 @@ class StreamingServiceFilterResolutionRobolectricTest {
             primaryReleaseDateLte: String?,
             voteAverageGte: Double?,
             sortBy: String,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto = TmdbSearchResponseDto()
@@ -562,6 +563,7 @@ class StreamingServiceFilterResolutionRobolectricTest {
             firstAirDateLte: String?,
             voteAverageGte: Double?,
             sortBy: String,
+            withOriginalLanguage: String?,
             includeAdult: Boolean,
             page: Int
         ): TmdbSearchResponseDto = TmdbSearchResponseDto()

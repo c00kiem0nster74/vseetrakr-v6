@@ -103,103 +103,35 @@ import kotlin.math.roundToInt
 
 private val DiscoverImdbGold = Color(0xFFF5C518)
 
-internal const val DISCOVER_CUSTOM_WATCHLIST_PREFIX = "custom_watchlist:"
-
-internal data class DiscoverCustomWatchlistFeed(
-    val id: String,
-    val label: String,
-    val cards: List<EmberCard>
-)
-
-internal fun resolveDiscoverCustomWatchlists(
-    state: EmberUiState,
+/**
+ * Resolves ONLY Curated Lists turned on in Manage Lists for the Discover screen's Watchlist popup.
+ * All user lists (local, linked, combined, vSeeBox, Trakt) are strictly excluded.
+ * Single list name pairing is enforced via [DiscoverCategory.fromBuiltinRailId] and scoped strictly
+ * by the active `[Shows | Movies]` toggle (e.g., In Theatres Now is hidden when Shows is active).
+ */
+internal fun resolveEnabledCuratedDiscoverCategories(
+    homeRailConfigs: List<com.example.ember.HomeRailConfigItem>,
     activeMediaType: String
-): List<DiscoverCustomWatchlistFeed> {
-    val wantMovies = activeMediaType.equals("movie", ignoreCase = true) ||
+): List<DiscoverCategory> {
+    val isMovie = activeMediaType.equals("movie", ignoreCase = true) ||
         activeMediaType.equals("movies", ignoreCase = true)
-    val seenIds = linkedSetOf<String>()
-    val feeds = mutableListOf<DiscoverCustomWatchlistFeed>()
-
-    state.homeWatchlistRails
-        .asSequence()
-        .filter { rail ->
-            !rail.isBuiltinCurated &&
-                !rail.watchlistId.equals("continue_watching", ignoreCase = true) &&
-                !rail.watchlistId.startsWith("builtin_", ignoreCase = true)
-        }
-        .forEach { rail ->
-            val cleanId = rail.watchlistId.trim()
-            if (cleanId.isNotEmpty() && seenIds.add(cleanId)) {
-                val scopedCards = rail.items.filter { card -> card.isShow != wantMovies }
-                feeds.add(
-                    DiscoverCustomWatchlistFeed(
-                        id = cleanId,
-                        label = com.example.data.repository.WatchlistNameSanitizer.clean(
-                            rawName = rail.name,
-                            fallback = "Watchlist"
-                        ),
-                        cards = scopedCards
-                    )
-                )
-            }
-        }
-
-    state.unifiedWatchlists
-        .asSequence()
-        .filter { wl ->
-            val id = wl.id.trim()
-            id.isNotEmpty() &&
-                !id.equals("continue_watching", ignoreCase = true) &&
-                !id.startsWith("builtin_", ignoreCase = true) &&
-                id !in seenIds
-        }
-        .forEach { wl ->
-            val cleanId = wl.id.trim()
-            if (seenIds.add(cleanId)) {
-                val rawCards = if (cleanId == state.selectedUnifiedWatchlistId) {
-                    state.selectedUnifiedWatchlistCards
-                } else {
-                    emptyList()
-                }
-                val scopedCards = rawCards.filter { card -> card.isShow != wantMovies }
-                feeds.add(
-                    DiscoverCustomWatchlistFeed(
-                        id = cleanId,
-                        label = com.example.data.repository.WatchlistNameSanitizer.clean(
-                            rawName = wl.cleanName.ifBlank { wl.rawName },
-                            fallback = "Watchlist"
-                        ),
-                        cards = scopedCards
-                    )
-                )
-            }
-        }
-
-    return feeds
-}
-
-private fun EmberCard.toDiscoverWatchlistItem(
-    roomVodKeys: Set<Pair<Int, Boolean>>
-): CuratedDiscoverItem {
-    val hasHeat = availableOnVseeBox || (tmdbId to isShow) in roomVodKeys
-    return CuratedDiscoverItem(
-        card = this,
-        releaseDate = releaseDate.orEmpty(),
-        imdbId = imdbId.orEmpty(),
-        imdbRating = imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
-        voteCount = votes ?: 0,
-        networks = networks,
-        isCam = isCamRelease,
-        mpaaRating = rated.orEmpty(),
-        runtimeMinutes = runtime ?: 0,
-        hasHeatVod = hasHeat,
-        hasVodUltra = false
-    )
+    val configuredCurated = homeRailConfigs.filter { cfg ->
+        cfg.isBuiltinCurated || com.example.ember.HomeRailConfigItem.isBuiltinRailId(cfg.railId)
+    }
+    if (configuredCurated.isEmpty()) {
+        return DiscoverCategory.topBarCategories(if (isMovie) "movie" else "show")
+    }
+    val enabled = configuredCurated
+        .filter { it.isEnabled }
+        .sortedBy { it.sortOrder }
+        .mapNotNull { cfg -> DiscoverCategory.fromBuiltinRailId(cfg.railId) }
+        .filter { cat -> isMovie || cat != DiscoverCategory.IN_THEATRES_NOW }
+        .distinct()
+    return enabled
 }
 
 private data class DiscoverQuerySignature(
     val category: DiscoverCategory,
-    val customWatchlistId: String?,
     val mediaType: String,
     val filters: EmberFilters,
     val query: String
@@ -235,6 +167,7 @@ fun EmberDiscoverScreen(
     onLoadMoreFullCatalog: () -> Unit = {},
     onLoadMoreFullCatalogWithCount: ((Int) -> Unit)? = null,
     onSetFullCatalogStreamingNow: (Boolean) -> Unit = {},
+    onOpenManageLists: () -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
     modifier: Modifier = Modifier
 ) {
@@ -244,33 +177,21 @@ fun EmberDiscoverScreen(
         state.discoverFilters.type.equals("movie", ignoreCase = true)
     ) "movie" else "show"
     val selectedMediaPillType: String = activeMediaType
-    val availableCategories = remember(activeMediaType) {
-        DiscoverCategory.topBarCategories(activeMediaType)
+    val availableCategories = remember(state.homeRailConfigs, activeMediaType) {
+        resolveEnabledCuratedDiscoverCategories(
+            homeRailConfigs = state.homeRailConfigs,
+            activeMediaType = activeMediaType
+        )
     }
-    val customWatchlistFeeds = remember(
-        state.homeWatchlistRails,
-        state.unifiedWatchlists,
-        state.selectedUnifiedWatchlistId,
-        state.selectedUnifiedWatchlistCards,
-        activeMediaType
-    ) {
-        resolveDiscoverCustomWatchlists(state = state, activeMediaType = activeMediaType)
-    }
-    var selectedCustomWatchlistId by rememberSaveable { mutableStateOf<String?>(null) }
-    val activeCustomWatchlist = remember(selectedCustomWatchlistId, customWatchlistFeeds) {
-        selectedCustomWatchlistId?.let { id -> customWatchlistFeeds.firstOrNull { it.id == id } }
-    }
-    LaunchedEffect(selectedCustomWatchlistId, customWatchlistFeeds) {
-        if (selectedCustomWatchlistId != null && activeCustomWatchlist == null) {
-            selectedCustomWatchlistId = null
+    LaunchedEffect(availableCategories, state.discoverCategory, activeMediaType) {
+        if (availableCategories.isNotEmpty() && state.discoverCategory !in availableCategories) {
+            onSelectCategory(activeMediaType, availableCategories.first())
         }
     }
-    val isTheatreGuideMode = activeCustomWatchlist == null &&
-        state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW &&
+    val isTheatreGuideMode = state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW &&
         activeMediaType == "movie"
-    val isComingSoonOrInTheatres = activeCustomWatchlist == null &&
-        (state.discoverCategory == DiscoverCategory.COMING_SOON ||
-            state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW)
+    val isComingSoonOrInTheatres = state.discoverCategory == DiscoverCategory.COMING_SOON ||
+        state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW
 
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
@@ -307,14 +228,16 @@ fun EmberDiscoverScreen(
     }
 
     val sourceDiscoverItems = remember(
-        activeCustomWatchlist,
+        state.discoverCategory,
+        state.discoverQuery,
         state.discoverItems,
-        state.roomVodAvailabilityKeys
+        state.fullCatalogLocalSearchItems
     ) {
-        if (activeCustomWatchlist != null) {
-            activeCustomWatchlist.cards.map { card ->
-                card.toDiscoverWatchlistItem(state.roomVodAvailabilityKeys)
-            }
+        if (state.discoverCategory == DiscoverCategory.FULL_CATALOG &&
+            state.discoverQuery.isNotBlank() &&
+            state.fullCatalogLocalSearchItems.isNotEmpty()
+        ) {
+            (state.fullCatalogLocalSearchItems + state.discoverItems).distinctBy { it.card.key }
         } else {
             state.discoverItems
         }
@@ -324,7 +247,6 @@ fun EmberDiscoverScreen(
         sourceDiscoverItems,
         state.discoverQuery,
         state.discoverCategory,
-        activeCustomWatchlist?.id,
         state.fullCatalogStreamingNowOnly,
         state.roomVodAvailabilityKeys,
         scopedDiscoverFilters,
@@ -376,14 +298,12 @@ fun EmberDiscoverScreen(
     // only reset to index 0 when category, custom watchlist, media type, filters, or query actually change.
     val currentQuerySignature = remember(
         state.discoverCategory,
-        activeCustomWatchlist?.id,
         activeMediaType,
         state.discoverFilters,
         state.discoverQuery
     ) {
         DiscoverQuerySignature(
             category = state.discoverCategory,
-            customWatchlistId = activeCustomWatchlist?.id,
             mediaType = activeMediaType,
             filters = state.discoverFilters,
             query = state.discoverQuery
@@ -531,7 +451,6 @@ fun EmberDiscoverScreen(
 
     var visibleItemCap by remember(
         state.discoverCategory,
-        activeCustomWatchlist?.id,
         activeMediaType,
         state.discoverFilters,
         state.discoverQuery
@@ -540,7 +459,6 @@ fun EmberDiscoverScreen(
     }
     var pendingPostLoadFocusIndex by remember(
         state.discoverCategory,
-        activeCustomWatchlist?.id,
         activeMediaType,
         state.discoverFilters,
         state.discoverQuery
@@ -607,39 +525,26 @@ fun EmberDiscoverScreen(
     }
     val searchBarIdleRequester = rememberAttachedFocusRequester()
 
-    val discoverDropdownOptions = remember(availableCategories, customWatchlistFeeds, activeMediaType) {
-        buildList {
-            availableCategories.forEach { cat ->
-                add(
-                    TrakrDropdownOption(
-                        id = cat.name,
-                        label = cat.displayLabelForMediaType(activeMediaType)
-                    )
-                )
-            }
-            customWatchlistFeeds.forEach { wl ->
-                add(
-                    TrakrDropdownOption(
-                        id = "$DISCOVER_CUSTOM_WATCHLIST_PREFIX${wl.id}",
-                        label = wl.label,
-                        subtitle = "Watchlist",
-                        count = wl.cards.size
-                    )
-                )
-            }
+    val discoverDropdownOptions = remember(availableCategories, activeMediaType) {
+        availableCategories.map { cat ->
+            TrakrDropdownOption(
+                id = cat.name,
+                label = cat.displayLabelForMediaType(activeMediaType)
+            )
         }
     }
-    val activeCategoryLabel = remember(activeCustomWatchlist, state.discoverCategory, activeMediaType) {
-        activeCustomWatchlist?.label?.ifBlank { "Watchlist" }
-            ?: state.discoverCategory.displayLabelForMediaType(activeMediaType).ifBlank { "Discover" }
+    val activeCategoryLabel = remember(availableCategories, state.discoverCategory, activeMediaType) {
+        if (availableCategories.isEmpty()) {
+            "No Curated Lists Enabled"
+        } else {
+            state.discoverCategory.displayLabelForMediaType(activeMediaType).ifBlank { "Discover" }
+        }
     }
-    val selectedDropdownId = remember(activeCustomWatchlist?.id, state.discoverCategory) {
-        activeCustomWatchlist?.let { "$DISCOVER_CUSTOM_WATCHLIST_PREFIX${it.id}" }
-            ?: state.discoverCategory.name
+    val selectedDropdownId = remember(state.discoverCategory) {
+        state.discoverCategory.name
     }
-    val activeFeedKey = remember(activeCustomWatchlist?.id, state.discoverCategory) {
-        activeCustomWatchlist?.let { "$DISCOVER_CUSTOM_WATCHLIST_PREFIX${it.id}" }
-            ?: state.discoverCategory.key
+    val activeFeedKey = remember(state.discoverCategory) {
+        state.discoverCategory.key
     }
     val targetGridCardKey = focusedItem?.card?.key ?: filteredItems.firstOrNull()?.card?.key
     fun resolveRightGridTargetRequester(): FocusRequester? {
@@ -660,21 +565,17 @@ fun EmberDiscoverScreen(
             chosen.equals("movies", ignoreCase = true)
         ) "movie" else "show"
         val nextCat = if (nextMedia == "show" && state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW) {
-            DiscoverCategory.RECOMMENDED_FOR_YOU
+            availableCategories.firstOrNull { it != DiscoverCategory.IN_THEATRES_NOW }
+                ?: DiscoverCategory.RECOMMENDED_FOR_YOU
         } else {
             state.discoverCategory
         }
         onSelectCategory(nextMedia, nextCat)
     }
     val handleSelectDiscoverFeed: (TrakrDropdownOption) -> Unit = { chosen ->
-        if (chosen.id.startsWith(DISCOVER_CUSTOM_WATCHLIST_PREFIX)) {
-            selectedCustomWatchlistId = chosen.id.removePrefix(DISCOVER_CUSTOM_WATCHLIST_PREFIX)
-        } else {
-            val cat = availableCategories.firstOrNull { it.name == chosen.id }
-            if (cat != null) {
-                selectedCustomWatchlistId = null
-                onSelectCategory(activeMediaType, cat)
-            }
+        val cat = availableCategories.firstOrNull { it.name == chosen.id }
+        if (cat != null) {
+            onSelectCategory(activeMediaType, cat)
         }
     }
 
@@ -727,6 +628,7 @@ fun EmberDiscoverScreen(
                 resolveRightGridFocusRequester = { null },
                 searchBarIdleRequester = searchBarIdleRequester,
                 suppressEntryFocus = activeDiscoverReturnTarget != null,
+                onOpenManageLists = onOpenManageLists,
                 modifier = Modifier
                     .fillMaxWidth(0.50f)
                     .padding(bottom = 8.dp)
@@ -815,6 +717,7 @@ fun EmberDiscoverScreen(
                     resolveRightGridFocusRequester = { resolveRightGridTargetRequester() },
                     searchBarIdleRequester = searchBarIdleRequester,
                     suppressEntryFocus = activeDiscoverReturnTarget != null,
+                    onOpenManageLists = onOpenManageLists,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -852,7 +755,7 @@ fun EmberDiscoverScreen(
                     .testTag("discover_right_column")
             ) {
                 when {
-                    activeCustomWatchlist == null && state.isDiscoverLoading && filteredItems.isEmpty() -> {
+                    state.isDiscoverLoading && filteredItems.isEmpty() -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -873,14 +776,8 @@ fun EmberDiscoverScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                val emptyMessage = when {
-                                    activeCustomWatchlist != null -> {
-                                        val mediaLabel = if (activeMediaType == "movie") "movies" else "shows"
-                                        "No $mediaLabel in ${activeCustomWatchlist.label} match your current search and filters."
-                                    }
-                                    else -> state.discoverError
-                                        ?: "No titles match your current Discover search and filters."
-                                }
+                                val emptyMessage = state.discoverError
+                                    ?: "No titles match your current Discover search and filters."
                                 Text(
                                     text = emptyMessage,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -899,8 +796,7 @@ fun EmberDiscoverScreen(
                         }
                     }
                     else -> {
-                        val isFullCatalogDiscover = activeCustomWatchlist == null &&
-                            state.discoverCategory == DiscoverCategory.FULL_CATALOG
+                        val isFullCatalogDiscover = state.discoverCategory == DiscoverCategory.FULL_CATALOG
                         val displayedItems = remember(preparedItems, visibleItemCap, isFullCatalogDiscover) {
                             if (!isFullCatalogDiscover && preparedItems.size > visibleItemCap) {
                                 preparedItems.take(visibleItemCap)
@@ -1106,6 +1002,7 @@ private fun DiscoverSplitControlsPanel(
     resolveRightGridFocusRequester: () -> FocusRequester?,
     searchBarIdleRequester: AttachedFocusRequester,
     suppressEntryFocus: Boolean,
+    onOpenManageLists: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
@@ -1261,7 +1158,7 @@ private fun DiscoverSplitControlsPanel(
                     )
                 }
 
-                // Row 2: Full-width Discover Feed / Watchlist selector dropdown (no Manage Lists)
+                // Row 2: Full-width Curated Discover Feed selector dropdown with Manage Lists chip
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1288,6 +1185,9 @@ private fun DiscoverSplitControlsPanel(
                             dialogTestTag = "discover_category_dropdown_dialog",
                             optionTestTagPrefix = "discover_category_dropdown_option",
                             focusRequester = categoryDropdownFocusRequester,
+                            secondaryActionLabel = "Manage",
+                            secondaryActionTestTag = "discover_select_list_manage_chip",
+                            onSecondaryAction = onOpenManageLists,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(upToRow1Modifier)
