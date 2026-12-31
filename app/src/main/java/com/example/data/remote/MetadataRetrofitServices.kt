@@ -545,6 +545,24 @@ interface TmdbV3Service {
     ): TmdbPersonSearchResponseDto
 }
 
+interface TmdbV3PagedSearchService {
+    @GET("search/movie")
+    suspend fun searchMoviePaged(
+        @Query("query") query: String,
+        @Query("year") year: Int? = null,
+        @Query("include_adult") includeAdult: Boolean = false,
+        @Query("page") page: Int = 1
+    ): TmdbSearchResponseDto
+
+    @GET("search/tv")
+    suspend fun searchTvPaged(
+        @Query("query") query: String,
+        @Query("first_air_date_year") firstAirDateYear: Int? = null,
+        @Query("include_adult") includeAdult: Boolean = false,
+        @Query("page") page: Int = 1
+    ): TmdbSearchResponseDto
+}
+
 interface OmdbRetrofitService {
     @GET(".")
     suspend fun getByImdbId(
@@ -588,6 +606,19 @@ object MetadataApiFactory {
         apiKeyProvider: () -> String = { BuildConfig.TMDB_API_KEY },
         baseUrl: String = TMDB_BASE_URL
     ): TmdbV3Service {
+        return buildTmdbRetrofit(apiKeyProvider, baseUrl).create(TmdbV3Service::class.java)
+    }
+
+    fun createTmdbPagedSearchService(
+        apiKeyProvider: () -> String = { BuildConfig.TMDB_API_KEY },
+        baseUrl: String = TMDB_BASE_URL
+    ): TmdbV3PagedSearchService =
+        buildTmdbRetrofit(apiKeyProvider, baseUrl).create(TmdbV3PagedSearchService::class.java)
+
+    private fun buildTmdbRetrofit(
+        apiKeyProvider: () -> String,
+        baseUrl: String
+    ): Retrofit {
         val authInterceptor = Interceptor { chain ->
             val original = chain.request()
             val key = apiKeyProvider().trim()
@@ -619,7 +650,6 @@ object MetadataApiFactory {
             .client(okHttp)
             .addConverterFactory(TmdbDebugMoshiConverterFactory(MoshiConverterFactory.create(createMoshi())))
             .build()
-            .create(TmdbV3Service::class.java)
     }
 
     fun createOmdbService(baseUrl: String = OMDB_BASE_URL): OmdbRetrofitService {

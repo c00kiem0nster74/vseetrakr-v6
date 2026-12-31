@@ -220,7 +220,7 @@ data class EmberUiState(
     val calendarViewMode: String = "grid",
     val calendarMediaType: String = "shows",
     val calendarShowWatched: Boolean = true,
-    val calendarWatchedFilter: WatchedFilterMode = WatchedFilterMode.SHOW_WATCHED,
+    val calendarWatchedFilter: WatchedFilterMode = WatchedFilterMode.DIM_WATCHED,
     val calendarWatchlistFilterEnabled: Boolean = false,
     val calendarSelectedWatchlistIds: Set<String>? = null,
     val calendarPremieresFinalesOnly: Boolean = false,
@@ -338,6 +338,9 @@ data class EmberUiState(
     val activeSeasonalHoliday: SeasonalHoliday = SeasonalHoliday.currentForIsoDate(),
     val discoverItems: List<CuratedDiscoverItem> = emptyList(),
     val fullCatalogLocalSearchItems: List<CuratedDiscoverItem> = emptyList(),
+    val curatedSupplementItems: List<CuratedDiscoverItem> = emptyList(),
+    val curatedHasMore: Boolean = false,
+    val isCuratedLoadingMore: Boolean = false,
     val discoverQuery: String = "",
     val discoverFilters: EmberFilters = EmberFilters(type = "show"),
     val isDiscoverLoading: Boolean = false,
@@ -346,6 +349,7 @@ data class EmberUiState(
     val focusedDiscoverHero: FocusedMediaHeroUiModel? = null,
     val watchlistMediaKeys: Set<String> = emptySet(),
     val episodeMilestonesByShowKey: Map<String, EpisodeMilestoneFlags> = emptyMap(),
+    val episodeAirDatesByShowKey: Map<String, List<String>> = emptyMap(),
 
     // Prompt 4: Frozen Title Header reactive episode metadata, unified watchlist membership & Cast/Crew Profile
     val activeEpisodeProgressMap: Map<Pair<Int, Int>, EpisodeWatchProgressEntity> = emptyMap(),
@@ -727,6 +731,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         com.example.data.repository.FullCatalogStreamingNowController()
     private var fullCatalogLoadJob: Job? = null
     private var fullCatalogLocalSearchJob: Job? = null
+    private var curatedSupplementJob: Job? = null
+    private val curatedNextPageByKey = mutableMapOf<String, Int>()
 
     init {
         val tmdbKey = BuildConfig.TMDB_API_KEY.trim().trim('"', '\'')
@@ -1189,9 +1195,25 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
+                val episodeAirDates = buildMap<String, List<String>> {
+                    allEps
+                        .asSequence()
+                        .filter { !it.airDate.isNullOrBlank() }
+                        .groupBy { UserProfileEntity.unscopeKey(activePid, it.showMediaKey) }
+                        .forEach { (baseKey, eps) ->
+                            val dates = eps.mapNotNull { it.airDate?.trim()?.takeIf(String::isNotBlank) }.distinct()
+                            if (dates.isNotEmpty()) {
+                                put(baseKey, dates)
+                                WatchProgressRepository.expandWatchedMediaKeyAliases(baseKey).forEach { alias ->
+                                    put(alias, dates)
+                                }
+                            }
+                        }
+                }
                 _uiState.update { state ->
                     state.copy(
                         episodeMilestonesByShowKey = milestones,
+                        episodeAirDatesByShowKey = episodeAirDates,
                         watchedEpisodeKeys = watchedEpKeys,
                         showWatchedMap = evaluatedShowWatchedMap,
                         unwatchedEpisodeCounts = evaluatedUnwatchedCounts,
@@ -3661,9 +3683,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cycleCalendarWatchedFilter() {
         val next = when (_uiState.value.calendarWatchedFilter) {
-            WatchedFilterMode.SHOW_WATCHED -> WatchedFilterMode.HIDE_WATCHED
-            WatchedFilterMode.HIDE_WATCHED,
-            WatchedFilterMode.SHOW_ONLY_WATCHED -> WatchedFilterMode.SHOW_WATCHED
+            WatchedFilterMode.DIM_WATCHED -> WatchedFilterMode.HIDE_WATCHED
+            WatchedFilterMode.HIDE_WATCHED -> WatchedFilterMode.SHOW_WATCHED
+            WatchedFilterMode.SHOW_WATCHED,
+            WatchedFilterMode.SHOW_ONLY_WATCHED -> WatchedFilterMode.DIM_WATCHED
         }
         setCalendarWatchedFilter(next)
     }
@@ -3940,7 +3963,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Launches the focused Calendar episode/movie directly on Heat via existing Autopilot/Launcher. */
+    /** Launches the focused Calendar episode/movie directly on Heat via standard VOD launch + playback tracking. */
     fun launchCalendarEntryOnHeatVod(entry: CalendarEntry) {
         if (!HeatVodLauncher.isInstalled(appContext, HeatVodLauncher.HEAT_VOD)) {
             showMessage("Heat is not installed on this device.")
@@ -3960,8 +3983,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 poster = entry.posterUrl ?: entry.backdropUrl,
                 isCam = entry.isCam
             )
-            val seasonNum = entry.seasonNumber
-            val episodeNum = entry.episodeNumber
+            val seasonNum = if (isShow) entry.seasonNumber else null
+            val episodeNum = if (isShow) entry.episodeNumber else null
             val vodTitle = VodTitle(
                 mediaKey = card.key,
                 title = card.title,
@@ -4001,10 +4024,24 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 AutopilotController.copyAndShowManualGuidance(appContext, card.title, guidance)
                 showMessage(guidance)
             }
+            schedulePlaybackTracking(
+                card = card,
+                season = seasonNum,
+                episode = episodeNum,
+                episodeMinutes = entry.runtimeMinutes.takeIf { it > 0 },
+                targetPackage = HeatVodLauncher.HEAT_VOD,
+                episodeTitle = entry.episodeTitle,
+                episodeOverview = entry.overview,
+                episodeAirDate = entry.airDate.takeIf { it.isNotBlank() }
+            )
         }
     }
 
-    /** Launches the focused Calendar episode/movie directly on Ultra via existing Autopilot/Launcher. */
+    /**
+     * Launches the focused Calendar episode/movie directly on Ultra via the standard one-shot VOD
+     * launch flow (bypassing the Autopilot-OFF blocking prompt while preserving safe fallback guidance
+     * and playback tracking).
+     */
     fun launchCalendarEntryOnVodUltra(entry: CalendarEntry) {
         if (!HeatVodLauncher.isInstalled(appContext, HeatVodLauncher.VOD_ULTRA)) {
             showMessage("Ultra is not installed on this device.")
@@ -4038,11 +4075,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     isAutopilotRestricted = !autopilotOn && AutopilotController.isRestrictedSettings(appContext)
                 )
             }
-            if (!autopilotOn) {
-                _uiState.update { it.copy(pendingVodUltraLaunch = pending) }
-            } else {
-                executeVodUltraLaunch(pending, withAutopilot = true)
-            }
+            executeVodUltraLaunch(pending, withAutopilot = autopilotOn)
         }
     }
 
@@ -6958,23 +6991,48 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.getOrNull()
 
-            val roomEpisode = if (isEpisodeFocus) {
+            val effectiveEpisode = focusedEpisode ?: if (
+                card.isShow &&
+                summary != null &&
+                !summary.isCaughtUp &&
+                summary.currentSeasonNumber > 0 &&
+                summary.currentEpisodeNumber > 0
+            ) {
+                FocusedEpisodeContext(
+                    seasonNumber = summary.currentSeasonNumber,
+                    episodeNumber = summary.currentEpisodeNumber,
+                    episodeName = "",
+                    episodeOverview = "",
+                    airDateIso = "",
+                    runtimeMinutes = 0
+                )
+            } else {
+                null
+            }
+            val effectiveIsEpisodeFocus = card.isShow && effectiveEpisode != null && effectiveEpisode.episodeNumber > 0
+            val effectiveEpisodeCacheKey = if (effectiveIsEpisodeFocus) {
+                "${card.key}_s${effectiveEpisode.seasonNumber}_e${effectiveEpisode.episodeNumber}"
+            } else {
+                null
+            }
+
+            val roomEpisode = if (effectiveIsEpisodeFocus) {
                 runCatching {
                     watchProgressRepo.getEpisode(
                         showMediaKey = mediaKey,
-                        seasonNumber = focusedEpisode.seasonNumber,
-                        episodeNumber = focusedEpisode.episodeNumber
+                        seasonNumber = effectiveEpisode.seasonNumber,
+                        episodeNumber = effectiveEpisode.episodeNumber
                     )
                 }.getOrNull()
             } else null
 
-            val exactCached = if (episodeCacheKey != null) {
-                heroMetadataCache[episodeCacheKey]
+            val exactCached = if (effectiveEpisodeCacheKey != null) {
+                heroMetadataCache[effectiveEpisodeCacheKey]
             } else {
                 heroMetadataCache[card.key]
             }
-            val cacheSatisfied = if (isEpisodeFocus) {
-                val ep = focusedEpisode
+            val cacheSatisfied = if (effectiveIsEpisodeFocus) {
+                val ep = effectiveEpisode
                 exactCached != null &&
                     exactCached.episodeSeasonNumber == ep.seasonNumber &&
                     exactCached.episodeNumber == ep.episodeNumber &&
@@ -6989,7 +7047,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             val roomHero = buildFocusedHeroModel(
                 card = card,
                 focusKey = focusKey,
-                focusedEpisode = focusedEpisode,
+                focusedEpisode = effectiveEpisode,
                 summary = summary,
                 episodeEntity = roomEpisode,
                 enrichment = exactCached ?: cachedEnrichment,
@@ -7017,12 +7075,12 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     tmdbId = card.tmdbId,
                     isShow = card.isShow,
                     fallbackImdbId = card.imdbId.orEmpty(),
-                    targetSeasonNumber = if (isEpisodeFocus) focusedEpisode.seasonNumber else 0,
-                    targetEpisodeNumber = if (isEpisodeFocus) focusedEpisode.episodeNumber else 0
+                    targetSeasonNumber = if (effectiveIsEpisodeFocus) effectiveEpisode.seasonNumber else 0,
+                    targetEpisodeNumber = if (effectiveIsEpisodeFocus) effectiveEpisode.episodeNumber else 0
                 )
             }.getOrNull()
 
-            val needsVseeFallback = if (isEpisodeFocus) {
+            val needsVseeFallback = if (effectiveIsEpisodeFocus) {
                 tmdbEnrichment == null ||
                     (tmdbEnrichment.episodeOverview.isBlank() && tmdbEnrichment.overview.isBlank()) ||
                     tmdbEnrichment.contentRating.isBlank()
@@ -7047,8 +7105,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     episodeAirDateIso = ""
                 )
                 heroMetadataCache[card.key] = baseEnrichment
-                if (episodeCacheKey != null) {
-                    heroMetadataCache[episodeCacheKey] = mergedEnrichment
+                if (effectiveEpisodeCacheKey != null) {
+                    heroMetadataCache[effectiveEpisodeCacheKey] = mergedEnrichment
                 }
                 mergedEnrichment.posterUrl?.let { resolvedPosterCache[card.key] = it }
                 recordServiceEnrichment(
@@ -7064,7 +7122,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             val finalHero = buildFocusedHeroModel(
                 card = card,
                 focusKey = focusKey,
-                focusedEpisode = focusedEpisode,
+                focusedEpisode = effectiveEpisode,
                 summary = summary,
                 episodeEntity = roomEpisode,
                 enrichment = mergedEnrichment,
@@ -7141,6 +7199,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             )
 
+        val mediaKeyForMeta = card.toProgressMediaKey()
+        val currentState = _uiState.value
+        val personalRating = currentState.personalRatings[mediaKeyForMeta]
+            ?: currentState.personalRatings[card.key]
+
         if (card.isShow) {
             val watchedCount = summary?.watchedCount ?: 0
             val totalAired = when {
@@ -7154,13 +7217,16 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 summary?.progressFraction ?: 0f
             }
             val pct = (fraction * 100f).roundToInt().coerceIn(0, 100)
-            val mediaKey = card.toProgressMediaKey()
+            val mediaKey = mediaKeyForMeta
             val unwatchedAvailable = when {
                 summary != null && summary.totalAiredCount > 0 -> summary.unwatchedAiredCount.coerceAtLeast(0)
-                else -> (_uiState.value.unwatchedEpisodeCounts[mediaKey] ?: (totalAired - watchedCount).coerceAtLeast(0))
+                else -> (currentState.unwatchedEpisodeCounts[mediaKey] ?: (totalAired - watchedCount).coerceAtLeast(0))
                     .coerceAtLeast(0)
             }
             val airedSeasons = enrichment?.airedSeasonsCount?.coerceAtLeast(0) ?: 0
+            val showWatchedFlag = currentState.showWatchedMap[mediaKey] == true ||
+                mediaKey in currentState.traktWatchedShowKeys ||
+                (totalAired > 0 && watchedCount >= totalAired)
 
             val isEpisodeFocus = focusedEpisode != null && focusedEpisode.episodeNumber > 0
             if (isEpisodeFocus) {
@@ -7194,6 +7260,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     ?: enrichment?.runtimeMinutes?.takeIf { it > 0 }
                     ?: (card.runtime ?: 0)
                 val runtimeStr = MetadataRepository.formatRuntimeCompact(runtimeMin, enrichment?.runtimeText.orEmpty())
+                val runtimeRangeStr = enrichment?.runtimeText?.trim()?.takeIf { it.isNotBlank() }
+                    ?: MetadataRepository.formatRuntimeCompact(runtimeMin)
                 val origAirIso = ep.airDateIso.takeIf { it.isNotBlank() }
                     ?: episodeEntity?.airDate?.takeIf { it.isNotBlank() }
                     ?: enrichment?.episodeAirDateIso?.takeIf { it.isNotBlank() }
@@ -7233,17 +7301,22 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     movieStatus = "",
                     runtimeMinutes = runtimeMin,
                     rottenTomatoes = rtStr,
-                    metascore = metaStr
+                    metascore = metaStr,
+                    personalRating = personalRating,
+                    isWatched = showWatchedFlag,
+                    runtimeRangeDisplay = runtimeRangeStr
                 )
             } else {
-                // Top-Level TV Show in focus (Watchlists, Search, Trending/Catalog rails):
-                // Display overall TV series overview from TMDB /tv/{tv_id}, without an episode badge/name
+                // Top-Level TV Show in focus (no specific episode shown):
+                // Display overall TV series overview from TMDB /tv/{tv_id}
                 val seriesDescription = enrichment?.overview?.takeIf { it.isNotBlank() }
                     ?: fallbackDetail?.overview?.takeIf { it.isNotBlank() }
                     ?: fallbackDetail?.blurb?.takeIf { it.isNotBlank() }
                     ?: ""
                 val runtimeMin = enrichment?.runtimeMinutes?.takeIf { it > 0 } ?: (card.runtime ?: 0)
                 val runtimeStr = MetadataRepository.formatRuntimeCompact(runtimeMin, enrichment?.runtimeText.orEmpty())
+                val runtimeRangeStr = enrichment?.runtimeText?.trim()?.takeIf { it.isNotBlank() }
+                    ?: MetadataRepository.formatRuntimeCompact(runtimeMin)
                 val origAirDisplay = WatchProgressRepository.formatIsoAirDate(enrichment?.originalAirDateIso)
                     .ifBlank { summary?.originalAirDate.orEmpty() }
                 val nextEpCode = if (
@@ -7289,7 +7362,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     movieStatus = "",
                     runtimeMinutes = runtimeMin,
                     rottenTomatoes = rtStr,
-                    metascore = metaStr
+                    metascore = metaStr,
+                    personalRating = personalRating,
+                    isWatched = showWatchedFlag,
+                    runtimeRangeDisplay = runtimeRangeStr
                 )
             }
         } else {
@@ -7308,6 +7384,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 movieStatus = enrichment?.releaseStatus,
                 releaseDateIso = enrichment?.originalAirDateIso?.takeIf { it.isNotBlank() }
                     ?: card.year?.let { "$it-01-01" }
+            )
+            val isMovieWatched = currentState.movieWatchedMap[mediaKeyForMeta] == true ||
+                mediaKeyForMeta in currentState.traktWatchedMovieKeys ||
+                fraction >= 0.96f
+            val isTheatrical = com.example.ui.theme.isTheatricalOnlyMovie(
+                isShow = false,
+                availableOnVseeBox = card.availableOnVseeBox,
+                catalogStatus = card.catalogStatus
             )
 
             return FocusedMediaHeroUiModel(
@@ -7342,7 +7426,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 movieStatus = resolvedMovieStatus,
                 runtimeMinutes = runtimeMin,
                 rottenTomatoes = rtStr,
-                metascore = metaStr
+                metascore = metaStr,
+                isTheatricalRelease = isTheatrical,
+                personalRating = personalRating,
+                isWatched = isMovieWatched,
+                runtimeRangeDisplay = ""
             )
         }
     }
@@ -8096,7 +8184,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 updated[mediaKey] = clamped
             }
-            state.copy(personalRatings = updated)
+            state.copy(
+                personalRatings = updated,
+                focusedHomeHero = state.focusedHomeHero?.let { hero ->
+                    if (hero.cardKey == card.key) hero.copy(personalRating = clamped) else hero
+                },
+                focusedDiscoverHero = state.focusedDiscoverHero?.let { hero ->
+                    if (hero.cardKey == card.key) hero.copy(personalRating = clamped) else hero
+                }
+            )
         }
         viewModelScope.launch {
             prefs.setPersonalRating(mediaKey, clamped)
@@ -8465,7 +8561,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
      * and mirrors to Trakt personal lists when connected to Trakt.tv.
      */
     fun createUnifiedWatchlist(name: String) {
-        val trimmed = WatchlistNameSanitizer.clean(name, fallback = "").trim()
+        val trimmed = WatchlistNameSanitizer.clean(name, fallback = "").trim().take(25)
         if (trimmed.isBlank()) return
         viewModelScope.launch {
             val now = System.currentTimeMillis()
@@ -9862,6 +9958,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun updateDiscoverQuery(query: String) {
         _uiState.update { it.copy(discoverQuery = query) }
         triggerFullCatalogLocalSearch(query = query, debounceMs = 120L)
+        triggerCuratedLocalAndTmdbSupplement(query = query, debounceMs = 160L)
     }
 
     /**
@@ -9871,6 +9968,222 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(rawQuery)
         _uiState.update { it.copy(discoverQuery = normalized) }
         triggerFullCatalogLocalSearch(query = normalized, debounceMs = 0L)
+        triggerCuratedLocalAndTmdbSupplement(query = normalized, debounceMs = 0L)
+    }
+
+    /**
+     * Local-first search & filtering for curated lists on Discover:
+     * 1. Immediately queries local/cached Room catalog (`cached_media`) & in-memory catalog pools
+     *    matching the query/filters so local hits surface first with zero latency.
+     * 2. Supplements remaining slots up to 50 titles from TMDB (`fetchCuratedTmdbSupplement`).
+     */
+    private fun triggerCuratedLocalAndTmdbSupplement(query: String, debounceMs: Long) {
+        curatedSupplementJob?.cancel()
+        val state = _uiState.value
+        val category = state.discoverCategory
+        if (category == DiscoverCategory.FULL_CATALOG) {
+            if (state.curatedSupplementItems.isNotEmpty()) {
+                _uiState.update { it.copy(curatedSupplementItems = emptyList()) }
+            }
+            return
+        }
+        val trimmed = query.trim()
+        val filters = state.discoverFilters
+        val hasSearchOrFilter = trimmed.isNotBlank() || filters.advancedFilterCount > 0
+        if (!hasSearchOrFilter) {
+            if (state.curatedSupplementItems.isNotEmpty()) {
+                _uiState.update { it.copy(curatedSupplementItems = emptyList()) }
+            }
+            return
+        }
+        val mediaType = state.activeMediaTypeKey
+        val hideCam = filters.hideCam
+        val todayIso = WatchProgressRepository.todayIsoDate()
+
+        curatedSupplementJob = viewModelScope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+            val current = _uiState.value
+            if (current.discoverCategory != category || current.activeMediaTypeKey != mediaType) return@launch
+
+            // Phase 1: Local/cached catalog search & filtering FIRST
+            val localMatches = LinkedHashMap<String, CuratedDiscoverItem>()
+            if (trimmed.isNotBlank()) {
+                val normalizedQuery = com.example.data.local.CachedMediaEntity.normalizeSearchTitle(trimmed)
+                val roomRows = runCatching {
+                    withContext(Dispatchers.IO) {
+                        db.dao().searchFullCatalogLocal(
+                            normalizedQuery = normalizedQuery.ifBlank { trimmed.lowercase(Locale.US) },
+                            rawQuery = trimmed,
+                            mediaType = mediaType,
+                            hideCam = hideCam,
+                            limit = MetadataRepository.DEFAULT_DISCOVER_LIMIT
+                        )
+                    }
+                }.getOrDefault(emptyList())
+                joinFullCatalogAvailability(roomRows.map { it.toEmberCard() })
+                    .forEach { card ->
+                        localMatches.putIfAbsent(
+                            card.key,
+                            card.toFullCatalogDiscoverItem().copy(
+                                categoryTag = category.label,
+                                sourceReason = "Cached Catalog Match"
+                            )
+                        )
+                    }
+            }
+            val inMemoryPool = buildList {
+                addAll(vseeCatalogCardsFlow.value)
+                addAll(current.cards)
+            }
+            inMemoryPool
+                .asSequence()
+                .filter { card -> if (mediaType == "movie") !card.isShow else card.isShow }
+                .filter { card -> !hideCam || !card.isCamRelease }
+                .filter { card ->
+                    trimmed.isBlank() || card.title.contains(trimmed, ignoreCase = true)
+                }
+                .take(MetadataRepository.DEFAULT_DISCOVER_LIMIT)
+                .forEach { card ->
+                    localMatches.putIfAbsent(
+                        card.key,
+                        card.toFullCatalogDiscoverItem().copy(
+                            categoryTag = category.label,
+                            sourceReason = "Cached Catalog Match"
+                        )
+                    )
+                }
+
+            val localFiltered = EmberCardFilterEngine.filterDiscoverItems(
+                items = localMatches.values.toList(),
+                query = trimmed,
+                filters = filters,
+                watchedKeys = current.watchedMediaKeys(),
+                watchlistedKeys = current.allWatchlistMediaKeys(),
+                serviceCacheByKey = current.serviceEnrichmentByKey,
+                episodeAirDatesByShowKey = current.episodeAirDatesByShowKey
+            ).take(MetadataRepository.DEFAULT_DISCOVER_LIMIT)
+
+            if (localFiltered.isNotEmpty()) {
+                _uiState.update { st ->
+                    if (st.discoverCategory != category || st.discoverQuery.trim() != trimmed) st
+                    else st.copy(curatedSupplementItems = localFiltered)
+                }
+            }
+
+            // Phase 2: Supplement from TMDB (up to initial 50-title cap)
+            if (!current.isTmdbConfigured) return@launch
+            val existingCount = current.discoverItems.size.coerceAtMost(MetadataRepository.DEFAULT_DISCOVER_LIMIT)
+            val neededForCap = (MetadataRepository.DEFAULT_DISCOVER_LIMIT - localFiltered.size).coerceAtLeast(15)
+            val (tmdbSupplement, tmdbHasMore) = runCatching {
+                metadataRepo.fetchCuratedTmdbSupplement(
+                    category = category,
+                    mediaType = mediaType,
+                    query = trimmed,
+                    filters = filters,
+                    hideCam = hideCam,
+                    startPage = 1,
+                    limit = neededForCap.coerceAtMost(MetadataRepository.DEFAULT_DISCOVER_LIMIT),
+                    todayIso = todayIso
+                )
+            }.getOrDefault(emptyList<CuratedDiscoverItem>() to false)
+
+            val englishSupplement = metadataRepo.filterEnglishAudioItems(
+                items = tmdbSupplement,
+                caller = "curatedSupplement(${category.name},media=$mediaType)"
+            )
+            val combined = LinkedHashMap<String, CuratedDiscoverItem>()
+            localFiltered.forEach { combined.putIfAbsent(it.card.key, it) }
+            englishSupplement.forEach { item ->
+                if (combined.size < MetadataRepository.DEFAULT_DISCOVER_LIMIT) {
+                    combined.putIfAbsent(item.card.key, item)
+                }
+            }
+            val finalSupplement = mergeRoomMilestones(combined.values.toList())
+            val discoverCacheKey = "${category.name}|$mediaType"
+            curatedNextPageByKey[discoverCacheKey] = 3
+            _uiState.update { st ->
+                if (st.discoverCategory != category || st.discoverQuery.trim() != trimmed) st
+                else st.copy(
+                    curatedSupplementItems = finalSupplement,
+                    curatedHasMore = tmdbHasMore || st.curatedHasMore || existingCount >= MetadataRepository.DEFAULT_DISCOVER_LIMIT
+                )
+            }
+        }
+    }
+
+    /**
+     * Appends the next chunk of 30 titles to the active curated Discover list from TMDB.
+     */
+    fun loadMoreCuratedDiscover(incrementCount: Int = MetadataRepository.CURATED_LOAD_MORE_CHUNK) {
+        val state = _uiState.value
+        val category = state.discoverCategory
+        if (category == DiscoverCategory.FULL_CATALOG) {
+            loadMoreFullCatalog(incrementCount)
+            return
+        }
+        if (state.isCuratedLoadingMore || !state.curatedHasMore || !state.isTmdbConfigured) return
+        val mediaType = state.activeMediaTypeKey
+        val filters = state.discoverFilters
+        val query = state.discoverQuery.trim()
+        val cacheKey = "${category.name}|$mediaType"
+        val startPage = curatedNextPageByKey[cacheKey] ?: 4
+        val safeIncrement = incrementCount.coerceAtLeast(1)
+
+        _uiState.update { it.copy(isCuratedLoadingMore = true) }
+        viewModelScope.launch {
+            try {
+                val (fetched, hasMore) = runCatching {
+                    metadataRepo.fetchCuratedTmdbSupplement(
+                        category = category,
+                        mediaType = mediaType,
+                        query = query,
+                        filters = filters,
+                        hideCam = filters.hideCam,
+                        startPage = startPage,
+                        limit = safeIncrement,
+                        todayIso = WatchProgressRepository.todayIsoDate()
+                    )
+                }.getOrDefault(emptyList<CuratedDiscoverItem>() to false)
+
+                val englishOnly = metadataRepo.filterEnglishAudioItems(
+                    items = fetched,
+                    caller = "loadMoreCuratedDiscover(${category.name},media=$mediaType,p=$startPage)"
+                )
+                val kidsActive = _uiState.value.isKidsModeActive
+                val filtered = if (kidsActive) {
+                    englishOnly.filter { item ->
+                        KidsContentFilter.isAllowedForKids(
+                            certification = item.mpaaRating,
+                            genres = item.card.genres
+                        )
+                    }
+                } else {
+                    englishOnly
+                }
+                val withMilestones = mergeRoomMilestones(filtered)
+                curatedNextPageByKey[cacheKey] = startPage + 2
+
+                _uiState.update { cur ->
+                    if (cur.discoverCategory != category || cur.activeMediaTypeKey != mediaType) {
+                        cur.copy(isCuratedLoadingMore = false)
+                    } else {
+                        val existingKeys = cur.discoverItems.map { it.card.key }.toHashSet()
+                        val uniqueToAppend = withMilestones
+                            .filter { it.card.key !in existingKeys }
+                            .take(safeIncrement)
+                        val updatedDiscover = cur.discoverItems + uniqueToAppend
+                        discoverCategoryCache[cacheKey] = updatedDiscover
+                        cur.copy(
+                            discoverItems = updatedDiscover,
+                            curatedHasMore = hasMore && uniqueToAppend.isNotEmpty(),
+                            isCuratedLoadingMore = false
+                        )
+                    }
+                }
+            } finally {
+                _uiState.update { it.copy(isCuratedLoadingMore = false) }
+            }
+        }
     }
 
     /**
@@ -10319,6 +10632,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (typeChanged || updated.hideCam != prevHideCam) {
             loadDiscoverItems()
+        } else if (adjustedCategory != DiscoverCategory.FULL_CATALOG) {
+            triggerCuratedLocalAndTmdbSupplement(
+                query = _uiState.value.discoverQuery,
+                debounceMs = 80L
+            )
         }
     }
 
@@ -10634,20 +10952,35 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     withRoomMilestones
                 }
+                val cappedDiscoverItems = if (category == DiscoverCategory.FULL_CATALOG) {
+                    finalDiscoverItems
+                } else {
+                    finalDiscoverItems.take(MetadataRepository.DEFAULT_DISCOVER_LIMIT)
+                }
+                curatedNextPageByKey[discoverCacheKey] = 4
                 _uiState.update { cur ->
                     cur.copy(
-                        discoverItems = finalDiscoverItems,
+                        discoverItems = cappedDiscoverItems,
+                        curatedSupplementItems = emptyList(),
+                        curatedHasMore = cur.isTmdbConfigured && category != DiscoverCategory.FULL_CATALOG,
+                        isCuratedLoadingMore = false,
                         activeSeasonalHoliday = activeHoliday,
                         isDiscoverLoading = false,
-                        discoverError = if (finalDiscoverItems.isEmpty() && !cur.isTmdbConfigured) {
+                        discoverError = if (cappedDiscoverItems.isEmpty() && !cur.isTmdbConfigured) {
                             "Add TMDB_API_KEY in AI Studio Secrets to populate live Discover catalogs."
                         } else null
                     )
                 }
-                finalDiscoverItems.firstOrNull()?.let { onDiscoverItemFocused(it) }
-                if (hasActiveStreamingServiceFilter() && finalDiscoverItems.isNotEmpty()) {
+                cappedDiscoverItems.firstOrNull()?.let { onDiscoverItemFocused(it) }
+                if (_uiState.value.discoverQuery.isNotBlank() || _uiState.value.discoverFilters.advancedFilterCount > 0) {
+                    triggerCuratedLocalAndTmdbSupplement(
+                        query = _uiState.value.discoverQuery,
+                        debounceMs = 60L
+                    )
+                }
+                if (hasActiveStreamingServiceFilter() && cappedDiscoverItems.isNotEmpty()) {
                     hydrateMissingStreamingServicesForActiveLists(
-                        extraCards = finalDiscoverItems.map { it.card }
+                        extraCards = cappedDiscoverItems.map { it.card }
                     )
                 }
 
@@ -10809,16 +11142,66 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.getOrNull()
 
-            val enrichment = cachedEnrichment ?: run {
+            val effectiveEpisode = if (
+                card.isShow &&
+                summary != null &&
+                !summary.isCaughtUp &&
+                summary.currentSeasonNumber > 0 &&
+                summary.currentEpisodeNumber > 0
+            ) {
+                FocusedEpisodeContext(
+                    seasonNumber = summary.currentSeasonNumber,
+                    episodeNumber = summary.currentEpisodeNumber,
+                    episodeName = "",
+                    episodeOverview = "",
+                    airDateIso = "",
+                    runtimeMinutes = 0
+                )
+            } else null
+
+            val roomEpisode = if (effectiveEpisode != null) {
+                runCatching {
+                    watchProgressRepo.getEpisode(
+                        showMediaKey = mediaKey,
+                        seasonNumber = effectiveEpisode.seasonNumber,
+                        episodeNumber = effectiveEpisode.episodeNumber
+                    )
+                }.getOrNull()
+            } else null
+
+            val epCacheKey = effectiveEpisode?.let { "${card.key}_s${it.seasonNumber}_e${it.episodeNumber}" }
+            val existingCached = epCacheKey?.let { heroMetadataCache[it] } ?: cachedEnrichment
+            val needsEpisodeFetch = effectiveEpisode != null &&
+                roomEpisode?.overview.isNullOrBlank() &&
+                (existingCached == null ||
+                    existingCached.episodeSeasonNumber != effectiveEpisode.seasonNumber ||
+                    existingCached.episodeNumber != effectiveEpisode.episodeNumber ||
+                    existingCached.episodeOverview.isBlank())
+
+            val enrichment = if (existingCached != null && !needsEpisodeFetch) {
+                existingCached
+            } else {
                 val fetched = runCatching {
                     metadataRepo.fetchHeroMetadataEnrichment(
                         tmdbId = card.tmdbId,
                         isShow = card.isShow,
-                        fallbackImdbId = item.imdbId.ifBlank { card.imdbId.orEmpty() }
+                        fallbackImdbId = item.imdbId.ifBlank { card.imdbId.orEmpty() },
+                        targetSeasonNumber = effectiveEpisode?.seasonNumber ?: 0,
+                        targetEpisodeNumber = effectiveEpisode?.episodeNumber ?: 0
                     )
                 }.getOrNull()
                 if (fetched != null) {
-                    heroMetadataCache[card.key] = fetched
+                    heroMetadataCache[card.key] = fetched.copy(
+                        episodeSeasonNumber = 0,
+                        episodeNumber = 0,
+                        episodeName = "",
+                        episodeOverview = "",
+                        episodeRuntimeMinutes = 0,
+                        episodeAirDateIso = ""
+                    )
+                    if (epCacheKey != null) {
+                        heroMetadataCache[epCacheKey] = fetched
+                    }
                     recordServiceEnrichment(
                         cardKey = card.key,
                         mediaKey = mediaKey,
@@ -10828,15 +11211,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         usStreamingServices = fetched.usStreamingServices
                     )
                 }
-                fetched
+                fetched ?: existingCached
             }
 
             val updatedHero = buildFocusedHeroModel(
                 card = card,
                 focusKey = focusKey,
-                focusedEpisode = null,
+                focusedEpisode = effectiveEpisode,
                 summary = summary,
-                episodeEntity = null,
+                episodeEntity = roomEpisode,
                 enrichment = enrichment,
                 fallbackDetail = null,
                 fallbackMovieFraction = if (!card.isShow) (_uiState.value.movieProgressMap[mediaKey] ?: 0f) else 0f,

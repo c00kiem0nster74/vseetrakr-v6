@@ -421,6 +421,7 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
             )
         )
 
+        var configureOpened = false
         composeRule.setContent {
             VSeeTrakrTheme(darkTheme = true) {
                 EmberHomeScreen(
@@ -431,7 +432,8 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
                     onRefresh = {},
                     onLoadMore = {},
                     onOpenTitle = {},
-                    onShowMessage = {}
+                    onShowMessage = {},
+                    onOpenConfigureHomeWatchlists = { configureOpened = true }
                 )
             }
         }
@@ -441,7 +443,8 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
         assertEquals(0, composeRule.onAllNodesWithTag("home_continue_watching_helper_text").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText(CONTINUE_WATCHING_HELPER_TEXT).fetchSemanticsNodes().size)
 
-        // Clicking Watchlist chip displays helper text inside popup WITHOUT redundant selection chip or Manage chip
+        // Clicking Watchlist chip displays helper text inside popup WITHOUT redundant selection chip,
+        // and includes the MANAGE chip wired to Configure Lists.
         composeRule.onNodeWithTag("home_watchlist_dropdown_trigger").performClick()
         composeRule.waitForIdle()
 
@@ -449,8 +452,9 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
         composeRule.onNodeWithTag("home_continue_watching_helper_text").assertIsDisplayed()
         composeRule.onNodeWithText(CONTINUE_WATCHING_HELPER_TEXT).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("home_rail_pill_continue_watching").fetchSemanticsNodes().size)
-        assertEquals(0, composeRule.onAllNodesWithTag("select_list_manage_chip").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText("My Favorites").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("select_list_manage_chip").assertIsDisplayed().performClick()
+        assertTrue(configureOpened)
     }
 
     // 5. Lists Screen (User Lists ONLY + Manage Chip)

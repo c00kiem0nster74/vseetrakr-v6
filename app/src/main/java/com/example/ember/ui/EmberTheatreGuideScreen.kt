@@ -188,6 +188,7 @@ fun EmberTheatreGuideScreen(
             val matchesWatched = when (f.effectiveWatchedFilter) {
                 com.example.ember.WatchedFilterMode.HIDE_WATCHED -> !isWatched
                 com.example.ember.WatchedFilterMode.SHOW_ONLY_WATCHED -> isWatched
+                com.example.ember.WatchedFilterMode.DIM_WATCHED,
                 com.example.ember.WatchedFilterMode.SHOW_WATCHED -> true
             }
             matchesSegment && matchesQuery && matchesGenre && matchesRating && matchesCamRule && matchesWatched

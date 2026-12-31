@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,6 +54,7 @@ import com.example.ember.MaturityRatingTier
 import com.example.ember.StreamingServiceCatalog
 import com.example.ember.TraktGenreGridSpec
 import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.tvLongPressOk
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIcons
 import com.example.ui.theme.TrakrStyle
@@ -118,10 +120,18 @@ internal fun StreamingServicesFilterSectionCard(
     selectedServices: List<String>,
     onToggleService: (String) -> Unit,
     onClear: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    excludedServices: List<String> = emptyList(),
+    onToggleExcludeService: (String) -> Unit = {}
 ) {
-    val isActive = selectedServices.isNotEmpty()
-    val statusBadgeText = if (isActive) "${selectedServices.size} Selected" else "All Services"
+    val isActive = selectedServices.isNotEmpty() || excludedServices.isNotEmpty()
+    val statusBadgeText = when {
+        selectedServices.isNotEmpty() && excludedServices.isNotEmpty() ->
+            "${selectedServices.size} Inc • ${excludedServices.size} Exc"
+        selectedServices.isNotEmpty() -> "${selectedServices.size} Selected"
+        excludedServices.isNotEmpty() -> "${excludedServices.size} Excluded"
+        else -> "All Services"
+    }
     var isExpanded by remember { mutableStateOf(false) }
 
     Surface(
@@ -156,6 +166,12 @@ internal fun StreamingServicesFilterSectionCard(
             )
 
             if (isExpanded) {
+                Text(
+                    text = "OK to include • Hold OK to exclude",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("streaming_services_exclude_hint")
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -171,19 +187,25 @@ internal fun StreamingServicesFilterSectionCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val leftSelected = isMajorServiceSelected(leftService, selectedServices)
+                            val leftExcluded = isMajorServiceSelected(leftService, excludedServices)
                             DrawerFilterGridTile(
                                 label = leftService,
                                 selected = leftSelected,
+                                excluded = leftExcluded,
                                 testTag = "trakt_filter_service_${StreamingServiceCatalog.slugFor(leftService)}",
                                 onClick = { onToggleService(leftService) },
+                                onLongPress = { onToggleExcludeService(leftService) },
                                 modifier = Modifier.weight(1f)
                             )
                             val rightSelected = isMajorServiceSelected(rightService, selectedServices)
+                            val rightExcluded = isMajorServiceSelected(rightService, excludedServices)
                             DrawerFilterGridTile(
                                 label = rightService,
                                 selected = rightSelected,
+                                excluded = rightExcluded,
                                 testTag = "trakt_filter_service_${StreamingServiceCatalog.slugFor(rightService)}",
                                 onClick = { onToggleService(rightService) },
+                                onLongPress = { onToggleExcludeService(rightService) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -241,10 +263,18 @@ internal fun GenresFilterSectionCard(
     onToggleGenre: (String) -> Unit,
     onMatchAllChange: (Boolean) -> Unit,
     onClear: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    excludedGenres: List<String> = emptyList(),
+    onToggleExcludeGenre: (String) -> Unit = {}
 ) {
-    val isActive = selectedGenres.isNotEmpty()
-    val statusBadgeText = if (isActive) "${selectedGenres.size} Selected" else "All Genres"
+    val isActive = selectedGenres.isNotEmpty() || excludedGenres.isNotEmpty()
+    val statusBadgeText = when {
+        selectedGenres.isNotEmpty() && excludedGenres.isNotEmpty() ->
+            "${selectedGenres.size} Inc • ${excludedGenres.size} Exc"
+        selectedGenres.isNotEmpty() -> "${selectedGenres.size} Selected"
+        excludedGenres.isNotEmpty() -> "${excludedGenres.size} Excluded"
+        else -> "All Genres"
+    }
     var isExpanded by remember { mutableStateOf(false) }
 
     Surface(
@@ -279,6 +309,12 @@ internal fun GenresFilterSectionCard(
             )
 
             if (isExpanded) {
+                Text(
+                    text = "OK to include • Hold OK to exclude",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("genres_exclude_hint")
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -294,19 +330,25 @@ internal fun GenresFilterSectionCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val leftSelected = isUnifiedGenreSelected(leftGenre, selectedGenres)
+                            val leftExcluded = isUnifiedGenreSelected(leftGenre, excludedGenres)
                             DrawerFilterGridTile(
                                 label = leftGenre,
                                 selected = leftSelected,
+                                excluded = leftExcluded,
                                 testTag = "genre_grid_btn_${TraktGenreGridSpec.tagSlugFor(leftGenre)}",
                                 onClick = { onToggleGenre(leftGenre) },
+                                onLongPress = { onToggleExcludeGenre(leftGenre) },
                                 modifier = Modifier.weight(1f)
                             )
                             val rightSelected = isUnifiedGenreSelected(rightGenre, selectedGenres)
+                            val rightExcluded = isUnifiedGenreSelected(rightGenre, excludedGenres)
                             DrawerFilterGridTile(
                                 label = rightGenre,
                                 selected = rightSelected,
+                                excluded = rightExcluded,
                                 testTag = "genre_grid_btn_${TraktGenreGridSpec.tagSlugFor(rightGenre)}",
                                 onClick = { onToggleGenre(rightGenre) },
+                                onLongPress = { onToggleExcludeGenre(rightGenre) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -676,12 +718,14 @@ private fun CollapsibleFilterSectionHeaderRow(
             }
 
             if (isActive) {
+                val clearShape = RoundedCornerShape(8.dp)
                 TextButton(
                     onClick = onClear,
+                    shape = clearShape,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     modifier = Modifier
                         .heightIn(min = 30.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp), focusScale = 1.0f)
+                        .tvSelectionOutline(shape = clearShape, focusScale = 1.0f)
                         .testTag(clearTestTag)
                 ) {
                     Text(
@@ -706,67 +750,71 @@ private fun FilterSectionHeaderRow(
     clearTestTag: String,
     onClear: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Surface(
-                color = if (isActive) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-                } else {
-                    MaterialTheme.colorScheme.surface
-                },
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(
-                    width = 1.dp,
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
                     color = if (isActive) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
                     } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                    }
-                ),
-                modifier = Modifier
-                    .semantics(mergeDescendants = true) {}
-                    .testTag(badgeTestTag)
-            ) {
-                Text(
-                    text = statusBadgeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-            TextButton(
-                onClick = onClear,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier
-                    .heightIn(min = 30.dp)
-                    .tvSelectionOutline(shape = RoundedCornerShape(8.dp), focusScale = 1.0f)
-                    .testTag(clearTestTag)
-            ) {
-                Text(
-                    text = clearLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                        MaterialTheme.colorScheme.surface
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag(badgeTestTag)
+                ) {
+                    Text(
+                        text = statusBadgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+                val clearShape = RoundedCornerShape(8.dp)
+                TextButton(
+                    onClick = onClear,
+                    shape = clearShape,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .heightIn(min = 30.dp)
+                        .tvSelectionOutline(shape = clearShape, focusScale = 1.0f)
+                        .testTag(clearTestTag)
+                ) {
+                    Text(
+                        text = clearLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -778,57 +826,81 @@ private fun DrawerFilterGridTile(
     selected: Boolean,
     testTag: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    excluded: Boolean = false,
+    onLongPress: (() -> Unit)? = null
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = TrakrStyle.ChipShape
+    val excludeRed = Color(0xFFEF4444)
 
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = shape,
-        color = when {
-            selected -> MaterialTheme.colorScheme.primary
-            focused -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            else -> MaterialTheme.colorScheme.surface
-        },
-        border = BorderStroke(
-            width = if (selected || focused) 1.5.dp else 1.dp,
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = onClick,
+            interactionSource = interaction,
+            shape = shape,
             color = when {
-                focused -> Color.Transparent
+                excluded -> excludeRed.copy(alpha = 0.24f)
                 selected -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-            }
-        ),
-        modifier = modifier
-            .height(36.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (selected) {
-                Icon(
-                    imageVector = TrakrIcons.Check,
-                    contentDescription = "$label selected",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(14.dp)
+                focused -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                else -> MaterialTheme.colorScheme.surface
+            },
+            border = BorderStroke(
+                width = if (selected || excluded || focused) 1.5.dp else 1.dp,
+                color = when {
+                    focused -> Color.Transparent
+                    excluded -> excludeRed
+                    selected -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                }
+            ),
+            modifier = modifier
+                .height(36.dp)
+                .then(
+                    if (onLongPress != null) Modifier.tvLongPressOk(onLongPressOk = onLongPress)
+                    else Modifier
                 )
+                .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
+                .testTag(testTag)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        textDecoration = if (excluded) TextDecoration.LineThrough else TextDecoration.None
+                    ),
+                    fontWeight = if (selected || excluded || focused) FontWeight.Bold else FontWeight.Medium,
+                    color = when {
+                        excluded -> Color(0xFFFCA5A5)
+                        selected -> MaterialTheme.colorScheme.onPrimary
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                when {
+                    excluded -> Icon(
+                        imageVector = TrakrIcons.Clear,
+                        contentDescription = "$label excluded",
+                        tint = excludeRed,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    selected -> Icon(
+                        imageVector = TrakrIcons.Check,
+                        contentDescription = "$label selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
     }
@@ -846,28 +918,30 @@ private fun FilterInlineSegmentPill(
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(50)
 
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = shape,
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        modifier = modifier
-            .heightIn(min = 30.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
-            .testTag(testTag)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = onClick,
+            interactionSource = interaction,
+            shape = shape,
+            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+            modifier = modifier
+                .heightIn(min = 30.dp)
+                .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
+                .testTag(testTag)
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

@@ -227,10 +227,17 @@ fun EmberWatchlistsSplitScreen(
     onAutoRefreshLists: () -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
     @Suppress("UNUSED_PARAMETER") optionalSmartListsSeam: List<SmartFilterList> = emptyList(),
+    onContinueWatchingFocused: (com.example.ember.ContinueWatchingRailItem) -> Unit = { onCardFocused(it.card) },
+    onSetPersonalRating: (EmberCard, Int?) -> Unit = { _, _ -> },
+    onOpenWatchlistPickerForCard: ((EmberCard) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
+    var ratingTargetCard by remember { mutableStateOf<EmberCard?>(null) }
+    val filterButtonFocusRequester = rememberAttachedFocusRequester()
+    var wasFiltersDrawerOpen by remember { mutableStateOf(state.showTraktFiltersDrawer) }
+    var recentLongPressGuard by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
     val activeMediaTypeKey = if (
         state.activeMediaType == com.example.model.MediaType.MOVIE ||
@@ -300,7 +307,8 @@ fun EmberWatchlistsSplitScreen(
         scopedFilters,
         watchedKeys,
         watchlistKeys,
-        state.serviceEnrichmentByKey
+        state.serviceEnrichmentByKey,
+        state.episodeAirDatesByShowKey
     ) {
         val rawCards = activeUserList?.cards.orEmpty()
         if (rawCards.isEmpty()) emptyList()
@@ -311,7 +319,8 @@ fun EmberWatchlistsSplitScreen(
             watchedKeys = watchedKeys,
             watchlistedKeys = watchlistKeys,
             todayIso = com.example.ember.TraktFilterOptions.todayIsoDate(),
-            serviceCacheByKey = state.serviceEnrichmentByKey
+            serviceCacheByKey = state.serviceEnrichmentByKey,
+            episodeAirDatesByShowKey = state.episodeAirDatesByShowKey
         )
     }
 
@@ -339,15 +348,24 @@ fun EmberWatchlistsSplitScreen(
         }
     }
 
+    // Restore focus to FILTER button when exiting the Filters drawer
+    LaunchedEffect(state.showTraktFiltersDrawer) {
+        if (wasFiltersDrawerOpen && !state.showTraktFiltersDrawer) {
+            filterButtonFocusRequester.safeRequestFocusAfterFrame()
+        }
+        wasFiltersDrawerOpen = state.showTraktFiltersDrawer
+    }
+
     val activeFocusedKey = state.focusedHomeHero?.cardKey ?: state.focusedHomeCard?.key
     val isFocusedInList = activeFocusedKey != null && activeFocusedKey in activeCardKeys
     LaunchedEffect(activeUserList?.id, firstCard?.key, isFocusedInList, activeReturnTarget?.token) {
         if (activeReturnTarget == null && !isFocusedInList && firstCard != null) {
-            onCardFocused(firstCard)
+            val matchedCw = if (firstCard.isShow) continueWatchingByCardKey[firstCard.key] else null
+            if (matchedCw != null) onContinueWatchingFocused(matchedCw) else onCardFocused(firstCard)
         }
     }
 
-    // Restore return focus to the previously opened card if returning from detail
+    // Restore return focus to the previously opened/long-pressed card (or next visible card if removed)
     LaunchedEffect(activeReturnTarget?.token, filteredCards.size) {
         val target = activeReturnTarget ?: return@LaunchedEffect
         val keys = filteredCards.map { it.key }
@@ -364,14 +382,55 @@ fun EmberWatchlistsSplitScreen(
         )
         if (resolvedIdx >= 0 && resolvedIdx < filteredCards.size) {
             val resolvedCard = filteredCards[resolvedIdx]
-            onCardFocused(resolvedCard)
+            val matchedCw = if (resolvedCard.isShow) continueWatchingByCardKey[resolvedCard.key] else null
+            if (matchedCw != null) onContinueWatchingFocused(matchedCw) else onCardFocused(resolvedCard)
             runCatching { gridState.scrollToItem(resolvedIdx) }
             val focused = requestAttachedFocusForKey(
                 key = resolvedCard.key,
                 requesters = cardFocusRequesters,
                 maxFrames = 8
             )
-            if (focused) onConsumeReturnTarget()
+            if (focused) {
+                if (target.preferNextOnRemoval) {
+                    recentLongPressGuard = target.cardKey to prevIdx
+                }
+                onConsumeReturnTarget()
+            }
+        }
+    }
+
+    // Async removal guard: if a long-press OK action removes/hides the selected card shortly after
+    // closing the menu, restore focus cleanly to the next visible poster.
+    LaunchedEffect(recentLongPressGuard, filteredCards) {
+        val guard = recentLongPressGuard ?: return@LaunchedEffect
+        val keys = filteredCards.map { it.key }
+        if (guard.first !in keys) {
+            recentLongPressGuard = null
+            if (keys.isNotEmpty()) {
+                val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
+                    cardKeys = keys,
+                    targetCardKey = guard.first,
+                    previousIndex = guard.second,
+                    preferNextOnRemoval = true
+                )
+                if (resolvedIdx >= 0 && resolvedIdx < filteredCards.size) {
+                    val resolvedCard = filteredCards[resolvedIdx]
+                    val matchedCw = if (resolvedCard.isShow) continueWatchingByCardKey[resolvedCard.key] else null
+                    if (matchedCw != null) onContinueWatchingFocused(matchedCw) else onCardFocused(resolvedCard)
+                    runCatching { gridState.scrollToItem(resolvedIdx) }
+                    requestAttachedFocusForKey(
+                        key = resolvedCard.key,
+                        requesters = cardFocusRequesters,
+                        maxFrames = 8
+                    )
+                }
+            }
+        }
+    }
+    LaunchedEffect(recentLongPressGuard) {
+        if (recentLongPressGuard != null) {
+            kotlinx.coroutines.delay(2_000L)
+            recentLongPressGuard = null
         }
     }
 
@@ -391,13 +450,17 @@ fun EmberWatchlistsSplitScreen(
         resolvedHeroCard,
         state.movieProgressMap,
         state.movieWatchedMap,
-        state.unwatchedEpisodeCounts
+        state.unwatchedEpisodeCounts,
+        state.personalRatings,
+        watchedKeys,
+        continueWatchingByCardKey
     ) {
         val matchingFocusedHero = state.focusedHomeHero?.takeIf { hero ->
             resolvedHeroCard != null && hero.cardKey == resolvedHeroCard.key
         }
         matchingFocusedHero ?: resolvedHeroCard?.let { card ->
             val mediaKey = card.toProgressMediaKey()
+            val matchedCw = if (card.isShow) continueWatchingByCardKey[card.key] else null
             val summary = state.focusedHomeWatchSummary?.takeIf { state.focusedHomeCard?.key == card.key }
             val movieFraction = if (!card.isShow) {
                 if (state.movieWatchedMap[mediaKey] == true) 1f
@@ -412,6 +475,11 @@ fun EmberWatchlistsSplitScreen(
                 yearDisplay = card.year?.toString().orEmpty(),
                 contentRating = card.rated.orEmpty(),
                 imdbRating = card.imdb?.takeIf { it > 0.0 }?.let { String.format(Locale.US, "%.1f", it) }.orEmpty(),
+                episodeCode = if (matchedCw != null && (matchedCw.episodeNumber ?: 0) > 0) {
+                    EpisodeCodeFormatter.format(matchedCw.seasonNumber ?: 1, matchedCw.episodeNumber ?: 1)
+                } else "",
+                episodeName = matchedCw?.episodeTitle?.trim().orEmpty(),
+                description = matchedCw?.episodeOverview?.trim().orEmpty(),
                 runtimeDisplay = if (card.isShow) {
                     MetadataRepository.formatRuntimeCompact(card.runtime ?: 0)
                 } else {
@@ -424,7 +492,11 @@ fun EmberWatchlistsSplitScreen(
                 progressPercent = pct,
                 progressFraction = fraction,
                 posterUrl = card.posterAt(342),
-                focusMode = if (card.isShow) FocusedMediaFocusMode.TOP_LEVEL_SHOW else FocusedMediaFocusMode.MOVIE,
+                focusMode = when {
+                    !card.isShow -> FocusedMediaFocusMode.MOVIE
+                    matchedCw != null && (matchedCw.episodeNumber ?: 0) > 0 -> FocusedMediaFocusMode.SPECIFIC_EPISODE
+                    else -> FocusedMediaFocusMode.TOP_LEVEL_SHOW
+                },
                 originatingService = card.originatingService(),
                 genres = card.genres,
                 airedSeasonsCount = if (card.isShow) (card.seasons ?: 0) else 0,
@@ -437,7 +509,9 @@ fun EmberWatchlistsSplitScreen(
                     isShow = card.isShow,
                     availableOnVseeBox = card.availableOnVseeBox,
                     catalogStatus = card.catalogStatus
-                )
+                ),
+                personalRating = state.personalRatings[mediaKey] ?: state.personalRatings[card.key],
+                isWatched = mediaKey in watchedKeys || card.key in watchedKeys
             )
         }
     }
@@ -518,6 +592,15 @@ fun EmberWatchlistsSplitScreen(
                     )
                 }
 
+                val heroCardInWatchlist = resolvedHeroCard != null && (
+                    resolvedHeroCard.toProgressMediaKey() in watchlistKeys ||
+                        resolvedHeroCard.key in watchlistKeys
+                    )
+                val heroCardPersonalRating = resolvedHeroCard?.let { card ->
+                    state.personalRatings[card.toProgressMediaKey()]
+                        ?: state.personalRatings[card.key]
+                }
+
                 HomeSplitControlsPanel(
                     watchlistDropdownOptions = dropdownOptions.ifEmpty {
                         listOf(TrakrDropdownOption(id = "empty_user_lists", label = "No Lists Enabled"))
@@ -529,8 +612,9 @@ fun EmberWatchlistsSplitScreen(
                         if (chosen.id != "empty_user_lists") {
                             selectedUserListId = chosen.id
                             onSelectUserList(chosen.id)
-                            enabledUserLists.firstOrNull { it.id == chosen.id }?.cards?.firstOrNull()?.let {
-                                onCardFocused(it)
+                            enabledUserLists.firstOrNull { it.id == chosen.id }?.cards?.firstOrNull()?.let { first ->
+                                val cw = if (first.isShow) continueWatchingByCardKey[first.key] else null
+                                if (cw != null) onContinueWatchingFocused(cw) else onCardFocused(first)
                             }
                         }
                     },
@@ -564,6 +648,18 @@ fun EmberWatchlistsSplitScreen(
                     manageChipTestTag = "lists_select_list_manage_chip",
                     searchPlaceholder = "Search your lists",
                     searchVoicePrompt = "Say a title to filter your list",
+                    filterButtonFocusRequester = filterButtonFocusRequester,
+                    focusedCardInWatchlist = heroCardInWatchlist,
+                    focusedCardPersonalRating = heroCardPersonalRating,
+                    hasFocusedCard = resolvedHeroCard != null,
+                    onOpenWatchlistPickerForFocused = {
+                        resolvedHeroCard?.let { card ->
+                            onOpenWatchlistPickerForCard?.invoke(card)
+                        }
+                    },
+                    onOpenRateForFocused = {
+                        resolvedHeroCard?.let { ratingTargetCard = it }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -694,6 +790,8 @@ fun EmberWatchlistsSplitScreen(
                             }
                         )
                         val activeListId = activeUserList?.id.orEmpty()
+                        val dimWatchedPosters =
+                            scopedFilters.effectiveWatchedFilter == com.example.ember.WatchedFilterMode.DIM_WATCHED
 
                         LazyVerticalGrid(
                             state = gridState,
@@ -704,7 +802,19 @@ fun EmberWatchlistsSplitScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusGroup()
-                                .tvLongPressUpToMenu(targetFocusRequester = watchlistDropdownFocusRequester)
+                                .tvLongPressUpToMenu {
+                                    coroutineScope.launch {
+                                        runCatching { gridState.scrollToItem(0) }
+                                        val topCard = filteredCards.firstOrNull() ?: return@launch
+                                        val cw = if (topCard.isShow) continueWatchingByCardKey[topCard.key] else null
+                                        if (cw != null) onContinueWatchingFocused(cw) else onCardFocused(topCard)
+                                        requestAttachedFocusForKey(
+                                            key = topCard.key,
+                                            requesters = cardFocusRequesters,
+                                            maxFrames = 8
+                                        )
+                                    }
+                                }
                                 .testTag("lists_poster_grid")
                         ) {
                             items(
@@ -748,10 +858,16 @@ fun EmberWatchlistsSplitScreen(
                                     isWatched = isCardWatched,
                                     isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys,
                                     nextEpisodeLabel = nextEp,
+                                    episodeName = matchedCw?.episodeTitle?.trim()?.takeIf { it.isNotBlank() },
                                     isCaughtUp = isCaughtUp,
                                     keyEpisodeBadge = keyEpBadge,
+                                    dimWatched = dimWatchedPosters,
                                     onFocused = {
-                                        onCardFocused(card)
+                                        if (card.isShow && matchedCw != null) {
+                                            onContinueWatchingFocused(matchedCw)
+                                        } else {
+                                            onCardFocused(card)
+                                        }
                                         coroutineScope.launch {
                                             pinFocusedPosterRowIfClipped(gridState, idx)
                                         }
@@ -766,6 +882,7 @@ fun EmberWatchlistsSplitScreen(
                                     },
                                     onLongPress = {
                                         lastOpenedCardIndex = idx
+                                        recentLongPressGuard = card.key to idx
                                         when {
                                             onLongPressCardWithContext != null ->
                                                 onLongPressCardWithContext(activeListId, idx, card)
@@ -780,5 +897,19 @@ fun EmberWatchlistsSplitScreen(
                 }
             }
         }
+    }
+
+    ratingTargetCard?.let { cardToRate ->
+        val currentScore = state.personalRatings[cardToRate.toProgressMediaKey()]
+            ?: state.personalRatings[cardToRate.key]
+        PersonalRatingPickerDialog(
+            title = cardToRate.title,
+            currentScore = currentScore,
+            onSelectRating = { score ->
+                onSetPersonalRating(cardToRate, score)
+                ratingTargetCard = null
+            },
+            onDismiss = { ratingTargetCard = null }
+        )
     }
 }

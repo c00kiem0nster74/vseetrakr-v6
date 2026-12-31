@@ -163,9 +163,9 @@ class SortFilterRatingReviewsTest {
     }
 
     @Test
-    fun defaultFilters_hideWatchedAndHideCam_withZeroBadgeCount() {
+    fun defaultFilters_dimWatchedAndHideCam_withZeroBadgeCount() {
         val defaults = EmberFilters(type = null)
-        assertEquals(WatchedFilterMode.HIDE_WATCHED, defaults.watchedFilter)
+        assertEquals(WatchedFilterMode.DIM_WATCHED, defaults.watchedFilter)
         assertEquals(CamFilterMode.HIDE_CAM, defaults.camFilter)
         assertTrue(defaults.hideCam)
         assertEquals(0, defaults.advancedFilterCount)
@@ -174,12 +174,19 @@ class SortFilterRatingReviewsTest {
         val camCard = card("11", "CAM Movie", quality = "CAM")
         val normalCard = card("12", "Normal Movie", quality = "4K")
 
-        val filtered = EmberCardFilterEngine.filterAndSort(
+        val filteredDefault = EmberCardFilterEngine.filterAndSort(
             cards = listOf(watchedCard, camCard, normalCard),
             filters = defaults,
             watchedKeys = setOf("movie_10")
         )
-        assertEquals(listOf("Normal Movie"), filtered.map { it.title })
+        assertEquals(listOf("Watched Movie", "Normal Movie"), filteredDefault.map { it.title })
+
+        val filteredHideWatched = EmberCardFilterEngine.filterAndSort(
+            cards = listOf(watchedCard, camCard, normalCard),
+            filters = defaults.withWatchedFilter(WatchedFilterMode.HIDE_WATCHED),
+            watchedKeys = setOf("movie_10")
+        )
+        assertEquals(listOf("Normal Movie"), filteredHideWatched.map { it.title })
     }
 
     @Test

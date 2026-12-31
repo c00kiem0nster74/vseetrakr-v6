@@ -76,6 +76,119 @@ import com.example.ember.UnifiedWatchlistSummary
 import com.example.ui.components.TvBackButton
 import com.example.ui.components.tvSelectionOutline
 
+internal const val MAX_WATCHLIST_NAME_LENGTH = 25
+
+internal data class ManageListOriginMeta(
+    val groupKey: String,
+    val groupTitle: String,
+    val pillLabel: String,
+    val sortOrder: Int,
+    val accentColor: Color
+)
+
+internal data class ManageListOriginGroup(
+    val key: String,
+    val title: String,
+    val accentColor: Color,
+    val lists: List<UnifiedWatchlistSummary>
+)
+
+internal fun resolveManageListOriginMeta(
+    list: UnifiedWatchlistSummary,
+    primaryColor: Color,
+    secondaryColor: Color
+): ManageListOriginMeta {
+    val src = list.source.trim().lowercase()
+    return when {
+        list.isCombined || src == com.example.ember.CombinedWatchlistDefinition.SOURCE_COMBINED ->
+            ManageListOriginMeta(
+                groupKey = "combined",
+                groupTitle = "Combined Lists",
+                pillLabel = "COMBINED",
+                sortOrder = 1,
+                accentColor = primaryColor
+            )
+        list.isVseeBoxList || src == "vseebox" || list.id.startsWith("vsee_list_") ->
+            ManageListOriginMeta(
+                groupKey = "vseebox",
+                groupTitle = "Watch on vSeeBox",
+                pillLabel = "VSEEBOX",
+                sortOrder = 3,
+                accentColor = Color(0xFF38BDF8)
+            )
+        src.startsWith("trakt") || list.id.startsWith("trakt_") ->
+            ManageListOriginMeta(
+                groupKey = "trakt",
+                groupTitle = "Trakt",
+                pillLabel = if (list.id == "trakt_watchlist") "TRAKT WATCHLIST" else "TRAKT",
+                sortOrder = 2,
+                accentColor = Color(0xFFEF4444)
+            )
+        src.contains("imdb") ->
+            ManageListOriginMeta(
+                groupKey = "imdb",
+                groupTitle = "IMDb Imports",
+                pillLabel = "IMDB IMPORT",
+                sortOrder = 4,
+                accentColor = Color(0xFFF5C518)
+            )
+        src.contains("letterboxd") ->
+            ManageListOriginMeta(
+                groupKey = "letterboxd",
+                groupTitle = "Letterboxd",
+                pillLabel = "LETTERBOXD",
+                sortOrder = 5,
+                accentColor = Color(0xFF10B981)
+            )
+        src.isBlank() || src == "local" || src == "user" || src == "personal" || src == "cloud" || src == "firestore" ->
+            ManageListOriginMeta(
+                groupKey = "local",
+                groupTitle = "Local Lists",
+                pillLabel = "LOCAL",
+                sortOrder = 0,
+                accentColor = primaryColor
+            )
+        else -> {
+            val badge = com.example.ember.CombinedWatchlistEngine.formatSourceOriginBadge(
+                source = list.source,
+                isVseeBoxList = list.isVseeBoxList,
+                watchlistId = list.id
+            ).uppercase()
+            ManageListOriginMeta(
+                groupKey = "imported",
+                groupTitle = "Imported Lists",
+                pillLabel = badge.ifBlank { "IMPORTED" },
+                sortOrder = 6,
+                accentColor = secondaryColor
+            )
+        }
+    }
+}
+
+internal fun groupManageListsByOrigin(
+    lists: List<UnifiedWatchlistSummary>,
+    primaryColor: Color = Color(0xFFA855F7),
+    secondaryColor: Color = Color(0xFF94A3B8)
+): List<ManageListOriginGroup> {
+    if (lists.isEmpty()) return emptyList()
+    val grouped = linkedMapOf<String, MutableList<Pair<ManageListOriginMeta, UnifiedWatchlistSummary>>>()
+    lists.forEach { list ->
+        val meta = resolveManageListOriginMeta(list, primaryColor, secondaryColor)
+        grouped.getOrPut(meta.groupKey) { mutableListOf() }.add(meta to list)
+    }
+    return grouped.values
+        .sortedBy { entries -> entries.first().first.sortOrder }
+        .map { entries ->
+            val firstMeta = entries.first().first
+            ManageListOriginGroup(
+                key = firstMeta.groupKey,
+                title = firstMeta.groupTitle,
+                accentColor = firstMeta.accentColor,
+                lists = entries.map { it.second }
+            )
+        }
+}
+
 /**
  * Full-screen Android TV Manage Lists overlay unifying:
  * - Manage Lists (view clean list names, quick export, safe delete with export prompt)
@@ -207,7 +320,7 @@ fun ManageListsOverlay(
             WatchlistNameSanitizer.clean(
                 state.importPreview?.suggestedListName.orEmpty(),
                 fallback = "Imported Watchlist"
-            )
+            ).take(MAX_WATCHLIST_NAME_LENGTH)
         )
     }
 
@@ -357,11 +470,11 @@ fun ManageListsOverlay(
                 when (activeTab) {
                     "add" -> ManageListsAddTab(
                         newListName = newListName,
-                        onNameChange = { newListName = it },
+                        onNameChange = { newListName = it.take(MAX_WATCHLIST_NAME_LENGTH) },
                         isCloudSignedIn = state.googleUser != null,
                         isTraktConnected = state.isTraktConnected,
                         onCreate = {
-                            val trimmed = newListName.trim()
+                            val trimmed = newListName.trim().take(MAX_WATCHLIST_NAME_LENGTH)
                             if (trimmed.isNotBlank()) {
                                 onCreateList(trimmed)
                                 newListName = ""
@@ -378,13 +491,13 @@ fun ManageListsOverlay(
                         rawPasteText = rawPasteText,
                         onRawPasteChange = { rawPasteText = it },
                         suggestedListName = suggestedListName,
-                        onSuggestedListNameChange = { suggestedListName = it },
+                        onSuggestedListNameChange = { suggestedListName = it.take(MAX_WATCHLIST_NAME_LENGTH) },
                         importIntoExisting = importIntoExisting,
                         onImportIntoExistingChange = { importIntoExisting = it },
                         selectedTargetWatchlistId = selectedTargetWatchlistId,
                         onSelectTargetWatchlistId = { selectedTargetWatchlistId = it },
                         newImportListName = newImportListName,
-                        onNewImportListNameChange = { newImportListName = it },
+                        onNewImportListNameChange = { newImportListName = it.take(MAX_WATCHLIST_NAME_LENGTH) },
                         onPreviewTrakt = onPreviewTrakt,
                         onPreviewVseeBox = onPreviewVseeBox,
                         onPreviewRawText = onPreviewRawText,
@@ -739,7 +852,7 @@ private fun CombineWatchlistsDialog(
         )
     }
     var saveAsName by remember(editingTarget?.id) {
-        mutableStateOf(editingTarget?.cleanName.orEmpty())
+        mutableStateOf(editingTarget?.cleanName.orEmpty().take(MAX_WATCHLIST_NAME_LENGTH))
     }
     var defaultSourceId by remember(editingTarget?.id, sourceLists) {
         mutableStateOf(
@@ -898,10 +1011,17 @@ private fun CombineWatchlistsDialog(
                     )
                     OutlinedTextField(
                         value = saveAsName,
-                        onValueChange = { saveAsName = it },
+                        onValueChange = { saveAsName = it.take(MAX_WATCHLIST_NAME_LENGTH) },
                         singleLine = true,
                         label = { Text("Save As (Combined Watchlist Name)") },
                         placeholder = { Text("e.g., Weekend Watchlist") },
+                        supportingText = {
+                            Text(
+                                text = "${saveAsName.length}/$MAX_WATCHLIST_NAME_LENGTH characters max",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("combine_save_as_input")
@@ -1053,7 +1173,7 @@ private fun CombineWatchlistsDialog(
                     val orderedMemberIds = selectedLists.map { it.id }
                     onSave(
                         editingTarget?.id,
-                        saveAsName.trim(),
+                        saveAsName.trim().take(MAX_WATCHLIST_NAME_LENGTH),
                         orderedMemberIds,
                         effectiveDefaultSourceId,
                         addToHomeScreen
@@ -1161,6 +1281,16 @@ private fun ManageListsOverviewTab(
         return
     }
 
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val originGroups = remember(lists, primaryColor, secondaryColor) {
+        groupManageListsByOrigin(
+            lists = lists,
+            primaryColor = primaryColor,
+            secondaryColor = secondaryColor
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1168,28 +1298,100 @@ private fun ManageListsOverviewTab(
         contentPadding = PaddingValues(bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(lists, key = { it.id }) { list ->
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("manage_list_row_${list.id}")
-            ) {
+        originGroups.forEach { group ->
+            item(key = "group_header_${group.key}") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                        .focusGroup(),
+                        .padding(top = 6.dp, bottom = 2.dp, start = 2.dp)
+                        .testTag("manage_lists_group_header_${group.key}"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Text(
+                        text = group.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Surface(
+                        color = group.accentColor.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "${group.lists.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = group.accentColor,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            items(group.lists, key = { it.id }) { list ->
+                val originMeta = remember(list.id, list.source, list.isVseeBoxList, list.isCombined, primaryColor, secondaryColor) {
+                    resolveManageListOriginMeta(list, primaryColor, secondaryColor)
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("manage_list_row_${list.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .focusGroup(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
+                            // Origin pill rendered directly ABOVE list name (matching Configure Lists styling)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    color = originMeta.accentColor.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.testTag("manage_list_origin_pill_${list.id}")
+                                ) {
+                                    Text(
+                                        text = originMeta.pillLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                        fontWeight = FontWeight.Bold,
+                                        color = originMeta.accentColor,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (list.isCombined) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                                        modifier = Modifier.testTag("manage_list_combined_badge_${list.id}")
+                                    ) {
+                                        Text(
+                                            text = "COMBINED • ${list.memberListIds.size} LISTS",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = list.cleanName,
                                 style = MaterialTheme.typography.titleMedium,
@@ -1198,111 +1400,93 @@ private fun ManageListsOverviewTab(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (list.isCombined) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
-                                    modifier = Modifier.testTag("manage_list_combined_badge_${list.id}")
-                                ) {
-                                    Text(
-                                        text = "COMBINED • ${list.memberListIds.size} LISTS",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
+                            val defaultSourceName = if (list.isCombined && !list.defaultSourceListId.isNullOrBlank()) {
+                                lists.firstOrNull { it.id == list.defaultSourceListId }?.cleanName
+                            } else null
+                            val provenanceText = if (list.isCombined) {
+                                com.example.ember.CombinedWatchlistEngine.formatProvenanceLabel(
+                                    memberListIds = list.memberListIds,
+                                    namesById = lists.associate { it.id to it.cleanName }
+                                )
+                            } else {
+                                null
+                            }
+                            Text(
+                                text = buildString {
+                                    append("${list.itemCount} ${if (list.itemCount == 1) "title" else "titles"}")
+                                    if (!provenanceText.isNullOrBlank()) {
+                                        append(" • $provenanceText")
+                                    }
+                                    if (!defaultSourceName.isNullOrBlank()) {
+                                        append(" • Default target: $defaultSourceName")
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("manage_list_provenance_${list.id}")
+                            )
+                        }
+
+                        if (list.isCombined) {
+                            OutlinedButton(
+                                onClick = { onEditCombined(list) },
+                                shape = RoundedCornerShape(18.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                    .testTag("manage_list_edit_${list.id}")
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Edit", style = MaterialTheme.typography.labelSmall)
                             }
                         }
-                        val defaultSourceName = if (list.isCombined && !list.defaultSourceListId.isNullOrBlank()) {
-                            lists.firstOrNull { it.id == list.defaultSourceListId }?.cleanName
-                        } else null
-                        val provenanceText = if (list.isCombined) {
-                            com.example.ember.CombinedWatchlistEngine.formatProvenanceLabel(
-                                memberListIds = list.memberListIds,
-                                namesById = lists.associate { it.id to it.cleanName }
-                            )
-                        } else {
-                            null
-                        }
-                        Text(
-                            text = buildString {
-                                append("${list.itemCount} ${if (list.itemCount == 1) "title" else "titles"}")
-                                if (!provenanceText.isNullOrBlank()) {
-                                    append(" • $provenanceText")
-                                }
-                                if (!defaultSourceName.isNullOrBlank()) {
-                                    append(" • Default target: $defaultSourceName")
-                                }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("manage_list_provenance_${list.id}")
-                        )
-                    }
 
-                    if (list.isCombined) {
                         OutlinedButton(
-                            onClick = { onEditCombined(list) },
+                            onClick = { onExportQuick(list, "json") },
                             shape = RoundedCornerShape(18.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .heightIn(min = 36.dp)
                                 .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                                .testTag("manage_list_edit_${list.id}")
+                                .testTag("manage_list_export_json_${list.id}")
                         ) {
-                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Edit", style = MaterialTheme.typography.labelSmall)
+                            Text("Export JSON", style = MaterialTheme.typography.labelSmall)
                         }
-                    }
 
-                    OutlinedButton(
-                        onClick = { onExportQuick(list, "json") },
-                        shape = RoundedCornerShape(18.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .heightIn(min = 36.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                            .testTag("manage_list_export_json_${list.id}")
-                    ) {
-                        Text("Export JSON", style = MaterialTheme.typography.labelSmall)
-                    }
-
-                    OutlinedButton(
-                        onClick = { onExportQuick(list, "csv") },
-                        shape = RoundedCornerShape(18.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .heightIn(min = 36.dp)
-                            .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                            .testTag("manage_list_export_csv_${list.id}")
-                    ) {
-                        Text("Export CSV", style = MaterialTheme.typography.labelSmall)
-                    }
-
-                    if (list.isDeletable) {
                         OutlinedButton(
-                            onClick = { onRequestDelete(list) },
+                            onClick = { onExportQuick(list, "csv") },
                             shape = RoundedCornerShape(18.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .heightIn(min = 36.dp)
                                 .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
-                                .testTag("manage_list_delete_${list.id}")
+                                .testTag("manage_list_export_csv_${list.id}")
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Delete", style = MaterialTheme.typography.labelSmall)
+                            Text("Export CSV", style = MaterialTheme.typography.labelSmall)
+                        }
+
+                        if (list.isDeletable) {
+                            OutlinedButton(
+                                onClick = { onRequestDelete(list) },
+                                shape = RoundedCornerShape(18.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp))
+                                    .testTag("manage_list_delete_${list.id}")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Delete", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
@@ -1350,10 +1534,18 @@ private fun ManageListsAddTab(
             )
             OutlinedTextField(
                 value = newListName,
-                onValueChange = onNameChange,
+                onValueChange = { onNameChange(it.take(MAX_WATCHLIST_NAME_LENGTH)) },
                 singleLine = true,
                 label = { Text("Watchlist Name") },
-                placeholder = { Text("e.g., Weekend Thrillers, Family Movie Night") },
+                placeholder = { Text("e.g., Weekend Thrillers") },
+                supportingText = {
+                    Text(
+                        text = "${newListName.length}/$MAX_WATCHLIST_NAME_LENGTH characters max",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("manage_lists_new_name_counter")
+                    )
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
@@ -1569,9 +1761,16 @@ private fun ManageListsImportTab(
                         if (!importIntoExisting) {
                             OutlinedTextField(
                                 value = newImportListName,
-                                onValueChange = onNewImportListNameChange,
+                                onValueChange = { onNewImportListNameChange(it.take(MAX_WATCHLIST_NAME_LENGTH)) },
                                 singleLine = true,
                                 label = { Text("New Watchlist Name") },
+                                supportingText = {
+                                    Text(
+                                        text = "${newImportListName.length}/$MAX_WATCHLIST_NAME_LENGTH characters max",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .tvSelectionOutline(shape = RoundedCornerShape(8.dp))
@@ -1603,7 +1802,7 @@ private fun ManageListsImportTab(
                                 onClick = {
                                     onCommitImport(
                                         if (importIntoExisting) selectedTargetWatchlistId else null,
-                                        if (importIntoExisting) null else newImportListName.trim().ifBlank { preview.suggestedListName },
+                                        if (importIntoExisting) null else newImportListName.trim().ifBlank { preview.suggestedListName }.take(MAX_WATCHLIST_NAME_LENGTH),
                                         true
                                     )
                                 },
@@ -1657,9 +1856,16 @@ private fun ManageListsImportTab(
                     else -> {
                         OutlinedTextField(
                             value = suggestedListName,
-                            onValueChange = onSuggestedListNameChange,
+                            onValueChange = { onSuggestedListNameChange(it.take(MAX_WATCHLIST_NAME_LENGTH)) },
                             singleLine = true,
                             label = { Text("List Name (optional)") },
+                            supportingText = {
+                                Text(
+                                    text = "${suggestedListName.length}/$MAX_WATCHLIST_NAME_LENGTH characters max",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .tvSelectionOutline(shape = RoundedCornerShape(8.dp))

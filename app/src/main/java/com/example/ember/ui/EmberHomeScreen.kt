@@ -284,11 +284,17 @@ fun EmberHomeScreen(
     onLoadMoreFullCatalog: () -> Unit = {},
     onLoadMoreFullCatalogWithCount: ((Int) -> Unit)? = null,
     onSetFullCatalogStreamingNow: (Boolean) -> Unit = {},
-    onOpenConfigureHomeWatchlists: () -> Unit = onOpenManageLists
+    onOpenConfigureHomeWatchlists: () -> Unit = onOpenManageLists,
+    onSetPersonalRating: (EmberCard, Int?) -> Unit = { _, _ -> },
+    onOpenWatchlistPickerForCard: ((EmberCard) -> Unit)? = null
 ) {
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
     var quickMenuCard by remember { mutableStateOf<EmberCard?>(null) }
+    var ratingTargetCard by remember { mutableStateOf<EmberCard?>(null) }
+    val filterButtonFocusRequester = rememberAttachedFocusRequester()
+    var wasFiltersDrawerOpen by remember { mutableStateOf(state.showTraktFiltersDrawer) }
+    var recentLongPressGuard by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
     val watchedKeys = remember(
         state.movieWatchedMap,
@@ -321,7 +327,8 @@ fun EmberHomeScreen(
         state.query,
         homeFilters,
         watchlistKeys,
-        state.serviceEnrichmentByKey
+        state.serviceEnrichmentByKey,
+        state.episodeAirDatesByShowKey
     ) {
         if (state.continueWatchingItems.isEmpty()) {
             emptyList()
@@ -337,7 +344,8 @@ fun EmberHomeScreen(
                         watchedKeys = emptySet(),
                         watchlistedKeys = watchlistKeys,
                         todayIso = todayIso,
-                        serviceCacheByKey = state.serviceEnrichmentByKey
+                        serviceCacheByKey = state.serviceEnrichmentByKey,
+                        episodeAirDatesByShowKey = state.episodeAirDatesByShowKey
                     )
             }
         }
@@ -395,7 +403,15 @@ fun EmberHomeScreen(
         mutableStateOf<Int?>(null)
     }
 
-    // Restore exact card focus after returning from EmberTitleOverlay
+    // Restore focus to FILTER button when exiting the Filters drawer
+    LaunchedEffect(state.showTraktFiltersDrawer) {
+        if (wasFiltersDrawerOpen && !state.showTraktFiltersDrawer) {
+            filterButtonFocusRequester.safeRequestFocusAfterFrame()
+        }
+        wasFiltersDrawerOpen = state.showTraktFiltersDrawer
+    }
+
+    // Restore exact card focus after returning from EmberTitleOverlay or Long-Press OK actions
     LaunchedEffect(activeHomeReturnTarget?.token, activeTab?.key, activeTab?.count, state.isCatalogLoading) {
         val returnTarget = activeHomeReturnTarget ?: return@LaunchedEffect
         val tab = activeTab ?: return@LaunchedEffect
@@ -450,8 +466,53 @@ fun EmberHomeScreen(
                 )
             }
             if (focused) {
+                if (returnTarget.preferNextOnRemoval) {
+                    recentLongPressGuard = returnTarget.cardKey to prevIdx
+                }
                 onConsumeReturnTarget()
             }
+        }
+    }
+
+    // Async removal guard: if a long-press OK action removes/hides the previously selected card
+    // shortly after closing the menu, restore focus cleanly to the next visible poster.
+    LaunchedEffect(recentLongPressGuard, activeTab?.count, filteredContinueWatching) {
+        val guard = recentLongPressGuard ?: return@LaunchedEffect
+        val tab = activeTab ?: return@LaunchedEffect
+        val cardKeys = if (tab.isContinueWatching) {
+            tab.continueWatchingItems.map { it.card.key }
+        } else {
+            tab.cards.map { it.key }
+        }
+        if (guard.first !in cardKeys) {
+            recentLongPressGuard = null
+            if (cardKeys.isNotEmpty()) {
+                val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
+                    cardKeys = cardKeys,
+                    targetCardKey = guard.first,
+                    previousIndex = guard.second,
+                    preferNextOnRemoval = true
+                )
+                if (resolvedIdx >= 0 && resolvedIdx < cardKeys.size) {
+                    if (tab.isContinueWatching) {
+                        onContinueWatchingFocused(tab.continueWatchingItems[resolvedIdx])
+                    } else {
+                        onCardFocused(tab.cards[resolvedIdx])
+                    }
+                    runCatching { gridState.scrollToItem(resolvedIdx) }
+                    requestAttachedFocusForKey(
+                        key = cardKeys[resolvedIdx],
+                        requesters = cardFocusRequesters,
+                        maxFrames = 8
+                    )
+                }
+            }
+        }
+    }
+    LaunchedEffect(recentLongPressGuard) {
+        if (recentLongPressGuard != null) {
+            kotlinx.coroutines.delay(2_000L)
+            recentLongPressGuard = null
         }
     }
 
@@ -529,7 +590,9 @@ fun EmberHomeScreen(
         resolvedHeroCard,
         activeTab,
         state.movieProgressMap,
-        state.movieWatchedMap
+        state.movieWatchedMap,
+        state.personalRatings,
+        watchedKeys
     ) {
         val matchingFocusedHero = state.focusedHomeHero?.takeIf { hero ->
             resolvedHeroCard != null && hero.cardKey == resolvedHeroCard.key
@@ -623,7 +686,9 @@ fun EmberHomeScreen(
                     isShow = card.isShow,
                     availableOnVseeBox = card.availableOnVseeBox,
                     catalogStatus = card.catalogStatus
-                )
+                ),
+                personalRating = state.personalRatings[mediaKey] ?: state.personalRatings[card.key],
+                isWatched = mediaKey in watchedKeys || card.key in watchedKeys
             )
         }
     }
@@ -728,6 +793,14 @@ fun EmberHomeScreen(
                 }
 
                 val activeWatchlistLabel = "Currently Watching"
+                val heroCardInWatchlist = resolvedHeroCard != null && (
+                    resolvedHeroCard.toProgressMediaKey() in watchlistKeys ||
+                        resolvedHeroCard.key in watchlistKeys
+                    )
+                val heroCardPersonalRating = resolvedHeroCard?.let { card ->
+                    state.personalRatings[card.toProgressMediaKey()]
+                        ?: state.personalRatings[card.key]
+                }
 
                 HomeSplitControlsPanel(
                     watchlistDropdownOptions = watchlistDropdownOptions,
@@ -761,7 +834,7 @@ fun EmberHomeScreen(
                     resolveRightGridFocusRequester = { resolveRightGridTargetRequester() },
                     searchBarIdleRequester = searchBarIdleRequester,
                     suppressEntryFocus = activeHomeReturnTarget != null,
-                    showManageAction = false,
+                    showManageAction = true,
                     watchlistDialogTitle = "Currently Watching",
                     watchlistHelperText = CONTINUE_WATCHING_HELPER_TEXT,
                     watchlistHelperTextTestTag = "home_continue_watching_helper_text",
@@ -769,6 +842,22 @@ fun EmberHomeScreen(
                     watchlistLeadingIcon = null,
                     searchPlaceholder = "Search Currently Watching",
                     searchVoicePrompt = "Say a title to filter Currently Watching",
+                    filterButtonFocusRequester = filterButtonFocusRequester,
+                    focusedCardInWatchlist = heroCardInWatchlist,
+                    focusedCardPersonalRating = heroCardPersonalRating,
+                    hasFocusedCard = resolvedHeroCard != null,
+                    onOpenWatchlistPickerForFocused = {
+                        resolvedHeroCard?.let { card ->
+                            if (onOpenWatchlistPickerForCard != null) {
+                                onOpenWatchlistPickerForCard(card)
+                            } else {
+                                onQuickToggleWatchlist(card)
+                            }
+                        }
+                    },
+                    onOpenRateForFocused = {
+                        resolvedHeroCard?.let { ratingTargetCard = it }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -968,6 +1057,7 @@ fun EmberHomeScreen(
                                 ),
                                 isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
                                 nextEpisodeLabel = nextEp,
+                                episodeName = item.episodeTitle.trim().takeIf { it.isNotBlank() },
                                 isCaughtUp = isCaughtUp,
                                 keyEpisodeBadge = HomeKeyEpisodeBadgeResolver.resolveForCard(
                                     card = item.card,
@@ -1022,6 +1112,7 @@ fun EmberHomeScreen(
                                 isWatched = isCardWatched,
                                 isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys,
                                 nextEpisodeLabel = nextEp,
+                                episodeName = matchedCw?.episodeTitle?.trim()?.takeIf { it.isNotBlank() },
                                 isCaughtUp = isCaughtUp,
                                 keyEpisodeBadge = HomeKeyEpisodeBadgeResolver.resolveForCard(
                                     card = card,
@@ -1084,6 +1175,9 @@ fun EmberHomeScreen(
                         }
                     )
 
+                    val dimWatchedPosters =
+                        homeFilters.effectiveWatchedFilter == com.example.ember.WatchedFilterMode.DIM_WATCHED
+
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(2),
@@ -1093,7 +1187,22 @@ fun EmberHomeScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .focusGroup()
-                            .tvLongPressUpToMenu(targetFocusRequester = watchlistDropdownFocusRequester)
+                            .tvLongPressUpToMenu {
+                                coroutineScope.launch {
+                                    runCatching { gridState.scrollToItem(0) }
+                                    val firstKey = displayedItemKeys.firstOrNull() ?: return@launch
+                                    if (currentTab.isContinueWatching) {
+                                        displayedCwItems.firstOrNull()?.item?.let(onContinueWatchingFocused)
+                                    } else {
+                                        displayedTabCards.firstOrNull()?.card?.let(onCardFocused)
+                                    }
+                                    requestAttachedFocusForKey(
+                                        key = firstKey,
+                                        requesters = cardFocusRequesters,
+                                        maxFrames = 8
+                                    )
+                                }
+                            }
                             .testTag("home_poster_grid")
                     ) {
                         if (currentTab.isContinueWatching) {
@@ -1116,8 +1225,10 @@ fun EmberHomeScreen(
                                         isWatched = false,
                                         isInWatchlist = prepared.isInWatchlist,
                                         nextEpisodeLabel = prepared.nextEpisodeLabel,
+                                        episodeName = prepared.episodeName,
                                         isCaughtUp = prepared.isCaughtUp,
                                         keyEpisodeBadge = prepared.keyEpisodeBadge,
+                                        dimWatched = dimWatchedPosters,
                                         onFocused = {
                                             onContinueWatchingFocused(item)
                                             coroutineScope.launch {
@@ -1136,6 +1247,7 @@ fun EmberHomeScreen(
                                         },
                                         onLongPress = {
                                             lastOpenedCardIndex = prepared.index
+                                            recentLongPressGuard = item.card.key to prepared.index
                                             when {
                                                 onLongPressCardWithContext != null ->
                                                     onLongPressCardWithContext(currentTab.key, prepared.index, item.card)
@@ -1190,8 +1302,10 @@ fun EmberHomeScreen(
                                     isWatched = prepared.isWatched,
                                     isInWatchlist = prepared.isInWatchlist,
                                     nextEpisodeLabel = prepared.nextEpisodeLabel,
+                                    episodeName = prepared.episodeName,
                                     isCaughtUp = prepared.isCaughtUp,
                                     keyEpisodeBadge = prepared.keyEpisodeBadge,
+                                    dimWatched = dimWatchedPosters,
                                     onFocused = {
                                         onCardFocused(card)
                                         coroutineScope.launch {
@@ -1210,6 +1324,7 @@ fun EmberHomeScreen(
                                     },
                                     onLongPress = {
                                         lastOpenedCardIndex = prepared.index
+                                        recentLongPressGuard = card.key to prepared.index
                                         when {
                                             onLongPressCardWithContext != null ->
                                                 onLongPressCardWithContext(currentTab.key, prepared.index, card)
@@ -1329,6 +1444,20 @@ fun EmberHomeScreen(
                 quickMenuCard = null
                 onQuickMarkWatched(selectedCard)
             }
+        )
+    }
+
+    ratingTargetCard?.let { cardToRate ->
+        val currentScore = state.personalRatings[cardToRate.toProgressMediaKey()]
+            ?: state.personalRatings[cardToRate.key]
+        PersonalRatingPickerDialog(
+            title = cardToRate.title,
+            currentScore = currentScore,
+            onSelectRating = { score ->
+                onSetPersonalRating(cardToRate, score)
+                ratingTargetCard = null
+            },
+            onDismiss = { ratingTargetCard = null }
         )
     }
 }
@@ -2106,6 +2235,7 @@ private data class PreparedHomeCwItem(
     val subtitleOverride: String?,
     val isInWatchlist: Boolean,
     val nextEpisodeLabel: String? = null,
+    val episodeName: String? = null,
     val isCaughtUp: Boolean = false,
     val keyEpisodeBadge: String? = null
 )
@@ -2120,6 +2250,7 @@ private data class PreparedHomePosterItem(
     val isWatched: Boolean,
     val isInWatchlist: Boolean,
     val nextEpisodeLabel: String? = null,
+    val episodeName: String? = null,
     val isCaughtUp: Boolean = false,
     val keyEpisodeBadge: String? = null
 )

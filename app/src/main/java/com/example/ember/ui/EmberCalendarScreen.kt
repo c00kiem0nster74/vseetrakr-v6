@@ -619,7 +619,7 @@ object CalendarWeekEngine {
             .filter { entry ->
                 val watched = isEntryWatched(entry, watchedEpisodeKeys, movieWatchedMap)
                 when (effectiveWatchedMode) {
-                    WatchedFilterMode.SHOW_WATCHED -> true
+                    WatchedFilterMode.DIM_WATCHED, WatchedFilterMode.SHOW_WATCHED -> true
                     WatchedFilterMode.HIDE_WATCHED -> !watched
                     WatchedFilterMode.SHOW_ONLY_WATCHED -> watched
                 }
@@ -731,7 +731,10 @@ internal fun EmberCalendarSection(
     var localViewMode by remember(state.calendarViewMode) { mutableStateOf(state.calendarViewMode) }
     var localMediaType by remember(state.calendarMediaType) { mutableStateOf(state.calendarMediaType) }
     val initialWatchedMode = remember(state.calendarWatchedFilter, state.calendarShowWatched) {
-        if (!state.calendarShowWatched && state.calendarWatchedFilter == WatchedFilterMode.SHOW_WATCHED) {
+        if (!state.calendarShowWatched &&
+            (state.calendarWatchedFilter == WatchedFilterMode.DIM_WATCHED ||
+                state.calendarWatchedFilter == WatchedFilterMode.SHOW_WATCHED)
+        ) {
             WatchedFilterMode.HIDE_WATCHED
         } else {
             state.calendarWatchedFilter
@@ -768,15 +771,14 @@ internal fun EmberCalendarSection(
     val rawWatchedFilter = if (onWatchedFilterChange != null || onCycleWatchedFilter != null) {
         state.calendarWatchedFilter
     } else if (onShowWatchedChange != null) {
-        if (state.calendarShowWatched) WatchedFilterMode.SHOW_WATCHED else WatchedFilterMode.HIDE_WATCHED
+        if (state.calendarShowWatched) WatchedFilterMode.DIM_WATCHED else WatchedFilterMode.HIDE_WATCHED
     } else {
         localWatchedFilter
     }
-    // Strict 2-state Calendar Watched toggle: Show Watched (default) <-> Hide Watched
-    val watchedFilter = if (rawWatchedFilter == WatchedFilterMode.HIDE_WATCHED) {
-        WatchedFilterMode.HIDE_WATCHED
-    } else {
-        WatchedFilterMode.SHOW_WATCHED
+    val watchedFilter = when (rawWatchedFilter) {
+        WatchedFilterMode.HIDE_WATCHED -> WatchedFilterMode.HIDE_WATCHED
+        WatchedFilterMode.SHOW_WATCHED -> WatchedFilterMode.SHOW_WATCHED
+        else -> WatchedFilterMode.DIM_WATCHED
     }
     val premieresOnly = if (onPremieresFinalesOnlyChange != null) state.calendarPremieresFinalesOnly else localPremieresOnly
     val watchlistFilterEnabled = if (onToggleWatchlistFilter != null) state.calendarWatchlistFilterEnabled else localWatchlistEnabled
@@ -929,9 +931,12 @@ internal fun EmberCalendarSection(
     val visibleOrderedEntries = remember(weekDays, groupsByDate) {
         weekDays.flatMap { day -> groupsByDate[day.toString()].orEmpty().map { it.primaryEntry } }
     }
+    val firstVisibleEntryId = visibleOrderedEntries.firstOrNull()?.id
     val entryFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val todayButtonFocusRequester = remember { FocusRequester() }
     val activeCalendarReturnTarget = pendingReturnTarget?.takeIf { it.screen == EmberScreen.Calendar }
+    var recentCalendarActionGuard by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var wasFiltersDrawerOpen by remember { mutableStateOf(state.showTraktFiltersDrawer) }
 
     // Automatically refresh the visible TMDB-backed week when Calendar appears or week changes (cached/debounced in ViewModel)
     LaunchedEffect(weekMonday) {
@@ -943,10 +948,27 @@ internal fun EmberCalendarSection(
         focusedEntry?.let { onFocusCalendarEntry?.invoke(it) }
     }
 
+    // Restore focus cleanly if Filters drawer was closed on Calendar
+    LaunchedEffect(state.showTraktFiltersDrawer) {
+        if (wasFiltersDrawerOpen && !state.showTraktFiltersDrawer) {
+            val targetId = focusedEntry?.id ?: firstVisibleEntryId
+            val restored = targetId?.let {
+                requestFocusForKeyAfterFrames(key = it, requesters = entryFocusRequesters, maxFrames = 6)
+            } ?: false
+            if (!restored) {
+                todayButtonFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
+            }
+        }
+        wasFiltersDrawerOpen = state.showTraktFiltersDrawer
+    }
+
     // Restore D-pad focus after closing Quick Action / Watchlists modals or returning from Details
-    LaunchedEffect(activeCalendarReturnTarget?.token, visibleOrderedEntries.map { it.id }) {
+    LaunchedEffect(activeCalendarReturnTarget?.token, visibleOrderedEntries.map { it.id }, state.isCalendarLoading) {
         val target = activeCalendarReturnTarget ?: return@LaunchedEffect
         val keys = visibleOrderedEntries.map { it.id }
+        if (keys.isEmpty() && state.isCalendarLoading) {
+            return@LaunchedEffect
+        }
         val resolvedIdx = resolveReturnFocusIndex(
             cardKeys = keys,
             targetCardKey = target.cardKey,
@@ -961,6 +983,9 @@ internal fun EmberCalendarSection(
                 requesters = entryFocusRequesters,
                 maxFrames = 8
             )
+            if (focused && target.preferNextOnRemoval) {
+                recentCalendarActionGuard = target.cardKey to target.itemIndex
+            }
             if (!focused) {
                 todayButtonFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
@@ -971,28 +996,67 @@ internal fun EmberCalendarSection(
     }
 
     var longPressedEntry by remember { mutableStateOf<CalendarEntry?>(null) }
-    var pendingMenuDismissFocusEntryId by remember { mutableStateOf<String?>(null) }
+    var pendingMenuDismissFocusTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
-    LaunchedEffect(longPressedEntry, pendingMenuDismissFocusEntryId) {
-        if (longPressedEntry == null && pendingMenuDismissFocusEntryId != null) {
-            val restoreId = pendingMenuDismissFocusEntryId
-            pendingMenuDismissFocusEntryId = null
-            if (restoreId != null) {
-                val restored = requestFocusForKeyAfterFrames(
-                    key = restoreId,
+    LaunchedEffect(longPressedEntry, pendingMenuDismissFocusTarget, visibleOrderedEntries.map { it.id }) {
+        if (longPressedEntry == null && pendingMenuDismissFocusTarget != null) {
+            val (restoreId, restoreIdx) = pendingMenuDismissFocusTarget ?: return@LaunchedEffect
+            pendingMenuDismissFocusTarget = null
+            val keys = visibleOrderedEntries.map { it.id }
+            val resolvedIdx = resolveReturnFocusIndex(
+                cardKeys = keys,
+                targetCardKey = restoreId,
+                previousIndex = restoreIdx,
+                preferNextOnRemoval = true
+            )
+            val resolvedId = keys.getOrNull(resolvedIdx)
+            val restored = resolvedId?.let { id ->
+                focusedEntryId = id
+                requestFocusForKeyAfterFrames(
+                    key = id,
                     requesters = entryFocusRequesters,
-                    maxFrames = 6
+                    maxFrames = 8
                 )
-                if (!restored) {
-                    val fallbackId = visibleOrderedEntries.firstOrNull()?.id
-                    val fallbackRestored = fallbackId?.let {
-                        requestFocusForKeyAfterFrames(key = it, requesters = entryFocusRequesters, maxFrames = 4)
-                    } ?: false
-                    if (!fallbackRestored) {
-                        todayButtonFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
-                    }
-                }
+            } ?: false
+            if (restored) {
+                recentCalendarActionGuard = restoreId to restoreIdx
+            } else {
+                todayButtonFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
             }
+        }
+    }
+
+    // Async removal guard: if toggling Watched/Watchlist from Calendar's action menu removes/hides
+    // the entry asynchronously shortly after closing the menu, focus the next visible calendar title.
+    LaunchedEffect(recentCalendarActionGuard, visibleOrderedEntries.map { it.id }) {
+        val guard = recentCalendarActionGuard ?: return@LaunchedEffect
+        val keys = visibleOrderedEntries.map { it.id }
+        if (guard.first !in keys) {
+            recentCalendarActionGuard = null
+            val resolvedIdx = resolveReturnFocusIndex(
+                cardKeys = keys,
+                targetCardKey = guard.first,
+                previousIndex = guard.second,
+                preferNextOnRemoval = true
+            )
+            val resolvedId = keys.getOrNull(resolvedIdx)
+            val restored = resolvedId?.let { id ->
+                focusedEntryId = id
+                requestFocusForKeyAfterFrames(
+                    key = id,
+                    requesters = entryFocusRequesters,
+                    maxFrames = 8
+                )
+            } ?: false
+            if (!restored) {
+                todayButtonFocusRequester.safeRequestFocusAfterFrame(retryNextFrame = false)
+            }
+        }
+    }
+    LaunchedEffect(recentCalendarActionGuard) {
+        if (recentCalendarActionGuard != null) {
+            kotlinx.coroutines.delay(2_000L)
+            recentCalendarActionGuard = null
         }
     }
 
@@ -1057,6 +1121,7 @@ internal fun EmberCalendarSection(
             premieresFinalesOnly = premieresOnly,
             isSyncing = state.isTraktSyncing || state.isCalendarLoading,
             todayFocusRequester = todayButtonFocusRequester,
+            attachEntryFocusToToday = firstVisibleEntryId == null,
             onSelectMediaType = { type ->
                 if (onMediaTypeChange != null) onMediaTypeChange(type)
                 else localMediaType = type
@@ -1070,15 +1135,15 @@ internal fun EmberCalendarSection(
                 else localWatchlistEnabled = !localWatchlistEnabled
             },
             onToggleWatchedFilter = {
-                val nextMode = if (watchedFilter == WatchedFilterMode.SHOW_WATCHED) {
-                    WatchedFilterMode.HIDE_WATCHED
-                } else {
-                    WatchedFilterMode.SHOW_WATCHED
+                val nextMode = when (watchedFilter) {
+                    WatchedFilterMode.DIM_WATCHED -> WatchedFilterMode.HIDE_WATCHED
+                    WatchedFilterMode.HIDE_WATCHED -> WatchedFilterMode.SHOW_WATCHED
+                    else -> WatchedFilterMode.DIM_WATCHED
                 }
                 when {
                     onCycleWatchedFilter != null -> onCycleWatchedFilter()
                     onWatchedFilterChange != null -> onWatchedFilterChange(nextMode)
-                    onShowWatchedChange != null -> onShowWatchedChange(nextMode == WatchedFilterMode.SHOW_WATCHED)
+                    onShowWatchedChange != null -> onShowWatchedChange(nextMode != WatchedFilterMode.HIDE_WATCHED)
                     else -> localWatchedFilter = nextMode
                 }
             },
@@ -1164,6 +1229,7 @@ internal fun EmberCalendarSection(
                     vseeLists = state.vseeLists,
                     traktWatchlistKeys = traktWatchlistKeys,
                     entryFocusRequesters = entryFocusRequesters,
+                    firstEntryId = firstVisibleEntryId,
                     onFocusEntry = { entry -> focusedEntryId = entry.id },
                     onOpenEntry = handleShortPressEntry,
                     onLongPressEntry = handleLongPressEntry
@@ -1182,6 +1248,7 @@ internal fun EmberCalendarSection(
                     vseeLists = state.vseeLists,
                     traktWatchlistKeys = traktWatchlistKeys,
                     entryFocusRequesters = entryFocusRequesters,
+                    firstEntryId = firstVisibleEntryId,
                     onFocusEntry = { entry -> focusedEntryId = entry.id },
                     onOpenEntry = handleShortPressEntry,
                     onLongPressEntry = handleLongPressEntry
@@ -1192,6 +1259,7 @@ internal fun EmberCalendarSection(
 
     // Compact Long-Press Sub-Menu (Watchlist, Smart Mark as Watched/Unwatched, Chip-Styled Open Details)
     longPressedEntry?.let { menuEntry ->
+        val menuEntryIndex = visibleOrderedEntries.indexOfFirst { it.id == menuEntry.id }.coerceAtLeast(0)
         val isMenuEntryWatched = CalendarWeekEngine.isEntryWatched(
             entry = menuEntry,
             watchedEpisodeKeys = state.watchedEpisodeKeys,
@@ -1213,32 +1281,30 @@ internal fun EmberCalendarSection(
                 if (onQuickToggleWatchlist != null) {
                     onQuickToggleWatchlist(card)
                 } else {
-                    val flatIndex = visibleOrderedEntries.indexOfFirst { it.id == menuEntry.id }.coerceAtLeast(0)
                     if (onLongPressEntryWithContext != null) {
-                        onLongPressEntryWithContext(menuEntry.id, flatIndex, card)
+                        onLongPressEntryWithContext(menuEntry.id, menuEntryIndex, card)
                     } else {
                         onLongPressCard(card)
                     }
                 }
-                pendingMenuDismissFocusEntryId = menuEntry.id
+                pendingMenuDismissFocusTarget = menuEntry.id to menuEntryIndex
                 longPressedEntry = null
             },
             onToggleWatched = {
                 onToggleEntryWatched?.invoke(menuEntry)
-                pendingMenuDismissFocusEntryId = menuEntry.id
+                pendingMenuDismissFocusTarget = menuEntry.id to menuEntryIndex
                 longPressedEntry = null
             },
             onOpenDetails = {
                 longPressedEntry = null
-                val idx = visibleOrderedEntries.indexOfFirst { it.id == menuEntry.id }
                 if (onOpenCalendarEntryWithIndex != null) {
-                    onOpenCalendarEntryWithIndex(menuEntry, idx)
+                    onOpenCalendarEntryWithIndex(menuEntry, menuEntryIndex)
                 } else {
                     onOpenCalendarEntry(menuEntry)
                 }
             },
             onDismiss = {
-                pendingMenuDismissFocusEntryId = menuEntry.id
+                pendingMenuDismissFocusTarget = menuEntry.id to menuEntryIndex
                 longPressedEntry = null
             }
         )
@@ -1831,6 +1897,7 @@ private fun CalendarControlStrip(
     premieresFinalesOnly: Boolean,
     isSyncing: Boolean,
     todayFocusRequester: FocusRequester,
+    attachEntryFocusToToday: Boolean = false,
     onSelectMediaType: (String) -> Unit,
     onSelectViewMode: (String) -> Unit,
     onToggleWatchlistFilter: () -> Unit,
@@ -1883,7 +1950,7 @@ private fun CalendarControlStrip(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // 1. Circular icon-only Today button FIRST
+                        // 1. Circular icon-only Today button FIRST (fallback entry focus only when calendar is empty)
                         CalendarCircularArrowButton(
                             iconToken = StyleKitIconToken.TODAY,
                             contentDescription = "Today",
@@ -1891,7 +1958,7 @@ private fun CalendarControlStrip(
                             onClick = onToday,
                             iconSize = 16.dp,
                             modifier = Modifier
-                                .attachMainPaneEntryFocus()
+                                .then(if (attachEntryFocusToToday) Modifier.attachMainPaneEntryFocus() else Modifier)
                                 .attachSafeFocusRequester(todayAttachedRequester)
                                 .focusRequester(todayFocusRequester)
                         )
@@ -2019,10 +2086,10 @@ private fun CalendarControlStrip(
                         modifier = Modifier.testTag("calendar_toggle_watchlist")
                     )
 
-                    // 8. Watched 2-State Toggle: Show Watched <-> Hide Watched
+                    // 8. Watched Filter Toggle: Dim Watched (default) -> Hide Watched -> Show Watched
                     val isHideWatched = watchedFilter == WatchedFilterMode.HIDE_WATCHED
                     TvSelectableChip(
-                        label = if (isHideWatched) "Hide Watched" else "Show Watched",
+                        label = watchedFilter.label,
                         selected = isHideWatched,
                         onClick = onToggleWatchedFilter,
                         shape = controlChipShape,
@@ -2470,6 +2537,7 @@ private fun WeeklyCalendarGridView(
     vseeLists: List<EmberWatchList> = emptyList(),
     traktWatchlistKeys: Set<String> = emptySet(),
     entryFocusRequesters: MutableMap<String, FocusRequester> = mutableMapOf(),
+    firstEntryId: String? = null,
     onFocusEntry: (CalendarEntry) -> Unit,
     onOpenEntry: (CalendarEntry) -> Unit,
     onLongPressEntry: (CalendarEntry) -> Unit = {}
@@ -2626,7 +2694,8 @@ private fun WeeklyCalendarGridView(
                                 entry = entry,
                                 isWatched = prepared.allWatched,
                                 isInWatchlist = prepared.isInWatchlist,
-                                dimWatchedCard = watchedFilter == WatchedFilterMode.SHOW_WATCHED,
+                                dimWatchedCard = watchedFilter == WatchedFilterMode.DIM_WATCHED,
+                                isMainPaneEntry = firstEntryId != null && entry.id == firstEntryId,
                                 focusRequester = entryFocusRequester,
                                 onFocused = { onFocusEntry(entry) },
                                 onClick = { onOpenEntry(entry) },
@@ -2646,6 +2715,7 @@ private fun WeeklyGridCellCard(
     isWatched: Boolean,
     isInWatchlist: Boolean,
     dimWatchedCard: Boolean,
+    isMainPaneEntry: Boolean = false,
     focusRequester: FocusRequester = remember { FocusRequester() },
     onFocused: () -> Unit,
     onClick: () -> Unit,
@@ -2669,6 +2739,7 @@ private fun WeeklyGridCellCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (isMainPaneEntry) Modifier.attachMainPaneEntryFocus() else Modifier)
             .focusRequester(focusRequester)
             .onFocusChanged { if (it.isFocused) onFocused() }
             .tvFocusBorderOverlay(
@@ -2686,7 +2757,7 @@ private fun WeeklyGridCellCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(if (dimForWatched) 0.56f else 1f)
+                .alpha(if (dimForWatched) 0.50f else 1f)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -2840,6 +2911,7 @@ private fun DayGroupedAgendaView(
     vseeLists: List<EmberWatchList> = emptyList(),
     traktWatchlistKeys: Set<String> = emptySet(),
     entryFocusRequesters: MutableMap<String, FocusRequester> = mutableMapOf(),
+    firstEntryId: String? = null,
     onFocusEntry: (CalendarEntry) -> Unit,
     onOpenEntry: (CalendarEntry) -> Unit,
     onLongPressEntry: (CalendarEntry) -> Unit = {}
@@ -2923,7 +2995,8 @@ private fun DayGroupedAgendaView(
                     groupCount = group.count,
                     isWatched = allWatched,
                     isInWatchlist = isInWatchlist,
-                    dimWatchedCard = watchedFilter == WatchedFilterMode.SHOW_WATCHED,
+                    dimWatchedCard = watchedFilter == WatchedFilterMode.DIM_WATCHED,
+                    isMainPaneEntry = firstEntryId != null && entry.id == firstEntryId,
                     focusRequester = entryFocusRequester,
                     onFocused = { onFocusEntry(entry) },
                     onClick = { onOpenEntry(entry) },
@@ -2941,6 +3014,7 @@ private fun AgendaTextOnlyCard(
     isWatched: Boolean,
     isInWatchlist: Boolean,
     dimWatchedCard: Boolean,
+    isMainPaneEntry: Boolean = false,
     focusRequester: FocusRequester = remember { FocusRequester() },
     onFocused: () -> Unit,
     onClick: () -> Unit,
@@ -2960,6 +3034,7 @@ private fun AgendaTextOnlyCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (isMainPaneEntry) Modifier.attachMainPaneEntryFocus() else Modifier)
             .focusRequester(focusRequester)
             .onFocusChanged { if (it.isFocused) onFocused() }
             .tvFocusBorderOverlay(
@@ -2983,7 +3058,7 @@ private fun AgendaTextOnlyCard(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .alpha(if (dimForWatched) 0.68f else 1f),
+                    .alpha(if (dimForWatched) 0.50f else 1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 val isTheatricalOnlyAgendaMovie = remember(entry) {
@@ -3230,7 +3305,7 @@ private fun CalendarEmptyState(
                 val hint = buildList {
                     if (mediaType != "all") add("Media: ${mediaType.replaceFirstChar { it.uppercase() }}")
                     if (premieresOnly) add("Key Episodes")
-                    if (watchedFilter != WatchedFilterMode.SHOW_WATCHED) add(watchedFilter.label)
+                    if (watchedFilter != WatchedFilterMode.DIM_WATCHED && watchedFilter != WatchedFilterMode.SHOW_WATCHED) add(watchedFilter.label)
                     if (watchlistFilterEnabled) add("Watchlist Only")
                     if (activeStreamingServices.isNotEmpty()) add("Services: ${activeStreamingServices.joinToString(", ")}")
                 }.joinToString(" • ")

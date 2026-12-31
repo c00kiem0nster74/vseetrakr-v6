@@ -339,10 +339,11 @@ class MetadataRepository(
         const val POPULAR_WINDOW_MONTHS = 3
         const val COMING_SOON_TV_MONTHS = 3
         const val COMING_SOON_MOVIE_MONTHS = 6
-        const val DEFAULT_DISCOVER_LIMIT = 20
-        const val DEFAULT_SEASONAL_LIMIT = 28
-        const val RECOMMENDED_DISCOVER_LIMIT = 48
+        const val DEFAULT_DISCOVER_LIMIT = 50
+        const val DEFAULT_SEASONAL_LIMIT = 50
+        const val RECOMMENDED_DISCOVER_LIMIT = 50
         const val MAX_RECOMMENDED_LIMIT = 50
+        const val CURATED_LOAD_MORE_CHUNK = 30
         const val INITIAL_ACTIVE_SEASON_HYDRATION_LIMIT = 6
 
         /**
@@ -2600,6 +2601,163 @@ class MetadataRepository(
     }
 
     /**
+     * Supplements curated Discover lists from TMDB after local/cached catalog filtering.
+     * Supports both text search (`/search/movie` or `/search/tv`) and filtered/paginated curated
+     * discovery (`/discover/movie` or `/discover/tv`) for Load More (+30 titles at a time).
+     * For TV release-date filtering, uses `air_date.gte` / `air_date.lte` so episode air dates match.
+     */
+    suspend fun fetchCuratedTmdbSupplement(
+        category: DiscoverCategory,
+        mediaType: String,
+        query: String = "",
+        filters: com.example.ember.EmberFilters = com.example.ember.EmberFilters(),
+        hideCam: Boolean = com.example.data.local.UserPreferencesDataStore.DEFAULT_HIDE_CAM_VIDEOS,
+        startPage: Int = 1,
+        limit: Int = CURATED_LOAD_MORE_CHUNK,
+        todayIso: String = WatchProgressRepository.todayIsoDate()
+    ): Pair<List<CuratedDiscoverItem>, Boolean> = withContext(Dispatchers.IO) {
+        if (!isTmdbConfigured() || limit <= 0) return@withContext emptyList<CuratedDiscoverItem>() to false
+        val isShow = !mediaType.equals("movie", ignoreCase = true) && !mediaType.equals("movies", ignoreCase = true)
+        val trimmedQuery = query.trim()
+        val origLang = TmdbLanguageFilter.withOriginalLanguageParam()
+        val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+        val pagesToScan = ((limit + 19) / 20).coerceIn(1, 3)
+        var reachedEnd = false
+
+        val genreIdsCsv = filters.genres.mapNotNull { g ->
+            tmdbGenreIdForName(g, isShow = isShow)?.toString()
+        }.distinct().joinToString(",").takeIf { it.isNotBlank() }
+
+        val dateStartIso = when {
+            filters.decade.equals("recent", ignoreCase = true) -> {
+                val cal = Calendar.getInstance()
+                cal.add(Calendar.MONTH, -24)
+                SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            }
+            filters.yearMin != null -> "${filters.yearMin}-01-01"
+            else -> null
+        }
+        val dateEndIso = when {
+            filters.decade.equals("recent", ignoreCase = true) -> todayIso
+            filters.yearMax != null -> "${filters.yearMax}-12-31"
+            else -> null
+        }
+        val minVote = filters.effectiveTmdbRatingMin?.takeIf { it > 0.0 }
+        val sortParam = when (category) {
+            DiscoverCategory.TOP_RATED -> "vote_average.desc"
+            DiscoverCategory.COMING_SOON -> if (isShow) "first_air_date.asc" else "primary_release_date.asc"
+            DiscoverCategory.NEWLY_AVAILABLE -> if (isShow) "first_air_date.desc" else "primary_release_date.desc"
+            else -> "popularity.desc"
+        }
+
+        for (offset in 0 until pagesToScan) {
+            if (collected.size >= limit) break
+            val page = (startPage + offset).coerceAtLeast(1)
+            val response = runCatching {
+                if (trimmedQuery.isNotBlank()) {
+                    if (page <= 1) {
+                        if (isShow) {
+                            tmdbService.searchTv(query = trimmedQuery)
+                        } else {
+                            tmdbService.searchMovie(query = trimmedQuery)
+                        }
+                    } else {
+                        val pagedService = MetadataApiFactory.createTmdbPagedSearchService(
+                            apiKeyProvider = tmdbApiKeyProvider
+                        )
+                        if (isShow) {
+                            pagedService.searchTvPaged(query = trimmedQuery, page = page)
+                        } else {
+                            pagedService.searchMoviePaged(query = trimmedQuery, page = page)
+                        }
+                    }
+                } else {
+                    if (isShow) {
+                        tmdbService.discoverTv(
+                            withGenres = genreIdsCsv,
+                            airDateGte = dateStartIso,
+                            airDateLte = dateEndIso,
+                            voteAverageGte = minVote,
+                            sortBy = sortParam,
+                            withOriginalLanguage = origLang,
+                            page = page
+                        )
+                    } else {
+                        tmdbService.discoverMoviesFiltered(
+                            withGenres = genreIdsCsv,
+                            primaryReleaseDateGte = dateStartIso,
+                            primaryReleaseDateLte = dateEndIso,
+                            voteAverageGte = minVote,
+                            sortBy = sortParam,
+                            withOriginalLanguage = origLang,
+                            page = page
+                        )
+                    }
+                }
+            }.getOrNull()
+
+            val dtos = response?.results.orEmpty()
+            if (dtos.isEmpty()) {
+                reachedEnd = true
+                break
+            }
+            val totalPages = response?.totalPages ?: 1
+            if (page >= totalPages) {
+                reachedEnd = true
+            }
+            dtos.filter { TmdbLanguageFilter.matchesOriginalLanguage(it.originalLanguage) }
+                .forEach { dto ->
+                    if (collected.size >= limit) return@forEach
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = isShow,
+                        categoryTag = category.label,
+                        sourceReason = if (trimmedQuery.isNotBlank()) "TMDB Search" else "${category.label} on TMDB"
+                    )
+                    if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
+                }
+            if (reachedEnd) break
+        }
+        val filtered = filterEnglishAudioItems(
+            items = collected.values.toList(),
+            caller = "fetchCuratedTmdbSupplement(${category.name},media=$mediaType,page=$startPage)"
+        ).take(limit)
+        filtered to (!reachedEnd && filtered.isNotEmpty())
+    }
+
+    private fun tmdbGenreIdForName(name: String, isShow: Boolean): Int? {
+        return when (name.trim().lowercase(Locale.US)) {
+            "action" -> if (isShow) 10759 else 28
+            "adventure" -> if (isShow) 10759 else 12
+            "action & adventure" -> if (isShow) 10759 else 28
+            "animation" -> 16
+            "comedy" -> 35
+            "crime" -> 80
+            "documentary" -> 99
+            "drama" -> 18
+            "family" -> 10751
+            "fantasy" -> if (isShow) 10765 else 14
+            "history" -> 36
+            "horror" -> 27
+            "kids" -> if (isShow) 10762 else 10751
+            "music" -> 10402
+            "mystery" -> 9648
+            "news" -> 10763
+            "reality" -> 10764
+            "romance" -> 10749
+            "sci-fi", "science fiction", "sci-fi & fantasy" -> if (isShow) 10765 else 878
+            "soap" -> 10766
+            "talk" -> 10767
+            "thriller" -> 53
+            "war", "war & politics" -> if (isShow) 10768 else 10752
+            "western" -> 37
+            else -> null
+        }
+    }
+
+    /**
      * Expanded Recommended titles (default 48, up to 50) curated from watched titles,
      * watchlists, and items with personal rating >= 3 (passed via [watchHistory] seeds)
      * plus optional Gemini AI provider and multi-page popular/top-rated TMDB discovery fills,
@@ -4055,28 +4213,33 @@ class MetadataRepository(
         val collected = LinkedHashMap<String, CuratedDiscoverItem>()
 
         if (isTmdbConfigured()) {
-            val popular = runCatching {
-                tmdbService.discoverMovies(
-                    sortBy = "popularity.desc",
-                    region = "US",
-                    withOriginalLanguage = origLang,
-                    page = 1
-                )
-            }.getOrNull()?.results.orEmpty()
-                .ifEmpty {
-                    runCatching { tmdbService.getPopularMovies(region = "US", page = 1) }
-                        .getOrNull()?.results.orEmpty()
-                }
-                .filter { TmdbLanguageFilter.matchesOriginalLanguage(it.originalLanguage) }
-            popular.forEach { dto ->
-                val item = mapTmdbSearchItemToCurated(
-                    dto = dto,
-                    isShow = false,
-                    categoryTag = DiscoverCategory.POPULAR.label,
-                    sourceReason = "Popular on TMDB"
-                )
-                if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
-                    collected.putIfAbsent(item.card.key, item)
+            val pagesToFetch = ((capped + 19) / 20).coerceIn(1, 3)
+            for (page in 1..pagesToFetch) {
+                if (collected.size >= capped) break
+                val popular = runCatching {
+                    tmdbService.discoverMovies(
+                        sortBy = "popularity.desc",
+                        region = "US",
+                        withOriginalLanguage = origLang,
+                        page = page
+                    )
+                }.getOrNull()?.results.orEmpty()
+                    .ifEmpty {
+                        runCatching { tmdbService.getPopularMovies(region = "US", page = page) }
+                            .getOrNull()?.results.orEmpty()
+                    }
+                    .filter { TmdbLanguageFilter.matchesOriginalLanguage(it.originalLanguage) }
+                if (popular.isEmpty()) break
+                popular.forEach { dto ->
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = false,
+                        categoryTag = DiscoverCategory.POPULAR.label,
+                        sourceReason = "Popular on TMDB"
+                    )
+                    if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
                 }
             }
         }
@@ -4135,27 +4298,32 @@ class MetadataRepository(
         val collected = LinkedHashMap<String, CuratedDiscoverItem>()
 
         if (isTmdbConfigured()) {
-            val popular = runCatching {
-                tmdbService.discoverTv(
-                    sortBy = "popularity.desc",
-                    withOriginalLanguage = origLang,
-                    page = 1
-                )
-            }.getOrNull()?.results.orEmpty()
-                .ifEmpty {
-                    runCatching { tmdbService.getPopularTv(page = 1) }
-                        .getOrNull()?.results.orEmpty()
-                }
-                .filter { TmdbLanguageFilter.matchesOriginalLanguage(it.originalLanguage) }
-            popular.forEach { dto ->
-                val item = mapTmdbSearchItemToCurated(
-                    dto = dto,
-                    isShow = true,
-                    categoryTag = DiscoverCategory.POPULAR.label,
-                    sourceReason = "Popular on TMDB"
-                )
-                if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
-                    collected.putIfAbsent(item.card.key, item)
+            val pagesToFetch = ((capped + 19) / 20).coerceIn(1, 3)
+            for (page in 1..pagesToFetch) {
+                if (collected.size >= capped) break
+                val popular = runCatching {
+                    tmdbService.discoverTv(
+                        sortBy = "popularity.desc",
+                        withOriginalLanguage = origLang,
+                        page = page
+                    )
+                }.getOrNull()?.results.orEmpty()
+                    .ifEmpty {
+                        runCatching { tmdbService.getPopularTv(page = page) }
+                            .getOrNull()?.results.orEmpty()
+                    }
+                    .filter { TmdbLanguageFilter.matchesOriginalLanguage(it.originalLanguage) }
+                if (popular.isEmpty()) break
+                popular.forEach { dto ->
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = true,
+                        categoryTag = DiscoverCategory.POPULAR.label,
+                        sourceReason = "Popular on TMDB"
+                    )
+                    if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
                 }
             }
         }
@@ -4211,29 +4379,38 @@ class MetadataRepository(
         val capped = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
         val origLang = TmdbLanguageFilter.withOriginalLanguageParam()
         if (isTmdbConfigured()) {
-            val topRated = runCatching {
-                tmdbService.discoverMovies(
-                    sortBy = "vote_average.desc",
-                    voteCountGte = 250,
-                    region = "US",
-                    withOriginalLanguage = origLang,
-                    page = 1
-                )
-            }.getOrNull()?.results.orEmpty()
-                .ifEmpty {
-                    runCatching { tmdbService.getTopRatedMovies(region = "US", page = 1) }
-                        .getOrNull()?.results.orEmpty()
+            val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+            val pagesToFetch = ((capped + 19) / 20).coerceIn(1, 3)
+            for (page in 1..pagesToFetch) {
+                if (collected.size >= capped) break
+                val topRated = runCatching {
+                    tmdbService.discoverMovies(
+                        sortBy = "vote_average.desc",
+                        voteCountGte = 250,
+                        region = "US",
+                        withOriginalLanguage = origLang,
+                        page = page
+                    )
+                }.getOrNull()?.results.orEmpty()
+                    .ifEmpty {
+                        runCatching { tmdbService.getTopRatedMovies(region = "US", page = page) }
+                            .getOrNull()?.results.orEmpty()
+                    }
+                    .filter { TmdbLanguageFilter.matchesOriginalLanguage(it.originalLanguage) }
+                if (topRated.isEmpty()) break
+                topRated.forEach { dto ->
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = false,
+                        categoryTag = DiscoverCategory.TOP_RATED.label,
+                        sourceReason = "Top Rated • ${formatRatingOneDecimal(dto.voteAverage)}/10"
+                    )
+                    if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
                 }
-                .filter { TmdbLanguageFilter.matchesOriginalLanguage(it.originalLanguage) }
-            val mapped = topRated.mapNotNull { dto ->
-                val item = mapTmdbSearchItemToCurated(
-                    dto = dto,
-                    isShow = false,
-                    categoryTag = DiscoverCategory.TOP_RATED.label,
-                    sourceReason = "Top Rated • ${formatRatingOneDecimal(dto.voteAverage)}/10"
-                )
-                if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) item else null
-            }.distinctBy { it.card.key }.take(capped)
+            }
+            val mapped = collected.values.take(capped)
             if (mapped.isNotEmpty()) return@withContext mapped
         }
 
@@ -4269,28 +4446,37 @@ class MetadataRepository(
         val capped = limit.coerceIn(1, DEFAULT_DISCOVER_LIMIT)
         val origLang = TmdbLanguageFilter.withOriginalLanguageParam()
         if (isTmdbConfigured()) {
-            val topRated = runCatching {
-                tmdbService.discoverTv(
-                    sortBy = "vote_average.desc",
-                    voteCountGte = 150,
-                    withOriginalLanguage = origLang,
-                    page = 1
-                )
-            }.getOrNull()?.results.orEmpty()
-                .ifEmpty {
-                    runCatching { tmdbService.getTopRatedTv(page = 1) }
-                        .getOrNull()?.results.orEmpty()
+            val collected = LinkedHashMap<String, CuratedDiscoverItem>()
+            val pagesToFetch = ((capped + 19) / 20).coerceIn(1, 3)
+            for (page in 1..pagesToFetch) {
+                if (collected.size >= capped) break
+                val topRated = runCatching {
+                    tmdbService.discoverTv(
+                        sortBy = "vote_average.desc",
+                        voteCountGte = 150,
+                        withOriginalLanguage = origLang,
+                        page = page
+                    )
+                }.getOrNull()?.results.orEmpty()
+                    .ifEmpty {
+                        runCatching { tmdbService.getTopRatedTv(page = page) }
+                            .getOrNull()?.results.orEmpty()
+                    }
+                    .filter { TmdbLanguageFilter.matchesOriginalLanguage(it.originalLanguage) }
+                if (topRated.isEmpty()) break
+                topRated.forEach { dto ->
+                    val item = mapTmdbSearchItemToCurated(
+                        dto = dto,
+                        isShow = true,
+                        categoryTag = DiscoverCategory.TOP_RATED.label,
+                        sourceReason = "Top Rated • ${formatRatingOneDecimal(dto.voteAverage)}/10"
+                    )
+                    if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) {
+                        collected.putIfAbsent(item.card.key, item)
+                    }
                 }
-                .filter { TmdbLanguageFilter.matchesOriginalLanguage(it.originalLanguage) }
-            val mapped = topRated.mapNotNull { dto ->
-                val item = mapTmdbSearchItemToCurated(
-                    dto = dto,
-                    isShow = true,
-                    categoryTag = DiscoverCategory.TOP_RATED.label,
-                    sourceReason = "Top Rated • ${formatRatingOneDecimal(dto.voteAverage)}/10"
-                )
-                if (CamVideoDetector.shouldInclude(item.isCam, hideCam)) item else null
-            }.distinctBy { it.card.key }.take(capped)
+            }
+            val mapped = collected.values.take(capped)
             if (mapped.isNotEmpty()) return@withContext mapped
         }
 

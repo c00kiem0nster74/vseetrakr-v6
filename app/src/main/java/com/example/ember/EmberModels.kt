@@ -171,7 +171,10 @@ data class FocusedMediaHeroUiModel(
     val rottenTomatoes: String = "",
     val metascore: String = "",
     val imdbVotes: String = "",
-    val isTheatricalRelease: Boolean = false
+    val isTheatricalRelease: Boolean = false,
+    val personalRating: Int? = null,
+    val isWatched: Boolean = false,
+    val runtimeRangeDisplay: String = ""
 )
 
 /**
@@ -1543,27 +1546,32 @@ enum class MaturityRatingTier(
 }
 
 /**
- * 3-option Watched filter mode rendered as the top dropdown in the Filters drawer.
+ * 4-option Watched filter mode rendered as the top dropdown in the Filters drawer.
+ * Defaults to [DIM_WATCHED] (50% poster opacity on watched items).
  */
 enum class WatchedFilterMode(val key: String, val label: String) {
+    DIM_WATCHED("dim_watched", "Dim Watched"),
     HIDE_WATCHED("hide_watched", "Hide Watched"),
     SHOW_WATCHED("show_watched", "Show Watched"),
     SHOW_ONLY_WATCHED("show_only_watched", "Show Only Watched");
 
     fun next(): WatchedFilterMode = when (this) {
-        SHOW_WATCHED -> HIDE_WATCHED
-        HIDE_WATCHED -> SHOW_ONLY_WATCHED
-        SHOW_ONLY_WATCHED -> SHOW_WATCHED
+        DIM_WATCHED -> HIDE_WATCHED
+        HIDE_WATCHED -> SHOW_WATCHED
+        SHOW_WATCHED -> SHOW_ONLY_WATCHED
+        SHOW_ONLY_WATCHED -> DIM_WATCHED
     }
 
     companion object {
         val ORDERED_OPTIONS: List<WatchedFilterMode> = listOf(
+            DIM_WATCHED,
             HIDE_WATCHED,
             SHOW_WATCHED,
             SHOW_ONLY_WATCHED
         )
 
         fun fromKey(raw: String?): WatchedFilterMode? = when (raw?.trim()?.lowercase(Locale.US)) {
+            "dim_watched", "dim" -> DIM_WATCHED
             "hide_watched", "hide" -> HIDE_WATCHED
             "show_watched", "show", "all" -> SHOW_WATCHED
             "show_only_watched", "only_watched", "only" -> SHOW_ONLY_WATCHED
@@ -2309,9 +2317,11 @@ object TraktFilterOptions {
 data class EmberFilters(
     val type: String? = "show",
     val genres: List<String> = emptyList(),
+    val excludedGenres: List<String> = emptyList(),
     val allGenres: Boolean = false,
     val langs: List<String> = emptyList(),
     val services: List<String> = emptyList(),
+    val excludedServices: List<String> = emptyList(),
     val networks: List<String> = emptyList(),
     val networkGroups: List<String> = emptyList(),
     val yearMin: Int? = null,
@@ -2340,9 +2350,9 @@ data class EmberFilters(
     val tmdbRatingMax: Double? = null,
     val traktRatingMin: Double? = null,
     val traktRatingMax: Double? = null,
-    // Default Watched filter: Hide Watched; Default CAM Releases filter: Hide CAM
-    val watchedFilter: WatchedFilterMode? = WatchedFilterMode.HIDE_WATCHED,
-    val showWatched: Boolean = false,
+    // Default Watched filter: Dim Watched (50% poster opacity); Default CAM Releases filter: Hide CAM
+    val watchedFilter: WatchedFilterMode? = WatchedFilterMode.DIM_WATCHED,
+    val showWatched: Boolean = true,
     val showWatchlisted: Boolean = true,
     val camFilter: CamFilterMode? = CamFilterMode.HIDE_CAM,
     // PARENTAL GUIDANCE section: 5 dual-thumb sliders rated 0..10
@@ -2359,7 +2369,7 @@ data class EmberFilters(
         get() = effectiveMaturityTier != MaturityRatingTier.ADULTS_ONLY || !includeUnrated || certification != null
 
     val effectiveWatchedFilter: WatchedFilterMode
-        get() = watchedFilter ?: if (showWatched) WatchedFilterMode.SHOW_WATCHED else WatchedFilterMode.HIDE_WATCHED
+        get() = watchedFilter ?: if (showWatched) WatchedFilterMode.DIM_WATCHED else WatchedFilterMode.HIDE_WATCHED
 
     val effectiveCamFilter: CamFilterMode
         get() = camFilter ?: if (hideCam) CamFilterMode.HIDE_CAM else CamFilterMode.SHOW_ALL
@@ -2437,9 +2447,9 @@ data class EmberFilters(
 
     val advancedFilterCount: Int
         get() = listOf(
-            genres.isNotEmpty(),
+            genres.isNotEmpty() || excludedGenres.isNotEmpty(),
             langs.isNotEmpty(),
-            services.isNotEmpty(),
+            services.isNotEmpty() || excludedServices.isNotEmpty(),
             networks.isNotEmpty() || networkGroups.isNotEmpty(),
             yearMin != null || yearMax != null || decade != null,
             imdbMin != null || imdbMax != null,
@@ -2453,7 +2463,7 @@ data class EmberFilters(
             region != null,
             status != null,
             effectiveTmdbRatingMin != null || effectiveTmdbRatingMax != null,
-            effectiveWatchedFilter != WatchedFilterMode.HIDE_WATCHED,
+            effectiveWatchedFilter != WatchedFilterMode.DIM_WATCHED,
             !showWatchlisted,
             pgSexNudity.isActive,
             pgViolenceGore.isActive,
@@ -2492,7 +2502,14 @@ data class EmberFilters(
                 else "Services (${services.size})"
             )
         }
+        if (excludedServices.isNotEmpty()) {
+            add(
+                if (excludedServices.size <= 2) excludedServices.joinToString(", ") { "-$it" }
+                else "-Services (${excludedServices.size})"
+            )
+        }
         if (genres.isNotEmpty()) add(genres.joinToString(", "))
+        if (excludedGenres.isNotEmpty()) add(excludedGenres.joinToString(", ") { "-$it" })
         decade?.let { add(TraktFilterOptions.releaseDateLabel(it)) }
         if (yearMin != null || yearMax != null) {
             add("${yearMin ?: 1950}–${yearMax ?: 2026}")
@@ -2523,6 +2540,7 @@ data class EmberFilters(
             CamFilterMode.SHOW_ALL -> add("Show CAM")
         }
         when (effectiveWatchedFilter) {
+            WatchedFilterMode.DIM_WATCHED -> add(WatchedFilterMode.DIM_WATCHED.label)
             WatchedFilterMode.HIDE_WATCHED -> add(WatchedFilterMode.HIDE_WATCHED.label)
             WatchedFilterMode.SHOW_ONLY_WATCHED -> add(WatchedFilterMode.SHOW_ONLY_WATCHED.label)
             WatchedFilterMode.SHOW_WATCHED -> add(WatchedFilterMode.SHOW_WATCHED.label)
@@ -2535,9 +2553,11 @@ data class EmberFilters(
         val obj = org.json.JSONObject()
         type?.let { obj.put("type", it) } ?: obj.put("type", org.json.JSONObject.NULL)
         obj.put("genres", org.json.JSONArray(genres))
+        obj.put("excludedGenres", org.json.JSONArray(excludedGenres))
         obj.put("allGenres", allGenres)
         obj.put("langs", org.json.JSONArray(langs))
         obj.put("services", org.json.JSONArray(services))
+        obj.put("excludedServices", org.json.JSONArray(excludedServices))
         obj.put("networks", org.json.JSONArray(networks))
         obj.put("networkGroups", org.json.JSONArray(networkGroups))
         yearMin?.let { obj.put("yearMin", it) }
@@ -2690,9 +2710,9 @@ data class EmberFilters(
 
                 val parsedWatchedFilter = WatchedFilterMode.fromKey(optStrOrNull("watchedFilter"))
                     ?: if (obj.has("showWatched")) {
-                        if (obj.optBoolean("showWatched", false)) WatchedFilterMode.SHOW_WATCHED else WatchedFilterMode.HIDE_WATCHED
+                        if (obj.optBoolean("showWatched", true)) WatchedFilterMode.DIM_WATCHED else WatchedFilterMode.HIDE_WATCHED
                     } else {
-                        WatchedFilterMode.HIDE_WATCHED
+                        WatchedFilterMode.DIM_WATCHED
                     }
                 val parsedCamFilter = CamFilterMode.fromKey(optStrOrNull("camFilter"))
                     ?: if (obj.has("hideCam")) {
@@ -2708,9 +2728,11 @@ data class EmberFilters(
                 EmberFilters(
                     type = parsedType,
                     genres = listOfStrings("genres"),
+                    excludedGenres = listOfStrings("excludedGenres"),
                     allGenres = obj.optBoolean("allGenres", false),
                     langs = listOfStrings("langs"),
                     services = listOfStrings("services"),
+                    excludedServices = listOfStrings("excludedServices"),
                     networks = listOfStrings("networks"),
                     networkGroups = listOfStrings("networkGroups"),
                     yearMin = optIntOrNull("yearMin"),
@@ -2911,7 +2933,8 @@ object EmberCardFilterEngine {
         watchedKeys: Set<String> = emptySet(),
         watchlistedKeys: Set<String> = emptySet(),
         todayIso: String = TraktFilterOptions.todayIsoDate(),
-        serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap()
+        serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap(),
+        episodeAirDatesByShowKey: Map<String, List<String>> = emptyMap()
     ): Boolean {
         val cleanQuery = if (query.isBlank()) "" else query.trim().lowercase(Locale.US)
         val normalizedLangs = if (filters.langs.isEmpty()) emptySet() else {
@@ -2930,12 +2953,39 @@ object EmberCardFilterEngine {
             watchlistedKeys = watchlistedKeys,
             todayIso = todayIso,
             serviceCacheByKey = serviceCacheByKey,
+            episodeAirDatesByShowKey = episodeAirDatesByShowKey,
             normalizedLangs = normalizedLangs,
             effYearMin = yearBounds?.first,
             effYearMax = yearBounds?.second,
             tmdbMin = filters.effectiveTmdbRatingMin,
             tmdbMax = filters.effectiveTmdbRatingMax
         )
+    }
+
+    private fun resolveShowCandidateAirDates(
+        card: EmberCard,
+        episodeAirDatesByShowKey: Map<String, List<String>>
+    ): List<String> {
+        val dates = LinkedHashSet<String>()
+        if (episodeAirDatesByShowKey.isNotEmpty()) {
+            val candidateKeys = buildList {
+                add(card.key)
+                val slashNormalized = card.key.replace('/', '_')
+                if (slashNormalized != card.key) add(slashNormalized)
+                val mk = card.toProgressMediaKey()
+                if (mk.isNotBlank()) add(mk)
+                if (card.tmdbId > 0) {
+                    add("tv_${card.tmdbId}")
+                    add("show_${card.tmdbId}")
+                }
+            }.distinct()
+            candidateKeys.forEach { k ->
+                episodeAirDatesByShowKey[k]?.forEach { if (it.isNotBlank()) dates.add(it.trim()) }
+            }
+        }
+        card.lastAirDate?.trim()?.takeIf { it.isNotBlank() }?.let { dates.add(it) }
+        card.releaseDate?.trim()?.takeIf { it.isNotBlank() }?.let { dates.add(it) }
+        return dates.toList()
     }
 
     private fun matchesPrecomputed(
@@ -2946,6 +2996,7 @@ object EmberCardFilterEngine {
         watchlistedKeys: Set<String>,
         todayIso: String,
         serviceCacheByKey: Map<String, CachedCardServiceInfo>,
+        episodeAirDatesByShowKey: Map<String, List<String>>,
         normalizedLangs: Set<String>,
         effYearMin: Int?,
         effYearMax: Int?,
@@ -2959,15 +3010,19 @@ object EmberCardFilterEngine {
             "movie" -> if (card.isShow) return false
         }
 
-        // Top Watched 3-option filter (Hide Watched / Show Watched / Show Only Watched) & Watchlisted toggle
+        // Top Watched 4-option filter (Dim Watched / Hide Watched / Show Watched / Show Only Watched) & Watchlisted toggle
         val effectiveWatchedFilter = filters.effectiveWatchedFilter
-        val needMediaKey = effectiveWatchedFilter != WatchedFilterMode.SHOW_WATCHED || !filters.showWatchlisted
+        val needMediaKey = (effectiveWatchedFilter != WatchedFilterMode.SHOW_WATCHED &&
+            effectiveWatchedFilter != WatchedFilterMode.DIM_WATCHED) || !filters.showWatchlisted
         val mediaKey = if (needMediaKey) card.toProgressMediaKey() else ""
-        if (effectiveWatchedFilter != WatchedFilterMode.SHOW_WATCHED) {
+        if (effectiveWatchedFilter == WatchedFilterMode.HIDE_WATCHED ||
+            effectiveWatchedFilter == WatchedFilterMode.SHOW_ONLY_WATCHED
+        ) {
             val isCardWatched = mediaKey in watchedKeys || card.key in watchedKeys
             when (effectiveWatchedFilter) {
                 WatchedFilterMode.HIDE_WATCHED -> if (isCardWatched) return false
                 WatchedFilterMode.SHOW_ONLY_WATCHED -> if (!isCardWatched) return false
+                WatchedFilterMode.DIM_WATCHED,
                 WatchedFilterMode.SHOW_WATCHED -> Unit
             }
         }
@@ -2986,7 +3041,7 @@ object EmberCardFilterEngine {
             }
         }
 
-        if (filters.services.isNotEmpty()) {
+        if (filters.services.isNotEmpty() || filters.excludedServices.isNotEmpty()) {
             val cachedServiceInfo = resolveCachedServiceInfo(card, serviceCacheByKey)
             val combinedServices = if (cachedServiceInfo == null || cachedServiceInfo.usStreamingServices.isEmpty()) {
                 card.services
@@ -3001,11 +3056,33 @@ object EmberCardFilterEngine {
             val resolvedOriginating = card.originatingService().ifBlank {
                 cachedServiceInfo?.originatingService.orEmpty()
             }
-            if (!StreamingServiceCatalog.matchesAny(
+            if (filters.excludedServices.isNotEmpty() &&
+                StreamingServiceCatalog.matchesAny(
+                    itemServices = combinedServices,
+                    itemNetworks = card.networks,
+                    selectedServices = filters.excludedServices,
+                    originatingService = resolvedOriginating
+                )
+            ) {
+                return false
+            }
+            if (filters.services.isNotEmpty() &&
+                !StreamingServiceCatalog.matchesAny(
                     itemServices = combinedServices,
                     itemNetworks = card.networks,
                     selectedServices = filters.services,
                     originatingService = resolvedOriginating
+                )
+            ) {
+                return false
+            }
+        }
+
+        if (filters.excludedGenres.isNotEmpty()) {
+            if (TraktGenreGridSpec.matchesCardGenres(
+                    cardGenres = card.genres,
+                    selectedGenres = filters.excludedGenres,
+                    matchAll = false
                 )
             ) {
                 return false
@@ -3042,15 +3119,40 @@ object EmberCardFilterEngine {
             }
         }
 
-        // Release Date ("recent" = past 24 months) or Decade / Released year range
+        // Release Date ("recent" = past 24 months) or Decade / Released year range.
+        // For TV shows, match against episode air dates (plus lastAirDate & releaseDate) rather than only show start year.
         if (filters.decade == "recent" && filters.yearMin == null && filters.yearMax == null) {
-            if (!TraktFilterOptions.isWithinRecent24Months(card.releaseDate, card.year, todayIso)) {
-                return false
+            if (card.isShow) {
+                val showDates = resolveShowCandidateAirDates(card, episodeAirDatesByShowKey)
+                val anyRecent = if (showDates.isNotEmpty()) {
+                    showDates.any { d -> TraktFilterOptions.isWithinRecent24Months(d, null, todayIso) }
+                } else {
+                    TraktFilterOptions.isWithinRecent24Months(card.releaseDate, card.year, todayIso)
+                }
+                if (!anyRecent) return false
+            } else {
+                if (!TraktFilterOptions.isWithinRecent24Months(card.releaseDate, card.year, todayIso)) {
+                    return false
+                }
             }
         } else if (effYearMin != null || effYearMax != null) {
-            val y = card.year ?: card.releaseDate?.take(4)?.toIntOrNull() ?: return false
-            if (effYearMin != null && y < effYearMin) return false
-            if (effYearMax != null && y > effYearMax) return false
+            if (card.isShow) {
+                val showYears = buildList {
+                    resolveShowCandidateAirDates(card, episodeAirDatesByShowKey).forEach { d ->
+                        d.take(4).toIntOrNull()?.let { add(it) }
+                    }
+                    card.year?.let { add(it) }
+                }.distinct()
+                if (showYears.isEmpty()) return false
+                val anyInRange = showYears.any { y ->
+                    (effYearMin == null || y >= effYearMin) && (effYearMax == null || y <= effYearMax)
+                }
+                if (!anyInRange) return false
+            } else {
+                val y = card.year ?: card.releaseDate?.take(4)?.toIntOrNull() ?: return false
+                if (effYearMin != null && y < effYearMin) return false
+                if (effYearMax != null && y > effYearMax) return false
+            }
         }
 
         // Runtime range (minutes)
@@ -3238,7 +3340,8 @@ object EmberCardFilterEngine {
         watchedKeys: Set<String> = emptySet(),
         watchlistedKeys: Set<String> = emptySet(),
         todayIso: String = TraktFilterOptions.todayIsoDate(),
-        serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap()
+        serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap(),
+        episodeAirDatesByShowKey: Map<String, List<String>> = emptyMap()
     ): List<EmberCard> {
         if (cards.isEmpty()) return emptyList()
         val resolvedTodayIso = todayIso.ifBlank { TraktFilterOptions.todayIsoDate() }
@@ -3263,6 +3366,7 @@ object EmberCardFilterEngine {
                     watchlistedKeys = watchlistedKeys,
                     todayIso = resolvedTodayIso,
                     serviceCacheByKey = serviceCacheByKey,
+                    episodeAirDatesByShowKey = episodeAirDatesByShowKey,
                     normalizedLangs = normalizedLangs,
                     effYearMin = yearBounds?.first,
                     effYearMax = yearBounds?.second,
@@ -3289,7 +3393,8 @@ object EmberCardFilterEngine {
         watchedKeys: Set<String> = emptySet(),
         watchlistedKeys: Set<String> = emptySet(),
         todayIso: String = TraktFilterOptions.todayIsoDate(),
-        serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap()
+        serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap(),
+        episodeAirDatesByShowKey: Map<String, List<String>> = emptyMap()
     ): List<com.example.data.repository.CuratedDiscoverItem> {
         if (items.isEmpty()) return emptyList()
         val resolvedTodayIso = todayIso.ifBlank { TraktFilterOptions.todayIsoDate() }
@@ -3347,6 +3452,7 @@ object EmberCardFilterEngine {
                     watchlistedKeys = watchlistedKeys,
                     todayIso = resolvedTodayIso,
                     serviceCacheByKey = serviceCacheByKey,
+                    episodeAirDatesByShowKey = episodeAirDatesByShowKey,
                     normalizedLangs = normalizedLangs,
                     effYearMin = yearBounds?.first,
                     effYearMax = yearBounds?.second,

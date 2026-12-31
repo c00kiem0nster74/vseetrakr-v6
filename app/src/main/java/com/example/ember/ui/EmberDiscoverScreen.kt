@@ -35,6 +35,9 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -97,6 +100,7 @@ import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrIcons
 import com.example.ui.theme.TrakrStyle
+import com.example.ui.theme.TrakrStyleIcon
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -177,6 +181,9 @@ fun EmberDiscoverScreen(
     onLoadMoreFullCatalogWithCount: ((Int) -> Unit)? = null,
     onSetFullCatalogStreamingNow: (Boolean) -> Unit = {},
     onOpenManageLists: () -> Unit = {},
+    onSetPersonalRating: (EmberCard, Int?) -> Unit = { _, _ -> },
+    onOpenWatchlistPickerForCard: ((EmberCard) -> Unit)? = null,
+    onLoadMoreCuratedDiscover: (Int) -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
     modifier: Modifier = Modifier
 ) {
@@ -204,11 +211,13 @@ fun EmberDiscoverScreen(
 
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
+    var ratingTargetCard by remember { mutableStateOf<EmberCard?>(null) }
     val categoryDropdownFocusRequester = remember { FocusRequester() }
     val filterButtonFocusRequester = rememberAttachedFocusRequester()
     val cardFocusRequesters = remember { mutableMapOf<String, AttachedFocusRequester>() }
     var lastOpenedCardIndex by rememberSaveable { mutableIntStateOf(-1) }
     var wasFiltersDrawerOpen by remember { mutableStateOf(state.showTraktFiltersDrawer) }
+    var recentLongPressGuard by remember { mutableStateOf<Pair<String, Int>?>(null) }
     val activeDiscoverReturnTarget = remember(pendingReturnTarget) {
         pendingReturnTarget?.takeIf { it.screen == EmberScreen.Discover }
     }
@@ -240,15 +249,21 @@ fun EmberDiscoverScreen(
         state.discoverCategory,
         state.discoverQuery,
         state.discoverItems,
-        state.fullCatalogLocalSearchItems
+        state.fullCatalogLocalSearchItems,
+        state.curatedSupplementItems
     ) {
-        if (state.discoverCategory == DiscoverCategory.FULL_CATALOG &&
+        val base = if (state.discoverCategory == DiscoverCategory.FULL_CATALOG &&
             state.discoverQuery.isNotBlank() &&
             state.fullCatalogLocalSearchItems.isNotEmpty()
         ) {
-            (state.fullCatalogLocalSearchItems + state.discoverItems).distinctBy { it.card.key }
+            state.fullCatalogLocalSearchItems + state.discoverItems
         } else {
             state.discoverItems
+        }
+        if (state.curatedSupplementItems.isNotEmpty()) {
+            (base + state.curatedSupplementItems).distinctBy { it.card.key }
+        } else {
+            base.distinctBy { it.card.key }
         }
     }
 
@@ -261,7 +276,8 @@ fun EmberDiscoverScreen(
         scopedDiscoverFilters,
         watchedKeys,
         watchlistKeys,
-        state.serviceEnrichmentByKey
+        state.serviceEnrichmentByKey,
+        state.episodeAirDatesByShowKey
     ) {
         if (sourceDiscoverItems.isEmpty()) {
             emptyList()
@@ -274,7 +290,8 @@ fun EmberDiscoverScreen(
                 watchedKeys = watchedKeys,
                 watchlistedKeys = watchlistKeys,
                 todayIso = todayIso,
-                serviceCacheByKey = state.serviceEnrichmentByKey
+                serviceCacheByKey = state.serviceEnrichmentByKey,
+                episodeAirDatesByShowKey = state.episodeAirDatesByShowKey
             )
         }
     }
@@ -361,7 +378,9 @@ fun EmberDiscoverScreen(
         state.previewCastCache,
         state.unwatchedEpisodeCounts,
         state.movieProgressMap,
-        state.movieWatchedMap
+        state.movieWatchedMap,
+        state.personalRatings,
+        watchedKeys
     ) {
         val existing = state.focusedDiscoverHero?.takeIf { hero ->
             visibleFocusedItem != null && hero.cardKey == visibleFocusedItem.card.key
@@ -452,7 +471,9 @@ fun EmberDiscoverScreen(
                         availableOnVseeBox = card.availableOnVseeBox,
                         catalogStatus = card.catalogStatus,
                         isTheatreCategory = state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW
-                    )
+                    ),
+                    personalRating = state.personalRatings[mediaKey] ?: state.personalRatings[card.key],
+                    isWatched = mediaKey in watchedKeys || card.key in watchedKeys
                 )
             }
         }
@@ -518,8 +539,44 @@ fun EmberDiscoverScreen(
                 )
             }
             if (focused) {
+                if (target.preferNextOnRemoval) {
+                    recentLongPressGuard = target.cardKey to prevIdx
+                }
                 onConsumeReturnTarget()
             }
+        }
+    }
+
+    // Async removal guard: if a long-press OK action removes/hides the selected poster shortly after
+    // closing the menu, restore focus cleanly to the next visible poster.
+    LaunchedEffect(recentLongPressGuard, filteredItems) {
+        val guard = recentLongPressGuard ?: return@LaunchedEffect
+        val cardKeys = filteredItems.map { it.card.key }
+        if (guard.first !in cardKeys) {
+            recentLongPressGuard = null
+            if (cardKeys.isNotEmpty()) {
+                val resolvedIdx = com.example.ember.resolveReturnFocusIndex(
+                    cardKeys = cardKeys,
+                    targetCardKey = guard.first,
+                    previousIndex = guard.second,
+                    preferNextOnRemoval = true
+                )
+                if (resolvedIdx >= 0 && resolvedIdx < filteredItems.size) {
+                    onItemFocused(filteredItems[resolvedIdx])
+                    runCatching { gridState.scrollToItem(resolvedIdx) }
+                    requestAttachedFocusForKey(
+                        key = filteredItems[resolvedIdx].card.key,
+                        requesters = cardFocusRequesters,
+                        maxFrames = 8
+                    )
+                }
+            }
+        }
+    }
+    LaunchedEffect(recentLongPressGuard) {
+        if (recentLongPressGuard != null) {
+            kotlinx.coroutines.delay(2_000L)
+            recentLongPressGuard = null
         }
     }
 
@@ -701,6 +758,16 @@ fun EmberDiscoverScreen(
                     )
                 }
 
+                val focusedHeroCard = visibleFocusedItem?.card
+                val heroCardInWatchlist = focusedHeroCard != null && (
+                    focusedHeroCard.toProgressMediaKey() in watchlistKeys ||
+                        focusedHeroCard.key in watchlistKeys
+                    )
+                val heroCardPersonalRating = focusedHeroCard?.let { card ->
+                    state.personalRatings[card.toProgressMediaKey()]
+                        ?: state.personalRatings[card.key]
+                }
+
                 DiscoverSplitControlsPanel(
                     discoverDropdownOptions = discoverDropdownOptions,
                     selectedDropdownId = selectedDropdownId,
@@ -727,6 +794,21 @@ fun EmberDiscoverScreen(
                     searchBarIdleRequester = searchBarIdleRequester,
                     suppressEntryFocus = activeDiscoverReturnTarget != null,
                     onOpenManageLists = onOpenManageLists,
+                    focusedCardInWatchlist = heroCardInWatchlist,
+                    focusedCardPersonalRating = heroCardPersonalRating,
+                    hasFocusedCard = focusedHeroCard != null,
+                    onOpenWatchlistPickerForFocused = {
+                        focusedHeroCard?.let { card ->
+                            if (onOpenWatchlistPickerForCard != null) {
+                                onOpenWatchlistPickerForCard(card)
+                            } else {
+                                onQuickToggleWatchlist(card)
+                            }
+                        }
+                    },
+                    onOpenRateForFocused = {
+                        focusedHeroCard?.let { ratingTargetCard = it }
+                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -844,6 +926,9 @@ fun EmberDiscoverScreen(
                             }
                         )
 
+                        val dimWatchedPosters =
+                            scopedDiscoverFilters.effectiveWatchedFilter == com.example.ember.WatchedFilterMode.DIM_WATCHED
+
                         LazyVerticalGrid(
                             state = gridState,
                             columns = GridCells.Fixed(2),
@@ -853,7 +938,18 @@ fun EmberDiscoverScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusGroup()
-                                .tvLongPressUpToMenu(targetFocusRequester = categoryDropdownFocusRequester)
+                                .tvLongPressUpToMenu {
+                                    coroutineScope.launch {
+                                        runCatching { gridState.scrollToItem(0) }
+                                        val topItem = displayedItems.firstOrNull()?.item ?: return@launch
+                                        onItemFocused(topItem)
+                                        requestAttachedFocusForKey(
+                                            key = topItem.card.key,
+                                            requesters = cardFocusRequesters,
+                                            maxFrames = 8
+                                        )
+                                    }
+                                }
                                 .testTag("discover_poster_grid")
                         ) {
                             items(displayedItems, key = { it.item.card.key }) { prepared ->
@@ -897,8 +993,10 @@ fun EmberDiscoverScreen(
                                     isWatched = isCardWatched,
                                     isInWatchlist = isCardWatchlisted,
                                     nextEpisodeLabel = nextEp,
+                                    episodeName = matchedCw?.episodeTitle?.trim()?.takeIf { it.isNotBlank() },
                                     isCaughtUp = isCaughtUp,
                                     keyEpisodeBadge = keyEpBadge,
+                                    dimWatched = dimWatchedPosters,
                                     onFocused = {
                                         onItemFocused(item)
                                         coroutineScope.launch {
@@ -917,6 +1015,7 @@ fun EmberDiscoverScreen(
                                     },
                                     onLongPress = {
                                         lastOpenedCardIndex = prepared.index
+                                        recentLongPressGuard = card.key to prepared.index
                                         if (onLongPressCardWithContext != null) {
                                             onLongPressCardWithContext(activeFeedKey, prepared.index, card)
                                         } else {
@@ -951,7 +1050,9 @@ fun EmberDiscoverScreen(
                                         testTag = "discover_full_catalog_load_more"
                                     )
                                 }
-                            } else if (!isFullCatalogDiscover && preparedItems.size > displayedItems.size) {
+                            } else if (!isFullCatalogDiscover &&
+                                (preparedItems.size > displayedItems.size || state.curatedHasMore || state.isCuratedLoadingMore)
+                            ) {
                                 item(
                                     key = "discover_list_load_more_footer_${state.discoverCategory.name}",
                                     span = { GridItemSpan(maxLineSpan) }
@@ -963,14 +1064,18 @@ fun EmberDiscoverScreen(
                                     )
                                     TvLoadMoreChipFooter(
                                         loadedCount = displayedItems.size,
-                                        totalCount = preparedItems.size,
-                                        isLoading = false,
+                                        totalCount = if (!state.curatedHasMore) preparedItems.size else null,
+                                        isLoading = state.isCuratedLoadingMore,
                                         incrementCount = stepCount,
                                         onLoadMore = {
                                             val prevCount = displayedItems.size
                                             pendingPostLoadFocusIndex = prevCount
-                                            visibleItemCap = com.example.data.repository.CatalogPaginationManager
+                                            val nextCap = com.example.data.repository.CatalogPaginationManager
                                                 .computeNextRowAlignedCount(prevCount, liveCols)
+                                            visibleItemCap = nextCap
+                                            if (nextCap > preparedItems.size && state.curatedHasMore && !state.isCuratedLoadingMore) {
+                                                onLoadMoreCuratedDiscover(stepCount)
+                                            }
                                         },
                                         testTag = "discover_list_load_more"
                                     )
@@ -981,6 +1086,20 @@ fun EmberDiscoverScreen(
                 }
             }
         }
+    }
+
+    ratingTargetCard?.let { cardToRate ->
+        val currentScore = state.personalRatings[cardToRate.toProgressMediaKey()]
+            ?: state.personalRatings[cardToRate.key]
+        PersonalRatingPickerDialog(
+            title = cardToRate.title,
+            currentScore = currentScore,
+            onSelectRating = { score ->
+                onSetPersonalRating(cardToRate, score)
+                ratingTargetCard = null
+            },
+            onDismiss = { ratingTargetCard = null }
+        )
     }
 }
 
@@ -1012,6 +1131,11 @@ private fun DiscoverSplitControlsPanel(
     searchBarIdleRequester: AttachedFocusRequester,
     suppressEntryFocus: Boolean,
     onOpenManageLists: () -> Unit = {},
+    focusedCardInWatchlist: Boolean = false,
+    focusedCardPersonalRating: Int? = null,
+    hasFocusedCard: Boolean = false,
+    onOpenWatchlistPickerForFocused: (() -> Unit)? = null,
+    onOpenRateForFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
@@ -1156,6 +1280,9 @@ private fun DiscoverSplitControlsPanel(
                         }
                     }
 
+                    val showWatchlistAction = onOpenWatchlistPickerForFocused != null
+                    val showRateAction = onOpenRateForFocused != null
+
                     TrakrIconOnlyChip(
                         iconToken = TrakrIconToken.SYNC,
                         contentDescription = "Refresh",
@@ -1163,8 +1290,55 @@ private fun DiscoverSplitControlsPanel(
                         isLoading = isRefreshing,
                         contentColor = Color.White,
                         testTag = "discover_refresh_button",
-                        modifier = downToRow2Modifier.then(rightToGridModifier)
+                        modifier = downToRow2Modifier.then(
+                            if (!showWatchlistAction && !showRateAction) rightToGridModifier else Modifier
+                        )
                     )
+
+                    // Functional WATCHLIST chip for the currently focused title
+                    if (showWatchlistAction) {
+                        ToolbarCompactActionChip(
+                            label = "Watchlist",
+                            contentDescription = "Manage watchlist for focused title",
+                            isActive = focusedCardInWatchlist,
+                            enabled = hasFocusedCard,
+                            onClick = { onOpenWatchlistPickerForFocused?.invoke() },
+                            leadingContent = { tint ->
+                                TrakrStyleIcon(
+                                    token = if (focusedCardInWatchlist) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            testTag = "toolbar_watchlist_chip",
+                            modifier = downToRow2Modifier.then(
+                                if (!showRateAction) rightToGridModifier else Modifier
+                            )
+                        )
+                    }
+
+                    // Functional RATE chip for the currently focused title
+                    if (showRateAction) {
+                        val hasRating = focusedCardPersonalRating != null
+                        ToolbarCompactActionChip(
+                            label = if (hasRating) "$focusedCardPersonalRating/4" else "Rate",
+                            contentDescription = "Rate focused title",
+                            isActive = hasRating,
+                            enabled = hasFocusedCard,
+                            onClick = { onOpenRateForFocused?.invoke() },
+                            leadingContent = { _ ->
+                                Icon(
+                                    imageVector = if (hasRating) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                    contentDescription = null,
+                                    tint = if (hasRating) Color(0xFFF5C518) else Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            testTag = "toolbar_rate_chip",
+                            modifier = downToRow2Modifier.then(rightToGridModifier)
+                        )
+                    }
                 }
 
                 // Row 2: Full-width Curated Discover Feed selector dropdown with Manage Lists chip

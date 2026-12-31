@@ -3067,7 +3067,7 @@ internal fun EmberEpisodeRow(
     }
 }
 
-internal val EpisodeRowFocusGoldOverlay = Color(0xFFFACC15).copy(alpha = 0.50f)
+internal val EpisodeRowFocusGoldOverlay = Color(0xFFFACC15).copy(alpha = 0.30f)
 internal val EpisodeRowFocusGoldBorder = Color(0xFFFACC15).copy(alpha = 0.85f)
 
 @Composable

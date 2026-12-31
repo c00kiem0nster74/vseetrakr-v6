@@ -380,8 +380,8 @@ class CatalogPaginationManager(
 
     companion object {
         const val DEFAULT_INITIAL_SIZE: Int = 50
-        const val DEFAULT_CHUNK_SIZE: Int = 50
-        const val DEFAULT_LOAD_MORE_ROWS: Int = 10
+        const val DEFAULT_CHUNK_SIZE: Int = 30
+        const val DEFAULT_LOAD_MORE_ROWS: Int = 15
         const val DEFAULT_MAX_PAGES: Int = 50
         const val DEFAULT_MAX_CACHE_ENTRIES: Int = 12
         const val DEFAULT_MAX_CARDS_PER_FEED: Int = 1200

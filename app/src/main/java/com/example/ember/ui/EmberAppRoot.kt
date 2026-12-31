@@ -538,7 +538,8 @@ fun EmberAppRoot(
                                     homeGridState = homeGridState,
                                     discoverGridState = discoverGridState,
                                     onLongPressCard = { openGlobalQuickAction(it, state.currentScreen, null, null, -1) },
-                                    onLongPressCardWithContext = openGlobalQuickAction
+                                    onLongPressCardWithContext = openGlobalQuickAction,
+                                    onOpenWatchlistPickerForCard = { card -> globalWatchlistPickerCard = card }
                                 )
                             }
                         }
@@ -605,7 +606,8 @@ fun EmberAppRoot(
                                 homeGridState = homeGridState,
                                 discoverGridState = discoverGridState,
                                 onLongPressCard = { openGlobalQuickAction(it, state.currentScreen, null, null, -1) },
-                                onLongPressCardWithContext = openGlobalQuickAction
+                                onLongPressCardWithContext = openGlobalQuickAction,
+                                onOpenWatchlistPickerForCard = { card -> globalWatchlistPickerCard = card }
                             )
                         }
                     }
@@ -1053,7 +1055,8 @@ private fun EmberScreenHost(
         listKey: String?,
         selectionMode: String?,
         itemIndex: Int
-    ) -> Unit = { card, _, _, _, _ -> onLongPressCard(card) }
+    ) -> Unit = { card, _, _, _, _ -> onLongPressCard(card) },
+    onOpenWatchlistPickerForCard: (com.example.ember.EmberCard) -> Unit = {}
 ) {
     when (state.currentScreen) {
         EmberScreen.Home -> EmberHomeScreen(
@@ -1097,7 +1100,9 @@ private fun EmberScreenHost(
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
             onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
             onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
-            onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly
+            onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly,
+            onSetPersonalRating = viewModel::setPersonalRating,
+            onOpenWatchlistPickerForCard = onOpenWatchlistPickerForCard
         )
         EmberScreen.Watchlists -> EmberWatchlistsSplitScreen(
             state = state,
@@ -1113,8 +1118,9 @@ private fun EmberScreenHost(
             onOpenTitle = { card -> viewModel.openTitle(card) },
             onShowMessage = viewModel::showMessage,
             onCardFocused = viewModel::onHomeCardFocused,
+            onContinueWatchingFocused = viewModel::onHomeContinueWatchingFocused,
             onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
-            onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
+            onOpenManageLists = viewModel::openConfigureHomeWatchlists,
             onLongPressCard = onLongPressCard,
             onLongPressCardWithContext = { listKey, itemIdx, card ->
                 onLongPressCardWithContext(card, EmberScreen.Watchlists, listKey, "watchlists", itemIdx)
@@ -1129,6 +1135,8 @@ private fun EmberScreenHost(
             },
             onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("watchlists") },
+            onSetPersonalRating = viewModel::setPersonalRating,
+            onOpenWatchlistPickerForCard = onOpenWatchlistPickerForCard,
             optionalSmartListsSeam = state.smartLists
         )
         // Architectural seam: Smart Lists remains its own sidebar destination for now and can be folded into Lists later.
@@ -1279,7 +1287,10 @@ private fun EmberScreenHost(
             onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
             onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
             onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly,
-            onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
+            onOpenManageLists = viewModel::openConfigureHomeWatchlists,
+            onSetPersonalRating = viewModel::setPersonalRating,
+            onOpenWatchlistPickerForCard = onOpenWatchlistPickerForCard,
+            onLoadMoreCuratedDiscover = { count -> viewModel.loadMoreCuratedDiscover(count) },
             gridState = discoverGridState
         )
         EmberScreen.Live -> if (state.isLiveTvEnabled) {
@@ -1342,7 +1353,9 @@ private fun EmberScreenHost(
                 onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
                 onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
                 onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
-                onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly
+                onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly,
+                onSetPersonalRating = viewModel::setPersonalRating,
+                onOpenWatchlistPickerForCard = onOpenWatchlistPickerForCard
             )
         }
         EmberScreen.Settings -> EmberSettingsScreen(

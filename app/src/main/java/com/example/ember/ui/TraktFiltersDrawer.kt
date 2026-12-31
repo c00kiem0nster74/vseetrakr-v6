@@ -106,10 +106,14 @@ import com.example.ember.ParentalGuidanceRange
 import com.example.ember.StreamingServiceCatalog
 import com.example.ember.TraktFilterOptions
 import com.example.ember.WatchedFilterMode
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.unit.Dp
 import com.example.ui.StyleKitIcon
 import com.example.ui.StyleKitIconToken
 import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvFocusBorderOverlay
+import com.example.ui.components.tvLongPressUpToMenu
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrIcons
 import com.example.ui.theme.TrakrStyle
@@ -168,6 +172,7 @@ fun TraktFiltersDrawerOverlay(
     var showSaveSmartListDialog by remember { mutableStateOf(false) }
     var hasRequestedInitialFocus by remember { mutableStateOf(false) }
     val firstRowFocusRequester = remember { FocusRequester() }
+    val saveButtonFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -322,121 +327,124 @@ fun TraktFiltersDrawerOverlay(
                             .fillMaxWidth()
                             .testTag("trakt_filters_top_bar")
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusGroup(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onClearAll,
-                                shape = RoundedCornerShape(18.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                            Row(
                                 modifier = Modifier
-                                    .heightIn(min = 36.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
-                                    .testTag("trakt_filter_clear_all")
+                                    .fillMaxWidth()
+                                    .focusGroup(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                StyleKitIcon(
-                                    token = StyleKitIconToken.DELETE_SWEEP,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text("Clear All", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
-                            }
-
-                            Box {
-                                Button(
-                                    onClick = { showSaveMenu = !showSaveMenu },
+                                OutlinedButton(
+                                    onClick = onClearAll,
                                     shape = RoundedCornerShape(18.dp),
-                                    contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier
-                                        .heightIn(min = 36.dp)
+                                        .height(36.dp)
                                         .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
-                                        .testTag("trakt_filter_save_button")
+                                        .testTag("trakt_filter_clear_all")
                                 ) {
                                     StyleKitIcon(
-                                        token = StyleKitIconToken.SAVE,
+                                        token = StyleKitIconToken.DELETE_SWEEP,
                                         contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Save", style = MaterialTheme.typography.labelSmall)
+                                    Text("Clear All", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                                 }
 
-                                DropdownMenu(
-                                    expanded = showSaveMenu,
-                                    onDismissRequest = { showSaveMenu = false },
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier.testTag("trakt_filter_save_menu")
+                                Box {
+                                    Button(
+                                        onClick = { showSaveMenu = !showSaveMenu },
+                                        shape = RoundedCornerShape(18.dp),
+                                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 4.dp),
+                                        modifier = Modifier
+                                            .height(36.dp)
+                                            .focusRequester(saveButtonFocusRequester)
+                                            .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
+                                            .testTag("trakt_filter_save_button")
+                                    ) {
+                                        StyleKitIcon(
+                                            token = StyleKitIconToken.SAVE,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("Save", style = MaterialTheme.typography.labelSmall)
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = showSaveMenu,
+                                        onDismissRequest = { showSaveMenu = false },
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.testTag("trakt_filter_save_menu")
+                                    ) {
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                StyleKitIcon(
+                                                    token = StyleKitIconToken.BOOKMARK_ADD,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            text = {
+                                                Text(
+                                                    "Save as Smart List",
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            },
+                                            onClick = {
+                                                showSaveMenu = false
+                                                showSaveSmartListDialog = true
+                                            },
+                                            modifier = Modifier.testTag("trakt_filter_save_smart_list")
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                StyleKitIcon(
+                                                    token = StyleKitIconToken.SMART_LISTS,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF34D399)
+                                                )
+                                            },
+                                            text = {
+                                                Text(
+                                                    "Save as Default Filter",
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            },
+                                            onClick = {
+                                                showSaveMenu = false
+                                                onSaveAsDefaultFilter()
+                                            },
+                                            modifier = Modifier.testTag("trakt_filter_save_default")
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.weight(1f))
+
+                                OutlinedButton(
+                                    onClick = onClose,
+                                    shape = RoundedCornerShape(18.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
+                                        .testTag("trakt_filter_close_button")
                                 ) {
-                                    DropdownMenuItem(
-                                        leadingIcon = {
-                                            StyleKitIcon(
-                                                token = StyleKitIconToken.BOOKMARK_ADD,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        },
-                                        text = {
-                                            Text(
-                                                "Save as Smart List",
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        },
-                                        onClick = {
-                                            showSaveMenu = false
-                                            showSaveSmartListDialog = true
-                                        },
-                                        modifier = Modifier.testTag("trakt_filter_save_smart_list")
+                                    StyleKitIcon(
+                                        token = StyleKitIconToken.CLOSE,
+                                        contentDescription = "Close Filters",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(15.dp)
                                     )
-                                    DropdownMenuItem(
-                                        leadingIcon = {
-                                            StyleKitIcon(
-                                                token = StyleKitIconToken.SMART_LISTS,
-                                                contentDescription = null,
-                                                tint = Color(0xFF34D399)
-                                            )
-                                        },
-                                        text = {
-                                            Text(
-                                                "Save as Default Filter",
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        },
-                                        onClick = {
-                                            showSaveMenu = false
-                                            onSaveAsDefaultFilter()
-                                        },
-                                        modifier = Modifier.testTag("trakt_filter_save_default")
-                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Close", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                                 }
-                            }
-
-                            Spacer(Modifier.weight(1f))
-
-                            OutlinedButton(
-                                onClick = onClose,
-                                shape = RoundedCornerShape(18.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 36.dp)
-                                    .tvSelectionOutline(shape = RoundedCornerShape(18.dp), focusScale = 1.0f)
-                                    .testTag("trakt_filter_close_button")
-                            ) {
-                                StyleKitIcon(
-                                    token = StyleKitIconToken.CLOSE,
-                                    contentDescription = "Close Filters",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text("Close", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
 
@@ -477,7 +485,7 @@ fun TraktFiltersDrawerOverlay(
 
                         // 2. MODE SWITCHER: Simple Filters vs Advanced Filters
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(50),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier
@@ -511,22 +519,23 @@ fun TraktFiltersDrawerOverlay(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
 
-                    // 3. CLEAN TRAKT-STYLE DROPDOWN / POPUP FILTER ROWS
+                    // 3. CLEAN TRAKT-STYLE DROPDOWN / POPUP FILTER ROWS (Long-press UP jumps to Save chip)
                     LazyColumn(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .tvLongPressUpToMenu(targetFocusRequester = saveButtonFocusRequester)
                             .testTag("trakt_filters_rows_list"),
                         contentPadding = PaddingValues(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Row 1: Watched (default = Hide Watched)
+                        // Row 1: Watched (default = Dim Watched)
                         item(key = "row_watched") {
                             val selectedWatched = filters.effectiveWatchedFilter
                             DrawerDropdownSelectorRow(
                                 title = "Watched",
                                 valueText = selectedWatched.label,
-                                isHighlighted = selectedWatched != WatchedFilterMode.HIDE_WATCHED,
+                                isHighlighted = selectedWatched != WatchedFilterMode.DIM_WATCHED,
                                 rowTag = "trakt_filter_row_watched",
                                 buttonTag = "trakt_filter_watched_dropdown_button",
                                 focusRequester = firstRowFocusRequester,
@@ -566,38 +575,88 @@ fun TraktFiltersDrawerOverlay(
                             )
                         }
 
-                        // Row 4: Streaming Services (Inline 2-column grid of 14 major services, no My Subscriptions)
+                        // Row 4: Streaming Services (Inline 2-column grid of 14 major services; Hold OK to exclude)
                         item(key = "row_streaming_services") {
                             StreamingServicesFilterSectionCard(
                                 selectedServices = filters.services,
+                                excludedServices = filters.excludedServices,
                                 onToggleService = { serviceLabel ->
                                     onUpdateFilters { current ->
+                                        val nextIncluded = toggleMajorServiceSelection(
+                                            currentServices = current.services,
+                                            serviceLabel = serviceLabel
+                                        )
+                                        val nextExcluded = if (isMajorServiceSelected(serviceLabel, current.excludedServices)) {
+                                            toggleMajorServiceSelection(current.excludedServices, serviceLabel)
+                                        } else {
+                                            current.excludedServices
+                                        }
                                         current.copy(
-                                            services = toggleMajorServiceSelection(
-                                                currentServices = current.services,
-                                                serviceLabel = serviceLabel
-                                            )
+                                            services = nextIncluded,
+                                            excludedServices = nextExcluded
+                                        )
+                                    }
+                                },
+                                onToggleExcludeService = { serviceLabel ->
+                                    onUpdateFilters { current ->
+                                        val nextExcluded = toggleMajorServiceSelection(
+                                            currentServices = current.excludedServices,
+                                            serviceLabel = serviceLabel
+                                        )
+                                        val nextIncluded = if (isMajorServiceSelected(serviceLabel, current.services)) {
+                                            toggleMajorServiceSelection(current.services, serviceLabel)
+                                        } else {
+                                            current.services
+                                        }
+                                        current.copy(
+                                            services = nextIncluded,
+                                            excludedServices = nextExcluded
                                         )
                                     }
                                 },
                                 onClear = {
-                                    onUpdateFilters { it.copy(services = emptyList()) }
+                                    onUpdateFilters { it.copy(services = emptyList(), excludedServices = emptyList()) }
                                 }
                             )
                         }
 
-                        // Row 5: Genres (Inline 9x2 unified genre grid + Match Any/All segmented toggle)
+                        // Row 5: Genres (Inline 9x2 unified genre grid; Hold OK to exclude + Match Any/All toggle)
                         item(key = "row_genre") {
                             GenresFilterSectionCard(
                                 selectedGenres = filters.genres,
+                                excludedGenres = filters.excludedGenres,
                                 matchAll = filters.allGenres,
                                 onToggleGenre = { genreLabel ->
                                     onUpdateFilters { current ->
+                                        val nextIncluded = toggleUnifiedGenreSelection(
+                                            currentGenres = current.genres,
+                                            genreLabel = genreLabel
+                                        )
+                                        val nextExcluded = if (isUnifiedGenreSelected(genreLabel, current.excludedGenres)) {
+                                            toggleUnifiedGenreSelection(current.excludedGenres, genreLabel)
+                                        } else {
+                                            current.excludedGenres
+                                        }
                                         current.copy(
-                                            genres = toggleUnifiedGenreSelection(
-                                                currentGenres = current.genres,
-                                                genreLabel = genreLabel
-                                            )
+                                            genres = nextIncluded,
+                                            excludedGenres = nextExcluded
+                                        )
+                                    }
+                                },
+                                onToggleExcludeGenre = { genreLabel ->
+                                    onUpdateFilters { current ->
+                                        val nextExcluded = toggleUnifiedGenreSelection(
+                                            currentGenres = current.excludedGenres,
+                                            genreLabel = genreLabel
+                                        )
+                                        val nextIncluded = if (isUnifiedGenreSelected(genreLabel, current.genres)) {
+                                            toggleUnifiedGenreSelection(current.genres, genreLabel)
+                                        } else {
+                                            current.genres
+                                        }
+                                        current.copy(
+                                            genres = nextIncluded,
+                                            excludedGenres = nextExcluded
                                         )
                                     }
                                 },
@@ -605,7 +664,7 @@ fun TraktFiltersDrawerOverlay(
                                     onUpdateFilters { it.copy(allGenres = matchAll) }
                                 },
                                 onClear = {
-                                    onUpdateFilters { it.copy(genres = emptyList()) }
+                                    onUpdateFilters { it.copy(genres = emptyList(), excludedGenres = emptyList()) }
                                 }
                             )
                         }
@@ -1147,7 +1206,7 @@ fun TraktFiltersDrawerOverlay(
                     selectedKey = filters.effectiveWatchedFilter.key,
                     optionTagPrefix = "trakt_filter_watched_option",
                     onSelect = { key ->
-                        val modeObj = WatchedFilterMode.fromKey(key) ?: WatchedFilterMode.HIDE_WATCHED
+                        val modeObj = WatchedFilterMode.fromKey(key) ?: WatchedFilterMode.DIM_WATCHED
                         onUpdateFilters { it.withWatchedFilter(modeObj) }
                         activePopup = null
                     },
@@ -1358,19 +1417,23 @@ private fun DrawerDropdownSelectorRow(
                 color = if (isHighlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
             )
             if (trailingClear != null) {
-                TextButton(
-                    onClick = trailingClear,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier
-                        .heightIn(min = 26.dp)
-                        .tvSelectionOutline(shape = RoundedCornerShape(8.dp), focusScale = 1.0f)
-                        .testTag("${rowTag}_clear_button")
-                ) {
-                    Text(
-                        text = "Clear",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+                    val clearShape = RoundedCornerShape(8.dp)
+                    TextButton(
+                        onClick = trailingClear,
+                        shape = clearShape,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .heightIn(min = 26.dp)
+                            .tvSelectionOutline(shape = clearShape, focusScale = 1.0f)
+                            .testTag("${rowTag}_clear_button")
+                    ) {
+                        Text(
+                            text = "Clear",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         }
@@ -2167,28 +2230,30 @@ private fun DrawerSegmentButton(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(50)
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = shape,
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        modifier = modifier
-            .heightIn(min = 32.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
-            .testTag(testTag)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = onClick,
+            interactionSource = interaction,
+            shape = shape,
+            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+            modifier = modifier
+                .height(32.dp)
+                .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
+                .testTag(testTag)
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -2421,24 +2486,26 @@ private fun StepNudgeButton(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(6.dp)
-    Surface(
-        onClick = onClick,
-        interactionSource = interaction,
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, if (focused) Color.Transparent else MaterialTheme.colorScheme.outline),
-        modifier = Modifier
-            .size(26.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
-            .testTag(testTag)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            StyleKitIcon(
-                token = if (isPlus) StyleKitIconToken.ADD else StyleKitIconToken.REMOVE,
-                contentDescription = contentDesc,
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(13.dp)
-            )
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Surface(
+            onClick = onClick,
+            interactionSource = interaction,
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, if (focused) Color.Transparent else MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+                .size(26.dp)
+                .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
+                .testTag(testTag)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                StyleKitIcon(
+                    token = if (isPlus) StyleKitIconToken.ADD else StyleKitIconToken.REMOVE,
+                    contentDescription = contentDesc,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
         }
     }
 }
