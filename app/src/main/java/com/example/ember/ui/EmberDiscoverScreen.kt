@@ -35,9 +35,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -100,7 +97,6 @@ import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.theme.TrakrIconToken
 import com.example.ui.theme.TrakrIcons
 import com.example.ui.theme.TrakrStyle
-import com.example.ui.theme.TrakrStyleIcon
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -211,7 +207,6 @@ fun EmberDiscoverScreen(
 
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
-    var ratingTargetCard by remember { mutableStateOf<EmberCard?>(null) }
     val categoryDropdownFocusRequester = remember { FocusRequester() }
     val filterButtonFocusRequester = rememberAttachedFocusRequester()
     val cardFocusRequesters = remember { mutableMapOf<String, AttachedFocusRequester>() }
@@ -758,16 +753,6 @@ fun EmberDiscoverScreen(
                     )
                 }
 
-                val focusedHeroCard = visibleFocusedItem?.card
-                val heroCardInWatchlist = focusedHeroCard != null && (
-                    focusedHeroCard.toProgressMediaKey() in watchlistKeys ||
-                        focusedHeroCard.key in watchlistKeys
-                    )
-                val heroCardPersonalRating = focusedHeroCard?.let { card ->
-                    state.personalRatings[card.toProgressMediaKey()]
-                        ?: state.personalRatings[card.key]
-                }
-
                 DiscoverSplitControlsPanel(
                     discoverDropdownOptions = discoverDropdownOptions,
                     selectedDropdownId = selectedDropdownId,
@@ -794,21 +779,6 @@ fun EmberDiscoverScreen(
                     searchBarIdleRequester = searchBarIdleRequester,
                     suppressEntryFocus = activeDiscoverReturnTarget != null,
                     onOpenManageLists = onOpenManageLists,
-                    focusedCardInWatchlist = heroCardInWatchlist,
-                    focusedCardPersonalRating = heroCardPersonalRating,
-                    hasFocusedCard = focusedHeroCard != null,
-                    onOpenWatchlistPickerForFocused = {
-                        focusedHeroCard?.let { card ->
-                            if (onOpenWatchlistPickerForCard != null) {
-                                onOpenWatchlistPickerForCard(card)
-                            } else {
-                                onQuickToggleWatchlist(card)
-                            }
-                        }
-                    },
-                    onOpenRateForFocused = {
-                        focusedHeroCard?.let { ratingTargetCard = it }
-                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1088,19 +1058,6 @@ fun EmberDiscoverScreen(
         }
     }
 
-    ratingTargetCard?.let { cardToRate ->
-        val currentScore = state.personalRatings[cardToRate.toProgressMediaKey()]
-            ?: state.personalRatings[cardToRate.key]
-        PersonalRatingPickerDialog(
-            title = cardToRate.title,
-            currentScore = currentScore,
-            onSelectRating = { score ->
-                onSetPersonalRating(cardToRate, score)
-                ratingTargetCard = null
-            },
-            onDismiss = { ratingTargetCard = null }
-        )
-    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -1131,11 +1088,6 @@ private fun DiscoverSplitControlsPanel(
     searchBarIdleRequester: AttachedFocusRequester,
     suppressEntryFocus: Boolean,
     onOpenManageLists: () -> Unit = {},
-    focusedCardInWatchlist: Boolean = false,
-    focusedCardPersonalRating: Int? = null,
-    hasFocusedCard: Boolean = false,
-    onOpenWatchlistPickerForFocused: (() -> Unit)? = null,
-    onOpenRateForFocused: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
@@ -1280,9 +1232,6 @@ private fun DiscoverSplitControlsPanel(
                         }
                     }
 
-                    val showWatchlistAction = onOpenWatchlistPickerForFocused != null
-                    val showRateAction = onOpenRateForFocused != null
-
                     TrakrIconOnlyChip(
                         iconToken = TrakrIconToken.SYNC,
                         contentDescription = "Refresh",
@@ -1290,55 +1239,8 @@ private fun DiscoverSplitControlsPanel(
                         isLoading = isRefreshing,
                         contentColor = Color.White,
                         testTag = "discover_refresh_button",
-                        modifier = downToRow2Modifier.then(
-                            if (!showWatchlistAction && !showRateAction) rightToGridModifier else Modifier
-                        )
+                        modifier = downToRow2Modifier.then(rightToGridModifier)
                     )
-
-                    // Functional WATCHLIST chip for the currently focused title
-                    if (showWatchlistAction) {
-                        ToolbarCompactActionChip(
-                            label = "Watchlist",
-                            contentDescription = "Manage watchlist for focused title",
-                            isActive = focusedCardInWatchlist,
-                            enabled = hasFocusedCard,
-                            onClick = { onOpenWatchlistPickerForFocused?.invoke() },
-                            leadingContent = { tint ->
-                                TrakrStyleIcon(
-                                    token = if (focusedCardInWatchlist) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
-                                    contentDescription = null,
-                                    tint = tint,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            testTag = "toolbar_watchlist_chip",
-                            modifier = downToRow2Modifier.then(
-                                if (!showRateAction) rightToGridModifier else Modifier
-                            )
-                        )
-                    }
-
-                    // Functional RATE chip for the currently focused title
-                    if (showRateAction) {
-                        val hasRating = focusedCardPersonalRating != null
-                        ToolbarCompactActionChip(
-                            label = if (hasRating) "$focusedCardPersonalRating/4" else "Rate",
-                            contentDescription = "Rate focused title",
-                            isActive = hasRating,
-                            enabled = hasFocusedCard,
-                            onClick = { onOpenRateForFocused?.invoke() },
-                            leadingContent = { _ ->
-                                Icon(
-                                    imageVector = if (hasRating) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                    contentDescription = null,
-                                    tint = if (hasRating) Color(0xFFF5C518) else Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            testTag = "toolbar_rate_chip",
-                            modifier = downToRow2Modifier.then(rightToGridModifier)
-                        )
-                    }
                 }
 
                 // Row 2: Full-width Curated Discover Feed selector dropdown with Manage Lists chip

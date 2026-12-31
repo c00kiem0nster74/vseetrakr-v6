@@ -291,7 +291,6 @@ fun EmberHomeScreen(
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
     var quickMenuCard by remember { mutableStateOf<EmberCard?>(null) }
-    var ratingTargetCard by remember { mutableStateOf<EmberCard?>(null) }
     val filterButtonFocusRequester = rememberAttachedFocusRequester()
     var wasFiltersDrawerOpen by remember { mutableStateOf(state.showTraktFiltersDrawer) }
     var recentLongPressGuard by remember { mutableStateOf<Pair<String, Int>?>(null) }
@@ -793,14 +792,6 @@ fun EmberHomeScreen(
                 }
 
                 val activeWatchlistLabel = "Currently Watching"
-                val heroCardInWatchlist = resolvedHeroCard != null && (
-                    resolvedHeroCard.toProgressMediaKey() in watchlistKeys ||
-                        resolvedHeroCard.key in watchlistKeys
-                    )
-                val heroCardPersonalRating = resolvedHeroCard?.let { card ->
-                    state.personalRatings[card.toProgressMediaKey()]
-                        ?: state.personalRatings[card.key]
-                }
 
                 HomeSplitControlsPanel(
                     watchlistDropdownOptions = watchlistDropdownOptions,
@@ -843,21 +834,6 @@ fun EmberHomeScreen(
                     searchPlaceholder = "Search Currently Watching",
                     searchVoicePrompt = "Say a title to filter Currently Watching",
                     filterButtonFocusRequester = filterButtonFocusRequester,
-                    focusedCardInWatchlist = heroCardInWatchlist,
-                    focusedCardPersonalRating = heroCardPersonalRating,
-                    hasFocusedCard = resolvedHeroCard != null,
-                    onOpenWatchlistPickerForFocused = {
-                        resolvedHeroCard?.let { card ->
-                            if (onOpenWatchlistPickerForCard != null) {
-                                onOpenWatchlistPickerForCard(card)
-                            } else {
-                                onQuickToggleWatchlist(card)
-                            }
-                        }
-                    },
-                    onOpenRateForFocused = {
-                        resolvedHeroCard?.let { ratingTargetCard = it }
-                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1444,20 +1420,6 @@ fun EmberHomeScreen(
                 quickMenuCard = null
                 onQuickMarkWatched(selectedCard)
             }
-        )
-    }
-
-    ratingTargetCard?.let { cardToRate ->
-        val currentScore = state.personalRatings[cardToRate.toProgressMediaKey()]
-            ?: state.personalRatings[cardToRate.key]
-        PersonalRatingPickerDialog(
-            title = cardToRate.title,
-            currentScore = currentScore,
-            onSelectRating = { score ->
-                onSetPersonalRating(cardToRate, score)
-                ratingTargetCard = null
-            },
-            onDismiss = { ratingTargetCard = null }
         )
     }
 }

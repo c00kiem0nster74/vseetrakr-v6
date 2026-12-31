@@ -439,6 +439,11 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
         }
         composeRule.waitForIdle()
 
+        // Shared toolbar cleanup: Watchlist and Rate chips are removed on Home
+        assertEquals(0, composeRule.onAllNodesWithTag("toolbar_watchlist_chip").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("toolbar_rate_chip").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("ember_refresh_button").assertIsDisplayed()
+
         // Helper text is NOT rendered underneath the Watchlist chip on screen
         assertEquals(0, composeRule.onAllNodesWithTag("home_continue_watching_helper_text").fetchSemanticsNodes().size)
         assertEquals(0, composeRule.onAllNodesWithText(CONTINUE_WATCHING_HELPER_TEXT).fetchSemanticsNodes().size)
@@ -519,13 +524,15 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
         assertEquals(listOf("wl_enabled"), resolved.map { it.id })
 
         var manageOpened = false
+        val selectedListIds = mutableListOf<String>()
+        var activeType = "show"
         composeRule.setContent {
             VSeeTrakrTheme(darkTheme = true) {
                 EmberWatchlistsSplitScreen(
                     state = state,
-                    onSelectUserList = {},
+                    onSelectUserList = { selectedListIds.add(it) },
                     onQueryChange = {},
-                    onUpdateFilters = {},
+                    onUpdateFilters = { transform -> activeType = transform(state.filters).type ?: "show" },
                     onResetFilters = {},
                     onRefresh = {},
                     onOpenTitle = {},
@@ -535,6 +542,26 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
             }
         }
         composeRule.waitForIdle()
+
+        // 50/50 split layout parity + toolbar cleanup + entry fallback to first enabled user list
+        composeRule.onNodeWithTag("ember_watchlists_split_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("lists_split_body_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("lists_left_column").assertIsDisplayed()
+        composeRule.onNodeWithTag("lists_right_column").assertIsDisplayed()
+        composeRule.onNodeWithTag("lists_poster_grid").assertIsDisplayed()
+        composeRule.onNodeWithTag("lists_focused_hero_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("ember_refresh_button").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("toolbar_watchlist_chip").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("toolbar_rate_chip").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("home_continue_watching_helper_text").fetchSemanticsNodes().size)
+        assertTrue("Lists should auto-select the first enabled user list on entry", "wl_enabled" in selectedListIds)
+
+        // Strict [Shows | Movies] toggle sync (no All mode)
+        composeRule.onNodeWithTag("filter_pill_shows").assertIsDisplayed()
+        composeRule.onNodeWithTag("filter_pill_movies").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals("movie", activeType)
+        assertEquals(0, composeRule.onAllNodesWithTag("filter_pill_all").fetchSemanticsNodes().size)
 
         composeRule.onNodeWithTag("lists_watchlist_dropdown_trigger").performClick()
         composeRule.waitForIdle()
@@ -645,6 +672,12 @@ class VSeeTrakrNavigationAndCuratedUpgradeTest {
             }
         }
         composeRule.waitForIdle()
+
+        // Shared toolbar cleanup: Watchlist and Rate chips are removed on Discover
+        assertEquals(0, composeRule.onAllNodesWithTag("toolbar_watchlist_chip").fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodesWithTag("toolbar_rate_chip").fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag("discover_refresh_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("discover_poster_grid").assertIsDisplayed()
 
         composeRule.onNodeWithTag("discover_category_dropdown_trigger").performClick()
         composeRule.waitForIdle()

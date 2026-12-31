@@ -881,7 +881,11 @@ fun TrakrDropdownSelector(
     com.example.ember.ui.UnscaledChipScope {
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             Surface(
-                onClick = { if (options.isNotEmpty() || !dialogMessage.isNullOrBlank()) expanded = true },
+                onClick = {
+                    if (options.isNotEmpty() || !dialogMessage.isNullOrBlank() || onSecondaryAction != null) {
+                        expanded = true
+                    }
+                },
                 interactionSource = triggerInteraction,
                 shape = shape,
                 color = if (isHighlighted) {

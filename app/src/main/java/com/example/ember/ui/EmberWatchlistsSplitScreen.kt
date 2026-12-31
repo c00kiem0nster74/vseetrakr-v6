@@ -228,13 +228,10 @@ fun EmberWatchlistsSplitScreen(
     gridState: LazyGridState = rememberLazyGridState(),
     @Suppress("UNUSED_PARAMETER") optionalSmartListsSeam: List<SmartFilterList> = emptyList(),
     onContinueWatchingFocused: (com.example.ember.ContinueWatchingRailItem) -> Unit = { onCardFocused(it.card) },
-    onSetPersonalRating: (EmberCard, Int?) -> Unit = { _, _ -> },
-    onOpenWatchlistPickerForCard: ((EmberCard) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
     var isAdvancedFiltersExpanded by remember { mutableStateOf(false) }
-    var ratingTargetCard by remember { mutableStateOf<EmberCard?>(null) }
     val filterButtonFocusRequester = rememberAttachedFocusRequester()
     var wasFiltersDrawerOpen by remember { mutableStateOf(state.showTraktFiltersDrawer) }
     var recentLongPressGuard by remember { mutableStateOf<Pair<String, Int>?>(null) }
@@ -273,7 +270,9 @@ fun EmberWatchlistsSplitScreen(
     }
 
     val activeReturnTarget = remember(pendingReturnTarget) {
-        pendingReturnTarget?.takeIf { it.screen == EmberScreen.Watchlists }
+        pendingReturnTarget?.takeIf {
+            it.screen == EmberScreen.Watchlists || it.screen == EmberScreen.Lists
+        }
     }
 
     var selectedUserListId by rememberSaveable {
@@ -288,12 +287,27 @@ fun EmberWatchlistsSplitScreen(
         onAutoRefreshLists()
     }
 
-    LaunchedEffect(enabledUserLists, selectedUserListId) {
-        if (enabledUserLists.isNotEmpty() && enabledUserLists.none { it.id == selectedUserListId }) {
-            val fallbackId = state.selectedUnifiedWatchlistId?.takeIf { id -> enabledUserLists.any { it.id == id } }
+    LaunchedEffect(activeReturnTarget?.token, enabledUserLists) {
+        val returnKey = activeReturnTarget?.listKey
+        if (!returnKey.isNullOrBlank() && enabledUserLists.any { it.id == returnKey } && selectedUserListId != returnKey) {
+            selectedUserListId = returnKey
+            onSelectUserList(returnKey)
+        }
+    }
+
+    LaunchedEffect(enabledUserLists, selectedUserListId, state.selectedUnifiedWatchlistId) {
+        if (enabledUserLists.isEmpty()) return@LaunchedEffect
+        val resolvedId = if (enabledUserLists.any { it.id == selectedUserListId }) {
+            selectedUserListId
+        } else {
+            state.selectedUnifiedWatchlistId?.takeIf { id -> enabledUserLists.any { it.id == id } }
                 ?: enabledUserLists.first().id
-            selectedUserListId = fallbackId
-            onSelectUserList(fallbackId)
+        }
+        if (resolvedId != selectedUserListId) {
+            selectedUserListId = resolvedId
+        }
+        if (resolvedId.isNotBlank() && resolvedId != state.selectedUnifiedWatchlistId) {
+            onSelectUserList(resolvedId)
         }
     }
 
@@ -592,30 +606,17 @@ fun EmberWatchlistsSplitScreen(
                     )
                 }
 
-                val heroCardInWatchlist = resolvedHeroCard != null && (
-                    resolvedHeroCard.toProgressMediaKey() in watchlistKeys ||
-                        resolvedHeroCard.key in watchlistKeys
-                    )
-                val heroCardPersonalRating = resolvedHeroCard?.let { card ->
-                    state.personalRatings[card.toProgressMediaKey()]
-                        ?: state.personalRatings[card.key]
-                }
-
                 HomeSplitControlsPanel(
-                    watchlistDropdownOptions = dropdownOptions.ifEmpty {
-                        listOf(TrakrDropdownOption(id = "empty_user_lists", label = "No Lists Enabled"))
-                    },
-                    activeWatchlistId = activeUserList?.id ?: "empty_user_lists",
+                    watchlistDropdownOptions = dropdownOptions,
+                    activeWatchlistId = activeUserList?.id,
                     activeWatchlistLabel = activeWatchlistLabel,
                     activeWatchlistIsContinueWatching = false,
                     onSelectWatchlist = { chosen ->
-                        if (chosen.id != "empty_user_lists") {
-                            selectedUserListId = chosen.id
-                            onSelectUserList(chosen.id)
-                            enabledUserLists.firstOrNull { it.id == chosen.id }?.cards?.firstOrNull()?.let { first ->
-                                val cw = if (first.isShow) continueWatchingByCardKey[first.key] else null
-                                if (cw != null) onContinueWatchingFocused(cw) else onCardFocused(first)
-                            }
+                        selectedUserListId = chosen.id
+                        onSelectUserList(chosen.id)
+                        enabledUserLists.firstOrNull { it.id == chosen.id }?.cards?.firstOrNull()?.let { first ->
+                            val cw = if (first.isShow) continueWatchingByCardKey[first.key] else null
+                            if (cw != null) onContinueWatchingFocused(cw) else onCardFocused(first)
                         }
                     },
                     onOpenConfigureHomeWatchlists = onOpenManageLists,
@@ -649,17 +650,6 @@ fun EmberWatchlistsSplitScreen(
                     searchPlaceholder = "Search your lists",
                     searchVoicePrompt = "Say a title to filter your list",
                     filterButtonFocusRequester = filterButtonFocusRequester,
-                    focusedCardInWatchlist = heroCardInWatchlist,
-                    focusedCardPersonalRating = heroCardPersonalRating,
-                    hasFocusedCard = resolvedHeroCard != null,
-                    onOpenWatchlistPickerForFocused = {
-                        resolvedHeroCard?.let { card ->
-                            onOpenWatchlistPickerForCard?.invoke(card)
-                        }
-                    },
-                    onOpenRateForFocused = {
-                        resolvedHeroCard?.let { ratingTargetCard = it }
-                    },
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -899,17 +889,4 @@ fun EmberWatchlistsSplitScreen(
         }
     }
 
-    ratingTargetCard?.let { cardToRate ->
-        val currentScore = state.personalRatings[cardToRate.toProgressMediaKey()]
-            ?: state.personalRatings[cardToRate.key]
-        PersonalRatingPickerDialog(
-            title = cardToRate.title,
-            currentScore = currentScore,
-            onSelectRating = { score ->
-                onSetPersonalRating(cardToRate, score)
-                ratingTargetCard = null
-            },
-            onDismiss = { ratingTargetCard = null }
-        )
-    }
 }

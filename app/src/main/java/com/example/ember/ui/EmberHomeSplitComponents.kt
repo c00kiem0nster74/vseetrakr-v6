@@ -37,9 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
@@ -1042,12 +1039,7 @@ internal fun HomeSplitControlsPanel(
     manageChipTestTag: String = "select_list_manage_chip",
     searchPlaceholder: String = "Search shows and movies",
     searchVoicePrompt: String = "Say a movie or TV show title",
-    filterButtonFocusRequester: AttachedFocusRequester? = null,
-    focusedCardInWatchlist: Boolean = false,
-    focusedCardPersonalRating: Int? = null,
-    hasFocusedCard: Boolean = false,
-    onOpenWatchlistPickerForFocused: (() -> Unit)? = null,
-    onOpenRateForFocused: (() -> Unit)? = null
+    filterButtonFocusRequester: AttachedFocusRequester? = null
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
     var showClearFiltersDialog by remember { mutableStateOf(false) }
@@ -1061,7 +1053,9 @@ internal fun HomeSplitControlsPanel(
     val searchBarInputRequester = rememberAttachedFocusRequester()
     var isSearchBarFocusPinned by remember { mutableStateOf(false) }
     var isSearchBarEditing by remember { mutableStateOf(false) }
-    val hasWatchlistTrigger = watchlistDropdownOptions.isNotEmpty() || !watchlistHelperText.isNullOrBlank()
+    val hasWatchlistTrigger = watchlistDropdownOptions.isNotEmpty() ||
+        !watchlistHelperText.isNullOrBlank() ||
+        showManageAction
 
     val downToRow2Modifier = Modifier.safeDirectionalFocus(
         downTarget = {
@@ -1106,16 +1100,14 @@ internal fun HomeSplitControlsPanel(
                     .testTag("ember_home_top_bar"),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Row 1: Icon-only [Shows | Movies] toggle + Filter, Sort, (+ optional Reset), Refresh, Watchlist & Rate
-                val showWatchlistAction = onOpenWatchlistPickerForFocused != null
-                val showRateAction = onOpenRateForFocused != null
+                // Row 1: Icon-only [Shows | Movies] toggle + Filter, Sort, (+ optional Reset), and Refresh (@sync)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(TrakrStyle.TopBarControlHeight)
                         .testTag("home_controls_row_1"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Media toggle strictly limited to [Shows | Movies] (never "All")
                     // Attach activeEntryLeaf to the Shows pill for deterministic Sidebar -> Main Pane focus.
@@ -1204,7 +1196,7 @@ internal fun HomeSplitControlsPanel(
                         }
                     }
 
-                    // Refresh button using @sync icon with white tint
+                    // Refresh button using @sync icon with white tint; D-pad Right enters poster grid cleanly
                     TrakrIconOnlyChip(
                         iconToken = TrakrIconToken.SYNC,
                         contentDescription = "Refresh catalog",
@@ -1212,55 +1204,8 @@ internal fun HomeSplitControlsPanel(
                         isLoading = isRefreshing,
                         contentColor = Color.White,
                         testTag = "ember_refresh_button",
-                        modifier = downToRow2Modifier.then(
-                            if (!showWatchlistAction && !showRateAction) rightToGridModifier else Modifier
-                        )
+                        modifier = downToRow2Modifier.then(rightToGridModifier)
                     )
-
-                    // Functional WATCHLIST chip for the currently focused title
-                    if (showWatchlistAction) {
-                        ToolbarCompactActionChip(
-                            label = "Watchlist",
-                            contentDescription = "Manage watchlist for focused title",
-                            isActive = focusedCardInWatchlist,
-                            enabled = hasFocusedCard,
-                            onClick = { onOpenWatchlistPickerForFocused?.invoke() },
-                            leadingContent = { tint ->
-                                TrakrStyleIcon(
-                                    token = if (focusedCardInWatchlist) TrakrIconToken.WATCHLIST_FILLED else TrakrIconToken.WATCHLIST,
-                                    contentDescription = null,
-                                    tint = tint,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            testTag = "toolbar_watchlist_chip",
-                            modifier = downToRow2Modifier.then(
-                                if (!showRateAction) rightToGridModifier else Modifier
-                            )
-                        )
-                    }
-
-                    // Functional RATE chip for the currently focused title
-                    if (showRateAction) {
-                        val hasRating = focusedCardPersonalRating != null
-                        ToolbarCompactActionChip(
-                            label = if (hasRating) "$focusedCardPersonalRating/4" else "Rate",
-                            contentDescription = "Rate focused title",
-                            isActive = hasRating,
-                            enabled = hasFocusedCard,
-                            onClick = { onOpenRateForFocused?.invoke() },
-                            leadingContent = { _ ->
-                                Icon(
-                                    imageVector = if (hasRating) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                    contentDescription = null,
-                                    tint = if (hasRating) SplitUnwatchedGold else Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            },
-                            testTag = "toolbar_rate_chip",
-                            modifier = downToRow2Modifier.then(rightToGridModifier)
-                        )
-                    }
                 }
 
                 // Row 2: Full-width Watchlist selector dropdown (matches Discover's clean pill template)
@@ -1353,70 +1298,6 @@ internal fun HomeSplitControlsPanel(
                 onResetFilters()
             }
         )
-    }
-}
-
-@Composable
-internal fun ToolbarCompactActionChip(
-    label: String,
-    contentDescription: String,
-    isActive: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    leadingContent: @Composable (Color) -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val isFocused by interactionSource.collectIsFocusedAsState()
-    val chipShape = TrakrStyle.PillShape
-    val tint = if (isActive) MaterialTheme.colorScheme.primary else Color.White
-
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        interactionSource = interactionSource,
-        shape = chipShape,
-        color = if (isActive) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = when {
-                isFocused -> Color.Transparent
-                isActive -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.outline
-            }
-        ),
-        modifier = modifier
-            .height(TrakrStyle.TopBarControlHeight)
-            .alpha(if (enabled) 1f else 0.45f)
-            .tvFocusBorderOverlay(focused = isFocused, shape = chipShape, focusScale = 1.0f)
-            .semantics(mergeDescendants = true) {
-                this.contentDescription = contentDescription
-            }
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            leadingContent(tint)
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
     }
 }
 

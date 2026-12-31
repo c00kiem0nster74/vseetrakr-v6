@@ -538,8 +538,7 @@ fun EmberAppRoot(
                                     homeGridState = homeGridState,
                                     discoverGridState = discoverGridState,
                                     onLongPressCard = { openGlobalQuickAction(it, state.currentScreen, null, null, -1) },
-                                    onLongPressCardWithContext = openGlobalQuickAction,
-                                    onOpenWatchlistPickerForCard = { card -> globalWatchlistPickerCard = card }
+                                    onLongPressCardWithContext = openGlobalQuickAction
                                 )
                             }
                         }
@@ -561,10 +560,21 @@ fun EmberAppRoot(
                                     .focusGroup()
                             ) {
                                 compactScreens.forEach { screen ->
+                                    val hasWatchlistsNav = EmberScreen.Watchlists in compactScreens
                                     val isSelected = when (screen) {
-                                        EmberScreen.Lists -> state.currentScreen == EmberScreen.Lists ||
-                                            state.currentScreen == EmberScreen.Trakt
-                                        EmberScreen.Watchlists -> state.currentScreen == EmberScreen.Watchlists
+                                        EmberScreen.Watchlists -> state.currentScreen == EmberScreen.Watchlists ||
+                                            (state.currentScreen == EmberScreen.Lists &&
+                                                state.selectedListsSection != "smart_lists" &&
+                                                state.selectedListsSection != "trakt")
+                                        EmberScreen.Lists -> if (hasWatchlistsNav) {
+                                            (state.currentScreen == EmberScreen.Lists &&
+                                                (state.selectedListsSection == "smart_lists" ||
+                                                    state.selectedListsSection == "trakt")) ||
+                                                state.currentScreen == EmberScreen.Trakt
+                                        } else {
+                                            state.currentScreen == EmberScreen.Lists ||
+                                                state.currentScreen == EmberScreen.Trakt
+                                        }
                                         else -> state.currentScreen == screen
                                     }
                                     NavigationBarItem(
@@ -606,8 +616,7 @@ fun EmberAppRoot(
                                 homeGridState = homeGridState,
                                 discoverGridState = discoverGridState,
                                 onLongPressCard = { openGlobalQuickAction(it, state.currentScreen, null, null, -1) },
-                                onLongPressCardWithContext = openGlobalQuickAction,
-                                onOpenWatchlistPickerForCard = { card -> globalWatchlistPickerCard = card }
+                                onLongPressCardWithContext = openGlobalQuickAction
                             )
                         }
                     }
@@ -1055,8 +1064,7 @@ private fun EmberScreenHost(
         listKey: String?,
         selectionMode: String?,
         itemIndex: Int
-    ) -> Unit = { card, _, _, _, _ -> onLongPressCard(card) },
-    onOpenWatchlistPickerForCard: (com.example.ember.EmberCard) -> Unit = {}
+    ) -> Unit = { card, _, _, _, _ -> onLongPressCard(card) }
 ) {
     when (state.currentScreen) {
         EmberScreen.Home -> EmberHomeScreen(
@@ -1100,52 +1108,127 @@ private fun EmberScreenHost(
             onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
             onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
             onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
-            onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly,
-            onSetPersonalRating = viewModel::setPersonalRating,
-            onOpenWatchlistPickerForCard = onOpenWatchlistPickerForCard
+            onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly
         )
-        EmberScreen.Watchlists -> EmberWatchlistsSplitScreen(
+        EmberScreen.Watchlists,
+        EmberScreen.Lists -> if (
+            state.currentScreen == EmberScreen.Watchlists ||
+            (state.selectedListsSection != "smart_lists" &&
+                !(state.selectedListsSection == "trakt" && state.showTraktHub))
+        ) {
+            EmberWatchlistsSplitScreen(
+                state = state,
+                onSelectUserList = viewModel::selectUnifiedWatchlist,
+                onQueryChange = viewModel::updateQuery,
+                onSubmitSearch = viewModel::submitSearch,
+                onUpdateFilters = viewModel::updateFilters,
+                onResetFilters = viewModel::resetFilters,
+                onRefresh = {
+                    viewModel.syncAllCloudAndTraktNow()
+                    viewModel.loadCatalog(reset = true)
+                },
+                onOpenTitle = { card -> viewModel.openTitle(card) },
+                onShowMessage = viewModel::showMessage,
+                onCardFocused = viewModel::onHomeCardFocused,
+                onContinueWatchingFocused = viewModel::onHomeContinueWatchingFocused,
+                onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
+                onOpenManageLists = viewModel::openConfigureHomeWatchlists,
+                onLongPressCard = onLongPressCard,
+                onLongPressCardWithContext = { listKey, itemIdx, card ->
+                    onLongPressCardWithContext(card, state.currentScreen, listKey, "watchlists", itemIdx)
+                },
+                onOpenTitleFromList = { listKey, itemIdx, card ->
+                    viewModel.openTitleFromList(
+                        card = card,
+                        listKey = listKey,
+                        selectionMode = "watchlists",
+                        itemIndex = itemIdx
+                    )
+                },
+                onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
+                onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("watchlists") },
+                optionalSmartListsSeam = state.smartLists
+            )
+        } else {
+            EmberListsScreen(
+                state = state,
+                selectedSection = state.selectedListsSection,
+                onSelectSection = viewModel::selectListsSection,
+                onConnectTrakt = viewModel::startTraktPairing,
+                onCancelPairing = viewModel::cancelTraktPairing,
+                onOpenSettings = { viewModel.navigateTo(EmberScreen.Settings) },
+                onRefreshTrakt = { viewModel.refreshTraktAll(force = true) },
+                onSelectTraktTab = viewModel::selectTraktTab,
+                onOpenUpNext = viewModel::openUpNextShow,
+                onMarkUpNextWatched = viewModel::markUpNextWatched,
+                onOpenCalendarEntry = viewModel::openCalendarEntry,
+                onOpenTraktCard = { card, traktId -> viewModel.openTitle(card, knownTraktId = traktId) },
+                onOpenVseeSignIn = viewModel::openVseeSignInDialog,
+                onSelectVseeList = viewModel::selectVseeList,
+                onCreateVseeList = viewModel::createVseeList,
+                onRefreshVsee = viewModel::refreshVseeAccountAndLists,
+                onOpenTitle = { card -> viewModel.openTitle(card) },
+                onSelectSyncedList = viewModel::selectUnifiedWatchlist,
+                onCreateLocalList = viewModel::createUnifiedWatchlist,
+                onToggleWatchlistOnHome = viewModel::toggleWatchlistOnHome,
+                onMoveHomeWatchlistRail = viewModel::moveHomeWatchlistRail,
+                onOpenImportOverlay = { viewModel.openManageLists(initialTab = "import") },
+                onOpenManageLists = { viewModel.openManageLists(initialTab = "manage") },
+                onOpenBuiltinRail = viewModel::openBuiltinRail,
+                onResetHomeRails = viewModel::resetHomeRailsToDefaults,
+                onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("lists") },
+                onSelectSmartList = viewModel::selectSmartList,
+                onApplySmartListToHome = viewModel::applySmartListToHome,
+                onToggleSmartListOnHome = viewModel::toggleSmartListOnHome,
+                onEditSmartList = viewModel::editSmartListInDrawer,
+                onDeleteSmartList = viewModel::deleteSmartList,
+                onPreviousCalendarWeek = viewModel::previousCalendarWeek,
+                onTodayCalendarWeek = viewModel::jumpCalendarToToday,
+                onNextCalendarWeek = viewModel::nextCalendarWeek,
+                onRefreshCalendarWeek = viewModel::refreshCalendarWeek,
+                onCalendarViewModeChange = viewModel::setCalendarViewMode,
+                onCalendarMediaTypeChange = viewModel::setCalendarMediaType,
+                onCalendarShowWatchedChange = viewModel::setCalendarShowWatched,
+                onCalendarCycleWatchedFilter = viewModel::cycleCalendarWatchedFilter,
+                onCalendarToggleWatchlistFilter = viewModel::toggleCalendarWatchlistFilter,
+                onCalendarApplyWatchlistSelection = viewModel::applyCalendarWatchlistFilterSelection,
+                onCalendarPremieresFinalesChange = viewModel::setCalendarPremieresFinalesOnly,
+                onFocusCalendarEntry = viewModel::hydrateCalendarEntryPreview,
+                onToggleCalendarEntryWatched = viewModel::toggleCalendarEntryWatched,
+                onWatchCalendarHeatVod = viewModel::launchCalendarEntryOnHeatVod,
+                onWatchCalendarVodUltra = viewModel::launchCalendarEntryOnVodUltra,
+                onOpenPersonProfile = viewModel::openPersonProfile,
+                onSignInGoogle = viewModel::signInWithGoogle,
+                onSyncCloudNow = viewModel::syncAllCloudAndTraktNow,
+                onOpenDiscover = {
+                    viewModel.openDiscover(state.discoverMediaType, state.discoverCategory)
+                },
+                onLongPressCard = onLongPressCard,
+                onLongPressCardWithContext = { screen, listKey, mode, itemIdx, card ->
+                    onLongPressCardWithContext(card, screen, listKey, mode, itemIdx)
+                },
+                onOpenTitleFromWatchlist = { mode, listKey, card ->
+                    viewModel.openTitleFromList(card = card, listKey = listKey, selectionMode = mode)
+                },
+                onOpenTitleFromWatchlistWithIndex = { mode, listKey, itemIdx, card ->
+                    viewModel.openTitleFromList(card = card, listKey = listKey, selectionMode = mode, itemIndex = itemIdx)
+                },
+                onOpenTitleFromSmartListWithIndex = { smartListId, itemIdx, card ->
+                    viewModel.openTitleFromList(
+                        card = card,
+                        listKey = smartListId,
+                        selectionMode = "smart_lists",
+                        itemIndex = itemIdx
+                    )
+                },
+                onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
+                onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("watchlists") },
+                onSelectGlobalMediaType = viewModel::setGlobalMediaType
+            )
+        }
+        EmberScreen.Trakt -> EmberListsScreen(
             state = state,
-            onSelectUserList = viewModel::selectUnifiedWatchlist,
-            onQueryChange = viewModel::updateQuery,
-            onSubmitSearch = viewModel::submitSearch,
-            onUpdateFilters = viewModel::updateFilters,
-            onResetFilters = viewModel::resetFilters,
-            onRefresh = {
-                viewModel.syncAllCloudAndTraktNow()
-                viewModel.loadCatalog(reset = true)
-            },
-            onOpenTitle = { card -> viewModel.openTitle(card) },
-            onShowMessage = viewModel::showMessage,
-            onCardFocused = viewModel::onHomeCardFocused,
-            onContinueWatchingFocused = viewModel::onHomeContinueWatchingFocused,
-            onOpenTraktFilters = { viewModel.openTraktFiltersDrawer("home") },
-            onOpenManageLists = viewModel::openConfigureHomeWatchlists,
-            onLongPressCard = onLongPressCard,
-            onLongPressCardWithContext = { listKey, itemIdx, card ->
-                onLongPressCardWithContext(card, EmberScreen.Watchlists, listKey, "watchlists", itemIdx)
-            },
-            onOpenTitleFromList = { listKey, itemIdx, card ->
-                viewModel.openTitleFromList(
-                    card = card,
-                    listKey = listKey,
-                    selectionMode = "watchlists",
-                    itemIndex = itemIdx
-                )
-            },
-            onConsumeReturnTarget = viewModel::consumeDrillDownReturn,
-            onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("watchlists") },
-            onSetPersonalRating = viewModel::setPersonalRating,
-            onOpenWatchlistPickerForCard = onOpenWatchlistPickerForCard,
-            optionalSmartListsSeam = state.smartLists
-        )
-        // Architectural seam: Smart Lists remains its own sidebar destination for now and can be folded into Lists later.
-        EmberScreen.Lists, EmberScreen.Trakt -> EmberListsScreen(
-            state = state,
-            selectedSection = when (state.currentScreen) {
-                EmberScreen.Trakt -> if (state.showTraktHub) "trakt" else "smart_lists"
-                else -> state.selectedListsSection
-            },
+            selectedSection = if (state.showTraktHub) "trakt" else "smart_lists",
             onSelectSection = viewModel::selectListsSection,
             onConnectTrakt = viewModel::startTraktPairing,
             onCancelPairing = viewModel::cancelTraktPairing,
@@ -1288,8 +1371,6 @@ private fun EmberScreenHost(
             onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
             onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly,
             onOpenManageLists = viewModel::openConfigureHomeWatchlists,
-            onSetPersonalRating = viewModel::setPersonalRating,
-            onOpenWatchlistPickerForCard = onOpenWatchlistPickerForCard,
             onLoadMoreCuratedDiscover = { count -> viewModel.loadMoreCuratedDiscover(count) },
             gridState = discoverGridState
         )
@@ -1353,9 +1434,7 @@ private fun EmberScreenHost(
                 onAutoRefreshLists = { viewModel.autoRefreshListsOnAppear("home") },
                 onLoadMoreFullCatalog = viewModel::loadMoreFullCatalog,
                 onLoadMoreFullCatalogWithCount = { count -> viewModel.loadMoreFullCatalog(count) },
-                onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly,
-                onSetPersonalRating = viewModel::setPersonalRating,
-                onOpenWatchlistPickerForCard = onOpenWatchlistPickerForCard
+                onSetFullCatalogStreamingNow = viewModel::setFullCatalogStreamingNowOnly
             )
         }
         EmberScreen.Settings -> EmberSettingsScreen(
@@ -1521,11 +1600,20 @@ internal fun EmberSidebar(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth()
         ) {
+            val hasWatchlistsDestination = EmberScreen.Watchlists in screens
             screens.forEach { screen ->
                 val selected = when (screen) {
-                    EmberScreen.Lists -> current == EmberScreen.Lists ||
-                        current == EmberScreen.Trakt
-                    EmberScreen.Watchlists -> current == EmberScreen.Watchlists
+                    EmberScreen.Watchlists -> current == EmberScreen.Watchlists ||
+                        (current == EmberScreen.Lists &&
+                            selectedListsSection != "smart_lists" &&
+                            selectedListsSection != "trakt")
+                    EmberScreen.Lists -> if (hasWatchlistsDestination) {
+                        (current == EmberScreen.Lists &&
+                            (selectedListsSection == "smart_lists" || selectedListsSection == "trakt")) ||
+                            current == EmberScreen.Trakt
+                    } else {
+                        current == EmberScreen.Lists || current == EmberScreen.Trakt
+                    }
                     EmberScreen.Calendar -> current == EmberScreen.Calendar
                     EmberScreen.Discover -> current == EmberScreen.Discover
                     else -> screen == current

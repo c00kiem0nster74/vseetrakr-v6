@@ -1339,7 +1339,6 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
         val effectiveTargetScreen = when (screen) {
             EmberScreen.Trakt -> if (_uiState.value.showTraktHub) EmberScreen.Lists else EmberScreen.Calendar
-            EmberScreen.Watchlists -> EmberScreen.Lists
             else -> screen
         }
         clearTransientStateOnScreenSwitch(effectiveTargetScreen)
@@ -1378,7 +1377,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             EmberScreen.Watchlists -> {
                 _uiState.update {
                     it.copy(
-                        currentScreen = EmberScreen.Lists,
+                        currentScreen = EmberScreen.Watchlists,
                         selectedListsSection = "watchlists"
                     )
                 }
@@ -11455,8 +11454,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     fun quickToggleWatchlist(card: EmberCard) {
         val currentState = _uiState.value
         val activeCombinedId = currentState.selectedUnifiedWatchlistId?.takeIf { selId ->
-            currentState.currentScreen == EmberScreen.Lists &&
-                currentState.selectedListsSection == "watchlists" &&
+            (currentState.currentScreen == EmberScreen.Watchlists ||
+                (currentState.currentScreen == EmberScreen.Lists && currentState.selectedListsSection == "watchlists")) &&
                 currentState.combinedWatchlists.any { it.id == selId }
         }
         if (activeCombinedId != null) {
