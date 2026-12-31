@@ -421,6 +421,16 @@ internal fun HomeSplitHeroPanel(
                 .take(3)
                 .joinToString(" • ")
         }
+        val cleanMpaa = remember(hero.contentRating) {
+            hero.contentRating.trim()
+                .takeIf { it.isNotBlank() && !it.equals("N/A", ignoreCase = true) }
+                .orEmpty()
+        }
+        val cleanImdb = remember(hero.imdbRating) {
+            hero.imdbRating.trim()
+                .takeIf { it.isNotBlank() && !it.equals("N/A", ignoreCase = true) && it != "0.0" }
+                .orEmpty()
+        }
         val cleanRt = remember(hero.rottenTomatoes) {
             hero.rottenTomatoes.trim()
                 .takeIf { it.isNotBlank() && !it.equals("N/A", ignoreCase = true) }
@@ -431,7 +441,60 @@ internal fun HomeSplitHeroPanel(
                 .takeIf { it.isNotBlank() && !it.equals("N/A", ignoreCase = true) }
                 .orEmpty()
         }
-        val hasRow2Ratings = hero.imdbRating.isNotBlank() ||
+
+        // Row 2 content: Genre on the left + SERVICE pill (TV) or IN THEATRES badge (Movies) on the same row
+        val showRow2ServicePill = !isMovieHero && hero.originatingService.isNotBlank()
+        val showRow2InTheatresBadge = isMovieHero && hero.isTheatricalRelease
+        val hasRow2Content = genreSummary.isNotBlank() || showRow2ServicePill || showRow2InTheatresBadge
+
+        // Row 4 content (strictly omitting any missing/null/empty/N/A values)
+        val movieYear = remember(isMovieHero, hero.yearDisplay) {
+            if (isMovieHero) HomeHeroMetadataFormatter.formatMovieYear(hero.yearDisplay) else ""
+        }
+        val movieRuntime = remember(isMovieHero, hero.runtimeDisplay, hero.runtimeMinutes) {
+            if (!isMovieHero) ""
+            else hero.runtimeDisplay.trim()
+                .takeIf { it.isNotBlank() && !it.equals("N/A", ignoreCase = true) }
+                ?: hero.runtimeMinutes.takeIf { it > 0 }?.let { mins ->
+                    MetadataRepository.formatMovieRuntimeStrict(mins)
+                        .takeUnless { it.equals("N/A", ignoreCase = true) }
+                }.orEmpty()
+        }
+        val showMovieWatchedBadge = isMovieHero && (hero.isWatched || hero.progressFraction >= 0.96f)
+
+        val airedSeasonsLabel = remember(isMovieHero, hero.airedSeasonsCount) {
+            if (isMovieHero) null else ShowStatusFormatter.formatAiredSeasonsLabel(hero.airedSeasonsCount)
+        }
+        val showYearSpan = remember(isMovieHero, hero.yearDisplay, hero.showStatus) {
+            if (isMovieHero) ""
+            else HomeHeroMetadataFormatter.formatShowYearSpan(
+                rawYearDisplay = hero.yearDisplay,
+                showStatus = hero.showStatus
+            )
+        }
+        val endedOrCanceledBadge = remember(isMovieHero, hero.showStatus) {
+            if (isMovieHero) null else EpisodeMilestoneTagger.resolveShowEndedOrCanceledBadge(hero.showStatus)
+        }
+        val returningStatusBadge = remember(isMovieHero, hero.showStatus, hero.expectedReturnDateIso, endedOrCanceledBadge) {
+            if (!isMovieHero && endedOrCanceledBadge == null) {
+                ShowStatusFormatter.resolveReturningStatusLabel(
+                    showStatus = hero.showStatus,
+                    expectedReturnDateIso = hero.expectedReturnDateIso
+                )
+            } else null
+        }
+        val showStatusBadge = remember(endedOrCanceledBadge, returningStatusBadge) {
+            val raw = endedOrCanceledBadge ?: returningStatusBadge ?: return@remember null
+            if (raw.equals("Returning", ignoreCase = true)) "RETURNING" else raw.uppercase(Locale.US)
+        }
+
+        val hasRow4Chips = cleanMpaa.isNotBlank() || if (isMovieHero) {
+            movieYear.isNotBlank() || movieRuntime.isNotBlank() || showMovieWatchedBadge
+        } else {
+            !airedSeasonsLabel.isNullOrBlank() || showYearSpan.isNotBlank() || showStatusBadge != null
+        }
+
+        val hasRow5Ratings = cleanImdb.isNotBlank() ||
             cleanRt.isNotBlank() ||
             cleanMetascore.isNotBlank() ||
             hero.personalRating != null
@@ -441,177 +504,145 @@ internal fun HomeSplitHeroPanel(
                 .fillMaxSize()
                 .padding(horizontal = 4.dp, vertical = 0.dp)
         ) {
-            // 1. Hero Metadata Stack: Genre directly under title, then Service / In Theatres badge,
-            //    Row 1 metadata chips, and Row 2 rating chips (IMDb, RT, Meta Score, My Rating)
+            // Hero Top Rows (Rows 2–5 below Title Row 1):
+            // - Row 2: Genre on left + SERVICE pill (TV) or IN THEATRES badge (Movies) on same row
+            // - Row 3: Fixed 10.dp vertical spacer
+            // - Row 4: TV (MPAA, Season Count, Release Range, Status) | Movies (MPAA, Year, Runtime, Watched)
+            // - Row 5: IMDb, RT, Meta Score, My Rating (tightly stacked below Row 4)
+            // - Row 6: Fixed 10.dp vertical spacer before untouched progress bar
             UnscaledChipScope {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag(if (isMovieHero) "hero_movie_metadata_row" else "hero_show_metadata_row"),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                        .testTag(if (isMovieHero) "hero_movie_metadata_row" else "hero_show_metadata_row")
                 ) {
-                    // Genre plain purple text directly under the title
-                    if (genreSummary.isNotBlank()) {
-                        Text(
-                            text = genreSummary,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
+                    // Row 2: Genre data on the left, followed by SERVICE (TV) or IN THEATRES (Movies) on the same row
+                    if (hasRow2Content) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("hero_genres")
-                        )
-                    }
-
-                    // Shows: SERVICE pill; Movies: IN THEATRES badge when applicable
-                    if (!isMovieHero && hero.originatingService.isNotBlank()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                .testTag("hero_genre_service_row"),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TrakrOriginatingServiceBadge(
-                                serviceName = hero.originatingService,
-                                testTag = "hero_originating_service_badge"
-                            )
-                        }
-                    } else if (isMovieHero && (hero.isTheatricalRelease || hero.originatingService.isNotBlank())) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (hero.isTheatricalRelease) {
-                                com.example.ui.theme.TheatricalReleaseBadge(
-                                    compactIconOnly = false,
-                                    testTag = "hero_theatrical_badge"
+                            if (genreSummary.isNotBlank()) {
+                                Text(
+                                    text = genreSummary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .testTag("hero_genres")
                                 )
-                            } else if (hero.originatingService.isNotBlank()) {
+                            }
+                            if (showRow2ServicePill) {
                                 TrakrOriginatingServiceBadge(
                                     serviceName = hero.originatingService,
                                     testTag = "hero_originating_service_badge"
                                 )
+                            } else if (showRow2InTheatresBadge) {
+                                com.example.ui.theme.TheatricalReleaseBadge(
+                                    compactIconOnly = false,
+                                    testTag = "hero_theatrical_badge"
+                                )
                             }
                         }
+
+                        // Row 3: Fixed 10.dp vertical spacer
+                        Spacer(
+                            modifier = Modifier
+                                .height(10.dp)
+                                .testTag("hero_top_spacer")
+                        )
                     }
 
-                    // Row 1:
-                    // - Shows: MPAA, season count, runtime range, status
-                    // - Movies: MPAA, release year, runtime, watch badge (if watched)
-                    FlowRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("hero_metadata_row_1"),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        if (hero.contentRating.isNotBlank()) {
-                            HomeCompactMetaBadge(
-                                text = hero.contentRating,
-                                testTag = "hero_content_rating"
-                            )
-                        }
-                        if (isMovieHero) {
-                            val movieYear = remember(hero.yearDisplay) {
-                                HomeHeroMetadataFormatter.formatMovieYear(hero.yearDisplay)
-                            }
-                            if (movieYear.isNotBlank()) {
+                    // Row 4:
+                    // - TV Shows: MPAA, Season Count, release range ("2020 - 2023" or "2019 - ?"), Status
+                    // - Movies: MPAA, Release Year, Run Time, Watched badge (when applicable)
+                    if (hasRow4Chips) {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("hero_metadata_row_1"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (cleanMpaa.isNotBlank()) {
                                 HomeCompactMetaBadge(
-                                    text = movieYear,
-                                    testTag = "hero_meta_year"
+                                    text = cleanMpaa,
+                                    testTag = "hero_content_rating"
                                 )
                             }
-                            val movieRuntime = remember(hero.runtimeDisplay, hero.runtimeMinutes) {
-                                hero.runtimeDisplay.takeIf { it.isNotBlank() }
-                                    ?: hero.runtimeMinutes.takeIf { it > 0 }?.let { mins ->
-                                        val h = mins / 60
-                                        val m = mins % 60
-                                        if (h > 0 && m > 0) "${h}h ${m}m" else if (h > 0) "${h}h" else "${m}m"
-                                    }.orEmpty()
-                            }
-                            if (movieRuntime.isNotBlank()) {
-                                HomeCompactMetaBadge(
-                                    text = movieRuntime,
-                                    testTag = "hero_movie_runtime"
-                                )
-                            }
-                            val showMovieWatchedBadge = hero.isWatched || hero.progressFraction >= 0.96f
-                            if (showMovieWatchedBadge) {
-                                HomeCompactMetaBadge(
-                                    text = "WATCHED",
-                                    containerColor = EmeraldWatched.copy(alpha = 0.22f),
-                                    contentColor = EmeraldWatched,
-                                    borderColor = EmeraldWatched.copy(alpha = 0.72f),
-                                    leadingIconToken = StyleKitIconToken.WATCHED,
-                                    leadingIconTint = EmeraldWatched,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    testTag = "hero_movie_watched_badge"
-                                )
-                            }
-                        } else {
-                            val airedSeasonsLabel = remember(hero.airedSeasonsCount) {
-                                ShowStatusFormatter.formatAiredSeasonsLabel(hero.airedSeasonsCount)
-                            }
-                            if (!airedSeasonsLabel.isNullOrBlank()) {
-                                HomeCompactMetaBadge(
-                                    text = airedSeasonsLabel,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    testTag = "hero_aired_seasons_badge"
-                                )
-                            }
-                            val showRuntimeRange = remember(hero.runtimeRangeDisplay, hero.runtimeDisplay, hero.runtimeMinutes) {
-                                hero.runtimeRangeDisplay.trim().ifBlank {
-                                    hero.runtimeDisplay.trim().takeUnless { it.equals("N/A", ignoreCase = true) }.orEmpty()
-                                }.ifBlank {
-                                    hero.runtimeMinutes.takeIf { it > 0 }?.let { "${it}m" }.orEmpty()
-                                }
-                            }
-                            if (showRuntimeRange.isNotBlank()) {
-                                HomeCompactMetaBadge(
-                                    text = showRuntimeRange,
-                                    testTag = "hero_show_runtime_range"
-                                )
-                            }
-                            val endedOrCanceledBadge = remember(hero.showStatus) {
-                                EpisodeMilestoneTagger.resolveShowEndedOrCanceledBadge(hero.showStatus)
-                            }
-                            val returningStatusBadge = remember(hero.showStatus, hero.expectedReturnDateIso, endedOrCanceledBadge) {
-                                if (endedOrCanceledBadge == null) {
-                                    ShowStatusFormatter.resolveReturningStatusLabel(
-                                        showStatus = hero.showStatus,
-                                        expectedReturnDateIso = hero.expectedReturnDateIso
+                            if (isMovieHero) {
+                                if (movieYear.isNotBlank()) {
+                                    HomeCompactMetaBadge(
+                                        text = movieYear,
+                                        testTag = "hero_meta_year"
                                     )
-                                } else null
-                            }
-                            val showStatusBadge = remember(endedOrCanceledBadge, returningStatusBadge) {
-                                val raw = endedOrCanceledBadge ?: returningStatusBadge ?: return@remember null
-                                if (raw.equals("Returning", ignoreCase = true)) "RETURNING" else raw.uppercase(Locale.US)
-                            }
-                            if (showStatusBadge != null) {
-                                val isCanceled = showStatusBadge == "CANCELED"
-                                val isReturning = endedOrCanceledBadge == null
-                                val badgeColor = when {
-                                    isCanceled -> MaterialTheme.colorScheme.error
-                                    isReturning -> MaterialTheme.colorScheme.primary
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 }
-                                HomeCompactMetaBadge(
-                                    text = showStatusBadge,
-                                    containerColor = badgeColor.copy(alpha = 0.22f),
-                                    contentColor = if (isCanceled) Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurface,
-                                    borderColor = badgeColor.copy(alpha = 0.72f),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    testTag = "hero_show_status_badge"
-                                )
+                                if (movieRuntime.isNotBlank()) {
+                                    HomeCompactMetaBadge(
+                                        text = movieRuntime,
+                                        testTag = "hero_movie_runtime"
+                                    )
+                                }
+                                if (showMovieWatchedBadge) {
+                                    HomeCompactMetaBadge(
+                                        text = "WATCHED",
+                                        containerColor = EmeraldWatched.copy(alpha = 0.22f),
+                                        contentColor = EmeraldWatched,
+                                        borderColor = EmeraldWatched.copy(alpha = 0.72f),
+                                        leadingIconToken = StyleKitIconToken.WATCHED,
+                                        leadingIconTint = EmeraldWatched,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        testTag = "hero_movie_watched_badge"
+                                    )
+                                }
+                            } else {
+                                if (!airedSeasonsLabel.isNullOrBlank()) {
+                                    HomeCompactMetaBadge(
+                                        text = airedSeasonsLabel,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        testTag = "hero_aired_seasons_badge"
+                                    )
+                                }
+                                if (showYearSpan.isNotBlank()) {
+                                    HomeCompactMetaBadge(
+                                        text = showYearSpan,
+                                        testTag = "hero_meta_year"
+                                    )
+                                }
+                                if (showStatusBadge != null) {
+                                    val isCanceled = showStatusBadge == "CANCELED"
+                                    val isReturning = endedOrCanceledBadge == null
+                                    val badgeColor = when {
+                                        isCanceled -> MaterialTheme.colorScheme.error
+                                        isReturning -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    HomeCompactMetaBadge(
+                                        text = showStatusBadge,
+                                        containerColor = badgeColor.copy(alpha = 0.22f),
+                                        contentColor = if (isCanceled) Color(0xFFFCA5A5) else MaterialTheme.colorScheme.onSurface,
+                                        borderColor = badgeColor.copy(alpha = 0.72f),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        testTag = "hero_show_status_badge"
+                                    )
+                                }
                             }
                         }
                     }
 
-                    // Row 2: IMDb Rating, RT Rating, Meta Score, and My Rating
-                    if (hasRow2Ratings) {
+                    if (hasRow4Chips && hasRow5Ratings) {
+                        Spacer(modifier = Modifier.height(5.dp))
+                    }
+
+                    // Row 5: IMDb rating, RT rating, Meta Score, and My Rating (stacked directly beneath Row 4)
+                    if (hasRow5Ratings) {
                         FlowRow(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -619,9 +650,9 @@ internal fun HomeSplitHeroPanel(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            if (hero.imdbRating.isNotBlank()) {
+                            if (cleanImdb.isNotBlank()) {
                                 com.example.ui.theme.TrakrImdbRatingChip(
-                                    rating = hero.imdbRating,
+                                    rating = cleanImdb,
                                     votes = hero.imdbVotes,
                                     testTag = "hero_imdb_rating",
                                     modifier = Modifier.align(Alignment.CenterVertically)
@@ -676,7 +707,12 @@ internal fun HomeSplitHeroPanel(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            // Row 6: Fixed 10.dp vertical spacer before the untouched progress bar
+            Spacer(
+                modifier = Modifier
+                    .height(10.dp)
+                    .testTag("hero_bottom_spacer")
+            )
 
             // 2. Compact Watch-Progress Bar placed directly BETWEEN Metadata Row 2 and Synopsis
             val endBound = remember(isMovieHero, hero.runtimeMinutes, hero.runtimeDisplay) {
