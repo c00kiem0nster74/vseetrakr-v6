@@ -1075,7 +1075,8 @@ internal fun HomeSplitControlsPanel(
     manageChipTestTag: String = "select_list_manage_chip",
     searchPlaceholder: String = "Search shows and movies",
     searchVoicePrompt: String = "Say a movie or TV show title",
-    filterButtonFocusRequester: AttachedFocusRequester? = null
+    filterButtonFocusRequester: AttachedFocusRequester? = null,
+    hasUnsortedAppendedItems: Boolean = false
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
     var showClearFiltersDialog by remember { mutableStateOf(false) }
@@ -1232,16 +1233,36 @@ internal fun HomeSplitControlsPanel(
                         }
                     }
 
-                    // Refresh button using @sync icon with white tint; D-pad Right enters poster grid cleanly
-                    TrakrIconOnlyChip(
-                        iconToken = TrakrIconToken.SYNC,
-                        contentDescription = "Refresh catalog",
-                        onClick = onRefresh,
-                        isLoading = isRefreshing,
-                        contentColor = Color.White,
-                        testTag = "ember_refresh_button",
-                        modifier = downToRow2Modifier.then(rightToGridModifier)
-                    )
+                    // Refresh button using @sync icon with white tint; D-pad Right enters poster grid cleanly.
+                    // When LOAD MORE appended unsorted items, surface a subtle refresh indicator.
+                    Box(contentAlignment = Alignment.Center) {
+                        TrakrIconOnlyChip(
+                            iconToken = TrakrIconToken.SYNC,
+                            contentDescription = if (hasUnsortedAppendedItems) {
+                                "Refresh to re-apply sort order"
+                            } else {
+                                "Refresh catalog"
+                            },
+                            onClick = onRefresh,
+                            isLoading = isRefreshing,
+                            isActive = hasUnsortedAppendedItems,
+                            contentColor = if (hasUnsortedAppendedItems) FutureReleaseDateGold else Color.White,
+                            testTag = "ember_refresh_button",
+                            modifier = downToRow2Modifier.then(rightToGridModifier)
+                        )
+                        if (hasUnsortedAppendedItems && !isRefreshing) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 3.dp, end = 3.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(FutureReleaseDateGold)
+                                    .semantics { contentDescription = "New titles appended — refresh to sort" }
+                                    .testTag("unsorted_refresh_indicator")
+                            )
+                        }
+                    }
                 }
 
                 // Row 2: Full-width Watchlist selector dropdown (matches Discover's clean pill template)
@@ -1738,6 +1759,8 @@ internal fun HomeSplitPosterListCard(
     episodeName: String? = null,
     isCaughtUp: Boolean = false,
     keyEpisodeBadge: String? = null,
+    isUpcomingContext: Boolean = false,
+    isTheatreCategory: Boolean = false,
     onFocused: (() -> Unit)? = null,
     onLongPress: (() -> Unit)? = null
 ) {
@@ -1809,15 +1832,12 @@ internal fun HomeSplitPosterListCard(
         if (!card.isShow) null
         else episodeName?.trim()?.takeIf { it.isNotBlank() }
     }
-    val posterAlpha = if (dimWatched && isWatched) 0.50f else 1f
+    val isDimmedWatched = dimWatched && isWatched
+    val chipDimAlpha = if (isDimmedWatched) 0.50f else 1f
 
-    Surface(
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isFocused) Color.Transparent else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-        ),
+    // Outer container renders the D-pad focus outline at full 100% contrast while dimming
+    // the entire watched poster chip (artwork, text, badges, and non-focus outline) to 50%.
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .height(118.dp)
@@ -1857,6 +1877,18 @@ internal fun HomeSplitPosterListCard(
             )
             .testTag("poster_card_${card.key}")
     ) {
+        Surface(
+            shape = cardShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (isFocused) Color.Transparent else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+            ),
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(chipDimAlpha)
+                .testTag("poster_card_content_${card.key}")
+        ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
@@ -1899,15 +1931,12 @@ internal fun HomeSplitPosterListCard(
                             contentDescription = card.title,
                             contentScale = ContentScale.Crop,
                             onError = { imageFailed = true },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(posterAlpha)
+                            modifier = Modifier.fillMaxSize()
                         )
                     } else {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .alpha(posterAlpha)
                                 .testTag("poster_fallback_${card.key}"),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1920,12 +1949,18 @@ internal fun HomeSplitPosterListCard(
                         }
                     }
 
-                    // Compact comedy/tragedy theatrical masks badge on non-VOD theatrical movies
-                    val showTheatricalBadge = remember(card.isShow, card.availableOnVseeBox, card.catalogStatus) {
+                    // Compact comedy/tragedy theatrical masks badge strictly on non-VOD theatrical movies
+                    val showTheatricalBadge = remember(
+                        card.isShow,
+                        card.availableOnVseeBox,
+                        card.catalogStatus,
+                        isTheatreCategory
+                    ) {
                         com.example.ui.theme.isTheatricalOnlyMovie(
                             isShow = card.isShow,
                             availableOnVseeBox = card.availableOnVseeBox,
-                            catalogStatus = card.catalogStatus
+                            catalogStatus = card.catalogStatus,
+                            isTheatreCategory = isTheatreCategory
                         )
                     }
                     if (showTheatricalBadge) {
@@ -2004,11 +2039,12 @@ internal fun HomeSplitPosterListCard(
                                             text = cleanEpisodeName,
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontSize = 10.5.sp,
-                                                lineHeight = 13.sp,
+                                                lineHeight = 12.5.sp,
                                                 fontWeight = FontWeight.Normal
                                             ),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
+                                            maxLines = 2,
+                                            softWrap = true,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.testTag("home_card_ep_name_${card.key}")
                                         )
@@ -2039,39 +2075,44 @@ internal fun HomeSplitPosterListCard(
                                     }
                                 }
                                 else -> {
-                                    val showYearLabel = remember(card.year, card.releaseDate) {
-                                        card.year?.takeIf { it in 1900..2100 }?.toString()
-                                            ?: card.releaseDate?.trim()?.take(4)?.takeIf { it.all(Char::isDigit) }
-                                            ?: "TV Show"
-                                    }
-                                    val isFutureYear = remember(card.releaseDate, card.year) {
-                                        WatchProgressRepository.isFutureReleaseDate(
-                                            rawDate = card.releaseDate,
-                                            fallbackYear = card.year
+                                    val showDateLabel = remember(card.releaseDate, card.year, card.catalogStatus, isUpcomingContext) {
+                                        WatchProgressRepository.formatPosterReleaseDate(
+                                            isShow = true,
+                                            releaseDate = card.releaseDate,
+                                            year = card.year,
+                                            isUpcomingOrComingSoon = isUpcomingContext ||
+                                                card.catalogStatus.equals("Coming Soon", ignoreCase = true)
                                         )
                                     }
-                                    Text(
-                                        text = showYearLabel,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
-                                        color = if (isFutureYear) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.testTag("home_card_year_${card.key}")
-                                    )
+                                    if (!showDateLabel.isNullOrBlank()) {
+                                        val isFutureYear = remember(card.releaseDate, card.year) {
+                                            WatchProgressRepository.isFutureReleaseDate(
+                                                rawDate = card.releaseDate,
+                                                fallbackYear = card.year
+                                            )
+                                        }
+                                        Text(
+                                            text = showDateLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                                            color = if (isFutureYear) FutureReleaseDateGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.testTag("home_card_year_${card.key}")
+                                        )
+                                    }
                                 }
                             }
                         } else {
-                            // Movies: release date/year subtitle (strictly zero episode/season strings)
-                            val movieReleaseLabel = remember(card.releaseDate, card.year) {
-                                val formattedIso = card.releaseDate?.trim()
-                                    ?.takeIf { it.length >= 10 }
-                                    ?.let { WatchProgressRepository.formatIsoAirDate(it) }
-                                    ?.takeIf { it.isNotBlank() }
-                                formattedIso
-                                    ?: card.year?.takeIf { it in 1900..2100 }?.toString()
-                                    ?: card.releaseDate?.trim()?.take(4)?.takeIf { it.all(Char::isDigit) }
-                                    ?: "Movie"
+                            // Movies: strict date formatting (upcoming MMM DD, YYYY; >1yr YYYY; unknown TBA)
+                            val movieReleaseLabel = remember(card.releaseDate, card.year, card.catalogStatus, isUpcomingContext) {
+                                WatchProgressRepository.formatPosterReleaseDate(
+                                    isShow = false,
+                                    releaseDate = card.releaseDate,
+                                    year = card.year,
+                                    isUpcomingOrComingSoon = isUpcomingContext ||
+                                        card.catalogStatus.equals("Coming Soon", ignoreCase = true)
+                                ) ?: "TBA"
                             }
                             val isFutureMovie = remember(card.releaseDate, card.year) {
                                 WatchProgressRepository.isFutureReleaseDate(
@@ -2178,6 +2219,7 @@ internal fun HomeSplitPosterListCard(
                     }
                 }
             }
+        }
         }
     }
 }

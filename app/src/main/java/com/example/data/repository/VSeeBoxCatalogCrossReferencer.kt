@@ -127,6 +127,11 @@ object VSeeBoxCatalogCrossReferencer {
     ): EmberCard {
         val matched = findMatch(card, index)
         val isOnVseeBox = matched != null || card.availableOnVseeBox
+        val mergedTitle = EmberCard.preferResolvedTitle(
+            primary = card.title,
+            secondary = matched?.title,
+            isShow = card.isShow
+        )
         val mergedQuality = matched?.quality?.takeIf { it.isNotBlank() } ?: card.quality
         val mergedIsCam = card.isCamRelease || (matched?.isCamRelease == true)
         val mergedPoster = card.poster?.takeIf { it.isNotBlank() } ?: matched?.poster
@@ -146,6 +151,7 @@ object VSeeBoxCatalogCrossReferencer {
         )
 
         return card.copy(
+            title = mergedTitle,
             poster = mergedPoster,
             imdb = mergedImdb,
             votes = mergedVotes,

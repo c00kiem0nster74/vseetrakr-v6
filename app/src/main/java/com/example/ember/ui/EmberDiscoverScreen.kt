@@ -9,6 +9,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -56,6 +57,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -262,6 +264,16 @@ fun EmberDiscoverScreen(
         }
     }
 
+    var pinnedKeysAfterLoadMore by remember(
+        state.discoverCategory,
+        activeMediaType,
+        state.discoverFilters,
+        state.discoverQuery
+    ) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    val hasUnsortedAppendedItems = pinnedKeysAfterLoadMore.isNotEmpty()
+
     val filteredItems = remember(
         sourceDiscoverItems,
         state.discoverQuery,
@@ -272,13 +284,15 @@ fun EmberDiscoverScreen(
         watchedKeys,
         watchlistKeys,
         state.serviceEnrichmentByKey,
-        state.episodeAirDatesByShowKey
+        state.episodeAirDatesByShowKey,
+        pinnedKeysAfterLoadMore
     ) {
         if (sourceDiscoverItems.isEmpty()) {
             emptyList()
         } else {
             val todayIso = com.example.ember.TraktFilterOptions.todayIsoDate()
-            com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
+            val shouldApplySort = pinnedKeysAfterLoadMore.isEmpty()
+            val filtered = com.example.ember.EmberCardFilterEngine.filterDiscoverItems(
                 items = sourceDiscoverItems,
                 query = state.discoverQuery,
                 filters = scopedDiscoverFilters,
@@ -286,8 +300,18 @@ fun EmberDiscoverScreen(
                 watchlistedKeys = watchlistKeys,
                 todayIso = todayIso,
                 serviceCacheByKey = state.serviceEnrichmentByKey,
-                episodeAirDatesByShowKey = state.episodeAirDatesByShowKey
+                episodeAirDatesByShowKey = state.episodeAirDatesByShowKey,
+                applySort = shouldApplySort
             )
+            if (!shouldApplySort) {
+                com.example.ember.EmberCardFilterEngine.mergeAppendedOrder(
+                    pinnedKeys = pinnedKeysAfterLoadMore,
+                    filteredUnsorted = filtered,
+                    keySelector = { it.card.key }
+                )
+            } else {
+                filtered
+            }
         }
     }
 
@@ -543,10 +567,11 @@ fun EmberDiscoverScreen(
     }
 
     // Async removal guard: if a long-press OK action removes/hides the selected poster shortly after
-    // closing the menu, restore focus cleanly to the next visible poster.
-    LaunchedEffect(recentLongPressGuard, filteredItems) {
+    // closing the menu, restore focus cleanly to the next visible poster (or safe fallback if empty).
+    val discoverFilteredKeys = remember(filteredItems) { filteredItems.map { it.card.key } }
+    LaunchedEffect(recentLongPressGuard, discoverFilteredKeys) {
         val guard = recentLongPressGuard ?: return@LaunchedEffect
-        val cardKeys = filteredItems.map { it.card.key }
+        val cardKeys = discoverFilteredKeys
         if (guard.first !in cardKeys) {
             recentLongPressGuard = null
             if (cardKeys.isNotEmpty()) {
@@ -565,6 +590,8 @@ fun EmberDiscoverScreen(
                         maxFrames = 8
                     )
                 }
+            } else {
+                filterButtonFocusRequester.safeRequestFocusAfterFrame()
             }
         }
     }
@@ -767,9 +794,19 @@ fun EmberDiscoverScreen(
                     onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
                     onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
                     onClearSort = { onUpdateFilters { it.clearSort() } },
-                    onResetFilters = onResetFilters,
-                    onRefresh = onRefresh,
+                    onResetFilters = {
+                        pinnedKeysAfterLoadMore = emptyList()
+                        onResetFilters()
+                    },
+                    onRefresh = {
+                        if (hasUnsortedAppendedItems) {
+                            pinnedKeysAfterLoadMore = emptyList()
+                        } else {
+                            onRefresh()
+                        }
+                    },
                     isRefreshing = state.isDiscoverLoading,
+                    hasUnsortedAppendedItems = hasUnsortedAppendedItems,
                     searchQuery = state.discoverQuery,
                     onSearchQueryChange = onQueryChange,
                     onSubmitSearch = onSubmitSearch,
@@ -777,7 +814,7 @@ fun EmberDiscoverScreen(
                     filterButtonFocusRequester = filterButtonFocusRequester,
                     resolveRightGridFocusRequester = { resolveRightGridTargetRequester() },
                     searchBarIdleRequester = searchBarIdleRequester,
-                    suppressEntryFocus = activeDiscoverReturnTarget != null,
+                    suppressEntryFocus = activeDiscoverReturnTarget != null || pendingPostLoadFocusIndex != null,
                     onOpenManageLists = onOpenManageLists,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -865,9 +902,29 @@ fun EmberDiscoverScreen(
                                 preparedItems
                             }
                         }
-                        LaunchedEffect(pendingPostLoadFocusIndex, displayedItems.size) {
+                        val isLoadingMoreDiscover = state.isFullCatalogLoadingMore || state.isCuratedLoadingMore
+                        LaunchedEffect(pendingPostLoadFocusIndex, displayedItems.size, isLoadingMoreDiscover) {
                             val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
-                            if (targetIndex < 0 || targetIndex >= displayedItems.size) return@LaunchedEffect
+                            if (targetIndex < 0) {
+                                pendingPostLoadFocusIndex = null
+                                return@LaunchedEffect
+                            }
+                            if (targetIndex >= displayedItems.size) {
+                                if (!isLoadingMoreDiscover) {
+                                    val fallbackIdx = displayedItems.lastIndex
+                                    if (fallbackIdx >= 0) {
+                                        val fallbackItem = displayedItems[fallbackIdx].item
+                                        onItemFocused(fallbackItem)
+                                        requestAttachedFocusForKey(
+                                            key = fallbackItem.card.key,
+                                            requesters = cardFocusRequesters,
+                                            maxFrames = 6
+                                        )
+                                    }
+                                    pendingPostLoadFocusIndex = null
+                                }
+                                return@LaunchedEffect
+                            }
                             val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
                             val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
                             runCatching { gridState.scrollToItem(rowStart) }
@@ -967,6 +1024,8 @@ fun EmberDiscoverScreen(
                                     isCaughtUp = isCaughtUp,
                                     keyEpisodeBadge = keyEpBadge,
                                     dimWatched = dimWatchedPosters,
+                                    isUpcomingContext = state.discoverCategory == DiscoverCategory.COMING_SOON,
+                                    isTheatreCategory = state.discoverCategory == DiscoverCategory.IN_THEATRES_NOW,
                                     onFocused = {
                                         onItemFocused(item)
                                         coroutineScope.launch {
@@ -1010,6 +1069,7 @@ fun EmberDiscoverScreen(
                                         isLoading = state.isFullCatalogLoadingMore,
                                         incrementCount = stepCount,
                                         onLoadMore = {
+                                            pinnedKeysAfterLoadMore = displayedItems.map { it.item.card.key }
                                             pendingPostLoadFocusIndex = displayedItems.size
                                             if (onLoadMoreFullCatalogWithCount != null) {
                                                 onLoadMoreFullCatalogWithCount(stepCount)
@@ -1039,6 +1099,7 @@ fun EmberDiscoverScreen(
                                         incrementCount = stepCount,
                                         onLoadMore = {
                                             val prevCount = displayedItems.size
+                                            pinnedKeysAfterLoadMore = displayedItems.map { it.item.card.key }
                                             pendingPostLoadFocusIndex = prevCount
                                             val nextCap = com.example.data.repository.CatalogPaginationManager
                                                 .computeNextRowAlignedCount(prevCount, liveCols)
@@ -1079,6 +1140,7 @@ private fun DiscoverSplitControlsPanel(
     onResetFilters: () -> Unit,
     onRefresh: () -> Unit,
     isRefreshing: Boolean,
+    hasUnsortedAppendedItems: Boolean = false,
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onSubmitSearch: (String) -> Unit,
@@ -1232,15 +1294,29 @@ private fun DiscoverSplitControlsPanel(
                         }
                     }
 
-                    TrakrIconOnlyChip(
-                        iconToken = TrakrIconToken.SYNC,
-                        contentDescription = "Refresh",
-                        onClick = onRefresh,
-                        isLoading = isRefreshing,
-                        contentColor = Color.White,
-                        testTag = "discover_refresh_button",
-                        modifier = downToRow2Modifier.then(rightToGridModifier)
-                    )
+                    Box {
+                        TrakrIconOnlyChip(
+                            iconToken = TrakrIconToken.SYNC,
+                            contentDescription = if (hasUnsortedAppendedItems) "Refresh to re-apply sort" else "Refresh",
+                            onClick = onRefresh,
+                            isLoading = isRefreshing,
+                            isActive = hasUnsortedAppendedItems,
+                            contentColor = if (hasUnsortedAppendedItems) Color(0xFFFFB74D) else Color.White,
+                            testTag = "discover_refresh_button",
+                            modifier = downToRow2Modifier.then(rightToGridModifier)
+                        )
+                        if (hasUnsortedAppendedItems && !isRefreshing) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 3.dp, end = 3.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFFB74D))
+                                    .testTag("unsorted_refresh_indicator")
+                            )
+                        }
+                    }
                 }
 
                 // Row 2: Full-width Curated Discover Feed selector dropdown with Manage Lists chip

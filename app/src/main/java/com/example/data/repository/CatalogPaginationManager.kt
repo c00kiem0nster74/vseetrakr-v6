@@ -44,7 +44,8 @@ class CatalogPaginationManager(
     val staleTtlMs: Long = DEFAULT_STALE_TTL_MS,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    val initialSize: Int = if (chunkSize == DEFAULT_CHUNK_SIZE) DEFAULT_INITIAL_SIZE else chunkSize
 ) {
     private data class CachedFeedState(
         val allFetchedCards: List<EmberCard>,
@@ -137,7 +138,7 @@ class CatalogPaginationManager(
                                 mediaType = mediaType,
                                 hideCam = hideCam,
                                 cachedSeedCards = cachedSeedCards,
-                                targetVisibleCount = existing.visibleCount.coerceAtLeast(chunkSize),
+                                targetVisibleCount = existing.visibleCount.coerceAtLeast(initialSize),
                                 fetchPage = fetchPage
                             )
                         }.onSuccess { fresh ->
@@ -161,7 +162,7 @@ class CatalogPaginationManager(
             mediaType = mediaType,
             hideCam = hideCam,
             cachedSeedCards = cachedSeedCards,
-            targetVisibleCount = chunkSize,
+            targetVisibleCount = initialSize,
             fetchPage = fetchPage
         )
     }
@@ -282,7 +283,7 @@ class CatalogPaginationManager(
     ): CatalogChunkSnapshot = deduplicateInFlight(dedupKey) {
         val isMovie = mediaType.equals("movie", ignoreCase = true) ||
             mediaType.equals("movies", ignoreCase = true)
-        val mergedMap = LinkedHashMap<String, EmberCard>(targetVisibleCount + 20)
+        val mergedMap = LinkedHashMap<String, EmberCard>(targetVisibleCount.coerceAtMost(500) + 20)
         var page = 1
         var exhausted = false
 
@@ -382,9 +383,9 @@ class CatalogPaginationManager(
         const val DEFAULT_INITIAL_SIZE: Int = 50
         const val DEFAULT_CHUNK_SIZE: Int = 30
         const val DEFAULT_LOAD_MORE_ROWS: Int = 15
-        const val DEFAULT_MAX_PAGES: Int = 50
+        const val DEFAULT_MAX_PAGES: Int = Int.MAX_VALUE
         const val DEFAULT_MAX_CACHE_ENTRIES: Int = 12
-        const val DEFAULT_MAX_CARDS_PER_FEED: Int = 1200
+        const val DEFAULT_MAX_CARDS_PER_FEED: Int = Int.MAX_VALUE
         const val DEFAULT_FRESH_TTL_MS: Long = 5 * 60_000L
         const val DEFAULT_STALE_TTL_MS: Long = 30 * 60_000L
 

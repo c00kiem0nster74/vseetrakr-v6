@@ -136,6 +136,7 @@ data class TmdbSpokenLanguageDto(
 data class TmdbMovieDetailDto(
     @param:Json(name = "id") val id: Int = 0,
     @param:Json(name = "title") val title: String = "",
+    @param:Json(name = "original_title") val originalTitle: String? = null,
     @param:Json(name = "overview") val overview: String = "",
     @param:Json(name = "release_date") val releaseDate: String? = null,
     @param:Json(name = "status") val status: String? = null,
@@ -160,6 +161,7 @@ data class TmdbMovieDetailDto(
 data class TmdbTvDetailDto(
     @param:Json(name = "id") val id: Int = 0,
     @param:Json(name = "name") val name: String = "",
+    @param:Json(name = "original_name") val originalName: String? = null,
     @param:Json(name = "overview") val overview: String = "",
     @param:Json(name = "first_air_date") val firstAirDate: String? = null,
     @param:Json(name = "last_air_date") val lastAirDate: String? = null,
@@ -230,7 +232,9 @@ data class TmdbSeasonDetailDto(
 data class TmdbSearchItemDto(
     @param:Json(name = "id") val id: Int = 0,
     @param:Json(name = "title") val title: String? = null,
+    @param:Json(name = "original_title") val originalTitle: String? = null,
     @param:Json(name = "name") val name: String? = null,
+    @param:Json(name = "original_name") val originalName: String? = null,
     @param:Json(name = "overview") val overview: String? = null,
     @param:Json(name = "release_date") val releaseDate: String? = null,
     @param:Json(name = "first_air_date") val firstAirDate: String? = null,
@@ -261,7 +265,9 @@ data class TmdbPersonCreditWorkDto(
     @param:Json(name = "id") val id: Int = 0,
     @param:Json(name = "media_type") val mediaType: String? = null,
     @param:Json(name = "title") val title: String? = null,
+    @param:Json(name = "original_title") val originalTitle: String? = null,
     @param:Json(name = "name") val name: String? = null,
+    @param:Json(name = "original_name") val originalName: String? = null,
     @param:Json(name = "character") val character: String? = null,
     @param:Json(name = "job") val job: String? = null,
     @param:Json(name = "department") val department: String? = null,

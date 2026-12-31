@@ -222,6 +222,7 @@ class WatchProgressRepository(
         /**
          * Returns true strictly when the parsed release/air date is AFTER [today] (unreleased),
          * or when no full date is parseable and [fallbackYear] is strictly after `today.year`.
+         * Null, blank, or TBA dates NEVER return true.
          */
         fun isFutureReleaseDate(
             rawDate: String?,
@@ -237,6 +238,66 @@ class WatchProgressRepository(
             val clean = normalizeValidIsoDate(rawDate)
             if (clean != null) return clean > currentIsoDate()
             return fallbackYear != null && fallbackYear > today.year
+        }
+
+        private val POSTER_MMM_DD_YYYY_FORMATTER: DateTimeFormatter? by lazy {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                DateTimeFormatter.ofPattern("MMM dd, yyyy", Locale.US)
+            } else {
+                null
+            }
+        }
+
+        /**
+         * Formats poster chip release/air dates strictly according to display rules:
+         * - Upcoming / Coming Soon titles with a known full date: `MMM DD, YYYY` (e.g., `May 05, 2027`).
+         * - Titles more than 1 year old (`date < today - 1 year`): year only (`YYYY`).
+         * - Recently released titles (within the last year) with a known full date: `MMM DD, YYYY`.
+         * - TV shows with NULL / TBA / unknown dates: returns `null` (omit label completely).
+         * - Movies with unknown release dates: returns `"TBA"`.
+         */
+        fun formatPosterReleaseDate(
+            isShow: Boolean,
+            releaseDate: String?,
+            year: Int? = null,
+            isUpcomingOrComingSoon: Boolean = false,
+            today: LocalDate = LocalDate.now()
+        ): String? {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val parsed = parseFlexibleLocalDate(releaseDate)
+                if (parsed != null) {
+                    val oneYearAgo = today.minusYears(1)
+                    return when {
+                        parsed.isAfter(today) || isUpcomingOrComingSoon ->
+                            POSTER_MMM_DD_YYYY_FORMATTER?.format(parsed) ?: parsed.year.toString()
+                        parsed.isBefore(oneYearAgo) ->
+                            parsed.year.toString()
+                        else ->
+                            POSTER_MMM_DD_YYYY_FORMATTER?.format(parsed) ?: parsed.year.toString()
+                    }
+                }
+            } else {
+                val iso = normalizeValidIsoDate(releaseDate)
+                if (iso != null) {
+                    val parsedYear = iso.take(4).toIntOrNull()
+                    val todayIso = currentIsoDate()
+                    val todayYear = todayIso.take(4).toIntOrNull() ?: 2026
+                    if (iso > todayIso || isUpcomingOrComingSoon) {
+                        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+                        val out = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+                        return runCatching { sdf.parse(iso)?.let { out.format(it) } }.getOrNull() ?: parsedYear?.toString()
+                    }
+                    if (parsedYear != null && parsedYear < todayYear - 1) {
+                        return parsedYear.toString()
+                    }
+                }
+            }
+            val cleanYear = year?.takeIf { it in 1900..2100 }
+                ?: releaseDate?.trim()?.take(4)?.toIntOrNull()?.takeIf { it in 1900..2100 }
+            if (cleanYear != null) {
+                return cleanYear.toString()
+            }
+            return if (isShow) null else "TBA"
         }
 
         @RequiresApi(Build.VERSION_CODES.O)

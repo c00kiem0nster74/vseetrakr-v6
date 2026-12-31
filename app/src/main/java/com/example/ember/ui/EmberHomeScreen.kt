@@ -318,6 +318,11 @@ fun EmberHomeScreen(
         state.filters.copy(type = activeMediaTypeKey)
     }
 
+    var pinnedKeysAfterLoadMore by remember(activeMediaTypeKey, state.query, homeFilters) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    val hasUnsortedAppendedItems = pinnedKeysAfterLoadMore.isNotEmpty()
+
     // Filter Continue Watching items strictly to resumable Movies or Shows with a resumable /
     // next available unwatched episode, scoped to the active [Shows | Movies] toggle.
     val filteredContinueWatching = remember(
@@ -327,14 +332,15 @@ fun EmberHomeScreen(
         homeFilters,
         watchlistKeys,
         state.serviceEnrichmentByKey,
-        state.episodeAirDatesByShowKey
+        state.episodeAirDatesByShowKey,
+        pinnedKeysAfterLoadMore
     ) {
         if (state.continueWatchingItems.isEmpty()) {
             emptyList()
         } else {
             val cwFilters = homeFilters.copy(watchedFilter = com.example.ember.WatchedFilterMode.SHOW_WATCHED)
             val todayIso = com.example.ember.TraktFilterOptions.todayIsoDate()
-            state.continueWatchingItems.filter { item ->
+            val matched = state.continueWatchingItems.filter { item ->
                 ContinueWatchingSorter.isEligible(item, state.watchedThreshold) &&
                     EmberCardFilterEngine.matches(
                         card = item.card,
@@ -346,6 +352,23 @@ fun EmberHomeScreen(
                         serviceCacheByKey = state.serviceEnrichmentByKey,
                         episodeAirDatesByShowKey = state.episodeAirDatesByShowKey
                     )
+            }
+            if (pinnedKeysAfterLoadMore.isNotEmpty()) {
+                EmberCardFilterEngine.mergeAppendedOrder(
+                    pinnedKeys = pinnedKeysAfterLoadMore,
+                    filteredUnsorted = matched,
+                    keySelector = { it.card.key }
+                )
+            } else if (cwFilters.activeSortOption != null) {
+                val sortedKeys = EmberCardFilterEngine.sortCards(
+                    cards = matched.map { it.card },
+                    option = cwFilters.activeSortOption,
+                    direction = cwFilters.effectiveSortDirection
+                ).map { it.key }
+                val byKey = matched.associateBy { it.card.key }
+                sortedKeys.mapNotNull { byKey[it] }
+            } else {
+                matched
             }
         }
     }
@@ -474,15 +497,18 @@ fun EmberHomeScreen(
     }
 
     // Async removal guard: if a long-press OK action removes/hides the previously selected card
-    // shortly after closing the menu, restore focus cleanly to the next visible poster.
-    LaunchedEffect(recentLongPressGuard, activeTab?.count, filteredContinueWatching) {
+    // shortly after closing the menu, restore focus cleanly to the next visible poster (or safe fallback if empty).
+    val activeTabKeysSnapshot = remember(activeTab) {
+        when {
+            activeTab == null -> emptyList()
+            activeTab.isContinueWatching -> activeTab.continueWatchingItems.map { it.card.key }
+            else -> activeTab.cards.map { it.key }
+        }
+    }
+    LaunchedEffect(recentLongPressGuard, activeTabKeysSnapshot) {
         val guard = recentLongPressGuard ?: return@LaunchedEffect
         val tab = activeTab ?: return@LaunchedEffect
-        val cardKeys = if (tab.isContinueWatching) {
-            tab.continueWatchingItems.map { it.card.key }
-        } else {
-            tab.cards.map { it.key }
-        }
+        val cardKeys = activeTabKeysSnapshot
         if (guard.first !in cardKeys) {
             recentLongPressGuard = null
             if (cardKeys.isNotEmpty()) {
@@ -504,6 +530,12 @@ fun EmberHomeScreen(
                         requesters = cardFocusRequesters,
                         maxFrames = 8
                     )
+                }
+            } else {
+                if (filterButtonFocusRequester.isAttached) {
+                    filterButtonFocusRequester.safeRequestFocusAfterFrame()
+                } else {
+                    watchlistDropdownFocusRequester.safeRequestFocusAfterFrame()
                 }
             }
         }
@@ -815,16 +847,26 @@ fun EmberHomeScreen(
                     onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
                     onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
                     onClearSort = { onUpdateFilters { it.clearSort() } },
-                    onResetFilters = onResetFilters,
-                    onRefresh = onRefresh,
+                    onResetFilters = {
+                        pinnedKeysAfterLoadMore = emptyList()
+                        onResetFilters()
+                    },
+                    onRefresh = {
+                        if (hasUnsortedAppendedItems) {
+                            pinnedKeysAfterLoadMore = emptyList()
+                        } else {
+                            onRefresh()
+                        }
+                    },
                     isRefreshing = state.isCatalogLoading,
+                    hasUnsortedAppendedItems = hasUnsortedAppendedItems,
                     searchQuery = state.query,
                     onSearchQueryChange = onQueryChange,
                     onSubmitSearch = onSubmitSearch,
                     onVoiceMessage = onShowMessage,
                     resolveRightGridFocusRequester = { resolveRightGridTargetRequester() },
                     searchBarIdleRequester = searchBarIdleRequester,
-                    suppressEntryFocus = activeHomeReturnTarget != null,
+                    suppressEntryFocus = activeHomeReturnTarget != null || pendingPostLoadFocusIndex != null,
                     showManageAction = true,
                     watchlistDialogTitle = "Currently Watching",
                     watchlistHelperText = CONTINUE_WATCHING_HELPER_TEXT,
@@ -1033,7 +1075,12 @@ fun EmberHomeScreen(
                                 ),
                                 isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
                                 nextEpisodeLabel = nextEp,
-                                episodeName = item.episodeTitle.trim().takeIf { it.isNotBlank() },
+                                episodeName = item.episodeTitle.trim().takeIf { it.isNotBlank() }
+                                    ?: item.subtitle?.trim()?.takeUnless {
+                                        it.isBlank() ||
+                                            it.equals("Continue Watching", ignoreCase = true) ||
+                                            it.equals("Resume Movie", ignoreCase = true)
+                                    },
                                 isCaughtUp = isCaughtUp,
                                 keyEpisodeBadge = HomeKeyEpisodeBadgeResolver.resolveForCard(
                                     card = item.card,
@@ -1116,9 +1163,27 @@ fun EmberHomeScreen(
                             displayedTabCards.map { it.card.key }
                         }
                     }
-                    LaunchedEffect(pendingPostLoadFocusIndex, displayedItemKeys.size) {
+                    val isLoadingMoreActive = state.isFullCatalogLoadingMore || state.isCatalogLoading
+                    LaunchedEffect(pendingPostLoadFocusIndex, displayedItemKeys.size, isLoadingMoreActive) {
                         val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
-                        if (targetIndex < 0 || targetIndex >= displayedItemKeys.size) return@LaunchedEffect
+                        if (targetIndex < 0) {
+                            pendingPostLoadFocusIndex = null
+                            return@LaunchedEffect
+                        }
+                        if (targetIndex >= displayedItemKeys.size) {
+                            if (!isLoadingMoreActive) {
+                                val fallbackIdx = displayedItemKeys.lastIndex
+                                if (fallbackIdx >= 0) {
+                                    requestAttachedFocusForKey(
+                                        key = displayedItemKeys[fallbackIdx],
+                                        requesters = cardFocusRequesters,
+                                        maxFrames = 6
+                                    )
+                                }
+                                pendingPostLoadFocusIndex = null
+                            }
+                            return@LaunchedEffect
+                        }
                         val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
                         val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
                         runCatching { gridState.scrollToItem(rowStart) }
@@ -1128,7 +1193,7 @@ fun EmberHomeScreen(
                             onCardFocused(displayedTabCards[targetIndex].card)
                         }
                         val targetKey = displayedItemKeys[targetIndex]
-                        var focused = requestAttachedFocusForKey(
+                        val focused = requestAttachedFocusForKey(
                             key = targetKey,
                             requesters = cardFocusRequesters,
                             maxFrames = 10
@@ -1251,6 +1316,7 @@ fun EmberHomeScreen(
                                         incrementCount = stepCount,
                                         onLoadMore = {
                                             val prevCount = displayedCwItems.size
+                                            pinnedKeysAfterLoadMore = displayedCwItems.map { it.item.card.key }
                                             pendingPostLoadFocusIndex = prevCount
                                             visibleItemCap = com.example.data.repository.CatalogPaginationManager
                                                 .computeNextRowAlignedCount(prevCount, liveCols)
@@ -1326,6 +1392,7 @@ fun EmberHomeScreen(
                                         isLoading = state.isFullCatalogLoadingMore,
                                         incrementCount = stepCount,
                                         onLoadMore = {
+                                            pinnedKeysAfterLoadMore = displayedTabCards.map { it.card.key }
                                             pendingPostLoadFocusIndex = displayedTabCards.size
                                             if (onLoadMoreFullCatalogWithCount != null) {
                                                 onLoadMoreFullCatalogWithCount(stepCount)
@@ -1352,6 +1419,7 @@ fun EmberHomeScreen(
                                         isLoading = state.isCatalogLoading,
                                         incrementCount = stepCount,
                                         onLoadMore = {
+                                            pinnedKeysAfterLoadMore = displayedTabCards.map { it.card.key }
                                             pendingPostLoadFocusIndex = displayedTabCards.size
                                             onLoadMore()
                                         },
@@ -1375,6 +1443,7 @@ fun EmberHomeScreen(
                                         incrementCount = stepCount,
                                         onLoadMore = {
                                             val prevCount = displayedTabCards.size
+                                            pinnedKeysAfterLoadMore = displayedTabCards.map { it.card.key }
                                             pendingPostLoadFocusIndex = prevCount
                                             visibleItemCap = com.example.data.repository.CatalogPaginationManager
                                                 .computeNextRowAlignedCount(prevCount, liveCols)

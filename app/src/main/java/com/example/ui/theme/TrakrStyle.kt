@@ -1301,8 +1301,16 @@ fun isTheatricalOnlyMovie(
     isTheatreCategory: Boolean = false
 ): Boolean {
     if (isShow || availableOnVseeBox) return false
-    if (isTheatreCategory) return true
     val statusCombined = "${catalogStatus.orEmpty()} ${movieStatus.orEmpty()}".lowercase(java.util.Locale.US)
+    if (statusCombined.contains("streaming") ||
+        statusCombined.contains("heat vod") ||
+        statusCombined.contains("vod ultra") ||
+        Regex("\\bvod\\b").containsMatchIn(statusCombined) ||
+        statusCombined.contains("digital")
+    ) {
+        return false
+    }
+    if (isTheatreCategory) return true
     if (statusCombined.contains("theatr") || statusCombined.contains("theater") || statusCombined.contains("cinema")) {
         return true
     }

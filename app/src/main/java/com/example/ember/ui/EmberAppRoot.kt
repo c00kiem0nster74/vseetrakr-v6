@@ -965,6 +965,9 @@ fun EmberAppRoot(
                 viewModel.toggleCardWatchedFromQuickMenu(selectedCard)
                 viewModel.restoreFocusAfterLongPress()
             },
+            onBlockedUnreleased = {
+                viewModel.showMessage(com.example.data.repository.WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
+            },
             onWatchHeatVod = {
                 globalQuickActionCard = null
                 viewModel.quickLaunchOnHeatVod(selectedCard)

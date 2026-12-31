@@ -3014,14 +3014,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 val eps = runCatching { db.watchProgressDao().getShowEpisodes(mediaKey) }.getOrDefault(emptyList())
                 val todayIso = WatchProgressRepository.currentIsoDate()
-                val aired = eps.filter { WatchProgressRepository.isAiredAndAvailable(it.airDate, it.isAvailable, todayIso) }
-                if (isCardUnreleased(card) || (eps.isNotEmpty() && aired.isEmpty())) {
+                // Only block explicitly future-dated titles/episodes; never lock TV shows solely because airDate is null/omitted
+                val releasedEps = eps.filter { !WatchProgressRepository.isFutureReleaseDate(it.airDate) }
+                if (isCardUnreleased(card) || (eps.isNotEmpty() && releasedEps.isEmpty())) {
                     showMessage(WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
                     return@launch
                 }
                 runCatching {
-                    if (aired.isNotEmpty()) {
-                        aired.forEach { ep ->
+                    if (releasedEps.isNotEmpty()) {
+                        releasedEps.forEach { ep ->
                             watchProgressRepo.toggleEpisodeWatched(
                                 showMediaKey = mediaKey,
                                 seasonNumber = ep.seasonNumber,
@@ -4639,6 +4640,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             showMessage(WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
             return
         }
+        if (nextWatched) {
+            activeDrillDownOrigin = activeDrillDownOrigin?.copy(preferNextOnRemoval = true)
+        }
         viewModelScope.launch {
             val resolvedTraktId = when {
                 existingTraktId > 0 -> existingTraktId
@@ -5053,6 +5057,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         if (nextWatched && isCardUnreleased(card, header = activeHeader, summary = activeSummary)) {
             showMessage(WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE)
             return
+        }
+        if (nextWatched) {
+            activeDrillDownOrigin = activeDrillDownOrigin?.copy(preferNextOnRemoval = true)
         }
         val traktId = stateSnapshot.activeTraktId
         val resolvedReleaseDate = card.releaseDate?.takeIf { it.isNotBlank() }
@@ -5579,15 +5586,29 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             }.combine(prefs.watchedThresholdFlow) { inputs, watchedThreshold ->
                 val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
                 val knownCardsByMediaKey = LinkedHashMap<String, EmberCard>()
-                _uiState.value.cards.forEach { card ->
-                    knownCardsByMediaKey.putIfAbsent(card.toProgressMediaKey(), card)
+                fun registerKnownCard(card: EmberCard) {
+                    val key = card.toProgressMediaKey()
+                    val existing = knownCardsByMediaKey[key]
+                    if (existing == null) {
+                        knownCardsByMediaKey[key] = card
+                    } else if (EmberCard.isPlaceholderTitle(existing.title) && !EmberCard.isPlaceholderTitle(card.title)) {
+                        knownCardsByMediaKey[key] = existing.copy(
+                            title = card.title,
+                            poster = existing.poster?.takeIf { it.isNotBlank() } ?: card.poster,
+                            year = existing.year ?: card.year,
+                            genres = existing.genres.ifEmpty { card.genres }
+                        )
+                    } else if (existing.poster.isNullOrBlank() && !card.poster.isNullOrBlank()) {
+                        knownCardsByMediaKey[key] = existing.copy(poster = card.poster)
+                    }
                 }
-                inputs.vseeCardsMap.values.flatten().forEach { card ->
-                    knownCardsByMediaKey.putIfAbsent(card.toProgressMediaKey(), card)
-                }
+                _uiState.value.cards.forEach(::registerKnownCard)
+                _uiState.value.discoverItems.forEach { registerKnownCard(it.card) }
+                _uiState.value.homeWatchlistRails.forEach { rail -> rail.items.forEach(::registerKnownCard) }
+                inputs.upNextCards.forEach { up -> up.emberCard?.let(::registerKnownCard) }
+                inputs.vseeCardsMap.values.flatten().forEach(::registerKnownCard)
                 inputs.watchlistItems.forEach { item ->
-                    val c = item.toEmberCard()
-                    knownCardsByMediaKey.putIfAbsent(c.toProgressMediaKey(), c)
+                    registerKnownCard(item.toEmberCard())
                 }
 
                 val roomEpisodesByShow = inputs.episodeRows.groupBy { it.showMediaKey }
@@ -5674,11 +5695,25 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         }
                         val latestActivityMs = eps.maxOfOrNull { it.lastWatchedAtMs ?: it.updatedAtMs } ?: 0L
                         val existingCard = knownCardsByMediaKey[showKey]
-                        val showCard = existingCard ?: EmberCard(
+                        val cachedMedia = if (existingCard == null || EmberCard.isPlaceholderTitle(existingCard.title)) {
+                            runCatching { db.dao().getCachedMedia(showKey) }.getOrNull()
+                        } else null
+                        val resolvedShowTitle = EmberCard.resolveTvShowTitle(
+                            name = existingCard?.title,
+                            title = cachedMedia?.title,
+                            fallback = "TV Show"
+                        )
+                        val showCard = existingCard?.copy(
+                            title = resolvedShowTitle,
+                            poster = existingCard.poster?.takeIf { it.isNotBlank() }
+                                ?: cachedMedia?.posterUrl?.takeIf { it.isNotBlank() }
+                                ?: resolvedPosterCache[showKey]
+                        ) ?: EmberCard(
                             key = "show/${if (nextEp.showTmdbId > 0) nextEp.showTmdbId else showKey.removePrefix("tv_")}",
                             type = "show",
-                            title = "TV Show",
-                            poster = resolvedPosterCache[showKey],
+                            title = resolvedShowTitle,
+                            year = cachedMedia?.releaseYear?.takeIf { it > 0 },
+                            poster = cachedMedia?.posterUrl?.takeIf { it.isNotBlank() } ?: resolvedPosterCache[showKey],
                             imdbId = nextEp.showImdbId.takeIf { it.isNotBlank() }
                         )
                         collected[showKey] = ContinueWatchingRailItem(
@@ -6861,6 +6896,25 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         )
                     }
+                    val updatedDiscoverItems = state.discoverItems.map { item ->
+                        map[item.card.key]?.let { url ->
+                            item.copy(card = item.card.copy(poster = url))
+                        } ?: item
+                    }
+                    val updatedCuratedSupplement = state.curatedSupplementItems.map { item ->
+                        map[item.card.key]?.let { url ->
+                            item.copy(card = item.card.copy(poster = url))
+                        } ?: item
+                    }
+                    val updatedFocusedDiscover = state.focusedDiscoverItem?.let { item ->
+                        map[item.card.key]?.let { url ->
+                            item.copy(card = item.card.copy(poster = url))
+                        } ?: item
+                    }
+                    val updatedDiscoverHero = state.focusedDiscoverHero?.let { hero ->
+                        val url = map[hero.cardKey]
+                        if (url != null && hero.posterUrl.isNullOrBlank()) hero.copy(posterUrl = url) else hero
+                    }
                     val updatedFocused = state.focusedHomeCard?.let { fc ->
                         map[fc.key]?.let { fc.copy(poster = it) } ?: fc
                     }
@@ -6876,9 +6930,21 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         vseeListCards = updatedVseeCards,
                         traktWatchlist = updatedTraktWl,
                         traktCustomLists = updatedTraktLists,
+                        discoverItems = updatedDiscoverItems,
+                        curatedSupplementItems = updatedCuratedSupplement,
+                        focusedDiscoverItem = updatedFocusedDiscover,
+                        focusedDiscoverHero = updatedDiscoverHero,
                         focusedHomeCard = updatedFocused,
                         focusedHomeHero = updatedHero
                     )
+                }
+                discoverCategoryCache.keys.toList().forEach { cacheKey ->
+                    discoverCategoryCache[cacheKey]?.let { cachedList ->
+                        val patched = cachedList.map { item ->
+                            map[item.card.key]?.let { url -> item.copy(card = item.card.copy(poster = url)) } ?: item
+                        }
+                        discoverCategoryCache[cacheKey] = patched
+                    }
                 }
             } finally {
                 synchronized(inFlightPosterKeys) {
@@ -9786,7 +9852,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 seeds[canonicalKey] = WatchHistorySeed(
                     tmdbId = numericId,
                     isShow = isShow,
-                    title = if (isShow) "TV Show" else "Movie",
+                    title = EmberCard.preferResolvedTitle(
+                        primary = existing?.title,
+                        secondary = null,
+                        isShow = isShow
+                    ),
                     lastWatchedAtMs = priorityWeight,
                     sourceCategory = sourceCategory,
                     personalRating = personalRating ?: existing?.personalRating
@@ -10131,8 +10201,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isCuratedLoadingMore = true) }
         viewModelScope.launch {
             try {
-                val (fetched, hasMore) = runCatching {
-                    metadataRepo.fetchCuratedTmdbSupplement(
+                val existingAtStart = _uiState.value.discoverItems.map { it.card.key }.toHashSet()
+                val pageResult = runCatching {
+                    metadataRepo.fetchCuratedTmdbSupplementPaged(
                         category = category,
                         mediaType = mediaType,
                         query = query,
@@ -10140,12 +10211,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         hideCam = filters.hideCam,
                         startPage = startPage,
                         limit = safeIncrement,
-                        todayIso = WatchProgressRepository.todayIsoDate()
+                        todayIso = WatchProgressRepository.todayIsoDate(),
+                        existingKeys = existingAtStart
                     )
-                }.getOrDefault(emptyList<CuratedDiscoverItem>() to false)
+                }.getOrDefault(
+                    com.example.data.repository.CuratedTmdbPageResult(
+                        items = emptyList(),
+                        nextPage = startPage,
+                        hasMore = false
+                    )
+                )
 
                 val englishOnly = metadataRepo.filterEnglishAudioItems(
-                    items = fetched,
+                    items = pageResult.items,
                     caller = "loadMoreCuratedDiscover(${category.name},media=$mediaType,p=$startPage)"
                 )
                 val kidsActive = _uiState.value.isKidsModeActive
@@ -10160,8 +10238,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     englishOnly
                 }
                 val withMilestones = mergeRoomMilestones(filtered)
-                curatedNextPageByKey[cacheKey] = startPage + 2
+                curatedNextPageByKey[cacheKey] = pageResult.nextPage
 
+                var appendedItems: List<CuratedDiscoverItem> = emptyList()
                 _uiState.update { cur ->
                     if (cur.discoverCategory != category || cur.activeMediaTypeKey != mediaType) {
                         cur.copy(isCuratedLoadingMore = false)
@@ -10170,14 +10249,18 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         val uniqueToAppend = withMilestones
                             .filter { it.card.key !in existingKeys }
                             .take(safeIncrement)
+                        appendedItems = uniqueToAppend
                         val updatedDiscover = cur.discoverItems + uniqueToAppend
                         discoverCategoryCache[cacheKey] = updatedDiscover
                         cur.copy(
                             discoverItems = updatedDiscover,
-                            curatedHasMore = hasMore && uniqueToAppend.isNotEmpty(),
+                            curatedHasMore = pageResult.hasMore && uniqueToAppend.isNotEmpty(),
                             isCuratedLoadingMore = false
                         )
                     }
+                }
+                if (appendedItems.isNotEmpty()) {
+                    backfillMissingPosters(appendedItems.map { it.card })
                 }
             } finally {
                 _uiState.update { it.copy(isCuratedLoadingMore = false) }
@@ -10956,12 +11039,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     finalDiscoverItems.take(MetadataRepository.DEFAULT_DISCOVER_LIMIT)
                 }
-                curatedNextPageByKey[discoverCacheKey] = 4
+                curatedNextPageByKey[discoverCacheKey] = ((cappedDiscoverItems.size + 19) / 20).coerceAtLeast(1) + 1
                 _uiState.update { cur ->
                     cur.copy(
                         discoverItems = cappedDiscoverItems,
                         curatedSupplementItems = emptyList(),
-                        curatedHasMore = cur.isTmdbConfigured && category != DiscoverCategory.FULL_CATALOG,
+                        curatedHasMore = cur.isTmdbConfigured &&
+                            category != DiscoverCategory.FULL_CATALOG &&
+                            cappedDiscoverItems.isNotEmpty(),
                         isCuratedLoadingMore = false,
                         activeSeasonalHoliday = activeHoliday,
                         isDiscoverLoading = false,
@@ -10969,6 +11054,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             "Add TMDB_API_KEY in AI Studio Secrets to populate live Discover catalogs."
                         } else null
                     )
+                }
+                if (cappedDiscoverItems.isNotEmpty()) {
+                    backfillMissingPosters(cappedDiscoverItems.map { it.card })
                 }
                 cappedDiscoverItems.firstOrNull()?.let { onDiscoverItemFocused(it) }
                 if (_uiState.value.discoverQuery.isNotBlank() || _uiState.value.discoverFilters.advancedFilterCount > 0) {

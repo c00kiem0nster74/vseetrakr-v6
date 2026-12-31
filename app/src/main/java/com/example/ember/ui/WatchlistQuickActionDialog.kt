@@ -157,7 +157,8 @@ fun GlobalWatchlistQuickActionDialog(
     watchlistCount: Int = if (isInWatchlist) 1 else 0,
     showPlayAction: Boolean = false,
     hasHeatVod: Boolean = card.availableOnVseeBox || !card.isCam,
-    hasVodUltra: Boolean = false
+    hasVodUltra: Boolean = false,
+    onBlockedUnreleased: (() -> Unit)? = null
 ) {
     val neutralFocusRequester = remember { FocusRequester() }
     val firstOptionFocusRequester = remember { FocusRequester() }
@@ -281,14 +282,36 @@ fun GlobalWatchlistQuickActionDialog(
                         )
                     }
 
-                    // Manual Mark as Watched / Mark as Unwatched override
+                    // Manual Mark as Watched / Mark as Unwatched override (guarded strictly for explicitly future dates)
                     item(key = "quick_mark_watched") {
+                        val isExplicitlyUnreleased = remember(card.releaseDate, card.year) {
+                            com.example.data.repository.WatchProgressRepository.isFutureReleaseDate(
+                                rawDate = card.releaseDate,
+                                fallbackYear = card.year
+                            )
+                        }
+                        val blockMarkWatched = isExplicitlyUnreleased && !isWatched
                         GlobalQuickActionRow(
-                            label = if (isWatched) "Mark as Unwatched" else "Mark as Watched",
+                            label = when {
+                                isWatched -> "Mark as Unwatched"
+                                blockMarkWatched -> com.example.data.repository.WatchProgressRepository.UNRELEASED_WATCHED_MESSAGE
+                                else -> "Mark as Watched"
+                            },
                             icon = if (isWatched) TrakrIcons.Watched else TrakrIcons.Unwatched,
+                            contentTint = if (blockMarkWatched) {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                             showFocusHighlight = hasUserDpadInput,
                             testTag = "quick_action_mark_watched",
-                            onClick = onMarkWatched
+                            onClick = {
+                                if (blockMarkWatched) {
+                                    onBlockedUnreleased?.invoke()
+                                } else {
+                                    onMarkWatched()
+                                }
+                            }
                         )
                     }
 

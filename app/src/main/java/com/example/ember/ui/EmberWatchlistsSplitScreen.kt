@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -37,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -60,11 +62,15 @@ import com.example.ember.FocusedMediaHeroUiModel
 import com.example.ember.HomeRailConfigItem
 import com.example.ember.SmartFilterList
 import com.example.ui.components.AttachedFocusRequester
+import com.example.ui.components.TvLoadMoreChipFooter
 import com.example.ui.components.attachSafeFocusRequester
+import com.example.ui.components.computeRowStartIndexForPinning
+import com.example.ui.components.detectLazyGridColumns
 import com.example.ui.components.pinFocusedPosterRowIfClipped
 import com.example.ui.components.rememberAttachedFocusRequester
 import com.example.ui.components.requestAttachedFocusForKey
 import com.example.ui.components.safeDirectionalFocus
+import com.example.ui.components.safeRequestFocusAfterFrame
 import com.example.ui.components.tvLongPressUpToMenu
 import com.example.ui.components.tvSelectionOutline
 import com.example.ui.theme.TrakrDropdownOption
@@ -315,6 +321,17 @@ fun EmberWatchlistsSplitScreen(
         enabledUserLists.firstOrNull { it.id == selectedUserListId } ?: enabledUserLists.firstOrNull()
     }
 
+    var visibleItemCap by remember(activeUserList?.id, activeMediaTypeKey, state.query, scopedFilters) {
+        mutableIntStateOf(com.example.data.repository.CatalogPaginationManager.DEFAULT_INITIAL_SIZE)
+    }
+    var pendingPostLoadFocusIndex by remember(activeUserList?.id, activeMediaTypeKey, state.query, scopedFilters) {
+        mutableStateOf<Int?>(null)
+    }
+    var pinnedKeysAfterLoadMore by remember(activeUserList?.id, activeMediaTypeKey, state.query, scopedFilters) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    val hasUnsortedAppendedItems = pinnedKeysAfterLoadMore.isNotEmpty()
+
     val filteredCards = remember(
         activeUserList,
         state.query,
@@ -322,21 +339,40 @@ fun EmberWatchlistsSplitScreen(
         watchedKeys,
         watchlistKeys,
         state.serviceEnrichmentByKey,
-        state.episodeAirDatesByShowKey
+        state.episodeAirDatesByShowKey,
+        pinnedKeysAfterLoadMore
     ) {
         val rawCards = activeUserList?.cards.orEmpty()
         if (rawCards.isEmpty()) emptyList()
-        else EmberCardFilterEngine.filterAndSort(
-            cards = rawCards,
-            query = state.query,
-            filters = scopedFilters,
-            watchedKeys = watchedKeys,
-            watchlistedKeys = watchlistKeys,
-            todayIso = com.example.ember.TraktFilterOptions.todayIsoDate(),
-            serviceCacheByKey = state.serviceEnrichmentByKey,
-            episodeAirDatesByShowKey = state.episodeAirDatesByShowKey
-        )
+        else {
+            val shouldApplySort = pinnedKeysAfterLoadMore.isEmpty()
+            val filtered = EmberCardFilterEngine.filterAndSort(
+                cards = rawCards,
+                query = state.query,
+                filters = scopedFilters,
+                watchedKeys = watchedKeys,
+                watchlistedKeys = watchlistKeys,
+                todayIso = com.example.ember.TraktFilterOptions.todayIsoDate(),
+                serviceCacheByKey = state.serviceEnrichmentByKey,
+                episodeAirDatesByShowKey = state.episodeAirDatesByShowKey,
+                applySort = shouldApplySort
+            )
+            if (!shouldApplySort) {
+                EmberCardFilterEngine.mergeAppendedOrder(
+                    pinnedKeys = pinnedKeysAfterLoadMore,
+                    filteredUnsorted = filtered,
+                    keySelector = { it.key }
+                )
+            } else {
+                filtered
+            }
+        }
     }
+
+    val displayedCards = remember(filteredCards, visibleItemCap) {
+        if (filteredCards.size > visibleItemCap) filteredCards.take(visibleItemCap) else filteredCards
+    }
+    val displayedCardKeys = remember(displayedCards) { displayedCards.map { it.key } }
 
     val continueWatchingByCardKey = remember(state.continueWatchingItems) {
         state.continueWatchingItems.associateBy { it.card.key }
@@ -362,6 +398,50 @@ fun EmberWatchlistsSplitScreen(
         }
     }
 
+    // Move D-pad focus to the first newly loaded poster chip after LOAD MORE (never to [Shows | Movies])
+    LaunchedEffect(pendingPostLoadFocusIndex, displayedCards.size) {
+        val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
+        if (targetIndex < 0) {
+            pendingPostLoadFocusIndex = null
+            return@LaunchedEffect
+        }
+        if (targetIndex >= displayedCards.size) {
+            val fallbackIdx = displayedCards.lastIndex
+            if (fallbackIdx >= 0) {
+                val fallbackCard = displayedCards[fallbackIdx]
+                val matchedCw = if (fallbackCard.isShow) continueWatchingByCardKey[fallbackCard.key] else null
+                if (matchedCw != null) onContinueWatchingFocused(matchedCw) else onCardFocused(fallbackCard)
+                requestAttachedFocusForKey(
+                    key = fallbackCard.key,
+                    requesters = cardFocusRequesters,
+                    maxFrames = 6
+                )
+            }
+            pendingPostLoadFocusIndex = null
+            return@LaunchedEffect
+        }
+        val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
+        val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
+        runCatching { gridState.scrollToItem(rowStart) }
+        val targetCard = displayedCards[targetIndex]
+        val matchedCw = if (targetCard.isShow) continueWatchingByCardKey[targetCard.key] else null
+        if (matchedCw != null) onContinueWatchingFocused(matchedCw) else onCardFocused(targetCard)
+        val focused = requestAttachedFocusForKey(
+            key = targetCard.key,
+            requesters = cardFocusRequesters,
+            maxFrames = 10
+        )
+        if (!focused) {
+            runCatching { gridState.scrollToItem(targetIndex) }
+            requestAttachedFocusForKey(
+                key = targetCard.key,
+                requesters = cardFocusRequesters,
+                maxFrames = 8
+            )
+        }
+        pendingPostLoadFocusIndex = null
+    }
+
     // Restore focus to FILTER button when exiting the Filters drawer
     LaunchedEffect(state.showTraktFiltersDrawer) {
         if (wasFiltersDrawerOpen && !state.showTraktFiltersDrawer) {
@@ -385,6 +465,11 @@ fun EmberWatchlistsSplitScreen(
         val keys = filteredCards.map { it.key }
         if (keys.isEmpty()) {
             onConsumeReturnTarget()
+            if (filterButtonFocusRequester.isAttached) {
+                filterButtonFocusRequester.safeRequestFocusAfterFrame()
+            } else {
+                watchlistDropdownFocusRequester.safeRequestFocusAfterFrame()
+            }
             return@LaunchedEffect
         }
         val prevIdx = if (target.itemIndex >= 0) target.itemIndex else lastOpenedCardIndex
@@ -395,6 +480,11 @@ fun EmberWatchlistsSplitScreen(
             preferNextOnRemoval = target.preferNextOnRemoval
         )
         if (resolvedIdx >= 0 && resolvedIdx < filteredCards.size) {
+            if (resolvedIdx >= visibleItemCap) {
+                val step = com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE
+                visibleItemCap = ((resolvedIdx / step) + 1) * step
+                withFrameNanos { }
+            }
             val resolvedCard = filteredCards[resolvedIdx]
             val matchedCw = if (resolvedCard.isShow) continueWatchingByCardKey[resolvedCard.key] else null
             if (matchedCw != null) onContinueWatchingFocused(matchedCw) else onCardFocused(resolvedCard)
@@ -414,10 +504,10 @@ fun EmberWatchlistsSplitScreen(
     }
 
     // Async removal guard: if a long-press OK action removes/hides the selected card shortly after
-    // closing the menu, restore focus cleanly to the next visible poster.
-    LaunchedEffect(recentLongPressGuard, filteredCards) {
+    // closing the menu, restore focus cleanly to the next visible poster (or safe fallback if empty).
+    LaunchedEffect(recentLongPressGuard, displayedCardKeys) {
         val guard = recentLongPressGuard ?: return@LaunchedEffect
-        val keys = filteredCards.map { it.key }
+        val keys = displayedCardKeys
         if (guard.first !in keys) {
             recentLongPressGuard = null
             if (keys.isNotEmpty()) {
@@ -427,8 +517,8 @@ fun EmberWatchlistsSplitScreen(
                     previousIndex = guard.second,
                     preferNextOnRemoval = true
                 )
-                if (resolvedIdx >= 0 && resolvedIdx < filteredCards.size) {
-                    val resolvedCard = filteredCards[resolvedIdx]
+                if (resolvedIdx >= 0 && resolvedIdx < displayedCards.size) {
+                    val resolvedCard = displayedCards[resolvedIdx]
                     val matchedCw = if (resolvedCard.isShow) continueWatchingByCardKey[resolvedCard.key] else null
                     if (matchedCw != null) onContinueWatchingFocused(matchedCw) else onCardFocused(resolvedCard)
                     runCatching { gridState.scrollToItem(resolvedIdx) }
@@ -437,6 +527,12 @@ fun EmberWatchlistsSplitScreen(
                         requesters = cardFocusRequesters,
                         maxFrames = 8
                     )
+                }
+            } else {
+                if (filterButtonFocusRequester.isAttached) {
+                    filterButtonFocusRequester.safeRequestFocusAfterFrame()
+                } else {
+                    watchlistDropdownFocusRequester.safeRequestFocusAfterFrame()
                 }
             }
         }
@@ -631,16 +727,26 @@ fun EmberWatchlistsSplitScreen(
                     onToggleInlineAdvancedFilters = { isAdvancedFiltersExpanded = !isAdvancedFiltersExpanded },
                     onToggleSort = { option -> onUpdateFilters { it.toggleSort(option) } },
                     onClearSort = { onUpdateFilters { it.clearSort() } },
-                    onResetFilters = onResetFilters,
-                    onRefresh = onRefresh,
+                    onResetFilters = {
+                        pinnedKeysAfterLoadMore = emptyList()
+                        onResetFilters()
+                    },
+                    onRefresh = {
+                        if (hasUnsortedAppendedItems) {
+                            pinnedKeysAfterLoadMore = emptyList()
+                        } else {
+                            onRefresh()
+                        }
+                    },
                     isRefreshing = state.isCatalogLoading,
+                    hasUnsortedAppendedItems = hasUnsortedAppendedItems,
                     searchQuery = state.query,
                     onSearchQueryChange = onQueryChange,
                     onSubmitSearch = onSubmitSearch,
                     onVoiceMessage = onShowMessage,
                     resolveRightGridFocusRequester = { resolveRightGridTargetRequester() },
                     searchBarIdleRequester = searchBarIdleRequester,
-                    suppressEntryFocus = activeReturnTarget != null,
+                    suppressEntryFocus = activeReturnTarget != null || pendingPostLoadFocusIndex != null,
                     showManageAction = true,
                     watchlistDialogTitle = "Select List",
                     watchlistTriggerTestTag = "lists_watchlist_dropdown_trigger",
@@ -808,7 +914,7 @@ fun EmberWatchlistsSplitScreen(
                                 .testTag("lists_poster_grid")
                         ) {
                             items(
-                                items = filteredCards.withIndex().toList(),
+                                items = displayedCards.withIndex().toList(),
                                 key = { (_, card) -> "${activeListId}_${card.key}" }
                             ) { (idx, card) ->
                                 val mediaKey = card.toProgressMediaKey()
@@ -881,6 +987,33 @@ fun EmberWatchlistsSplitScreen(
                                         }
                                     }
                                 )
+                            }
+
+                            if (filteredCards.size > displayedCards.size) {
+                                item(
+                                    key = "lists_load_more_footer_$activeListId",
+                                    span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                    val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
+                                    val stepCount = com.example.data.repository.CatalogPaginationManager.computeLoadMoreIncrement(
+                                        currentCount = displayedCards.size,
+                                        columns = liveCols
+                                    )
+                                    TvLoadMoreChipFooter(
+                                        loadedCount = displayedCards.size,
+                                        totalCount = filteredCards.size,
+                                        isLoading = false,
+                                        incrementCount = stepCount,
+                                        onLoadMore = {
+                                            val prevCount = displayedCards.size
+                                            pinnedKeysAfterLoadMore = displayedCards.map { it.key }
+                                            pendingPostLoadFocusIndex = prevCount
+                                            visibleItemCap = com.example.data.repository.CatalogPaginationManager
+                                                .computeNextRowAlignedCount(prevCount, liveCols)
+                                        },
+                                        testTag = "lists_load_more"
+                                    )
+                                }
                             }
                         }
                     }

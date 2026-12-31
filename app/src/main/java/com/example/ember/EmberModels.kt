@@ -74,10 +74,61 @@ data class EmberCard(
     companion object {
         private val TMDB_SIZE_REGEX = Regex("/t/p/(w\\d+|original)/")
 
+        private val PLACEHOLDER_TITLES = setOf("tv show", "movie", "untitled", "unknown", "null", "n/a")
+
+        /** Returns true when [raw] is blank or a generic placeholder like "TV Show" / "Untitled". */
+        fun isPlaceholderTitle(raw: String?): Boolean {
+            val cleaned = raw?.trim().orEmpty()
+            return cleaned.isBlank() || cleaned.lowercase(Locale.US) in PLACEHOLDER_TITLES
+        }
+
+        /**
+         * Resolves TV show titles strictly in order `name -> title -> original_name` before falling
+         * back to [fallback] ("TV Show"), rejecting blank or placeholder tokens.
+         */
+        fun resolveTvShowTitle(
+            name: String? = null,
+            title: String? = null,
+            originalName: String? = null,
+            fallback: String = "TV Show"
+        ): String {
+            return listOf(name, title, originalName)
+                .mapNotNull { it?.trim() }
+                .firstOrNull { !isPlaceholderTitle(it) }
+                ?: fallback
+        }
+
+        /**
+         * Resolves movie titles in order `title -> original_title -> name` before falling back to [fallback].
+         */
+        fun resolveMovieTitle(
+            title: String? = null,
+            originalTitle: String? = null,
+            name: String? = null,
+            fallback: String = "Movie"
+        ): String {
+            return listOf(title, originalTitle, name)
+                .mapNotNull { it?.trim() }
+                .firstOrNull { !isPlaceholderTitle(it) }
+                ?: fallback
+        }
+
+        /**
+         * Picks the best non-placeholder title, preventing stale or unmapped "TV Show" / "Movie"
+         * placeholders from overwriting an already-valid TMDB title.
+         */
+        fun preferResolvedTitle(primary: String?, secondary: String?, isShow: Boolean): String {
+            val p = primary?.trim().orEmpty()
+            if (!isPlaceholderTitle(p)) return p
+            val s = secondary?.trim().orEmpty()
+            if (!isPlaceholderTitle(s)) return s
+            return p.ifBlank { s.ifBlank { if (isShow) "TV Show" else "Movie" } }
+        }
+
         /**
          * Normalizes TMDB artwork values (relative TMDB path like "/abc.jpg" or "abc.jpg",
-         * protocol-relative TMDB URL, or http/https TMDB URL with any size segment)
-         * into a valid HTTPS TMDB URL (`https://image.tmdb.org/t/p/w{width}{path}`).
+         * protocol-relative TMDB URL, scheme-less `image.tmdb.org/...`, or http/https TMDB URL
+         * with any size segment) into a valid HTTPS TMDB URL (`https://image.tmdb.org/t/p/w{width}{path}`).
          *
          * Strictly enforces TMDB-only artwork: any non-TMDB HTTP/HTTPS host returns null so
          * downstream TMDB resolution/backfill fetches authentic TMDB posters, backdrops,
@@ -85,21 +136,39 @@ data class EmberCard(
          */
         fun resolvePosterUrl(rawPoster: String?, width: Int = 342): String? {
             val cleaned = rawPoster?.trim().orEmpty()
-            if (cleaned.isBlank() || cleaned.equals("null", ignoreCase = true) || cleaned.equals("N/A", ignoreCase = true)) {
+            if (cleaned.isBlank() ||
+                cleaned.equals("null", ignoreCase = true) ||
+                cleaned.equals("N/A", ignoreCase = true) ||
+                cleaned.equals("none", ignoreCase = true) ||
+                cleaned == "/"
+            ) {
                 return null
             }
+            val safeWidth = width.coerceAtLeast(92)
             val normalized = when {
                 cleaned.startsWith("//") -> "https:$cleaned"
                 cleaned.startsWith("http://", ignoreCase = true) ->
-                    "https://" + cleaned.removePrefix("http://").removePrefix("HTTP://")
+                    "https://" + cleaned.substring(7)
                 cleaned.startsWith("https://", ignoreCase = true) -> cleaned
+                cleaned.startsWith("image.tmdb.org/", ignoreCase = true) -> "https://$cleaned"
+                cleaned.startsWith("www.themoviedb.org/t/p/", ignoreCase = true) ||
+                    cleaned.startsWith("themoviedb.org/t/p/", ignoreCase = true) ->
+                    "https://image.tmdb.org/" + cleaned.substringAfter("themoviedb.org/")
+                cleaned.startsWith("/t/p/", ignoreCase = true) -> "https://image.tmdb.org$cleaned"
+                cleaned.startsWith("t/p/", ignoreCase = true) -> "https://image.tmdb.org/$cleaned"
+                cleaned.contains("://") -> return null
                 else -> {
                     val path = if (cleaned.startsWith("/")) cleaned else "/$cleaned"
-                    "https://image.tmdb.org/t/p/w$width$path"
+                    if (path.length <= 1 || path.contains(' ')) return null
+                    "https://image.tmdb.org/t/p/w$safeWidth$path"
                 }
             }
-            return if (normalized.contains("://image.tmdb.org/t/p/", ignoreCase = true)) {
-                normalized.replace(TMDB_SIZE_REGEX, "/t/p/w$width/")
+            val canonicalHost = normalized.replace(
+                Regex("https://(www\\.)?themoviedb\\.org/t/p/", RegexOption.IGNORE_CASE),
+                "https://image.tmdb.org/t/p/"
+            )
+            return if (canonicalHost.contains("://image.tmdb.org/t/p/", ignoreCase = true)) {
+                canonicalHost.replace(TMDB_SIZE_REGEX, "/t/p/w$safeWidth/")
             } else {
                 null
             }
@@ -3341,7 +3410,8 @@ object EmberCardFilterEngine {
         watchlistedKeys: Set<String> = emptySet(),
         todayIso: String = TraktFilterOptions.todayIsoDate(),
         serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap(),
-        episodeAirDatesByShowKey: Map<String, List<String>> = emptyMap()
+        episodeAirDatesByShowKey: Map<String, List<String>> = emptyMap(),
+        applySort: Boolean = true
     ): List<EmberCard> {
         if (cards.isEmpty()) return emptyList()
         val resolvedTodayIso = todayIso.ifBlank { TraktFilterOptions.todayIsoDate() }
@@ -3377,8 +3447,39 @@ object EmberCardFilterEngine {
                 filtered.add(card)
             }
         }
+        if (!applySort) return filtered
         val sortOpt = filters.activeSortOption
         return sortCards(filtered, sortOpt, filters.effectiveSortDirection)
+    }
+
+    /**
+     * Preserves previously rendered items in their exact [pinnedKeys] order (dropping any item
+     * no longer present in [filteredUnsorted]) and strictly appends newly loaded items at the
+     * bottom in their arrival order, ignoring active sort order until an explicit Refresh.
+     */
+    fun <T> mergeAppendedOrder(
+        pinnedKeys: List<String>,
+        filteredUnsorted: List<T>,
+        keySelector: (T) -> String
+    ): List<T> {
+        if (pinnedKeys.isEmpty() || filteredUnsorted.isEmpty()) return filteredUnsorted
+        val byKey = LinkedHashMap<String, T>(filteredUnsorted.size)
+        filteredUnsorted.forEach { item -> byKey.putIfAbsent(keySelector(item), item) }
+        val result = ArrayList<T>(filteredUnsorted.size)
+        val emitted = HashSet<String>(pinnedKeys.size)
+        for (k in pinnedKeys) {
+            val item = byKey[k]
+            if (item != null && emitted.add(k)) {
+                result.add(item)
+            }
+        }
+        for (item in filteredUnsorted) {
+            val k = keySelector(item)
+            if (emitted.add(k)) {
+                result.add(item)
+            }
+        }
+        return result
     }
 
     /**
@@ -3394,7 +3495,8 @@ object EmberCardFilterEngine {
         watchlistedKeys: Set<String> = emptySet(),
         todayIso: String = TraktFilterOptions.todayIsoDate(),
         serviceCacheByKey: Map<String, CachedCardServiceInfo> = emptyMap(),
-        episodeAirDatesByShowKey: Map<String, List<String>> = emptyMap()
+        episodeAirDatesByShowKey: Map<String, List<String>> = emptyMap(),
+        applySort: Boolean = true
     ): List<com.example.data.repository.CuratedDiscoverItem> {
         if (items.isEmpty()) return emptyList()
         val resolvedTodayIso = todayIso.ifBlank { TraktFilterOptions.todayIsoDate() }
@@ -3477,6 +3579,7 @@ object EmberCardFilterEngine {
             filtered.add(item)
         }
 
+        if (!applySort) return filtered
         val sortOpt = filters.activeSortOption ?: return filtered
         if (filtered.size <= 1) return filtered
         val asc = filters.effectiveSortDirection == EmberSortDirection.ASC

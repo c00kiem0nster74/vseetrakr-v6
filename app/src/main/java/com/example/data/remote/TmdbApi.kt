@@ -253,7 +253,12 @@ class TmdbApi(
                     if (!resp.isSuccessful) return@withContext null
                     val obj = parseJsonObject(resp.body?.string(), "TmdbApi.fetchTvDetails($tmdbId)")
                         ?: return@withContext null
-                    val name = obj.optString("name").ifBlank { return@withContext null }
+                    val name = listOf(
+                        obj.optString("name"),
+                        obj.optString("title"),
+                        obj.optString("original_name")
+                    ).map { it.trim() }.firstOrNull { it.isNotBlank() && !it.equals("null", true) }
+                        ?: return@withContext null
                     val firstAir = obj.optString("first_air_date")
                     val year = firstAir.take(4).toIntOrNull() ?: 0
                     val cert = extractUsTvRating(obj.optJSONObject("content_ratings"))
@@ -681,7 +686,19 @@ class TmdbApi(
                 val type = forcedType ?: if (mediaTypeStr == "tv" || obj.has("first_air_date")) MediaType.SHOW else MediaType.MOVIE
                 val tmdbId = obj.optInt("id", 0)
                 if (tmdbId <= 0) continue
-                val title = obj.optString("title").ifBlank { obj.optString("name") }
+                val title = if (type == MediaType.SHOW) {
+                    listOf(
+                        obj.optString("name"),
+                        obj.optString("title"),
+                        obj.optString("original_name")
+                    ).map { it.trim() }.firstOrNull { it.isNotBlank() && !it.equals("null", true) }.orEmpty()
+                } else {
+                    listOf(
+                        obj.optString("title"),
+                        obj.optString("original_title"),
+                        obj.optString("name")
+                    ).map { it.trim() }.firstOrNull { it.isNotBlank() && !it.equals("null", true) }.orEmpty()
+                }
                 if (title.isBlank()) continue
                 val date = obj.optString("release_date").ifBlank { obj.optString("first_air_date") }
                 val year = date.take(4).toIntOrNull() ?: 0
