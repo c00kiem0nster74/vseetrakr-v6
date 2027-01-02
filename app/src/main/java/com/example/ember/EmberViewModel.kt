@@ -62,6 +62,7 @@ import com.example.data.repository.WatchProgressSummary
 import com.example.data.repository.WatchlistImportPreview
 import com.example.data.repository.WatchlistImportRepository
 import com.example.data.repository.WatchlistImportSource
+import com.example.diagnostics.DebugLogBuffer
 import com.example.model.CalendarEntry
 import com.example.model.LiveSlot
 import com.example.model.MediaType
@@ -71,6 +72,7 @@ import com.example.model.VodTitle
 import com.example.worker.CloudTraktSyncWorker
 import com.example.worker.WatchCompletionWorker
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +88,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -672,6 +675,14 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     private var cloudWatchlistsJob: Job? = null
     private var cloudProgressJob: Job? = null
     private var cloudPersonalRatingsJob: Job? = null
+    private var cloudProfileWatchlistsJob: Job? = null
+    private var cloudProfileProgressJob: Job? = null
+    private var cloudProfileRatingsJob: Job? = null
+    private var firebaseAuthStateListener: FirebaseAuth.AuthStateListener? = null
+    @Volatile
+    private var activeCloudListenersUid: String? = null
+    @Volatile
+    private var activeCloudListenersProfileId: String? = null
     private var localImportServer: LocalImportHttpServer? = null
     private val googleDriveBackupManager: com.example.data.remote.GoogleDriveBackupManager by lazy {
         com.example.data.remote.GoogleDriveBackupManager(appContext)
@@ -759,7 +770,15 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         observeSettingsAndConnection()
         observeWatchProgressAndSyncedLists()
         if (initialGoogleUser != null) {
-            startCloudSyncListeners(initialGoogleUser.uid)
+            val verifiedUid = currentFirebaseUid()
+            if (verifiedUid == initialGoogleUser.uid) {
+                startCloudSyncListeners(verifiedUid)
+            } else {
+                DebugLogBuffer.add(
+                    "FIRESTORE_SYNC",
+                    "init_listener_deferred googleUid=${initialGoogleUser.uid} authUid=${verifiedUid ?: "null"}"
+                )
+            }
         } else {
             viewModelScope.launch {
                 val resumed = runCatching {
@@ -770,12 +789,77 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        registerFirebaseAuthStateListener()
         loadCatalog(reset = true)
         syncAllSyncedDataOnAppOpen(force = true)
         com.example.worker.SeasonalWatchlistSyncWorker.schedulePeriodic(appContext)
     }
 
+    private fun registerFirebaseAuthStateListener() {
+        val auth = com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(appContext) ?: run {
+            DebugLogBuffer.add("FIRESTORE_SYNC", "auth_state_listener_skipped firebaseAuth=null")
+            return
+        }
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            val fbUser = firebaseAuth.currentUser
+            val authUid = fbUser?.uid
+            if (!authUid.isNullOrBlank()) {
+                val resolvedSummary = googleAuthManager?.currentUserFor(appContext)
+                    ?: GoogleUserSummary(
+                        uid = authUid,
+                        email = fbUser.email.orEmpty(),
+                        displayName = fbUser.displayName?.takeIf { it.isNotBlank() }
+                            ?: fbUser.email?.substringBefore("@")?.takeIf { it.isNotBlank() }
+                            ?: "Viewer",
+                        photoUrl = fbUser.photoUrl?.toString()
+                    )
+                val normalizedEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(resolvedSummary.email)
+                if (_uiState.value.googleUser?.uid != authUid) {
+                    _uiState.update { state ->
+                        state.copy(
+                            googleUser = resolvedSummary,
+                            activeAccountEmail = state.activeAccountEmail.ifBlank { normalizedEmail }
+                        )
+                    }
+                }
+                val needsAttach = activeCloudListenersUid != authUid ||
+                    cloudWatchlistsJob?.isActive != true ||
+                    cloudProgressJob?.isActive != true ||
+                    cloudPersonalRatingsJob?.isActive != true
+                if (needsAttach) {
+                    val prevUid = activeCloudListenersUid
+                    DebugLogBuffer.add(
+                        "FIRESTORE_SYNC",
+                        "auth_state_ready uid=$authUid prevUid=${prevUid ?: "null"} attaching_listeners"
+                    )
+                    startCloudSyncListeners(authUid)
+                    if (prevUid != authUid) {
+                        syncAllSyncedDataOnAppOpen(force = true)
+                    }
+                }
+            } else if (activeCloudListenersUid != null) {
+                DebugLogBuffer.add(
+                    "FIRESTORE_SYNC",
+                    "auth_state_signed_out prevUid=$activeCloudListenersUid stopping_listeners"
+                )
+                stopCloudSyncListeners()
+            }
+        }
+        firebaseAuthStateListener = listener
+        runCatching { auth.addAuthStateListener(listener) }
+            .onFailure { e ->
+                DebugLogBuffer.add("FIRESTORE_SYNC", "auth_state_listener_register_failed err=${e.message}")
+            }
+    }
+
     override fun onCleared() {
+        firebaseAuthStateListener?.let { listener ->
+            runCatching {
+                com.example.data.repository.FirebaseRuntimeGuard.safeFirebaseAuth(appContext)
+                    ?.removeAuthStateListener(listener)
+            }
+        }
+        firebaseAuthStateListener = null
         streamingNowController.cancelActiveFill()
         fullCatalogLoadJob?.cancel()
         fullCatalogLoadJob = null
@@ -3612,7 +3696,19 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 // Single-flight mirror of Trakt watchlist + personal/VIP lists into Room & Cloud Firestore
-                runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud(force = force) }
+                val activeProfileId = _uiState.value.activeProfileId
+                val activeOwnerEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
+                    _uiState.value.activeAccountEmail.ifBlank { _uiState.value.googleUser?.email.orEmpty() }
+                )
+                runCatching {
+                    traktListSyncRepo.pullTraktListsIntoLocalAndCloud(
+                        force = force,
+                        profileId = activeProfileId,
+                        ownerEmail = activeOwnerEmail
+                    )
+                }.onFailure { e ->
+                    DebugLogBuffer.add("TRAKT_SYNC", "pull_failed profileId=$activeProfileId err=${e.message}")
+                }
                 succeeded = profile != null || upNextRaw.isNotEmpty() || calendarRaw.isNotEmpty() ||
                     watchlistRaw.isNotEmpty() || customListsRaw.isNotEmpty()
             } finally {
@@ -8167,73 +8263,306 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         showMessage("Signed in as ${user.displayName} — Cloud Sync active")
     }
 
+    private suspend fun applyRemoteAccountPreferences(account: com.example.model.UserAccount) {
+        val remoteEnabledRaw = account.homeWatchlistIdsJson.trim()
+        if (remoteEnabledRaw.startsWith("[")) {
+            val remoteEnabled = UserPreferencesDataStore.decodeIdListJson(remoteEnabledRaw).toSet()
+            val localEnabled = runCatching { prefs.getEnabledHomeRailIds() }.getOrDefault(emptySet())
+            val hasLocal = runCatching { prefs.hasCustomHomeRailSelectionFlow.first() }.getOrDefault(false)
+            if (!hasLocal || remoteEnabled != localEnabled) {
+                prefs.setEnabledHomeRailIds(remoteEnabled)
+            }
+        }
+        val remoteOrderRaw = account.homeWatchlistOrderJson.trim()
+        if (remoteOrderRaw.startsWith("[")) {
+            val remoteOrder = UserPreferencesDataStore.decodeIdListJson(remoteOrderRaw)
+            if (remoteOrder.isNotEmpty()) {
+                val localOrder = runCatching { prefs.getHomeWatchlistOrder() }.getOrDefault(emptyList())
+                if (remoteOrder != localOrder) {
+                    prefs.setHomeWatchlistOrder(remoteOrder)
+                }
+            }
+        }
+        val remoteThreshold = account.watchedThreshold.toFloat()
+        if (remoteThreshold in 0.50f..0.99f) {
+            val localThreshold = runCatching { prefs.watchedThresholdFlow.first() }.getOrDefault(0.85f)
+            if (kotlin.math.abs(remoteThreshold - localThreshold) > 0.005f) {
+                runCatching { prefs.setWatchedThreshold(remoteThreshold) }
+            }
+        }
+    }
+
     private fun startCloudSyncListeners(uid: String) {
         stopCloudSyncListeners()
-        val repo = firestoreRepo ?: return
-        if (currentFirebaseUid() != uid) return
+        val repo = firestoreRepo
+        val verifiedUid = currentFirebaseUid()
+        if (repo == null || verifiedUid.isNullOrBlank() || verifiedUid != uid) {
+            DebugLogBuffer.add(
+                "FIRESTORE_SYNC",
+                "startCloudSyncListeners_gated requestedUid=$uid verifiedUid=${verifiedUid ?: "null"} repoNull=${repo == null}"
+            )
+            return
+        }
+        val activeProfileId = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        val isKidsProfile = _uiState.value.activeProfile.isKidsProfile
+        activeCloudListenersUid = uid
+        activeCloudListenersProfileId = activeProfileId
+        DebugLogBuffer.add(
+            "FIRESTORE_SYNC",
+            "startCloudSyncListeners_attach uid=$uid profileId=$activeProfileId kids=$isKidsProfile"
+        )
+
         cloudAccountJob = viewModelScope.launch {
-            repo.observeUserAccount(uid).collectLatest { account ->
-                if (account == null) return@collectLatest
-                val remoteEnabledRaw = account.homeWatchlistIdsJson.trim()
-                if (remoteEnabledRaw.startsWith("[")) {
-                    val remoteEnabled = UserPreferencesDataStore.decodeIdListJson(remoteEnabledRaw).toSet()
-                    val localEnabled = runCatching { prefs.getEnabledHomeRailIds() }.getOrDefault(emptySet())
-                    val hasLocal = runCatching { prefs.hasCustomHomeRailSelectionFlow.first() }.getOrDefault(false)
-                    if (!hasLocal || remoteEnabled != localEnabled) {
-                        prefs.setEnabledHomeRailIds(remoteEnabled)
-                    }
+            repo.observeUserAccount(uid)
+                .catch { e ->
+                    android.util.Log.e("EmberViewModel", "cloudAccountJob error uid=$uid: ${e.message}", e)
+                    DebugLogBuffer.add("FIRESTORE_SYNC", "collector_error job=cloudAccount uid=$uid err=${e.message}")
                 }
-                val remoteOrderRaw = account.homeWatchlistOrderJson.trim()
-                if (remoteOrderRaw.startsWith("[")) {
-                    val remoteOrder = UserPreferencesDataStore.decodeIdListJson(remoteOrderRaw)
-                    if (remoteOrder.isNotEmpty()) {
-                        val localOrder = runCatching { prefs.getHomeWatchlistOrder() }.getOrDefault(emptyList())
-                        if (remoteOrder != localOrder) {
-                            prefs.setHomeWatchlistOrder(remoteOrder)
+                .collectLatest { account ->
+                    if (account == null) return@collectLatest
+                    runCatching { applyRemoteAccountPreferences(account) }
+                        .onFailure { e ->
+                            DebugLogBuffer.add("FIRESTORE_SYNC", "account_prefs_error uid=$uid err=${e.message}")
                         }
-                    }
                 }
-            }
         }
+
         cloudWatchlistsJob = viewModelScope.launch {
-            repo.observeCloudWatchlists(uid).collectLatest { docs ->
-                docs.forEach { doc ->
-                    if (doc.source.equals(CombinedWatchlistDefinition.SOURCE_COMBINED, ignoreCase = true)) {
-                        val combinedDef = CombinedWatchlistEngine.decodeFromCloudMetadata(
-                            watchlistId = doc.watchlistId,
-                            name = doc.name,
-                            showOnHome = doc.showOnHome,
-                            itemsJson = doc.itemsJson,
-                            updatedAtMs = doc.updatedAtMs
-                        )
-                        if (combinedDef != null) {
-                            runCatching { prefs.mergeRemoteCombinedWatchlist(combinedDef) }
+            repo.observeCloudWatchlists(uid)
+                .catch { e ->
+                    android.util.Log.e("EmberViewModel", "cloudWatchlistsJob error uid=$uid: ${e.message}", e)
+                    DebugLogBuffer.add("FIRESTORE_SYNC", "collector_error job=cloudWatchlists uid=$uid err=${e.message}")
+                }
+                .collectLatest { docs ->
+                    val maxUpdatedAtMs = docs.maxOfOrNull { it.updatedAtMs } ?: 0L
+                    val currentProfile = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+                    val currentEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
+                        _uiState.value.activeAccountEmail.ifBlank { _uiState.value.googleUser?.email.orEmpty() }
+                    )
+                    var applied = 0
+                    var errors = 0
+                    docs.forEach { doc ->
+                        try {
+                            if (doc.source.equals(CombinedWatchlistDefinition.SOURCE_COMBINED, ignoreCase = true)) {
+                                if (doc.isDeleted) {
+                                    prefs.deleteCombinedWatchlist(doc.watchlistId)
+                                    applied++
+                                } else {
+                                    val combinedDef = CombinedWatchlistEngine.decodeFromCloudMetadata(
+                                        watchlistId = doc.watchlistId,
+                                        name = doc.name,
+                                        showOnHome = doc.showOnHome,
+                                        itemsJson = doc.itemsJson,
+                                        updatedAtMs = doc.updatedAtMs
+                                    )
+                                    if (combinedDef != null) {
+                                        prefs.mergeRemoteCombinedWatchlist(combinedDef)
+                                        applied++
+                                    }
+                                }
+                            } else {
+                                if (traktListSyncRepo.reconcileCloudWatchlist(
+                                        doc = doc,
+                                        defaultProfileId = currentProfile,
+                                        defaultOwnerEmail = currentEmail
+                                    )
+                                ) {
+                                    applied++
+                                }
+                            }
+                        } catch (e: Exception) {
+                            errors++
+                            android.util.Log.e("EmberViewModel", "reconcileCloudWatchlist error id=${doc.watchlistId}: ${e.message}", e)
+                            DebugLogBuffer.add(
+                                "FIRESTORE_SYNC",
+                                "reconcile_error job=cloudWatchlists uid=$uid id=${doc.watchlistId} err=${e.message}"
+                            )
                         }
-                    } else {
-                        runCatching { traktListSyncRepo.reconcileCloudWatchlist(doc) }
                     }
+                    DebugLogBuffer.add(
+                        "FIRESTORE_SYNC",
+                        "collector=cloudWatchlists uid=$uid docs=${docs.size} maxUpdatedAtMs=$maxUpdatedAtMs applied=$applied errors=$errors"
+                    )
                 }
-            }
         }
+
         cloudProgressJob = viewModelScope.launch {
-            repo.observeCloudProgress(uid).collectLatest { docs ->
-                docs.forEach { doc ->
-                    runCatching { traktListSyncRepo.reconcileCloudProgress(doc) }
+            repo.observeCloudProgress(uid)
+                .catch { e ->
+                    android.util.Log.e("EmberViewModel", "cloudProgressJob error uid=$uid: ${e.message}", e)
+                    DebugLogBuffer.add("FIRESTORE_SYNC", "collector_error job=cloudProgress uid=$uid err=${e.message}")
                 }
-            }
+                .collectLatest { docs ->
+                    val maxUpdatedAtMs = docs.maxOfOrNull { it.updatedAtMs } ?: 0L
+                    val currentProfile = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+                    var applied = 0
+                    var errors = 0
+                    docs.forEach { doc ->
+                        try {
+                            if (traktListSyncRepo.reconcileCloudProgress(doc = doc, defaultProfileId = currentProfile)) {
+                                applied++
+                            }
+                        } catch (e: Exception) {
+                            errors++
+                            android.util.Log.e("EmberViewModel", "reconcileCloudProgress error key=${doc.mediaKey}: ${e.message}", e)
+                            DebugLogBuffer.add(
+                                "FIRESTORE_SYNC",
+                                "reconcile_error job=cloudProgress uid=$uid key=${doc.mediaKey} err=${e.message}"
+                            )
+                        }
+                    }
+                    DebugLogBuffer.add(
+                        "FIRESTORE_SYNC",
+                        "collector=cloudProgress uid=$uid docs=${docs.size} maxUpdatedAtMs=$maxUpdatedAtMs applied=$applied errors=$errors"
+                    )
+                }
         }
+
         cloudPersonalRatingsJob = viewModelScope.launch {
-            repo.observePersonalRatings(uid).collectLatest { docs ->
-                val activeProfile = _uiState.value.activeProfileId
-                val forProfile = docs
-                    .filter { it.profileId == activeProfile || it.profileId == "prof_main" }
-                    .associate { it.mediaKey to it.rating }
-                if (forProfile.isNotEmpty()) {
-                    runCatching { prefs.mergeRemotePersonalRatings(forProfile) }
-                    _uiState.update { state ->
-                        state.copy(personalRatings = state.personalRatings + forProfile)
+            repo.observePersonalRatings(uid)
+                .catch { e ->
+                    android.util.Log.e("EmberViewModel", "cloudPersonalRatingsJob error uid=$uid: ${e.message}", e)
+                    DebugLogBuffer.add("FIRESTORE_SYNC", "collector_error job=cloudPersonalRatings uid=$uid err=${e.message}")
+                }
+                .collectLatest { docs ->
+                    val maxUpdatedAtMs = docs.maxOfOrNull { it.updatedAtMs } ?: 0L
+                    val activeProfile = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+                    try {
+                        val forProfile = docs
+                            .filter {
+                                it.profileId == activeProfile ||
+                                    (activeProfile == UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID && it.profileId.isBlank())
+                            }
+                            .sortedBy { it.updatedAtMs }
+                            .associate { it.mediaKey to it.rating }
+                        if (forProfile.isNotEmpty()) {
+                            prefs.mergeRemotePersonalRatings(forProfile)
+                            _uiState.update { state ->
+                                state.copy(personalRatings = state.personalRatings + forProfile)
+                            }
+                        }
+                        DebugLogBuffer.add(
+                            "FIRESTORE_SYNC",
+                            "collector=cloudPersonalRatings uid=$uid profileId=$activeProfile docs=${docs.size} matched=${forProfile.size} maxUpdatedAtMs=$maxUpdatedAtMs"
+                        )
+                    } catch (e: Exception) {
+                        android.util.Log.e("EmberViewModel", "cloudPersonalRatings merge error uid=$uid: ${e.message}", e)
+                        DebugLogBuffer.add(
+                            "FIRESTORE_SYNC",
+                            "reconcile_error job=cloudPersonalRatings uid=$uid err=${e.message}"
+                        )
                     }
                 }
+        }
+
+        if (!isKidsProfile) {
+            cloudProfileWatchlistsJob = viewModelScope.launch {
+                repo.observeProfileWatchlists(uid, activeProfileId)
+                    .catch { e ->
+                        android.util.Log.e("EmberViewModel", "cloudProfileWatchlistsJob error uid=$uid profileId=$activeProfileId: ${e.message}", e)
+                        DebugLogBuffer.add("FIRESTORE_SYNC", "collector_error job=cloudProfileWatchlists uid=$uid profileId=$activeProfileId err=${e.message}")
+                    }
+                    .collectLatest { docs ->
+                        val maxUpdatedAtMs = docs.maxOfOrNull { it.updatedAtMs } ?: 0L
+                        val currentEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
+                            _uiState.value.activeAccountEmail.ifBlank { _uiState.value.googleUser?.email.orEmpty() }
+                        )
+                        var applied = 0
+                        var errors = 0
+                        docs.forEach { doc ->
+                            try {
+                                val local = withContext(Dispatchers.IO) { db.syncedWatchlistDao().getWatchlist(doc.listId) }
+                                val shouldFetchItems = !doc.isDeleted &&
+                                    doc.itemsJson.isBlank() &&
+                                    (local == null || doc.updatedAtMs > local.updatedAtMs)
+                                val fetchedItems = if (shouldFetchItems) {
+                                    repo.fetchProfileWatchlistItems(activeProfileId, doc.listId)
+                                } else {
+                                    null
+                                }
+                                if (traktListSyncRepo.reconcileStructuredWatchlist(
+                                        doc = doc,
+                                        items = fetchedItems,
+                                        profileId = activeProfileId,
+                                        defaultOwnerEmail = currentEmail
+                                    )
+                                ) {
+                                    applied++
+                                }
+                            } catch (e: Exception) {
+                                errors++
+                                DebugLogBuffer.add(
+                                    "FIRESTORE_SYNC",
+                                    "reconcile_error job=cloudProfileWatchlists uid=$uid profileId=$activeProfileId id=${doc.listId} err=${e.message}"
+                                )
+                            }
+                        }
+                        DebugLogBuffer.add(
+                            "FIRESTORE_SYNC",
+                            "collector=cloudProfileWatchlists uid=$uid profileId=$activeProfileId docs=${docs.size} maxUpdatedAtMs=$maxUpdatedAtMs applied=$applied errors=$errors"
+                        )
+                    }
+            }
+
+            cloudProfileProgressJob = viewModelScope.launch {
+                repo.observeProfileProgress(uid, activeProfileId)
+                    .catch { e ->
+                        android.util.Log.e("EmberViewModel", "cloudProfileProgressJob error uid=$uid profileId=$activeProfileId: ${e.message}", e)
+                        DebugLogBuffer.add("FIRESTORE_SYNC", "collector_error job=cloudProfileProgress uid=$uid profileId=$activeProfileId err=${e.message}")
+                    }
+                    .collectLatest { docs ->
+                        val maxUpdatedAtMs = docs.maxOfOrNull { it.updatedAtMs } ?: 0L
+                        var applied = 0
+                        var errors = 0
+                        docs.forEach { doc ->
+                            try {
+                                if (traktListSyncRepo.reconcileStructuredProgress(doc = doc, profileId = activeProfileId)) {
+                                    applied++
+                                }
+                            } catch (e: Exception) {
+                                errors++
+                                DebugLogBuffer.add(
+                                    "FIRESTORE_SYNC",
+                                    "reconcile_error job=cloudProfileProgress uid=$uid profileId=$activeProfileId key=${doc.canonicalKey} err=${e.message}"
+                                )
+                            }
+                        }
+                        DebugLogBuffer.add(
+                            "FIRESTORE_SYNC",
+                            "collector=cloudProfileProgress uid=$uid profileId=$activeProfileId docs=${docs.size} maxUpdatedAtMs=$maxUpdatedAtMs applied=$applied errors=$errors"
+                        )
+                    }
+            }
+
+            cloudProfileRatingsJob = viewModelScope.launch {
+                repo.observeProfileRatings(uid, activeProfileId)
+                    .catch { e ->
+                        android.util.Log.e("EmberViewModel", "cloudProfileRatingsJob error uid=$uid profileId=$activeProfileId: ${e.message}", e)
+                        DebugLogBuffer.add("FIRESTORE_SYNC", "collector_error job=cloudProfileRatings uid=$uid profileId=$activeProfileId err=${e.message}")
+                    }
+                    .collectLatest { docs ->
+                        val maxUpdatedAtMs = docs.maxOfOrNull { it.updatedAtMs } ?: 0L
+                        try {
+                            val merged = docs
+                                .sortedBy { it.updatedAtMs }
+                                .associate { it.canonicalKey to it.personalRating }
+                            if (merged.isNotEmpty()) {
+                                prefs.mergeRemotePersonalRatings(merged)
+                                _uiState.update { state ->
+                                    state.copy(personalRatings = state.personalRatings + merged)
+                                }
+                            }
+                            DebugLogBuffer.add(
+                                "FIRESTORE_SYNC",
+                                "collector=cloudProfileRatings uid=$uid profileId=$activeProfileId docs=${docs.size} maxUpdatedAtMs=$maxUpdatedAtMs"
+                            )
+                        } catch (e: Exception) {
+                            DebugLogBuffer.add(
+                                "FIRESTORE_SYNC",
+                                "reconcile_error job=cloudProfileRatings uid=$uid profileId=$activeProfileId err=${e.message}"
+                            )
+                        }
+                    }
             }
         }
     }
@@ -8329,6 +8658,183 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         cloudProgressJob = null
         cloudPersonalRatingsJob?.cancel()
         cloudPersonalRatingsJob = null
+        cloudProfileWatchlistsJob?.cancel()
+        cloudProfileWatchlistsJob = null
+        cloudProfileProgressJob?.cancel()
+        cloudProfileProgressJob = null
+        cloudProfileRatingsJob?.cancel()
+        cloudProfileRatingsJob = null
+        activeCloudListenersUid = null
+        activeCloudListenersProfileId = null
+    }
+
+    /**
+     * Pulls and reconciles remote Firestore account prefs, watchlists (both legacy root and
+     * profile-scoped), watch progress, and personal ratings into Room/DataStore/UI before any
+     * local-to-cloud push occurs. Does not require Trakt.
+     */
+    private suspend fun pullAndReconcileCloudData(reason: String) {
+        val repo = firestoreRepo ?: return
+        val uid = currentFirebaseUid()
+        if (uid.isNullOrBlank()) {
+            DebugLogBuffer.add("FIRESTORE_SYNC", "pull_skipped reason=$reason uid=null")
+            return
+        }
+        val activeProfile = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        val isKids = _uiState.value.activeProfile.isKidsProfile
+        val activeEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
+            _uiState.value.activeAccountEmail.ifBlank { _uiState.value.googleUser?.email.orEmpty() }
+        )
+        withContext(Dispatchers.IO) {
+            var wlPulled = 0
+            var wlApplied = 0
+            var progPulled = 0
+            var progApplied = 0
+            var ratingsApplied = 0
+
+            // 1. Account preferences & linked emails
+            repo.fetchUserAccount(uid).getOrNull()?.let { account ->
+                runCatching { applyRemoteAccountPreferences(account) }
+            }
+            runCatching { repo.fetchUserLinkedEmails() }.getOrNull()?.let { (remotePrimary, remoteLinked) ->
+                val merged = (listOf(remotePrimary) + remoteLinked + _uiState.value.linkedEmails)
+                    .map { com.example.data.repository.CanonicalSyncEngine.normalizeEmail(it) }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+                if (merged.isNotEmpty()) {
+                    runCatching { prefs.setLinkedEmails(merged) }
+                }
+            }
+
+            // 2. Watchlists — root collection + profile-scoped subcollection
+            val rootWatchlists = repo.fetchCloudWatchlists(uid).getOrDefault(emptyList())
+            wlPulled += rootWatchlists.size
+            rootWatchlists.forEach { doc ->
+                runCatching {
+                    if (doc.source.equals(CombinedWatchlistDefinition.SOURCE_COMBINED, ignoreCase = true)) {
+                        if (doc.isDeleted) {
+                            prefs.deleteCombinedWatchlist(doc.watchlistId)
+                            wlApplied++
+                        } else {
+                            CombinedWatchlistEngine.decodeFromCloudMetadata(
+                                watchlistId = doc.watchlistId,
+                                name = doc.name,
+                                showOnHome = doc.showOnHome,
+                                itemsJson = doc.itemsJson,
+                                updatedAtMs = doc.updatedAtMs
+                            )?.let { combinedDef ->
+                                prefs.mergeRemoteCombinedWatchlist(combinedDef)
+                                wlApplied++
+                            }
+                        }
+                    } else if (traktListSyncRepo.reconcileCloudWatchlist(
+                            doc = doc,
+                            defaultProfileId = activeProfile,
+                            defaultOwnerEmail = activeEmail
+                        )
+                    ) {
+                        wlApplied++
+                    }
+                }.onFailure { e ->
+                    DebugLogBuffer.add("FIRESTORE_SYNC", "pull_wl_error reason=$reason id=${doc.watchlistId} err=${e.message}")
+                }
+            }
+
+            if (!isKids) {
+                val profileWatchlists = repo.fetchProfileWatchlists(
+                    profileId = activeProfile,
+                    ownerEmailFilter = activeEmail.takeIf { it.isNotBlank() }
+                )
+                wlPulled += profileWatchlists.size
+                profileWatchlists.forEach { doc ->
+                    runCatching {
+                        val local = db.syncedWatchlistDao().getWatchlist(doc.listId)
+                        val shouldFetchItems = !doc.isDeleted &&
+                            doc.itemsJson.isBlank() &&
+                            (local == null || doc.updatedAtMs > local.updatedAtMs)
+                        val items = if (shouldFetchItems) {
+                            repo.fetchProfileWatchlistItems(activeProfile, doc.listId)
+                        } else {
+                            null
+                        }
+                        if (traktListSyncRepo.reconcileStructuredWatchlist(
+                                doc = doc,
+                                items = items,
+                                profileId = activeProfile,
+                                defaultOwnerEmail = activeEmail
+                            )
+                        ) {
+                            wlApplied++
+                        }
+                    }.onFailure { e ->
+                        DebugLogBuffer.add("FIRESTORE_SYNC", "pull_profile_wl_error reason=$reason id=${doc.listId} err=${e.message}")
+                    }
+                }
+            }
+
+            // 3. Watch progress — root collection + profile-scoped subcollection
+            val rootProgress = repo.fetchCloudProgress(uid).getOrDefault(emptyList())
+            progPulled += rootProgress.size
+            rootProgress.forEach { doc ->
+                runCatching {
+                    if (traktListSyncRepo.reconcileCloudProgress(doc = doc, defaultProfileId = activeProfile)) {
+                        progApplied++
+                    }
+                }.onFailure { e ->
+                    DebugLogBuffer.add("FIRESTORE_SYNC", "pull_prog_error reason=$reason key=${doc.mediaKey} err=${e.message}")
+                }
+            }
+            if (!isKids) {
+                val profileProgress = repo.fetchProfileProgress(activeProfile)
+                progPulled += profileProgress.size
+                profileProgress.forEach { doc ->
+                    runCatching {
+                        if (traktListSyncRepo.reconcileStructuredProgress(doc = doc, profileId = activeProfile)) {
+                            progApplied++
+                        }
+                    }.onFailure { e ->
+                        DebugLogBuffer.add("FIRESTORE_SYNC", "pull_profile_prog_error reason=$reason key=${doc.canonicalKey} err=${e.message}")
+                    }
+                }
+            }
+
+            // 4. Personal ratings — merge root + profile-scoped by latest updatedAtMs
+            val ratingEntriesByKey = mutableMapOf<String, Pair<Int, Long>>()
+            val rootRatings = repo.fetchPersonalRatings(uid).getOrDefault(emptyList())
+            rootRatings
+                .filter {
+                    it.profileId == activeProfile ||
+                        (activeProfile == UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID && it.profileId.isBlank())
+                }
+                .forEach { doc ->
+                    val prev = ratingEntriesByKey[doc.mediaKey]
+                    if (prev == null || doc.updatedAtMs >= prev.second) {
+                        ratingEntriesByKey[doc.mediaKey] = doc.rating to doc.updatedAtMs
+                    }
+                }
+            if (!isKids) {
+                val profileRatings = repo.fetchProfileRatings(activeProfile)
+                profileRatings.forEach { doc ->
+                    val prev = ratingEntriesByKey[doc.canonicalKey]
+                    if (prev == null || doc.updatedAtMs >= prev.second) {
+                        ratingEntriesByKey[doc.canonicalKey] = doc.personalRating to doc.updatedAtMs
+                    }
+                }
+            }
+            if (ratingEntriesByKey.isNotEmpty()) {
+                val mergedRatings = ratingEntriesByKey.mapValues { it.value.first }
+                runCatching { prefs.mergeRemotePersonalRatings(mergedRatings) }
+                _uiState.update { state ->
+                    state.copy(personalRatings = state.personalRatings + mergedRatings)
+                }
+                ratingsApplied = mergedRatings.size
+            }
+
+            DebugLogBuffer.add(
+                "FIRESTORE_SYNC",
+                "pull_complete reason=$reason uid=$uid profileId=$activeProfile wlPulled=$wlPulled wlApplied=$wlApplied progPulled=$progPulled progApplied=$progApplied ratingsApplied=$ratingsApplied"
+            )
+        }
     }
 
     fun syncAllCloudAndTraktNow() {
@@ -8344,57 +8850,24 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 if (session.token != null) {
                     refreshVseeAccountAndLists()
                 }
-                val activeProfile = _uiState.value.activeProfileId
+                val activeProfile = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
                 val activeEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
                     _uiState.value.activeAccountEmail.ifBlank { _uiState.value.googleUser?.email.orEmpty() }
                 )
-                if (isFirebaseSignedIn()) {
+                val verifiedUid = currentFirebaseUid()
+                if (!verifiedUid.isNullOrBlank()) {
+                    if (activeCloudListenersUid != verifiedUid || activeCloudListenersProfileId != activeProfile) {
+                        startCloudSyncListeners(verifiedUid)
+                    }
+                    // Pull & reconcile remote Firestore first so local push never clobbers newer remote edits
+                    pullAndReconcileCloudData("manual_sync")
                     withContext(Dispatchers.IO) {
                         val allLists = runCatching {
                             db.syncedWatchlistDao().getWatchlistsForProfileAndEmail(activeProfile, activeEmail)
                         }.getOrDefault(emptyList())
                         allLists.forEach { wl ->
                             val items = runCatching { db.syncedWatchlistDao().getWatchlistItems(wl.watchlistId) }.getOrDefault(emptyList())
-                            runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items) }
-                        }
-                        val remoteProgress = runCatching { firestoreRepo?.fetchProfileProgress(activeProfile).orEmpty() }.getOrDefault(emptyList())
-                        remoteProgress.forEach { p ->
-                            val fraction = (p.progressPct / 100.0).toFloat().coerceIn(0f, 1f)
-                            if (p.mediaType.equals("movie", ignoreCase = true) && p.tmdbId > 0) {
-                                runCatching {
-                                    watchProgressRepo.reconcileRemoteMovieProgress(
-                                        com.example.data.local.MovieWatchProgressEntity(
-                                            mediaKey = com.example.data.local.UserProfileEntity.scopeKey(activeProfile, "movie_${p.tmdbId}"),
-                                            profileId = activeProfile,
-                                            tmdbId = p.tmdbId,
-                                            progress = fraction,
-                                            isWatched = p.isWatched,
-                                            lastWatchedAtMs = p.lastWatchedAtMs,
-                                            unwatchedAtMs = p.unwatchedAtMs,
-                                            updatedAtMs = p.updatedAtMs
-                                        )
-                                    )
-                                }
-                            } else if (p.tmdbId > 0 && p.season >= 0 && p.episode > 0) {
-                                runCatching {
-                                    val showKey = com.example.data.local.UserProfileEntity.scopeKey(activeProfile, "tv_${p.tmdbId}")
-                                    watchProgressRepo.reconcileRemoteEpisodeProgress(
-                                        com.example.data.local.EpisodeWatchProgressEntity(
-                                            episodeKey = com.example.data.local.EpisodeWatchProgressEntity.buildKey(showKey, p.season, p.episode),
-                                            profileId = activeProfile,
-                                            showMediaKey = showKey,
-                                            showTmdbId = p.tmdbId,
-                                            seasonNumber = p.season,
-                                            episodeNumber = p.episode,
-                                            progress = fraction,
-                                            isWatched = p.isWatched,
-                                            lastWatchedAtMs = p.lastWatchedAtMs,
-                                            unwatchedAtMs = p.unwatchedAtMs,
-                                            updatedAtMs = p.updatedAtMs
-                                        )
-                                    )
-                                }
-                            }
+                            runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items, onlyIfNewer = true) }
                         }
                     }
                 }
@@ -8412,8 +8885,9 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Auto Refresh on App Open / Foreground: silently refreshes Room/Firestore cloud watchlists & progress,
-     * Watch on vSeeBox lists, and optional Trakt sync (only when isTraktActive == true).
+     * Auto Refresh on App Open / Foreground: silently pulls & reconciles Firestore cloud watchlists,
+     * progress, personal ratings, and account prefs, refreshes Watch on vSeeBox lists, and runs
+     * optional Trakt sync (only when isTraktActive == true).
      */
     fun syncAllSyncedDataOnAppOpen(force: Boolean = false) {
         val cacheKey = "app_open_sync"
@@ -8438,12 +8912,25 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 if (session.token != null) {
                     refreshVseeAccountAndLists()
                 }
-                if (isFirebaseSignedIn()) {
+                val verifiedUid = currentFirebaseUid()
+                val activeProfile = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+                val activeEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
+                    _uiState.value.activeAccountEmail.ifBlank { _uiState.value.googleUser?.email.orEmpty() }
+                )
+                if (!verifiedUid.isNullOrBlank()) {
+                    if (activeCloudListenersUid != verifiedUid || activeCloudListenersProfileId != activeProfile) {
+                        startCloudSyncListeners(verifiedUid)
+                    }
+                    // 1. Pull & reconcile remote Firestore watchlists, progress, ratings, and account prefs first
+                    pullAndReconcileCloudData("app_open")
+                    // 2. Push only newer local Room lists scoped to the active profile/email
                     withContext(Dispatchers.IO) {
-                        val allLists = runCatching { db.syncedWatchlistDao().getAllWatchlists() }.getOrDefault(emptyList())
-                        allLists.forEach { wl ->
+                        val scopedLists = runCatching {
+                            db.syncedWatchlistDao().getWatchlistsForProfileAndEmail(activeProfile, activeEmail)
+                        }.getOrDefault(emptyList())
+                        scopedLists.forEach { wl ->
                             val items = runCatching { db.syncedWatchlistDao().getWatchlistItems(wl.watchlistId) }.getOrDefault(emptyList())
-                            runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items) }
+                            runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items, onlyIfNewer = true) }
                         }
                     }
                 }
@@ -8465,17 +8952,28 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         val prev = lastAppCloseSyncMs.get()
         if ((now - prev) < 5_000L || !lastAppCloseSyncMs.compareAndSet(prev, now)) return
         val fallbackTraktActive = _uiState.value.isTraktActive
+        val activeProfile = _uiState.value.activeProfileId.ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        val activeEmail = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
+            _uiState.value.activeAccountEmail.ifBlank { _uiState.value.googleUser?.email.orEmpty() }
+        )
         runCatching { CloudTraktSyncWorker.enqueueNow(appContext) }
         runCatching { com.example.worker.OfflineSyncWorker.enqueueNow(appContext) }
         appCloseSyncScope.launch {
             val traktActive = runCatching { prefs.isTraktActive() }.getOrDefault(fallbackTraktActive)
             if (traktActive) {
-                runCatching { traktListSyncRepo.pullTraktListsIntoLocalAndCloud() }
+                runCatching {
+                    traktListSyncRepo.pullTraktListsIntoLocalAndCloud(
+                        profileId = activeProfile,
+                        ownerEmail = activeEmail
+                    )
+                }
             }
-            val allLists = runCatching { db.syncedWatchlistDao().getAllWatchlists() }.getOrDefault(emptyList())
+            val allLists = runCatching {
+                db.syncedWatchlistDao().getWatchlistsForProfileAndEmail(activeProfile, activeEmail)
+            }.getOrDefault(emptyList())
             allLists.forEach { wl ->
                 val items = runCatching { db.syncedWatchlistDao().getWatchlistItems(wl.watchlistId) }.getOrDefault(emptyList())
-                runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items) }
+                runCatching { traktListSyncRepo.pushWatchlistToFirestoreIfSignedIn(wl, items, onlyIfNewer = true) }
             }
         }
     }
@@ -9400,19 +9898,45 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     db.syncedWatchlistDao().softDeleteWatchlist(watchlistId, now)
                 }
                 if (isFirebaseSignedIn()) {
-                    runCatching { firestoreRepo?.deleteWatchlist(watchlistId) }
-                    if (roomWl != null) {
-                        runCatching {
-                            firestoreRepo?.upsertProfileWatchlist(
-                                profileId = roomWl.profileId,
-                                listId = roomWl.watchlistId,
-                                name = roomWl.name,
-                                type = roomWl.source,
-                                ownerEmail = roomWl.ownerEmail,
-                                isDeleted = true,
-                                updatedAtMs = now
-                            )
-                        }
+                    val tombstoneProfile = roomWl?.profileId?.ifBlank { _uiState.value.activeProfileId }
+                        ?: _uiState.value.activeProfileId
+                    val tombstoneOwner = com.example.data.repository.CanonicalSyncEngine.normalizeEmail(
+                        roomWl?.ownerEmail?.ifBlank { _uiState.value.activeAccountEmail }
+                            ?: _uiState.value.activeAccountEmail
+                    )
+                    runCatching {
+                        firestoreRepo?.upsertCloudWatchlist(
+                            doc = com.example.data.repository.CloudWatchlistDoc(
+                                watchlistId = watchlistId,
+                                name = roomWl?.name ?: displayName,
+                                description = roomWl?.description.orEmpty(),
+                                source = roomWl?.source ?: SyncedWatchlistEntity.SOURCE_LOCAL,
+                                traktListId = roomWl?.traktListId.orEmpty(),
+                                traktSlug = roomWl?.traktSlug.orEmpty(),
+                                isVipList = roomWl?.isVipList == true,
+                                showOnHome = false,
+                                homeOrder = roomWl?.homeOrder ?: 0,
+                                itemCount = 0,
+                                itemsJson = "[]",
+                                updatedAtMs = now,
+                                profileId = tombstoneProfile,
+                                ownerEmail = tombstoneOwner,
+                                isDeleted = true
+                            ),
+                            profileId = tombstoneProfile
+                        )
+                    }
+                    runCatching {
+                        firestoreRepo?.upsertProfileWatchlist(
+                            profileId = tombstoneProfile,
+                            listId = watchlistId,
+                            name = roomWl?.name ?: displayName,
+                            type = roomWl?.source ?: SyncedWatchlistEntity.SOURCE_LOCAL,
+                            ownerEmail = tombstoneOwner,
+                            isRailEnabled = false,
+                            isDeleted = true,
+                            updatedAtMs = now
+                        )
                     }
                 }
                 val slugToDelete = roomWl?.traktSlug?.takeIf { it.isNotBlank() }
@@ -11770,6 +12294,11 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     refreshTraktAll()
                 } else {
                     loadCalendarWeek(activeCalendarWeekMondayIso(), forceRefresh = true)
+                }
+                val activeAuthUid = currentFirebaseUid()
+                if (!activeAuthUid.isNullOrBlank()) {
+                    startCloudSyncListeners(activeAuthUid)
+                    pullAndReconcileCloudData("profile_switch")
                 }
                 syncActiveProfileToCloudIfNonKidsInternal()
                 val kidsNote = if (profile.isKidsProfile) " • Kids PG/TV-PG ceiling active" else ""

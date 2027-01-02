@@ -27,8 +27,8 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val auth = FirebaseAuth.getInstance()
-    val currentUser = auth.currentUser
+    val firestoreCode = (rootError as? FirebaseFirestoreException)?.code?.name ?: "UNKNOWN"
+    val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
 
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {
@@ -47,13 +47,20 @@ fun handleFirestoreError(exception: Throwable, operationType: OperationType, pat
 
     val errorInfoJson = JSONObject().apply {
         put("error", rootError.message ?: rootError.toString())
+        put("errorCode", firestoreCode)
         put("operationType", operationType.value)
         put("path", path)
         put("authInfo", authInfoJson)
     }
 
     val jsonString = errorInfoJson.toString()
-    Log.e("FirestoreError", "Firestore Error: $jsonString")
+    runCatching { Log.e("FirestoreError", "Firestore Error: $jsonString") }
+    runCatching {
+        com.example.diagnostics.DebugLogBuffer.add(
+            tag = "FIRESTORE_ERROR",
+            message = "op=${operationType.value} code=$firestoreCode uid=${currentUser?.uid ?: "null"} path=${path.orEmpty()} err=${rootError.message ?: rootError.javaClass.simpleName}"
+        )
+    }
     return jsonString
 }
 

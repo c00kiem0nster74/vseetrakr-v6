@@ -7,9 +7,12 @@ import com.example.data.local.SyncedWatchlistEntity
 import com.example.data.local.SyncedWatchlistItemEntity
 import com.example.data.local.TmdbPosterCacheDao
 import com.example.data.local.TmdbPosterCacheEntity
+import com.example.data.local.UserPreferencesDataStore
+import com.example.data.local.UserProfileEntity
 import com.example.data.remote.TraktCustomList
 import com.example.data.remote.TraktHubManager
 import com.example.data.remote.TraktMediaItem
+import com.example.diagnostics.DebugLogBuffer
 import com.example.ember.EmberCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -142,8 +145,11 @@ class TraktListSyncRepository(
             showMediaKey: String,
             showTmdbId: Int,
             showImdbId: String,
-            episodesJson: String
+            episodesJson: String,
+            profileId: String = UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID,
+            unwatchedAtMs: Long? = null
         ): List<EpisodeWatchProgressEntity> {
+            val resolvedProfileId = profileId.trim().ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
             val arr = runCatching { JSONArray(episodesJson) }.getOrNull() ?: return emptyList()
             return buildList {
                 for (i in 0 until arr.length()) {
@@ -154,11 +160,13 @@ class TraktListSyncRepository(
                     val watched = obj.optBoolean("w", false)
                     val progress = obj.optDouble("p", if (watched) 1.0 else 0.0).toFloat().coerceIn(0f, 1f)
                     val lw = if (obj.has("lw")) obj.optLong("lw", 0L).takeIf { it > 0L } else null
+                    val epUnwatched = if (obj.has("uw")) obj.optLong("uw", 0L).takeIf { it > 0L } else null
                     val updated = obj.optLong("u", 0L)
                     val airDate = obj.optString("ad").takeIf { it.isNotBlank() }
                     add(
                         EpisodeWatchProgressEntity(
                             episodeKey = EpisodeWatchProgressEntity.buildKey(showMediaKey, s, e),
+                            profileId = resolvedProfileId,
                             showMediaKey = showMediaKey,
                             showTmdbId = showTmdbId,
                             showImdbId = showImdbId,
@@ -169,11 +177,39 @@ class TraktListSyncRepository(
                             progress = progress,
                             isWatched = watched,
                             lastWatchedAtMs = lw,
+                            unwatchedAtMs = if (!watched) (epUnwatched ?: unwatchedAtMs) else null,
                             updatedAtMs = updated
                         )
                     )
                 }
             }
+        }
+
+        internal fun normalizeBaseMediaKey(
+            rawKey: String,
+            mediaType: String,
+            tmdbId: Int,
+            profileId: String
+        ): String {
+            val isShow = mediaType.equals("SHOW", ignoreCase = true) ||
+                mediaType.equals("TV", ignoreCase = true) ||
+                mediaType.equals("EPISODE", ignoreCase = true)
+            val stripped = UserProfileEntity.unscopeKey(profileId, rawKey.trim())
+                .substringAfter("::", UserProfileEntity.unscopeKey(profileId, rawKey.trim()))
+                .trim()
+            val normalized = when {
+                stripped.startsWith("movie/", ignoreCase = true) -> "movie_${stripped.substringAfter("/")}"
+                stripped.startsWith("show/", ignoreCase = true) -> "tv_${stripped.substringAfter("/")}"
+                stripped.startsWith("tv/", ignoreCase = true) -> "tv_${stripped.substringAfter("/")}"
+                else -> stripped
+            }
+            if (normalized.isNotBlank() && (normalized.startsWith("movie_") || normalized.startsWith("tv_"))) {
+                return normalized
+            }
+            if (tmdbId > 0) {
+                return if (isShow) "tv_$tmdbId" else "movie_$tmdbId"
+            }
+            return normalized.ifBlank { if (isShow) "tv_unknown" else "movie_unknown" }
         }
     }
 
@@ -184,11 +220,15 @@ class TraktListSyncRepository(
      */
     suspend fun pullTraktListsIntoLocalAndCloud(
         force: Boolean = false,
-        ttlMs: Long = DEFAULT_PULL_TTL_MS
+        ttlMs: Long = DEFAULT_PULL_TTL_MS,
+        profileId: String = UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID,
+        ownerEmail: String = ""
     ): TraktSyncSummary = withContext(Dispatchers.IO) {
         if (!traktHub.isTraktActive()) {
             return@withContext TraktSyncSummary(message = "Optional Trakt sync is inactive")
         }
+        val resolvedProfileId = profileId.trim().ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        val resolvedOwnerEmail = CanonicalSyncEngine.normalizeEmail(ownerEmail)
         val cachedBeforeLock = lastPullSummary
         if (!force && cachedBeforeLock != null && (nowProvider() - lastPullCompletedMs) < ttlMs) {
             return@withContext cachedBeforeLock
@@ -213,69 +253,81 @@ class TraktListSyncRepository(
             val customLists = traktHub.fetchCustomListsWithItems()
             val now = nowProvider()
 
-        var syncedLists = 0
-        var syncedItems = 0
+            var syncedLists = 0
+            var syncedItems = 0
 
-        if (watchlistItems.isNotEmpty()) {
-            val existing = watchlistDao.getWatchlist(TRAKT_WATCHLIST_ID)
-            val existingItemsByKey = watchlistDao.getWatchlistItems(TRAKT_WATCHLIST_ID)
-                .associateBy { it.mediaKey }
-            val entity = SyncedWatchlistEntity(
-                watchlistId = TRAKT_WATCHLIST_ID,
-                name = "Trakt Watchlist",
-                description = "Synced two-way with Trakt.tv",
-                source = SyncedWatchlistEntity.SOURCE_TRAKT,
-                traktListId = "watchlist",
-                traktSlug = "watchlist",
-                isVipList = false,
-                showOnHome = existing?.showOnHome ?: true,
-                homeOrder = existing?.homeOrder ?: 0,
-                itemCount = watchlistItems.size,
-                createdAtMs = existing?.createdAtMs ?: now,
-                updatedAtMs = now
-            )
-            val mappedItems = mapTraktItems(TRAKT_WATCHLIST_ID, watchlistItems, now, existingItemsByKey)
-            watchlistDao.upsertWatchlist(entity)
-            watchlistDao.clearWatchlistItems(TRAKT_WATCHLIST_ID)
-            watchlistDao.upsertWatchlistItems(mappedItems)
-            pushWatchlistToFirestoreIfSignedIn(entity, mappedItems)
-            syncedLists++
-            syncedItems += mappedItems.size
-        }
-
-        customLists.forEachIndexed { idx, list ->
-            val watchlistId = "trakt_list_${list.slug.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)}"
-            val existing = watchlistDao.getWatchlist(watchlistId)
-            val existingItems = watchlistDao.getWatchlistItems(watchlistId)
-            // Never allow an empty or transiently failed Trakt list pull to wipe non-empty local/Firestore items
-            if (list.items.isEmpty() && existingItems.isNotEmpty()) {
-                return@forEachIndexed
-            }
-            val existingItemsByKey = existingItems.associateBy { it.mediaKey }
-            val entity = SyncedWatchlistEntity(
-                watchlistId = watchlistId,
-                name = list.name,
-                description = if (isVip) "Trakt VIP List" else "Trakt Personal List",
-                source = if (isVip) SyncedWatchlistEntity.SOURCE_TRAKT_VIP else SyncedWatchlistEntity.SOURCE_TRAKT,
-                traktListId = list.id,
-                traktSlug = list.slug,
-                isVipList = isVip,
-                showOnHome = existing?.showOnHome ?: (idx < 2),
-                homeOrder = existing?.homeOrder ?: (idx + 1),
-                itemCount = list.items.size,
-                createdAtMs = existing?.createdAtMs ?: now,
-                updatedAtMs = now
-            )
-            val mappedItems = mapTraktItems(watchlistId, list.items, now, existingItemsByKey)
-            watchlistDao.upsertWatchlist(entity)
-            if (mappedItems.isNotEmpty()) {
-                watchlistDao.clearWatchlistItems(watchlistId)
+            if (watchlistItems.isNotEmpty()) {
+                val existing = watchlistDao.getWatchlist(TRAKT_WATCHLIST_ID)
+                val existingItemsByKey = watchlistDao.getWatchlistItems(TRAKT_WATCHLIST_ID)
+                    .associateBy { it.mediaKey }
+                val effectiveOwner = resolvedOwnerEmail.ifBlank {
+                    CanonicalSyncEngine.normalizeEmail(existing?.ownerEmail)
+                }
+                val entity = SyncedWatchlistEntity(
+                    watchlistId = TRAKT_WATCHLIST_ID,
+                    profileId = resolvedProfileId,
+                    ownerEmail = effectiveOwner,
+                    name = "Trakt Watchlist",
+                    description = "Synced two-way with Trakt.tv",
+                    source = SyncedWatchlistEntity.SOURCE_TRAKT,
+                    traktListId = "watchlist",
+                    traktSlug = "watchlist",
+                    isVipList = false,
+                    showOnHome = existing?.showOnHome ?: true,
+                    homeOrder = existing?.homeOrder ?: 0,
+                    itemCount = watchlistItems.size,
+                    isDeleted = false,
+                    createdAtMs = existing?.createdAtMs ?: now,
+                    updatedAtMs = now
+                )
+                val mappedItems = mapTraktItems(TRAKT_WATCHLIST_ID, watchlistItems, now, existingItemsByKey)
+                watchlistDao.upsertWatchlist(entity)
+                watchlistDao.clearWatchlistItems(TRAKT_WATCHLIST_ID)
                 watchlistDao.upsertWatchlistItems(mappedItems)
+                pushWatchlistToFirestoreIfSignedIn(entity, mappedItems)
+                syncedLists++
+                syncedItems += mappedItems.size
             }
-            pushWatchlistToFirestoreIfSignedIn(entity, mappedItems)
-            syncedLists++
-            syncedItems += mappedItems.size
-        }
+
+            customLists.forEachIndexed { idx, list ->
+                val watchlistId = "trakt_list_${list.slug.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(80)}"
+                val existing = watchlistDao.getWatchlist(watchlistId)
+                val existingItems = watchlistDao.getWatchlistItems(watchlistId)
+                // Never allow an empty or transiently failed Trakt list pull to wipe non-empty local/Firestore items
+                if (list.items.isEmpty() && existingItems.isNotEmpty()) {
+                    return@forEachIndexed
+                }
+                val existingItemsByKey = existingItems.associateBy { it.mediaKey }
+                val effectiveOwner = resolvedOwnerEmail.ifBlank {
+                    CanonicalSyncEngine.normalizeEmail(existing?.ownerEmail)
+                }
+                val entity = SyncedWatchlistEntity(
+                    watchlistId = watchlistId,
+                    profileId = resolvedProfileId,
+                    ownerEmail = effectiveOwner,
+                    name = list.name,
+                    description = if (isVip) "Trakt VIP List" else "Trakt Personal List",
+                    source = if (isVip) SyncedWatchlistEntity.SOURCE_TRAKT_VIP else SyncedWatchlistEntity.SOURCE_TRAKT,
+                    traktListId = list.id,
+                    traktSlug = list.slug,
+                    isVipList = isVip,
+                    showOnHome = existing?.showOnHome ?: (idx < 2),
+                    homeOrder = existing?.homeOrder ?: (idx + 1),
+                    itemCount = list.items.size,
+                    isDeleted = false,
+                    createdAtMs = existing?.createdAtMs ?: now,
+                    updatedAtMs = now
+                )
+                val mappedItems = mapTraktItems(watchlistId, list.items, now, existingItemsByKey)
+                watchlistDao.upsertWatchlist(entity)
+                if (mappedItems.isNotEmpty()) {
+                    watchlistDao.clearWatchlistItems(watchlistId)
+                    watchlistDao.upsertWatchlistItems(mappedItems)
+                }
+                pushWatchlistToFirestoreIfSignedIn(entity, mappedItems)
+                syncedLists++
+                syncedItems += mappedItems.size
+            }
 
             val summary = TraktSyncSummary(
                 listsSynced = syncedLists,
@@ -291,6 +343,10 @@ class TraktListSyncRepository(
                 lastPullCompletedMs = nowProvider()
                 lastPullSummary = summary
             }
+            DebugLogBuffer.add(
+                "TRAKT_SYNC",
+                "pull_complete profileId=$resolvedProfileId owner=${resolvedOwnerEmail.ifBlank { "none" }} lists=$syncedLists items=$syncedItems"
+            )
             summary
         } finally {
             pullMutex.unlock()
@@ -326,25 +382,83 @@ class TraktListSyncRepository(
     }
 
     /**
-     * Reconciles a cloud Firestore watchlist document into Room using latest-timestamp-wins.
+     * Reconciles a cloud Firestore watchlist document into Room using latest-timestamp-wins
+     * with soft-delete tombstone preservation and canonical profile/email alignment.
      */
-    suspend fun reconcileCloudWatchlist(doc: CloudWatchlistDoc): Boolean = withContext(Dispatchers.IO) {
+    suspend fun reconcileCloudWatchlist(
+        doc: CloudWatchlistDoc,
+        defaultProfileId: String = UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID,
+        defaultOwnerEmail: String = ""
+    ): Boolean = withContext(Dispatchers.IO) {
         val local = watchlistDao.getWatchlist(doc.watchlistId)
-        if (local != null && local.updatedAtMs >= doc.updatedAtMs) {
-            return@withContext false
+        if (local != null) {
+            val winner = CanonicalSyncEngine.resolveMetadataLww(
+                localUpdatedAtMs = local.updatedAtMs,
+                remoteUpdatedAtMs = doc.updatedAtMs,
+                localDeleted = local.isDeleted,
+                remoteDeleted = doc.isDeleted
+            )
+            if (winner != SyncResolutionWinner.REMOTE) {
+                return@withContext false
+            }
+        }
+        val resolvedProfileId = doc.profileId.trim().ifBlank {
+            local?.profileId?.takeIf { it.isNotBlank() }
+                ?: defaultProfileId.trim().ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        }
+        val resolvedOwnerEmail = CanonicalSyncEngine.normalizeEmail(doc.ownerEmail).ifBlank {
+            CanonicalSyncEngine.normalizeEmail(local?.ownerEmail).ifBlank {
+                CanonicalSyncEngine.normalizeEmail(defaultOwnerEmail)
+            }
+        }
+        if (doc.isDeleted) {
+            watchlistDao.clearWatchlistItems(doc.watchlistId)
+            val tombstone = SyncedWatchlistEntity(
+                watchlistId = doc.watchlistId,
+                profileId = resolvedProfileId,
+                ownerEmail = resolvedOwnerEmail,
+                name = doc.name.ifBlank { local?.name ?: "Deleted Watchlist" },
+                description = doc.description.ifBlank { local?.description.orEmpty() },
+                source = doc.source.ifBlank { local?.source ?: SyncedWatchlistEntity.SOURCE_LOCAL },
+                traktListId = doc.traktListId.ifBlank { local?.traktListId.orEmpty() },
+                traktSlug = doc.traktSlug.ifBlank { local?.traktSlug.orEmpty() },
+                sourceListIdsJson = local?.sourceListIdsJson ?: "[]",
+                isVipList = doc.isVipList,
+                showOnHome = false,
+                homeOrder = doc.homeOrder,
+                itemCount = 0,
+                isDeleted = true,
+                createdAtMs = local?.createdAtMs ?: doc.updatedAtMs,
+                updatedAtMs = doc.updatedAtMs
+            )
+            watchlistDao.upsertWatchlist(tombstone)
+            DebugLogBuffer.add(
+                "FIRESTORE_SYNC",
+                "reconcile_watchlist_tombstone id=${doc.watchlistId} profileId=$resolvedProfileId updatedAtMs=${doc.updatedAtMs}"
+            )
+            return@withContext true
         }
         val items = deserializeItems(doc.watchlistId, doc.itemsJson)
+        val explicitlyEmpty = doc.itemsJson.trim() == "[]" && doc.itemCount == 0
         val entity = SyncedWatchlistEntity(
             watchlistId = doc.watchlistId,
+            profileId = resolvedProfileId,
+            ownerEmail = resolvedOwnerEmail,
             name = doc.name,
             description = doc.description,
             source = doc.source,
             traktListId = doc.traktListId,
             traktSlug = doc.traktSlug,
+            sourceListIdsJson = local?.sourceListIdsJson ?: "[]",
             isVipList = doc.isVipList,
             showOnHome = doc.showOnHome,
             homeOrder = doc.homeOrder,
-            itemCount = if (items.isNotEmpty()) items.size else doc.itemCount,
+            itemCount = when {
+                items.isNotEmpty() -> items.size
+                explicitlyEmpty -> 0
+                else -> doc.itemCount
+            },
+            isDeleted = false,
             createdAtMs = local?.createdAtMs ?: doc.updatedAtMs,
             updatedAtMs = doc.updatedAtMs
         )
@@ -352,20 +466,170 @@ class TraktListSyncRepository(
         if (items.isNotEmpty()) {
             watchlistDao.clearWatchlistItems(doc.watchlistId)
             watchlistDao.upsertWatchlistItems(items)
+        } else if (explicitlyEmpty) {
+            watchlistDao.clearWatchlistItems(doc.watchlistId)
         }
         true
     }
 
     /**
-     * Reconciles a cloud Firestore progress document into Room using latest-timestamp-wins.
+     * Reconciles a profile-scoped structured watchlist document
+     * (`users/{uid}/profiles/{profileId}/watchlists/{listId}`) and optional item subcollection
+     * into Room using LWW + soft-delete tombstone rules.
      */
-    suspend fun reconcileCloudProgress(doc: CloudProgressDoc): Boolean = withContext(Dispatchers.IO) {
-        if (doc.mediaType.equals("SHOW", true)) {
+    suspend fun reconcileStructuredWatchlist(
+        doc: StructuredWatchlistDoc,
+        items: List<WatchlistItemSyncRecord>? = null,
+        profileId: String = UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID,
+        defaultOwnerEmail: String = ""
+    ): Boolean = withContext(Dispatchers.IO) {
+        val resolvedProfileId = profileId.trim().ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        val local = watchlistDao.getWatchlist(doc.listId)
+        if (local != null) {
+            val winner = CanonicalSyncEngine.resolveMetadataLww(
+                localUpdatedAtMs = local.updatedAtMs,
+                remoteUpdatedAtMs = doc.updatedAtMs,
+                localDeleted = local.isDeleted,
+                remoteDeleted = doc.isDeleted
+            )
+            if (winner != SyncResolutionWinner.REMOTE) {
+                return@withContext false
+            }
+        }
+        val resolvedOwnerEmail = CanonicalSyncEngine.normalizeEmail(doc.ownerEmail).ifBlank {
+            CanonicalSyncEngine.normalizeEmail(local?.ownerEmail).ifBlank {
+                CanonicalSyncEngine.normalizeEmail(defaultOwnerEmail)
+            }
+        }
+        val sourceIdsJson = if (doc.sourceListIds.isNotEmpty()) {
+            UserPreferencesDataStore.encodeIdListJson(doc.sourceListIds)
+        } else {
+            local?.sourceListIdsJson ?: "[]"
+        }
+        if (doc.isDeleted) {
+            watchlistDao.clearWatchlistItems(doc.listId)
+            watchlistDao.upsertWatchlist(
+                SyncedWatchlistEntity(
+                    watchlistId = doc.listId,
+                    profileId = resolvedProfileId,
+                    ownerEmail = resolvedOwnerEmail,
+                    name = doc.name.ifBlank { local?.name ?: "Deleted Watchlist" },
+                    description = doc.description.ifBlank { local?.description.orEmpty() },
+                    source = doc.type.ifBlank { local?.source ?: SyncedWatchlistEntity.SOURCE_LOCAL },
+                    traktListId = doc.traktListId.ifBlank { local?.traktListId.orEmpty() },
+                    traktSlug = doc.traktSlug.ifBlank { local?.traktSlug.orEmpty() },
+                    sourceListIdsJson = sourceIdsJson,
+                    isVipList = doc.isVipList,
+                    showOnHome = false,
+                    homeOrder = doc.homeOrder,
+                    itemCount = 0,
+                    isDeleted = true,
+                    createdAtMs = local?.createdAtMs ?: doc.updatedAtMs,
+                    updatedAtMs = doc.updatedAtMs
+                )
+            )
+            DebugLogBuffer.add(
+                "FIRESTORE_SYNC",
+                "reconcile_structured_watchlist_tombstone id=${doc.listId} profileId=$resolvedProfileId updatedAtMs=${doc.updatedAtMs}"
+            )
+            return@withContext true
+        }
+
+        val existingItemsByKey = watchlistDao.getWatchlistItems(doc.listId).associateBy { it.mediaKey }
+        val resolvedItems: List<SyncedWatchlistItemEntity>? = when {
+            items != null -> {
+                items.filterNot { it.isRemoved }.mapIndexedNotNull { idx, rec ->
+                    val key = rec.canonicalKey.trim().ifBlank { rec.itemKey.trim() }
+                    val title = rec.title.trim().ifBlank { existingItemsByKey[key]?.title.orEmpty() }
+                    if (key.isBlank() || title.isBlank()) return@mapIndexedNotNull null
+                    val prev = existingItemsByKey[key]
+                    SyncedWatchlistItemEntity(
+                        entryKey = SyncedWatchlistItemEntity.buildKey(doc.listId, key),
+                        watchlistId = doc.listId,
+                        mediaKey = key,
+                        mediaType = rec.mediaType.trim().ifBlank { prev?.mediaType ?: "movie" },
+                        title = title,
+                        year = rec.year.takeIf { it > 0 } ?: (prev?.year ?: 0),
+                        tmdbId = rec.tmdbId.takeIf { it > 0 } ?: (prev?.tmdbId ?: 0),
+                        traktId = prev?.traktId ?: 0,
+                        imdbId = rec.imdbId.ifBlank { prev?.imdbId.orEmpty() },
+                        posterUrl = prev?.posterUrl,
+                        backdropUrl = prev?.backdropUrl,
+                        rating = prev?.rating ?: 0.0,
+                        position = idx,
+                        addedAtMs = rec.addedAtMs.takeIf { it > 0L } ?: (prev?.addedAtMs ?: doc.updatedAtMs),
+                        updatedAtMs = rec.updatedAtMs.takeIf { it > 0L } ?: doc.updatedAtMs,
+                        isRemoved = false,
+                        isCam = CamVideoDetector.isCam(title = title, explicitCamFlag = prev?.isCam == true)
+                    )
+                }
+            }
+            doc.itemsJson.isNotBlank() -> deserializeItems(doc.listId, doc.itemsJson)
+            else -> null
+        }
+
+        val effectiveCount = when {
+            resolvedItems != null -> resolvedItems.size
+            doc.itemCount > 0 -> doc.itemCount
+            else -> existingItemsByKey.size
+        }
+        watchlistDao.upsertWatchlist(
+            SyncedWatchlistEntity(
+                watchlistId = doc.listId,
+                profileId = resolvedProfileId,
+                ownerEmail = resolvedOwnerEmail,
+                name = doc.name,
+                description = doc.description.ifBlank { local?.description.orEmpty() },
+                source = doc.type.ifBlank { local?.source ?: SyncedWatchlistEntity.SOURCE_LOCAL },
+                traktListId = doc.traktListId.ifBlank { local?.traktListId.orEmpty() },
+                traktSlug = doc.traktSlug.ifBlank { local?.traktSlug.orEmpty() },
+                sourceListIdsJson = sourceIdsJson,
+                isVipList = doc.isVipList || (local?.isVipList == true),
+                showOnHome = doc.isRailEnabled,
+                homeOrder = if (doc.homeOrder > 0) doc.homeOrder else (local?.homeOrder ?: 0),
+                itemCount = effectiveCount,
+                isDeleted = false,
+                createdAtMs = local?.createdAtMs ?: doc.updatedAtMs,
+                updatedAtMs = doc.updatedAtMs
+            )
+        )
+        if (resolvedItems != null) {
+            if (resolvedItems.isNotEmpty()) {
+                watchlistDao.clearWatchlistItems(doc.listId)
+                watchlistDao.upsertWatchlistItems(resolvedItems)
+            } else if (items != null || (doc.itemsJson.trim() == "[]" && doc.itemCount == 0)) {
+                watchlistDao.clearWatchlistItems(doc.listId)
+            }
+        }
+        true
+    }
+
+    /**
+     * Reconciles a cloud Firestore progress document into Room using latest-timestamp-wins
+     * with canonical profile-scoped `mediaKey` / `showMediaKey` alignment.
+     */
+    suspend fun reconcileCloudProgress(
+        doc: CloudProgressDoc,
+        defaultProfileId: String = UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID
+    ): Boolean = withContext(Dispatchers.IO) {
+        val resolvedProfileId = doc.profileId.trim().ifBlank {
+            defaultProfileId.trim().ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        }
+        val baseKey = normalizeBaseMediaKey(
+            rawKey = doc.mediaKey,
+            mediaType = doc.mediaType,
+            tmdbId = doc.tmdbId,
+            profileId = resolvedProfileId
+        )
+        val scopedKey = UserProfileEntity.scopeKey(resolvedProfileId, baseKey)
+        if (doc.mediaType.equals("SHOW", true) || doc.mediaType.equals("TV", true)) {
             val remoteEps = deserializeEpisodesProgress(
-                showMediaKey = doc.mediaKey,
+                showMediaKey = scopedKey,
                 showTmdbId = doc.tmdbId,
                 showImdbId = doc.imdbId,
-                episodesJson = doc.episodesJson
+                episodesJson = doc.episodesJson,
+                profileId = resolvedProfileId,
+                unwatchedAtMs = doc.unwatchedAtMs
             )
             var changed = false
             remoteEps.forEach { ep ->
@@ -376,7 +640,8 @@ class TraktListSyncRepository(
             changed
         } else {
             val remoteMovie = MovieWatchProgressEntity(
-                mediaKey = doc.mediaKey,
+                mediaKey = scopedKey,
+                profileId = resolvedProfileId,
                 tmdbId = doc.tmdbId,
                 traktId = doc.traktId,
                 imdbId = doc.imdbId,
@@ -384,19 +649,104 @@ class TraktListSyncRepository(
                 progress = doc.progress,
                 isWatched = doc.isWatched,
                 lastWatchedAtMs = doc.lastWatchedAtMs,
+                unwatchedAtMs = doc.unwatchedAtMs,
                 updatedAtMs = doc.updatedAtMs
             )
             watchProgressRepo.reconcileRemoteMovieProgress(remoteMovie)
         }
     }
 
+    /**
+     * Reconciles a profile-scoped structured progress document
+     * (`users/{uid}/profiles/{profileId}/progress/{mediaKey}`) into Room with scoped keys.
+     */
+    suspend fun reconcileStructuredProgress(
+        doc: StructuredProgressDoc,
+        profileId: String = UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID
+    ): Boolean = withContext(Dispatchers.IO) {
+        val resolvedProfileId = profileId.trim().ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        val fraction = (doc.progressPct / 100.0).toFloat().coerceIn(0f, 1f)
+        val isShow = doc.mediaType.equals("SHOW", ignoreCase = true) ||
+            doc.mediaType.equals("TV", ignoreCase = true) ||
+            doc.mediaType.equals("EPISODE", ignoreCase = true)
+        if (isShow) {
+            if (doc.episodesJson.isNotBlank() && doc.episodesJson.trim() != "[]") {
+                return@withContext reconcileCloudProgress(
+                    CloudProgressDoc(
+                        mediaKey = doc.canonicalKey,
+                        mediaType = "SHOW",
+                        tmdbId = doc.tmdbId,
+                        traktId = doc.traktId,
+                        imdbId = doc.imdbId,
+                        title = doc.title,
+                        progress = fraction,
+                        percentComplete = doc.progressPct.toInt().coerceIn(0, 100),
+                        isWatched = doc.isWatched,
+                        lastWatchedAtMs = doc.lastWatchedAtMs,
+                        episodesJson = doc.episodesJson,
+                        updatedAtMs = doc.updatedAtMs,
+                        profileId = resolvedProfileId,
+                        unwatchedAtMs = doc.unwatchedAtMs
+                    ),
+                    defaultProfileId = resolvedProfileId
+                )
+            }
+            if (doc.season >= 0 && doc.episode > 0) {
+                val strippedShowKey = doc.canonicalKey.replace(Regex("_s\\d+_e\\d+$", RegexOption.IGNORE_CASE), "")
+                val baseShowKey = normalizeBaseMediaKey(strippedShowKey, "SHOW", doc.tmdbId, resolvedProfileId)
+                val scopedShowKey = UserProfileEntity.scopeKey(resolvedProfileId, baseShowKey)
+                return@withContext watchProgressRepo.reconcileRemoteEpisodeProgress(
+                    EpisodeWatchProgressEntity(
+                        episodeKey = EpisodeWatchProgressEntity.buildKey(scopedShowKey, doc.season, doc.episode),
+                        profileId = resolvedProfileId,
+                        showMediaKey = scopedShowKey,
+                        showTmdbId = doc.tmdbId,
+                        showImdbId = doc.imdbId,
+                        seasonNumber = doc.season,
+                        episodeNumber = doc.episode,
+                        progress = fraction,
+                        isWatched = doc.isWatched,
+                        lastWatchedAtMs = doc.lastWatchedAtMs,
+                        unwatchedAtMs = doc.unwatchedAtMs,
+                        updatedAtMs = doc.updatedAtMs
+                    )
+                )
+            }
+            false
+        } else {
+            reconcileCloudProgress(
+                CloudProgressDoc(
+                    mediaKey = doc.canonicalKey,
+                    mediaType = "MOVIE",
+                    tmdbId = doc.tmdbId,
+                    traktId = doc.traktId,
+                    imdbId = doc.imdbId,
+                    title = doc.title,
+                    progress = fraction,
+                    percentComplete = doc.progressPct.toInt().coerceIn(0, 100),
+                    isWatched = doc.isWatched,
+                    lastWatchedAtMs = doc.lastWatchedAtMs,
+                    episodesJson = "[]",
+                    updatedAtMs = doc.updatedAtMs,
+                    profileId = resolvedProfileId,
+                    unwatchedAtMs = doc.unwatchedAtMs
+                ),
+                defaultProfileId = resolvedProfileId
+            )
+        }
+    }
+
     suspend fun pushWatchlistToFirestoreIfSignedIn(
         entity: SyncedWatchlistEntity,
-        items: List<SyncedWatchlistItemEntity>
+        items: List<SyncedWatchlistItemEntity>,
+        onlyIfNewer: Boolean = false
     ) {
         val repo = firestoreRepo ?: return
         if (FirebaseRuntimeGuard.safeFirebaseAuth()?.currentUser == null) return
-        val sourceListIds = com.example.data.local.UserPreferencesDataStore.decodeIdListJson(entity.sourceListIdsJson)
+        val resolvedProfileId = entity.profileId.trim().ifBlank { UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID }
+        val resolvedOwnerEmail = CanonicalSyncEngine.normalizeEmail(entity.ownerEmail)
+        val sourceListIds = UserPreferencesDataStore.decodeIdListJson(entity.sourceListIdsJson)
+        val activeItems = items.filterNot { it.isRemoved }
         val syncRecords = items.map { item ->
             val canonicalKey = CanonicalSyncEngine.canonicalKeyFor(
                 mediaType = item.mediaType,
@@ -417,45 +767,49 @@ class TraktListSyncRepository(
                 isRemoved = item.isRemoved
             )
         }
+        val cloudDoc = CloudWatchlistDoc(
+            watchlistId = entity.watchlistId,
+            name = entity.name,
+            description = entity.description,
+            source = entity.source,
+            traktListId = entity.traktListId,
+            traktSlug = entity.traktSlug,
+            isVipList = entity.isVipList,
+            showOnHome = entity.showOnHome,
+            homeOrder = entity.homeOrder,
+            itemCount = activeItems.size,
+            itemsJson = serializeItems(activeItems),
+            updatedAtMs = entity.updatedAtMs,
+            profileId = resolvedProfileId,
+            ownerEmail = resolvedOwnerEmail,
+            isDeleted = entity.isDeleted
+        )
         coroutineScope {
             launch {
-                repo.upsertCloudWatchlist(
-                    CloudWatchlistDoc(
-                        watchlistId = entity.watchlistId,
+                val pushed = if (onlyIfNewer) {
+                    repo.upsertCloudWatchlistIfNewer(cloudDoc, profileId = resolvedProfileId).getOrDefault(false)
+                } else {
+                    repo.upsertCloudWatchlist(cloudDoc, profileId = resolvedProfileId).isSuccess
+                }
+                if (pushed) {
+                    repo.upsertProfileWatchlist(
+                        profileId = resolvedProfileId,
+                        listId = entity.watchlistId,
                         name = entity.name,
-                        description = entity.description,
-                        source = entity.source,
-                        traktListId = entity.traktListId,
-                        traktSlug = entity.traktSlug,
-                        isVipList = entity.isVipList,
-                        showOnHome = entity.showOnHome,
-                        homeOrder = entity.homeOrder,
-                        itemCount = items.count { !it.isRemoved },
-                        itemsJson = serializeItems(items.filterNot { it.isRemoved }),
+                        type = entity.source,
+                        ownerEmail = resolvedOwnerEmail,
+                        sourceListIds = sourceListIds,
+                        isRailEnabled = entity.showOnHome,
+                        isDeleted = entity.isDeleted,
                         updatedAtMs = entity.updatedAtMs
                     )
-                )
-            }
-            launch {
-                repo.upsertProfileWatchlist(
-                    profileId = entity.profileId,
-                    listId = entity.watchlistId,
-                    name = entity.name,
-                    type = entity.source,
-                    ownerEmail = entity.ownerEmail,
-                    sourceListIds = sourceListIds,
-                    isRailEnabled = entity.showOnHome,
-                    isDeleted = entity.isDeleted,
-                    updatedAtMs = entity.updatedAtMs
-                )
-            }
-            if (syncRecords.isNotEmpty()) {
-                launch {
-                    repo.upsertProfileWatchlistItemsBatch(
-                        profileId = entity.profileId,
-                        listId = entity.watchlistId,
-                        items = syncRecords
-                    )
+                    if (syncRecords.isNotEmpty() && !entity.isDeleted) {
+                        repo.upsertProfileWatchlistItemsBatch(
+                            profileId = resolvedProfileId,
+                            listId = entity.watchlistId,
+                            items = syncRecords
+                        )
+                    }
                 }
             }
         }

@@ -213,22 +213,26 @@ class WatchCompletionWorker(
                     watched = true
                 )
             }
+            val scopedMediaKey = com.example.data.local.UserProfileEntity.scopeKey(
+                profileId,
+                com.example.data.local.UserProfileEntity.unscopeKey(profileId, mediaKey)
+            )
             val nowMs = System.currentTimeMillis()
             val episodesJson = if (isTvShow) {
                 com.example.data.repository.TraktListSyncRepository.serializeEpisodesProgress(
-                    db.watchProgressDao().getShowEpisodes(mediaKey)
+                    db.watchProgressDao().getShowEpisodes(scopedMediaKey)
                 )
             } else {
                 "[]"
             }
             val summary = if (isTvShow) {
-                watchProgressRepo.getShowWatchSummary(mediaKey)
+                watchProgressRepo.getShowWatchSummary(scopedMediaKey)
             } else {
-                watchProgressRepo.getMovieWatchSummary(mediaKey)
+                watchProgressRepo.getMovieWatchSummary(scopedMediaKey)
             }
             firestoreRepo.upsertCloudProgress(
                 com.example.data.repository.CloudProgressDoc(
-                    mediaKey = mediaKey,
+                    mediaKey = com.example.data.local.UserProfileEntity.unscopeKey(profileId, mediaKey),
                     mediaType = if (isTvShow) "SHOW" else "MOVIE",
                     tmdbId = tmdbId.coerceAtLeast(0),
                     traktId = traktId.coerceAtLeast(0),
@@ -238,7 +242,8 @@ class WatchCompletionWorker(
                     isWatched = summary.isWatched,
                     lastWatchedAtMs = summary.lastWatchedAtMs ?: nowMs,
                     episodesJson = episodesJson,
-                    updatedAtMs = nowMs
+                    updatedAtMs = nowMs,
+                    profileId = profileId
                 )
             )
         }
@@ -488,13 +493,17 @@ class WatchProgressSyncWorker(
                     dao = db.watchProgressDao(),
                     prefs = prefs
                 )
+                val activeProfileId = runCatching { prefs.getActiveProfileId() }
+                    .getOrDefault(com.example.data.local.UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID)
+                val unscopedKey = com.example.data.local.UserProfileEntity.unscopeKey(activeProfileId, mediaKey)
+                val scopedMediaKey = com.example.data.local.UserProfileEntity.scopeKey(activeProfileId, unscopedKey)
                 val nowMs = System.currentTimeMillis()
                 if (isShow) {
-                    val eps = db.watchProgressDao().getShowEpisodes(mediaKey)
-                    val summary = watchRepo.computeShowSummary(mediaKey, eps)
+                    val eps = db.watchProgressDao().getShowEpisodes(scopedMediaKey)
+                    val summary = watchRepo.computeShowSummary(scopedMediaKey, eps)
                     firestoreRepo.upsertCloudProgress(
                         com.example.data.repository.CloudProgressDoc(
-                            mediaKey = mediaKey,
+                            mediaKey = unscopedKey,
                             mediaType = "SHOW",
                             tmdbId = tmdbId.coerceAtLeast(0),
                             traktId = traktId.coerceAtLeast(0),
@@ -504,15 +513,16 @@ class WatchProgressSyncWorker(
                             isWatched = summary.isWatched,
                             lastWatchedAtMs = summary.lastWatchedAtMs,
                             episodesJson = com.example.data.repository.TraktListSyncRepository.serializeEpisodesProgress(eps),
-                            updatedAtMs = nowMs
+                            updatedAtMs = nowMs,
+                            profileId = activeProfileId
                         )
                     )
                 } else {
-                    val movie = db.watchProgressDao().getMovieProgress(mediaKey)
-                    val summary = watchRepo.computeMovieSummary(mediaKey, movie)
+                    val movie = db.watchProgressDao().getMovieProgress(scopedMediaKey)
+                    val summary = watchRepo.computeMovieSummary(scopedMediaKey, movie)
                     firestoreRepo.upsertCloudProgress(
                         com.example.data.repository.CloudProgressDoc(
-                            mediaKey = mediaKey,
+                            mediaKey = unscopedKey,
                             mediaType = "MOVIE",
                             tmdbId = tmdbId.coerceAtLeast(0),
                             traktId = traktId.coerceAtLeast(0),
@@ -523,7 +533,9 @@ class WatchProgressSyncWorker(
                             isWatched = summary.isWatched,
                             lastWatchedAtMs = summary.lastWatchedAtMs,
                             episodesJson = "[]",
-                            updatedAtMs = movie?.updatedAtMs ?: nowMs
+                            updatedAtMs = movie?.updatedAtMs ?: nowMs,
+                            profileId = activeProfileId,
+                            unwatchedAtMs = movie?.unwatchedAtMs
                         )
                     )
                 }
@@ -699,7 +711,15 @@ class CloudTraktSyncWorker(
             firestoreRepo = firestoreRepo
         )
         if (prefs.isTraktActive()) {
-            runCatching { syncRepo.pullTraktListsIntoLocalAndCloud() }
+            val activeProfileId = runCatching { prefs.getActiveProfileId() }
+                .getOrDefault(com.example.data.local.UserProfileEntity.DEFAULT_PRIMARY_PROFILE_ID)
+            val activeOwnerEmail = runCatching { prefs.getActiveAccountEmail() }.getOrDefault("")
+            runCatching {
+                syncRepo.pullTraktListsIntoLocalAndCloud(
+                    profileId = activeProfileId,
+                    ownerEmail = activeOwnerEmail
+                )
+            }
         }
         runCatching {
             val metadataRepo = com.example.data.repository.MetadataRepository(
