@@ -812,7 +812,8 @@ data class CuratedDiscoverItem(
     val theatreAvailability: TheatreAvailabilityStatus = TheatreAvailabilityStatus.IN_THEATERS_ONLY,
     val hasHeatVod: Boolean = false,
     val hasVodUltra: Boolean = false,
-    val vodQuality: String = ""
+    val vodQuality: String = "",
+    val showStatus: String = ""
 ) {
     val milestoneFlags: EpisodeMilestoneFlags
         get() = EpisodeMilestoneFlags(

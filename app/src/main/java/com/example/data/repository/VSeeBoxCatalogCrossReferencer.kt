@@ -417,16 +417,42 @@ object VSeeBoxCatalogCrossReferencer {
     }
 
     /**
+     * TMDB v3 `/discover/tv` `with_status` filter keeping only active/upcoming TV series:
+     * 0 = Returning Series, 1 = Planned, 2 = In Production, 5 = Pilot (excludes 3 = Ended, 4 = Canceled).
+     */
+    const val TMDB_COMING_SOON_ACTIVE_TV_STATUS = "0|1|2|5"
+
+    /**
+     * Returns true when a TMDB/Trakt TV series status indicates the show has ended or been canceled
+     * and therefore must never appear in Coming Soon rails or Discover -> Coming Soon.
+     */
+    fun isEndedOrCanceledShowStatus(status: String?): Boolean {
+        val normalized = status?.trim()?.lowercase(Locale.US).orEmpty()
+        if (normalized.isBlank()) return false
+        return normalized == "ended" ||
+            normalized == "canceled" ||
+            normalized == "cancelled" ||
+            normalized.startsWith("ended ") ||
+            normalized.startsWith("canceled ") ||
+            normalized.startsWith("cancelled ")
+    }
+
+    /**
      * Coming Soon window eligibility predicate:
-     * returns true when the item has a release/air date within `today..today+60d` (or future year),
-     * bypassing VOD availability checks so upcoming titles are never zeroed out.
+     * returns true when the item has a release/air date within `today..today+60d` (or future year)
+     * and — for TV shows — is NOT Ended or Canceled, bypassing VOD availability checks so upcoming
+     * titles are never zeroed out.
      */
     fun isEligibleForComingSoon(
         card: EmberCard,
         index: CatalogIndex?,
         releaseDateIso: String? = card.releaseDate,
-        todayIso: String = WatchProgressRepository.todayIsoDate()
+        todayIso: String = WatchProgressRepository.todayIsoDate(),
+        showStatus: String? = card.showStatus
     ): Boolean {
+        if (card.isShow && isEndedOrCanceledShowStatus(showStatus ?: card.showStatus)) {
+            return false
+        }
         val window = CuratedDateWindowPolicy.comingSoonWindow(todayIso)
         val cleanDate = WatchProgressRepository.normalizeValidIsoDate(releaseDateIso ?: card.releaseDate)
         if (cleanDate != null) {
@@ -446,7 +472,8 @@ object VSeeBoxCatalogCrossReferencer {
             card = card,
             index = index,
             releaseDateIso = card.releaseDate,
-            todayIso = todayIso
+            todayIso = todayIso,
+            showStatus = card.showStatus
         )
     }.map { card ->
         card.copy(availableOnVseeBox = false, catalogStatus = STATUS_COMING_SOON)
@@ -458,19 +485,24 @@ object VSeeBoxCatalogCrossReferencer {
         todayIso: String = WatchProgressRepository.todayIsoDate()
     ): List<CuratedDiscoverItem> = items.filter { item ->
         val dateIso = item.releaseDate.takeIf { it.isNotBlank() } ?: item.card.releaseDate
+        val resolvedStatus = item.showStatus.takeIf { it.isNotBlank() } ?: item.card.showStatus
         isEligibleForComingSoon(
             card = item.card,
             index = index,
             releaseDateIso = dateIso,
-            todayIso = todayIso
+            todayIso = todayIso,
+            showStatus = resolvedStatus
         )
     }.map { item ->
         val dateIso = item.releaseDate.takeIf { it.isNotBlank() } ?: item.card.releaseDate.orEmpty()
+        val resolvedStatus = item.showStatus.takeIf { it.isNotBlank() } ?: item.card.showStatus.orEmpty()
         item.copy(
+            showStatus = resolvedStatus,
             card = item.card.copy(
                 releaseDate = dateIso.takeIf { it.isNotBlank() },
                 availableOnVseeBox = false,
-                catalogStatus = STATUS_COMING_SOON
+                catalogStatus = STATUS_COMING_SOON,
+                showStatus = resolvedStatus.takeIf { it.isNotBlank() } ?: item.card.showStatus
             )
         )
     }

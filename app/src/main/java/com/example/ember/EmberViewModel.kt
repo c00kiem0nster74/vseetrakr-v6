@@ -166,6 +166,7 @@ data class EmberUiState(
 
     // Home catalog (watchonvseebox.com)
     val query: String = "",
+    val listsQuery: String = "",
     val filters: EmberFilters = EmberFilters(),
     val cards: List<EmberCard> = emptyList(),
     val facets: EmberFacets = EmberFacets(),
@@ -1386,6 +1387,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             state.copy(
                 query = "",
+                listsQuery = "",
                 discoverQuery = "",
                 liveQuery = "",
                 filters = if (shouldResetFilters) defaultResetFilters else state.filters,
@@ -1677,6 +1679,23 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(query = normalized) }
         searchJob?.cancel()
         loadCatalog(reset = true)
+    }
+
+    /**
+     * Isolated in-place search for the Lists screen. Updates only [EmberUiState.listsQuery]
+     * without triggering Home catalog loads, rail resets, or navigation to Home.
+     */
+    fun updateListsQuery(newQuery: String) {
+        _uiState.update { it.copy(listsQuery = newQuery) }
+    }
+
+    /**
+     * Immediate search submission for the Lists screen (IME Search/Done or Voice Search).
+     * Never navigates away from Lists or mutates Home/Continue Watching search state.
+     */
+    fun submitListsSearch(rawQuery: String) {
+        val normalized = com.example.data.repository.VoiceSearchNormalizer.normalize(rawQuery)
+        _uiState.update { it.copy(listsQuery = normalized) }
     }
 
     private fun normalizeMediaType(raw: String?, fallback: MediaType = _uiState.value.activeMediaType): MediaType =
@@ -2071,37 +2090,64 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             runCatching {
-                api.search(query = state.query, filters = state.filters, page = targetPage)
-            }.onSuccess { resp ->
                 val roomAvailability = roomAvailabilityByCompositeKeyFlow.value
-                val normalizedResults = resp.results.map { rawCard ->
-                    val resolved = resolvedPosterCache[rawCard.key]
-                        ?: EmberCard.resolvePosterUrl(rawCard.poster, width = 342)
-                    val detectedCam = CamVideoDetector.isCam(
-                        quality = rawCard.quality,
-                        title = rawCard.title,
-                        explicitCamFlag = rawCard.isCam
-                    )
-                    val compositeKey = rawCard.tmdbId.takeIf { it > 0 }?.let { it to rawCard.isShow }
-                    val roomRecord = compositeKey?.let { roomAvailability[it] }
-                    val verifiedAvailable = roomRecord?.isStreamingNow == true || rawCard.availableOnVseeBox
-                    rawCard.copy(
-                        poster = resolved ?: rawCard.poster,
-                        isCam = detectedCam,
-                        availableOnVseeBox = verifiedAvailable,
-                        catalogStatus = if (verifiedAvailable) {
-                            VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW
-                        } else {
-                            ""
-                        }
-                    )
-                }.filter { card ->
-                    state.filters.matchesCamPolicy(card) &&
-                        (!state.isKidsModeActive || KidsContentFilter.isAllowedForKids(
-                            certification = null,
-                            genres = card.genres
-                        ))
+                val desiredCount = if (reset) {
+                    com.example.data.repository.CatalogPaginationManager.DEFAULT_INITIAL_SIZE
+                } else {
+                    com.example.data.repository.CatalogPaginationManager.DEFAULT_CHUNK_SIZE
                 }
+                val existingKeys = if (reset) emptySet() else state.cards.map { it.key }.toHashSet()
+                val collectedNew = LinkedHashMap<String, EmberCard>()
+                var pageCursor = targetPage
+                var lastResp: EmberSearchResponse? = null
+                val maxPages = if (reset) 4 else 3
+                var pagesFetched = 0
+                while (pagesFetched < maxPages && collectedNew.size < desiredCount) {
+                    val resp = api.search(query = state.query, filters = state.filters, page = pageCursor)
+                    lastResp = resp
+                    pagesFetched += 1
+                    if (resp.results.isEmpty()) break
+                    val normalizedPage = resp.results.map { rawCard ->
+                        val resolved = resolvedPosterCache[rawCard.key]
+                            ?: EmberCard.resolvePosterUrl(rawCard.poster, width = 342)
+                        val detectedCam = CamVideoDetector.isCam(
+                            quality = rawCard.quality,
+                            title = rawCard.title,
+                            explicitCamFlag = rawCard.isCam
+                        )
+                        val compositeKey = rawCard.tmdbId.takeIf { it > 0 }?.let { it to rawCard.isShow }
+                        val roomRecord = compositeKey?.let { roomAvailability[it] }
+                        val verifiedAvailable = roomRecord?.isStreamingNow == true || rawCard.availableOnVseeBox
+                        rawCard.copy(
+                            poster = resolved ?: rawCard.poster,
+                            isCam = detectedCam,
+                            availableOnVseeBox = verifiedAvailable,
+                            catalogStatus = if (verifiedAvailable) {
+                                VSeeBoxCatalogCrossReferencer.STATUS_STREAMING_NOW
+                            } else {
+                                ""
+                            }
+                        )
+                    }.filter { card ->
+                        state.filters.matchesCamPolicy(card) &&
+                            (!state.isKidsModeActive || KidsContentFilter.isAllowedForKids(
+                                certification = null,
+                                genres = card.genres
+                            ))
+                    }
+                    normalizedPage.forEach { card ->
+                        if (card.key !in existingKeys) {
+                            collectedNew.putIfAbsent(card.key, card)
+                        }
+                    }
+                    val totalSoFar = (if (reset) 0 else state.cards.size) + collectedNew.size
+                    if (resp.total > 0 && totalSoFar >= resp.total) break
+                    pageCursor = resp.page + 1
+                }
+                val finalResp = lastResp ?: EmberSearchResponse()
+                val normalizedResults = collectedNew.values.toList()
+                Triple(finalResp, normalizedResults, finalResp.results.isNotEmpty())
+            }.onSuccess { (resp, normalizedResults, lastPageNonEmpty) ->
                 val merged = if (reset) normalizedResults else (state.cards + normalizedResults).distinctBy { it.key }
                 val verifiedCards = normalizedResults.filter { it.availableOnVseeBox }
                 if (verifiedCards.isNotEmpty()) {
@@ -2115,7 +2161,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         facets = resp.facets,
                         totalResults = resp.total,
                         currentPage = resp.page,
-                        hasMore = merged.size < resp.total && resp.results.isNotEmpty(),
+                        hasMore = merged.size < resp.total && lastPageNonEmpty,
                         isCatalogLoading = false,
                         catalogError = null
                     )
@@ -2588,9 +2634,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         episode: EmberEpisode?,
         detail: EmberTitleDetail?,
         seasons: List<EmberSeason>,
-        watchedEpisodes: Set<Pair<Int, Int>>
+        watchedEpisodes: Set<Pair<Int, Int>>,
+        allowUnverifiedDetailFallback: Boolean = false
     ) {
-        if (!EmberAvailability.hasHeatVod(detail)) {
+        if (!EmberAvailability.hasHeatVod(detail) && !(allowUnverifiedDetailFallback && detail == null)) {
             showMessage("${card.title} is not available on Heat.")
             return
         }
@@ -4059,110 +4106,119 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Launches the focused Calendar episode/movie directly on Heat via standard VOD launch + playback tracking. */
+    private data class ResolvedCalendarVodLaunch(
+        val card: EmberCard,
+        val detail: EmberTitleDetail?,
+        val seasons: List<EmberSeason>,
+        val targetSeason: EmberSeason?,
+        val targetEpisode: EmberEpisode?
+    )
+
+    /**
+     * Resolves a Calendar grid/agenda entry into the exact same [EmberCard], [EmberTitleDetail],
+     * [EmberSeason], and [EmberEpisode] payload used by Home, Discover, Lists, and Title Detail
+     * VOD/Autopilot launches.
+     */
+    private suspend fun resolveCalendarEntryForVodLaunch(entry: CalendarEntry): ResolvedCalendarVodLaunch {
+        val isShow = entry.mediaType == MediaType.SHOW
+        val year = entry.airDate.take(4).toIntOrNull()
+        val fallbackId = when {
+            entry.tmdbId > 0 -> entry.tmdbId.toString()
+            else -> ""
+        }
+        val fallbackCard = EmberCard(
+            key = "${if (isShow) "show" else "movie"}/$fallbackId",
+            type = if (isShow) "show" else "movie",
+            title = entry.title,
+            year = year,
+            poster = entry.posterUrl ?: entry.backdropUrl,
+            isCam = entry.isCam
+        )
+        val detail = runCatching {
+            api.resolveTraktTitle(entry.title, isShow = isShow, tmdbId = entry.tmdbId, year = year)
+        }.getOrNull() ?: if (entry.tmdbId > 0) {
+            runCatching { api.detail(fallbackCard) }.getOrNull()
+        } else {
+            null
+        }
+        val card = detail?.card ?: fallbackCard
+        val seasons = if (isShow && card.contentId.isNotBlank()) {
+            runCatching { api.episodes(card) }.getOrDefault(emptyList()).sortedBy { it.number }
+        } else {
+            emptyList()
+        }
+        val targetSeasonNum = if (isShow) entry.seasonNumber?.takeIf { it > 0 } else null
+        val targetEpisodeNum = if (isShow) entry.episodeNumber?.takeIf { it > 0 } else null
+        val matchedSeason = if (targetSeasonNum != null) {
+            seasons.firstOrNull { it.number == targetSeasonNum }
+                ?: EmberSeason(number = targetSeasonNum, episodes = emptyList())
+        } else {
+            null
+        }
+        val matchedEpisode = if (targetSeasonNum != null && targetEpisodeNum != null) {
+            matchedSeason?.episodes?.firstOrNull { it.episode == targetEpisodeNum }
+                ?: EmberEpisode(
+                    episode = targetEpisodeNum,
+                    title = entry.episodeTitle.ifBlank { "Episode $targetEpisodeNum" },
+                    minutes = entry.runtimeMinutes.takeIf { it > 0 }
+                )
+        } else {
+            null
+        }
+        return ResolvedCalendarVodLaunch(
+            card = card,
+            detail = detail,
+            seasons = seasons,
+            targetSeason = matchedSeason,
+            targetEpisode = matchedEpisode
+        )
+    }
+
+    /**
+     * Launches the focused Calendar grid/agenda episode or movie through the unified Heat VOD /
+     * Autopilot launch path ([launchOnHeatVodInternal] -> [HeatVodLauncher.openInHeatVod]),
+     * matching Home, Discover, Lists, and Title Detail rather than jumping directly to search.
+     */
     fun launchCalendarEntryOnHeatVod(entry: CalendarEntry) {
         if (!HeatVodLauncher.isInstalled(appContext, HeatVodLauncher.HEAT_VOD)) {
             showMessage("Heat is not installed on this device.")
             return
         }
+        showMessage("Preparing ${entry.title} for Heat…")
         viewModelScope.launch {
-            val isShow = entry.mediaType == MediaType.SHOW
-            val year = entry.airDate.take(4).toIntOrNull()
-            val detail = runCatching {
-                api.resolveTraktTitle(entry.title, isShow = isShow, tmdbId = entry.tmdbId, year = year)
-            }.getOrNull()
-            val card = detail?.card ?: EmberCard(
-                key = "${if (isShow) "show" else "movie"}/${if (entry.tmdbId > 0) entry.tmdbId else entry.traktId}",
-                type = if (isShow) "show" else "movie",
-                title = entry.title,
-                year = year,
-                poster = entry.posterUrl ?: entry.backdropUrl,
-                isCam = entry.isCam
-            )
-            val seasonNum = if (isShow) entry.seasonNumber else null
-            val episodeNum = if (isShow) entry.episodeNumber else null
-            val vodTitle = VodTitle(
-                mediaKey = card.key,
-                title = card.title,
-                mediaType = if (isShow) MediaType.SHOW else MediaType.MOVIE,
-                releaseYear = card.year ?: year ?: 0,
-                tmdbId = card.tmdbId.takeIf { it > 0 } ?: entry.tmdbId,
-                vodApps = listOf("Heat VOD"),
-                isCam = card.isCamRelease || entry.isCam
-            )
-            val epSuffix = if (isShow && seasonNum != null && episodeNum != null) {
-                " ${com.example.ember.ui.EpisodeCodeFormatter.format(seasonNum, episodeNum)}"
-            } else ""
-            if (AutopilotController.isServiceEnabled(appContext)) {
-                if (isShow && seasonNum != null && episodeNum != null) {
-                    AutopilotController.startShowEpisodeAutopilot(
-                        target = VodAppTarget.HEAT_VOD,
-                        item = vodTitle,
-                        season = seasonNum,
-                        episode = episodeNum,
-                        episodeTitle = entry.episodeTitle,
-                        autoPlay = session.autoPlayOnLaunch
-                    )
-                } else {
-                    AutopilotController.startMovieAutopilot(
-                        target = VodAppTarget.HEAT_VOD,
-                        item = vodTitle,
-                        autoPlay = session.autoPlayOnLaunch
-                    )
-                }
-                HeatVodLauncher.searchInHeatVod(appContext, card.title) ||
-                    runCatching { appContext.startActivity(HeatVodLauncher.heatVodSplash()) }.isSuccess
-                showMessage("Autopilot launching ${card.title}$epSuffix in Heat…")
-            } else {
-                HeatVodLauncher.searchInHeatVod(appContext, card.title) ||
-                    runCatching { appContext.startActivity(HeatVodLauncher.heatVodSplash()) }.isSuccess
-                val guidance = "Autopilot is OFF — \"${card.title}\" copied. Open Search → Paste → OK$epSuffix."
-                AutopilotController.copyAndShowManualGuidance(appContext, card.title, guidance)
-                showMessage(guidance)
-            }
-            schedulePlaybackTracking(
-                card = card,
-                season = seasonNum,
-                episode = episodeNum,
-                episodeMinutes = entry.runtimeMinutes.takeIf { it > 0 },
-                targetPackage = HeatVodLauncher.HEAT_VOD,
-                episodeTitle = entry.episodeTitle,
-                episodeOverview = entry.overview,
-                episodeAirDate = entry.airDate.takeIf { it.isNotBlank() }
+            val resolved = resolveCalendarEntryForVodLaunch(entry)
+            launchOnHeatVodInternal(
+                card = resolved.card,
+                season = resolved.targetSeason,
+                episode = resolved.targetEpisode,
+                detail = resolved.detail,
+                seasons = resolved.seasons,
+                watchedEpisodes = emptySet(),
+                allowUnverifiedDetailFallback = true
             )
         }
     }
 
     /**
-     * Launches the focused Calendar episode/movie directly on Ultra via the standard one-shot VOD
-     * launch flow (bypassing the Autopilot-OFF blocking prompt while preserving safe fallback guidance
-     * and playback tracking).
+     * Launches the focused Calendar episode/movie directly on Ultra via the unified VOD/Autopilot
+     * launch flow ([executeVodUltraLaunch]), matching Home, Discover, Lists, and Title Detail.
      */
     fun launchCalendarEntryOnVodUltra(entry: CalendarEntry) {
         if (!HeatVodLauncher.isInstalled(appContext, HeatVodLauncher.VOD_ULTRA)) {
             showMessage("Ultra is not installed on this device.")
             return
         }
+        showMessage("Preparing ${entry.title} for Ultra…")
         viewModelScope.launch {
-            val isShow = entry.mediaType == MediaType.SHOW
-            val year = entry.airDate.take(4).toIntOrNull()
-            val detail = runCatching {
-                api.resolveTraktTitle(entry.title, isShow = isShow, tmdbId = entry.tmdbId, year = year)
-            }.getOrNull()
-            val card = detail?.card ?: EmberCard(
-                key = "${if (isShow) "show" else "movie"}/${if (entry.tmdbId > 0) entry.tmdbId else entry.traktId}",
-                type = if (isShow) "show" else "movie",
-                title = entry.title,
-                year = year,
-                poster = entry.posterUrl ?: entry.backdropUrl,
-                isCam = entry.isCam
-            )
+            val resolved = resolveCalendarEntryForVodLaunch(entry)
             val pending = PendingVodUltraLaunch(
-                card = card,
-                season = if (isShow) entry.seasonNumber else null,
-                episode = if (isShow) entry.episodeNumber else null,
-                episodeTitle = entry.episodeTitle.takeIf { it.isNotBlank() },
-                episodeMinutes = entry.runtimeMinutes.takeIf { it > 0 }
+                card = resolved.card,
+                season = resolved.targetSeason?.number,
+                episode = resolved.targetEpisode?.episode,
+                episodeTitle = resolved.targetEpisode?.title?.takeIf { it.isNotBlank() }
+                    ?: entry.episodeTitle.takeIf { it.isNotBlank() },
+                episodeMinutes = resolved.targetEpisode?.minutes
+                    ?: entry.runtimeMinutes.takeIf { it > 0 }
             )
             val autopilotOn = AutopilotController.isServiceEnabled(appContext)
             _uiState.update {
@@ -6281,7 +6337,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                             roomAvailabilityIndex = roomAvailabilityByCompositeKeyFlow.value,
                             index = vseeCatalogIndex,
                             isExemptWindow = isExemptWindow,
-                            preserveUnmatchedWhenSparse = true
+                            preserveUnmatchedWhenSparse = true,
+                            minMatchedThreshold = MetadataRepository.DEFAULT_DISCOVER_LIMIT
                         ).also { gated ->
                             if (crossReferenced.isNotEmpty()) {
                                 com.example.diagnostics.DebugLogBuffer.add(
@@ -6727,7 +6784,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         releaseDate = item.releaseDate.takeIf { it.isNotBlank() } ?: item.card.releaseDate,
                         trailerKey = item.youtubeTrailerKey ?: item.card.trailerKey,
                         imdbId = item.imdbId.takeIf { it.isNotBlank() } ?: item.card.imdbId,
-                        isCam = item.isCam || item.card.isCamRelease
+                        isCam = item.isCam || item.card.isCamRelease,
+                        showStatus = item.showStatus.takeIf { it.isNotBlank() } ?: item.card.showStatus
                     )
                     com.example.data.repository.VSeeBoxCatalogCrossReferencer.crossReferenceCard(
                         card = base,
@@ -10725,44 +10783,70 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isCuratedLoadingMore = true) }
         viewModelScope.launch {
             try {
-                val existingAtStart = _uiState.value.discoverItems.map { it.card.key }.toHashSet()
-                val pageResult = runCatching {
-                    metadataRepo.fetchCuratedTmdbSupplementPaged(
-                        category = category,
-                        mediaType = mediaType,
-                        query = query,
-                        filters = filters,
-                        hideCam = filters.hideCam,
-                        startPage = startPage,
-                        limit = safeIncrement,
-                        todayIso = WatchProgressRepository.todayIsoDate(),
-                        existingKeys = existingAtStart
-                    )
-                }.getOrDefault(
-                    com.example.data.repository.CuratedTmdbPageResult(
-                        items = emptyList(),
-                        nextPage = startPage,
-                        hasMore = false
-                    )
-                )
-
-                val englishOnly = metadataRepo.filterEnglishAudioItems(
-                    items = pageResult.items,
-                    caller = "loadMoreCuratedDiscover(${category.name},media=$mediaType,p=$startPage)"
-                )
+                val todayIso = WatchProgressRepository.todayIsoDate()
                 val kidsActive = _uiState.value.isKidsModeActive
-                val filtered = if (kidsActive) {
-                    englishOnly.filter { item ->
-                        KidsContentFilter.isAllowedForKids(
-                            certification = item.mpaaRating,
-                            genres = item.card.genres
+                val existingAtStart = _uiState.value.discoverItems.map { it.card.key }.toHashSet()
+                val accumulated = LinkedHashMap<String, CuratedDiscoverItem>()
+                var pageCursor = startPage
+                var lastHasMore = true
+                var pass = 0
+                while (pass < 3 && accumulated.size < safeIncrement && lastHasMore) {
+                    val remaining = (safeIncrement - accumulated.size).coerceAtLeast(1)
+                    val pageResult = runCatching {
+                        metadataRepo.fetchCuratedTmdbSupplementPaged(
+                            category = category,
+                            mediaType = mediaType,
+                            query = query,
+                            filters = filters,
+                            hideCam = filters.hideCam,
+                            startPage = pageCursor,
+                            limit = remaining,
+                            todayIso = todayIso,
+                            existingKeys = existingAtStart + accumulated.keys
                         )
+                    }.getOrDefault(
+                        com.example.data.repository.CuratedTmdbPageResult(
+                            items = emptyList(),
+                            nextPage = pageCursor,
+                            hasMore = false
+                        )
+                    )
+                    val englishOnly = metadataRepo.filterEnglishAudioItems(
+                        items = pageResult.items,
+                        caller = "loadMoreCuratedDiscover(${category.name},media=$mediaType,p=$pageCursor)"
+                    )
+                    val comingSoonSafe = if (category == DiscoverCategory.COMING_SOON) {
+                        VSeeBoxCatalogCrossReferencer.filterComingSoonItems(
+                            items = englishOnly,
+                            index = null,
+                            todayIso = todayIso
+                        )
+                    } else {
+                        englishOnly
                     }
-                } else {
-                    englishOnly
+                    val filtered = if (kidsActive) {
+                        comingSoonSafe.filter { item ->
+                            KidsContentFilter.isAllowedForKids(
+                                certification = item.mpaaRating,
+                                genres = item.card.genres
+                            )
+                        }
+                    } else {
+                        comingSoonSafe
+                    }
+                    filtered.forEach { item ->
+                        if (item.card.key !in existingAtStart && accumulated.size < safeIncrement) {
+                            accumulated.putIfAbsent(item.card.key, item)
+                        }
+                    }
+                    lastHasMore = pageResult.hasMore && pageResult.nextPage > pageCursor
+                    pageCursor = pageResult.nextPage
+                    pass += 1
+                    if (pageResult.items.isEmpty()) break
                 }
-                val withMilestones = mergeRoomMilestones(filtered)
-                curatedNextPageByKey[cacheKey] = pageResult.nextPage
+
+                val withMilestones = mergeRoomMilestones(accumulated.values.toList())
+                curatedNextPageByKey[cacheKey] = pageCursor
 
                 var appendedItems: List<CuratedDiscoverItem> = emptyList()
                 _uiState.update { cur ->
@@ -10778,7 +10862,7 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                         discoverCategoryCache[cacheKey] = updatedDiscover
                         cur.copy(
                             discoverItems = updatedDiscover,
-                            curatedHasMore = pageResult.hasMore && uniqueToAppend.isNotEmpty(),
+                            curatedHasMore = lastHasMore && uniqueToAppend.isNotEmpty(),
                             isCuratedLoadingMore = false
                         )
                     }
@@ -11158,7 +11242,10 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
             index = null,
             roomAvailabilityKeys = roomAvailabilityByCompositeKeyFlow.value.keys,
             isExemptWindow = false,
-            preserveUnmatchedWhenSparse = true
+            preserveUnmatchedWhenSparse = true,
+            minMatchedThreshold = joinedCards.size.coerceAtLeast(
+                com.example.data.repository.CatalogPaginationManager.DEFAULT_INITIAL_SIZE
+            )
         )
         if (vodGatedCards.isNotEmpty()) {
             builtinRailCardsFlow.update { it + (HomeRailConfigItem.BUILTIN_FULL_CATALOG to vodGatedCards) }
@@ -11522,7 +11609,8 @@ class EmberViewModel(application: Application) : AndroidViewModel(application) {
                     index = localVodIndex,
                     category = category,
                     isExemptWindow = isVodGateExempt,
-                    preserveUnmatchedWhenSparse = true
+                    preserveUnmatchedWhenSparse = true,
+                    minMatchedThreshold = MetadataRepository.DEFAULT_DISCOVER_LIMIT
                 )
                 com.example.diagnostics.DebugLogBuffer.add(
                     "CURATED_AUDIT",

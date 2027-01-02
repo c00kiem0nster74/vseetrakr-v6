@@ -40,7 +40,8 @@ data class EmberCard(
     val networks: List<String> = emptyList(),
     @SerialName("tmdb_rating") val tmdbRating: Double? = null,
     @SerialName("trakt_rating") val traktRating: Double? = null,
-    val rated: String? = null
+    val rated: String? = null,
+    @SerialName("show_status") val showStatus: String? = null
 ) {
     /** "movie" or "show". */
     val kind: String get() = key.substringBefore('/')

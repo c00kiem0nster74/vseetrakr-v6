@@ -79,13 +79,14 @@ class GlobalMediaTypeAndWatchedRulesRobolectricTest {
             }
         }
 
-        composeRule.onNodeWithTag("filter_pill_shows").assertIsDisplayed()
-        composeRule.onNodeWithTag("filter_pill_movies").assertIsDisplayed()
-        composeRule.onNodeWithTag("filter_pill_all").assertDoesNotExist()
+        composeRule.onNodeWithTag("basic_filter_pills").assertIsDisplayed()
+        composeRule.onNodeWithTag("filter_pill_shows", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("filter_pill_movies", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("filter_pill_all", useUnmergedTree = true).assertDoesNotExist()
 
-        composeRule.onNodeWithTag("filter_pill_movies").performClick()
+        composeRule.onNodeWithTag("basic_filter_pills").performClick()
         assertEquals("movie", selectedPill)
-        composeRule.onNodeWithTag("filter_pill_shows").performClick()
+        composeRule.onNodeWithTag("basic_filter_pills").performClick()
         assertEquals("show", selectedPill)
     }
 
@@ -156,9 +157,10 @@ class GlobalMediaTypeAndWatchedRulesRobolectricTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("calendar_media_shows").assertIsDisplayed()
-        composeRule.onNodeWithTag("calendar_media_movies").assertIsDisplayed()
-        composeRule.onNodeWithTag("calendar_media_all").assertDoesNotExist()
+        composeRule.onNodeWithTag("calendar_media_toggle").assertIsDisplayed()
+        composeRule.onNodeWithTag("calendar_media_shows", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("calendar_media_movies", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("calendar_media_all", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test

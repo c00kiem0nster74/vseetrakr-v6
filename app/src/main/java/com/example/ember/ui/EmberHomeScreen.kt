@@ -1075,12 +1075,13 @@ fun EmberHomeScreen(
                                 ),
                                 isInWatchlist = mediaKey in watchlistKeys || item.card.key in watchlistKeys,
                                 nextEpisodeLabel = nextEp,
-                                episodeName = item.episodeTitle.trim().takeIf { it.isNotBlank() }
-                                    ?: item.subtitle?.trim()?.takeUnless {
-                                        it.isBlank() ||
-                                            it.equals("Continue Watching", ignoreCase = true) ||
-                                            it.equals("Resume Movie", ignoreCase = true)
-                                    },
+                                episodeName = HomeEpisodeFormatHelper.resolveEpisodeTitleForShowCard(
+                                    card = item.card,
+                                    continueWatchingItem = item,
+                                    nextEpisodeLabel = nextEp,
+                                    calendarEntries = state.traktCalendar,
+                                    focusedHero = state.focusedHomeHero
+                                ),
                                 isCaughtUp = isCaughtUp,
                                 keyEpisodeBadge = HomeKeyEpisodeBadgeResolver.resolveForCard(
                                     card = item.card,
@@ -1099,6 +1100,8 @@ fun EmberHomeScreen(
                         state.unwatchedEpisodeCounts,
                         state.movieProgressMap,
                         state.showWatchedMap,
+                        state.traktCalendar,
+                        state.focusedHomeHero,
                         watchedKeys,
                         watchlistKeys,
                         keyEpisodeMilestoneLookup
@@ -1107,6 +1110,7 @@ fun EmberHomeScreen(
                         else currentTab.cards.mapIndexed { idx, card ->
                             val mediaKey = card.toProgressMediaKey()
                             val matchedCw = continueWatchingByCardKey[card.key]
+                                ?: state.continueWatchingItems.firstOrNull { it.card.toProgressMediaKey() == mediaKey }
                             val isCardWatched = mediaKey in watchedKeys || card.key in watchedKeys
                             val nextEp = HomeEpisodeFormatHelper.resolveNextEpisodeForShowCard(
                                 card = card,
@@ -1135,7 +1139,13 @@ fun EmberHomeScreen(
                                 isWatched = isCardWatched,
                                 isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys,
                                 nextEpisodeLabel = nextEp,
-                                episodeName = matchedCw?.episodeTitle?.trim()?.takeIf { it.isNotBlank() },
+                                episodeName = HomeEpisodeFormatHelper.resolveEpisodeTitleForShowCard(
+                                    card = card,
+                                    continueWatchingItem = matchedCw,
+                                    nextEpisodeLabel = nextEp,
+                                    calendarEntries = state.traktCalendar,
+                                    focusedHero = state.focusedHomeHero
+                                ),
                                 isCaughtUp = isCaughtUp,
                                 keyEpisodeBadge = HomeKeyEpisodeBadgeResolver.resolveForCard(
                                     card = card,
@@ -1164,26 +1174,47 @@ fun EmberHomeScreen(
                         }
                     }
                     val isLoadingMoreActive = state.isFullCatalogLoadingMore || state.isCatalogLoading
-                    LaunchedEffect(pendingPostLoadFocusIndex, displayedItemKeys.size, isLoadingMoreActive) {
+                    var awaitingAsyncLoadStart by remember(currentTab.key, activeMediaTypeKey) {
+                        mutableStateOf(false)
+                    }
+                    LaunchedEffect(isLoadingMoreActive) {
+                        if (isLoadingMoreActive) {
+                            awaitingAsyncLoadStart = false
+                        }
+                    }
+                    LaunchedEffect(
+                        pendingPostLoadFocusIndex,
+                        displayedItemKeys.size,
+                        isLoadingMoreActive,
+                        awaitingAsyncLoadStart
+                    ) {
                         val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
                         if (targetIndex < 0) {
+                            awaitingAsyncLoadStart = false
                             pendingPostLoadFocusIndex = null
                             return@LaunchedEffect
                         }
                         if (targetIndex >= displayedItemKeys.size) {
-                            if (!isLoadingMoreActive) {
-                                val fallbackIdx = displayedItemKeys.lastIndex
-                                if (fallbackIdx >= 0) {
-                                    requestAttachedFocusForKey(
-                                        key = displayedItemKeys[fallbackIdx],
-                                        requesters = cardFocusRequesters,
-                                        maxFrames = 6
-                                    )
-                                }
-                                pendingPostLoadFocusIndex = null
+                            if (isLoadingMoreActive) {
+                                return@LaunchedEffect
                             }
+                            if (awaitingAsyncLoadStart) {
+                                kotlinx.coroutines.delay(350L)
+                                awaitingAsyncLoadStart = false
+                                return@LaunchedEffect
+                            }
+                            val fallbackIdx = displayedItemKeys.lastIndex
+                            if (fallbackIdx >= 0) {
+                                requestAttachedFocusForKey(
+                                    key = displayedItemKeys[fallbackIdx],
+                                    requesters = cardFocusRequesters,
+                                    maxFrames = 8
+                                )
+                            }
+                            pendingPostLoadFocusIndex = null
                             return@LaunchedEffect
                         }
+                        awaitingAsyncLoadStart = false
                         val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
                         val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
                         runCatching { gridState.scrollToItem(rowStart) }
@@ -1196,14 +1227,14 @@ fun EmberHomeScreen(
                         val focused = requestAttachedFocusForKey(
                             key = targetKey,
                             requesters = cardFocusRequesters,
-                            maxFrames = 10
+                            maxFrames = 12
                         )
                         if (!focused) {
                             runCatching { gridState.scrollToItem(targetIndex) }
                             requestAttachedFocusForKey(
                                 key = targetKey,
                                 requesters = cardFocusRequesters,
-                                maxFrames = 8
+                                maxFrames = 10
                             )
                         }
                         pendingPostLoadFocusIndex = null
@@ -1394,6 +1425,7 @@ fun EmberHomeScreen(
                                         onLoadMore = {
                                             pinnedKeysAfterLoadMore = displayedTabCards.map { it.card.key }
                                             pendingPostLoadFocusIndex = displayedTabCards.size
+                                            awaitingAsyncLoadStart = true
                                             if (onLoadMoreFullCatalogWithCount != null) {
                                                 onLoadMoreFullCatalogWithCount(stepCount)
                                             } else {
@@ -1421,6 +1453,7 @@ fun EmberHomeScreen(
                                         onLoadMore = {
                                             pinnedKeysAfterLoadMore = displayedTabCards.map { it.card.key }
                                             pendingPostLoadFocusIndex = displayedTabCards.size
+                                            awaitingAsyncLoadStart = true
                                             onLoadMore()
                                         },
                                         testTag = "load_more_button"

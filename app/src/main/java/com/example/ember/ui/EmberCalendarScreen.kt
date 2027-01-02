@@ -84,6 +84,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -2025,28 +2026,50 @@ private fun CalendarControlStrip(
                     // Center/Right single-row balanced controls (bounded cleanly inside viewport)
                     val isMoviesMode = mediaType.equals("movies", ignoreCase = true) ||
                         mediaType.equals("movie", ignoreCase = true)
+                    val mediaToggleInteraction = remember { MutableInteractionSource() }
+                    val mediaToggleFocused by mediaToggleInteraction.collectIsFocusedAsState()
+                    val mediaToggleShape = RoundedCornerShape(9.dp)
                     Surface(
+                        onClick = { onSelectMediaType(if (isMoviesMode) "shows" else "movies") },
+                        interactionSource = mediaToggleInteraction,
                         color = CalendarToolbarInactiveFill,
-                        shape = RoundedCornerShape(9.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                        shape = mediaToggleShape,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (mediaToggleFocused) {
+                                Color.Transparent
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .tvFocusBorderOverlay(
+                                focused = mediaToggleFocused,
+                                shape = mediaToggleShape,
+                                focusScale = 1.0f
+                            )
+                            .semantics {
+                                contentDescription = if (isMoviesMode) {
+                                    "Movies selected. Activate to switch to Shows."
+                                } else {
+                                    "Shows selected. Activate to switch to Movies."
+                                }
+                            }
+                            .testTag("calendar_media_toggle")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CalendarIconOnlyMediaSegmentButton(
+                            CalendarIconOnlyMediaSegmentIndicator(
                                 iconToken = StyleKitIconToken.TV_SHOW,
-                                contentDescription = "Shows",
                                 selected = !isMoviesMode,
-                                onClick = { onSelectMediaType("shows") },
                                 tag = "calendar_media_shows"
                             )
-                            CalendarIconOnlyMediaSegmentButton(
+                            CalendarIconOnlyMediaSegmentIndicator(
                                 iconToken = StyleKitIconToken.MOVIE,
-                                contentDescription = "Movies",
                                 selected = isMoviesMode,
-                                onClick = { onSelectMediaType("movies") },
                                 tag = "calendar_media_movies"
                             )
                         }
@@ -2290,46 +2313,23 @@ private fun CalendarViewDropdownChip(
 }
 
 @Composable
-private fun CalendarIconOnlyMediaSegmentButton(
+private fun CalendarIconOnlyMediaSegmentIndicator(
     iconToken: StyleKitIconToken,
-    contentDescription: String,
     selected: Boolean,
-    onClick: () -> Unit,
     tag: String
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val focused by interactionSource.collectIsFocusedAsState()
     val segmentShape = RoundedCornerShape(7.dp)
-    val bgColor = when {
-        selected -> CalendarToolbarActiveFill
-        focused -> TraktViolet.copy(alpha = 0.16f)
-        else -> Color.Transparent
-    }
-    val fgColor = when {
-        selected -> Color.White
-        focused -> MaterialTheme.colorScheme.onSurface
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val bgColor = if (selected) CalendarToolbarActiveFill else Color.Transparent
+    val fgColor = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
-        onClick = onClick,
-        interactionSource = interactionSource,
         shape = segmentShape,
         color = bgColor,
         border = BorderStroke(
             width = 1.dp,
-            color = when {
-                focused -> Color.Transparent
-                selected -> CalendarToolbarActiveBorder
-                else -> Color.Transparent
-            }
+            color = if (selected) CalendarToolbarActiveBorder else Color.Transparent
         ),
         modifier = Modifier
             .size(28.dp)
-            .tvFocusBorderOverlay(
-                focused = focused,
-                shape = segmentShape,
-                focusScale = 1.0f
-            )
             .testTag(tag)
     ) {
         Box(
@@ -2338,9 +2338,9 @@ private fun CalendarIconOnlyMediaSegmentButton(
         ) {
             StyleKitIcon(
                 token = iconToken,
-                contentDescription = contentDescription,
+                contentDescription = null,
                 tint = fgColor,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
     }

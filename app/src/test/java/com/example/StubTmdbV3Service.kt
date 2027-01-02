@@ -98,6 +98,7 @@ open class StubTmdbV3Service : TmdbV3Service {
         watchRegion: String?,
         withWatchMonetizationTypes: String?,
         withOriginalLanguage: String?,
+        withStatus: String?,
         includeAdult: Boolean,
         page: Int
     ): TmdbSearchResponseDto = TmdbSearchResponseDto()

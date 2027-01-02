@@ -256,6 +256,66 @@ internal object HomeEpisodeFormatHelper {
         return null
     }
 
+    private val leadingEpCodePrefixRegex =
+        Regex("^S\\d{1,2}\\s*[:·\\-xE]?\\s*E?\\d{1,3}\\s*(?:[·•\\-–—:]\\s*)?", RegexOption.IGNORE_CASE)
+
+    fun parseSeasonEpisode(label: String?): Pair<Int, Int>? {
+        val clean = label?.trim().orEmpty()
+        if (clean.isBlank()) return null
+        val match = epCodeRegex.find(clean) ?: return null
+        val s = match.groupValues.getOrNull(1)?.toIntOrNull() ?: return null
+        val e = match.groupValues.getOrNull(2)?.toIntOrNull() ?: return null
+        return if (s >= 0 && e > 0) s to e else null
+    }
+
+    fun cleanEpisodeTitle(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank()) return null
+        val stripped = trimmed.replace(leadingEpCodePrefixRegex, "").trim()
+        if (stripped.isBlank()) return null
+        val lower = stripped.lowercase(Locale.US)
+        if (lower == "continue watching" || lower == "resume movie" || lower == "up next" || lower == "caught up") {
+            return null
+        }
+        return stripped
+    }
+
+    fun resolveEpisodeTitleForShowCard(
+        card: EmberCard,
+        continueWatchingItem: ContinueWatchingRailItem?,
+        nextEpisodeLabel: String?,
+        calendarEntries: List<com.example.model.CalendarEntry> = emptyList(),
+        focusedHero: FocusedMediaHeroUiModel? = null
+    ): String? {
+        if (!card.isShow) return null
+        cleanEpisodeTitle(continueWatchingItem?.episodeTitle)?.let { return it }
+        cleanEpisodeTitle(continueWatchingItem?.subtitle)?.let { return it }
+
+        val targetPair = parseSeasonEpisode(nextEpisodeLabel)
+            ?: if (continueWatchingItem?.seasonNumber != null && continueWatchingItem.episodeNumber != null) {
+                continueWatchingItem.seasonNumber to continueWatchingItem.episodeNumber
+            } else null
+
+        if (calendarEntries.isNotEmpty()) {
+            val matchingEntry = calendarEntries.firstOrNull { entry ->
+                entry.mediaType == com.example.model.MediaType.SHOW &&
+                    ((card.tmdbId > 0 && entry.tmdbId == card.tmdbId) ||
+                        entry.title.equals(card.title, ignoreCase = true)) &&
+                    (targetPair == null ||
+                        (entry.seasonNumber == targetPair.first && entry.episodeNumber == targetPair.second))
+            }
+            cleanEpisodeTitle(matchingEntry?.episodeTitle)?.let { return it }
+        }
+
+        if (focusedHero != null && focusedHero.cardKey == card.key) {
+            val heroPair = parseSeasonEpisode(focusedHero.episodeCode)
+            if (targetPair == null || heroPair == null || heroPair == targetPair) {
+                cleanEpisodeTitle(focusedHero.episodeName)?.let { return it }
+            }
+        }
+        return null
+    }
+
     fun resolveShowCaughtUp(
         card: EmberCard,
         nextEpisodeLabel: String?,
@@ -516,15 +576,17 @@ internal fun HomeSplitHeroPanel(
                         .fillMaxWidth()
                         .testTag(if (isMovieHero) "hero_movie_metadata_row" else "hero_show_metadata_row")
                 ) {
-                    // Row 2: Genre data on the left, followed by SERVICE (TV) or IN THEATRES (Movies) on the same row
-                    if (hasRow2Content) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("hero_genre_service_row"),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                    // Row 2: Genre data on the left, followed by SERVICE (TV) or IN THEATRES (Movies) on the same row.
+                    // Always reserve fixed minimum height so vertical spacing never shifts when metadata is missing.
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = TrakrStyle.MetadataChipHeight)
+                            .testTag("hero_genre_service_row"),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hasRow2Content) {
                             if (genreSummary.isNotBlank()) {
                                 Text(
                                     text = genreSummary,
@@ -551,26 +613,32 @@ internal fun HomeSplitHeroPanel(
                                 )
                             }
                         }
-
-                        // Row 3: Fixed 10.dp vertical spacer
-                        Spacer(
-                            modifier = Modifier
-                                .height(10.dp)
-                                .testTag("hero_top_spacer")
-                        )
                     }
+
+                    // Row 3: Fixed 10.dp vertical spacer (always preserved for consistent layout rhythm)
+                    Spacer(
+                        modifier = Modifier
+                            .height(10.dp)
+                            .testTag("hero_top_spacer")
+                    )
 
                     // Row 4:
                     // - TV Shows: MPAA, Season Count, release range ("2020 - 2023" or "2019 - ?"), Status
                     // - Movies: MPAA, Release Year, Run Time, Watched badge (when applicable)
-                    if (hasRow4Chips) {
-                        FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("hero_metadata_row_1"),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
+                    // Always reserve fixed minimum height via Box wrapper (FlowRow collapses to 0dp when childless).
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = TrakrStyle.MetadataChipHeight)
+                            .testTag("hero_metadata_row_1"),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (hasRow4Chips) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                             if (cleanMpaa.isNotBlank()) {
                                 HomeCompactMetaBadge(
                                     text = cleanMpaa,
@@ -634,22 +702,27 @@ internal fun HomeSplitHeroPanel(
                                     )
                                 }
                             }
+                            }
                         }
                     }
 
-                    if (hasRow4Chips && hasRow5Ratings) {
-                        Spacer(modifier = Modifier.height(5.dp))
-                    }
+                    Spacer(modifier = Modifier.height(5.dp))
 
-                    // Row 5: IMDb rating, RT rating, Meta Score, and My Rating (stacked directly beneath Row 4)
-                    if (hasRow5Ratings) {
-                        FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("hero_metadata_row_2"),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
+                    // Row 5: IMDb rating, RT rating, Meta Score, and My Rating
+                    // Always reserve fixed minimum height via Box wrapper so missing ratings keep a blank row.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = TrakrStyle.MetadataChipHeight)
+                            .testTag("hero_metadata_row_2"),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (hasRow5Ratings) {
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
                             if (cleanImdb.isNotBlank()) {
                                 com.example.ui.theme.TrakrImdbRatingChip(
                                     rating = cleanImdb,
@@ -701,6 +774,7 @@ internal fun HomeSplitHeroPanel(
                                     fontWeight = FontWeight.Bold,
                                     testTag = "hero_personal_rating"
                                 )
+                            }
                             }
                         }
                     }
@@ -1076,7 +1150,13 @@ internal fun HomeSplitControlsPanel(
     searchPlaceholder: String = "Search shows and movies",
     searchVoicePrompt: String = "Say a movie or TV show title",
     filterButtonFocusRequester: AttachedFocusRequester? = null,
-    hasUnsortedAppendedItems: Boolean = false
+    hasUnsortedAppendedItems: Boolean = false,
+    searchBarInputRequester: AttachedFocusRequester = rememberAttachedFocusRequester(),
+    onSearchEditingChanged: ((Boolean) -> Unit)? = null,
+    searchBarTestTag: String = "home_search_icon_button",
+    searchInputTestTag: String = "ember_search_input",
+    searchClearTestTag: String = "ember_search_clear_button",
+    searchMicTestTag: String = "ember_voice_search_button"
 ) {
     val activeFilterCount = filters.activeFilterCount.coerceAtLeast(0)
     var showClearFiltersDialog by remember { mutableStateOf(false) }
@@ -1087,7 +1167,6 @@ internal fun HomeSplitControlsPanel(
 
     val fallbackFilterRequester = rememberAttachedFocusRequester()
     val filterButtonRequester = filterButtonFocusRequester ?: fallbackFilterRequester
-    val searchBarInputRequester = rememberAttachedFocusRequester()
     var isSearchBarFocusPinned by remember { mutableStateOf(false) }
     var isSearchBarEditing by remember { mutableStateOf(false) }
     val hasWatchlistTrigger = watchlistDropdownOptions.isNotEmpty() ||
@@ -1144,7 +1223,7 @@ internal fun HomeSplitControlsPanel(
                         .height(TrakrStyle.TopBarControlHeight)
                         .testTag("home_controls_row_1"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
                 ) {
                     // Media toggle strictly limited to [Shows | Movies] (never "All")
                     // Attach activeEntryLeaf to the Shows pill for deterministic Sidebar -> Main Pane focus.
@@ -1324,14 +1403,17 @@ internal fun HomeSplitControlsPanel(
                     onClearWhenEmpty = {
                         if (filters.advancedFilterCount > 0) onResetFilters()
                     },
-                    barTestTag = "home_search_icon_button",
-                    inputTestTag = "ember_search_input",
-                    clearTestTag = "ember_search_clear_button",
-                    micTestTag = "ember_voice_search_button",
+                    barTestTag = searchBarTestTag,
+                    inputTestTag = searchInputTestTag,
+                    clearTestTag = searchClearTestTag,
+                    micTestTag = searchMicTestTag,
                     idleFocusRequester = searchBarIdleRequester,
                     inputFocusRequester = searchBarInputRequester,
                     onSearchFocusHoldChanged = { pinned -> isSearchBarFocusPinned = pinned },
-                    onEditingStateChanged = { editing -> isSearchBarEditing = editing },
+                    onEditingStateChanged = { editing ->
+                        isSearchBarEditing = editing
+                        onSearchEditingChanged?.invoke(editing)
+                    },
                     upFocusTarget = {
                         if (hasWatchlistTrigger) {
                             watchlistDropdownFocusRequester
@@ -1485,10 +1567,12 @@ internal fun HomeFullWidthSearchBar(
             repeat(4) {
                 withFrameNanos { }
                 if (!focused && inputFocusRequester.isAttached) {
-                    focused = inputFocusRequester.safeRequestFocus()
+                    focused = runCatching { inputFocusRequester.safeRequestFocus() }.getOrDefault(false)
                 }
             }
-            showTvKeyboardExplicitly()
+            if (isEditing) {
+                runCatching { showTvKeyboardExplicitly() }
+            }
             withFrameNanos { }
             if (!pendingRestoreIdleFocus) {
                 onSearchFocusHoldChanged?.invoke(false)
@@ -1502,7 +1586,7 @@ internal fun HomeFullWidthSearchBar(
             repeat(4) {
                 withFrameNanos { }
                 if (!restored && idleFocusRequester.isAttached) {
-                    restored = idleFocusRequester.safeRequestFocus()
+                    restored = runCatching { idleFocusRequester.safeRequestFocus() }.getOrDefault(false)
                 }
             }
             pendingRestoreIdleFocus = false
@@ -1548,11 +1632,26 @@ internal fun HomeFullWidthSearchBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val searchIconInteraction = remember { MutableInteractionSource() }
                 Icon(
                     imageVector = TrakrIcons.Search,
                     contentDescription = null,
                     tint = if (isFieldFocused) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier
+                        .size(16.dp)
+                        .then(
+                            if (!isEditing) {
+                                Modifier
+                                    .focusProperties { canFocus = false }
+                                    .clickable(
+                                        interactionSource = searchIconInteraction,
+                                        indication = null,
+                                        onClick = { beginEditing() }
+                                    )
+                            } else {
+                                Modifier
+                            }
+                        )
                 )
 
                 if (!isEditing) {

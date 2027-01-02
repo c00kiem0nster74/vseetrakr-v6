@@ -5,6 +5,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -717,54 +718,83 @@ fun detectLazyGridColumns(
 
 /**
  * Universal D-pad focusable "Load More" chip rendered at the bottom of subset-loaded lists.
+ * Always keeps its focusable [OutlinedButton] mounted while [isLoading] is true so Android TV
+ * D-pad focus never escapes back to the sidebar during async pagination.
+ * Renders 2 rows without any "+N" count: Row 1 = "Load More", Row 2 = loaded title count.
  */
 @Composable
 fun TvLoadMoreChipFooter(
     loadedCount: Int,
     totalCount: Int? = null,
     isLoading: Boolean = false,
-    incrementCount: Int = 50,
+    @Suppress("UNUSED_PARAMETER") incrementCount: Int = 30,
     onLoadMore: () -> Unit,
     testTag: String = "load_more_button",
     loadingTestTag: String = "${testTag}_loading",
     modifier: Modifier = Modifier
 ) {
     val chipShape = RoundedCornerShape(24.dp)
+    val countLabel = if (totalCount != null && totalCount > loadedCount) {
+        "$loadedCount of $totalCount"
+    } else {
+        "$loadedCount loaded"
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .size(26.dp)
-                    .testTag(loadingTestTag)
-            )
-        } else {
-            OutlinedButton(
-                onClick = onLoadMore,
-                shape = chipShape,
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .tvSelectionOutline(shape = chipShape, focusScale = 1.0f)
-                    .testTag(testTag)
+        OutlinedButton(
+            onClick = { if (!isLoading) onLoadMore() },
+            shape = chipShape,
+            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 6.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .tvSelectionOutline(shape = chipShape, focusScale = 1.0f)
+                .testTag(testTag)
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                val effectiveStep = if (totalCount != null && totalCount > loadedCount) {
-                    incrementCount.coerceAtMost(totalCount - loadedCount).coerceAtLeast(1)
+                if (isLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .testTag(loadingTestTag)
+                        )
+                        Text(
+                            text = "Loading…",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("${testTag}_title")
+                        )
+                    }
                 } else {
-                    incrementCount.coerceAtLeast(1)
-                }
-                val label = if (totalCount != null && totalCount > loadedCount) {
-                    "Load More +$effectiveStep ($loadedCount of $totalCount)"
-                } else {
-                    "Load More +$effectiveStep ($loadedCount loaded)"
+                    Text(
+                        text = "Load More",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.testTag("${testTag}_title")
+                    )
                 }
                 Text(
-                    text = label,
+                    text = countLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    modifier = Modifier.testTag("${testTag}_count")
                 )
             }
         }

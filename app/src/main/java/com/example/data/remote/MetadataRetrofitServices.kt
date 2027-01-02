@@ -455,6 +455,7 @@ interface TmdbV3Service {
         @Query("watch_region") watchRegion: String? = null,
         @Query("with_watch_monetization_types") withWatchMonetizationTypes: String? = null,
         @Query("with_original_language") withOriginalLanguage: String? = null,
+        @Query("with_status") withStatus: String? = null,
         @Query("include_adult") includeAdult: Boolean = false,
         @Query("page") page: Int = 1
     ): TmdbSearchResponseDto

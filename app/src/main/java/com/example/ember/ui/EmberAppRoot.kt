@@ -1122,8 +1122,8 @@ private fun EmberScreenHost(
             EmberWatchlistsSplitScreen(
                 state = state,
                 onSelectUserList = viewModel::selectUnifiedWatchlist,
-                onQueryChange = viewModel::updateQuery,
-                onSubmitSearch = viewModel::submitSearch,
+                onQueryChange = viewModel::updateListsQuery,
+                onSubmitSearch = viewModel::submitListsSearch,
                 onUpdateFilters = viewModel::updateFilters,
                 onResetFilters = viewModel::resetFilters,
                 onRefresh = {

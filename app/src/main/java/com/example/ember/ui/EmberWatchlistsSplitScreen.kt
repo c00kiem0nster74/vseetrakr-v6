@@ -241,6 +241,8 @@ fun EmberWatchlistsSplitScreen(
     val filterButtonFocusRequester = rememberAttachedFocusRequester()
     var wasFiltersDrawerOpen by remember { mutableStateOf(state.showTraktFiltersDrawer) }
     var recentLongPressGuard by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var isListsSearchEditing by remember { mutableStateOf(false) }
+    val activeListsQuery = state.listsQuery
 
     val activeMediaTypeKey = if (
         state.activeMediaType == com.example.model.MediaType.MOVIE ||
@@ -321,20 +323,20 @@ fun EmberWatchlistsSplitScreen(
         enabledUserLists.firstOrNull { it.id == selectedUserListId } ?: enabledUserLists.firstOrNull()
     }
 
-    var visibleItemCap by remember(activeUserList?.id, activeMediaTypeKey, state.query, scopedFilters) {
+    var visibleItemCap by remember(activeUserList?.id, activeMediaTypeKey, activeListsQuery, scopedFilters) {
         mutableIntStateOf(com.example.data.repository.CatalogPaginationManager.DEFAULT_INITIAL_SIZE)
     }
-    var pendingPostLoadFocusIndex by remember(activeUserList?.id, activeMediaTypeKey, state.query, scopedFilters) {
+    var pendingPostLoadFocusIndex by remember(activeUserList?.id, activeMediaTypeKey, activeListsQuery, scopedFilters) {
         mutableStateOf<Int?>(null)
     }
-    var pinnedKeysAfterLoadMore by remember(activeUserList?.id, activeMediaTypeKey, state.query, scopedFilters) {
+    var pinnedKeysAfterLoadMore by remember(activeUserList?.id, activeMediaTypeKey, activeListsQuery, scopedFilters) {
         mutableStateOf<List<String>>(emptyList())
     }
     val hasUnsortedAppendedItems = pinnedKeysAfterLoadMore.isNotEmpty()
 
     val filteredCards = remember(
         activeUserList,
-        state.query,
+        activeListsQuery,
         scopedFilters,
         watchedKeys,
         watchlistKeys,
@@ -348,7 +350,7 @@ fun EmberWatchlistsSplitScreen(
             val shouldApplySort = pinnedKeysAfterLoadMore.isEmpty()
             val filtered = EmberCardFilterEngine.filterAndSort(
                 cards = rawCards,
-                query = state.query,
+                query = activeListsQuery,
                 filters = scopedFilters,
                 watchedKeys = watchedKeys,
                 watchlistedKeys = watchlistKeys,
@@ -385,14 +387,15 @@ fun EmberWatchlistsSplitScreen(
     }
 
     val watchlistDropdownFocusRequester = remember { FocusRequester() }
-    val searchBarIdleRequester = rememberAttachedFocusRequester()
+    val listsSearchBarIdleRequester = rememberAttachedFocusRequester()
+    val listsSearchBarInputRequester = rememberAttachedFocusRequester()
     val cardFocusRequesters = remember { mutableMapOf<String, AttachedFocusRequester>() }
     var lastOpenedCardIndex by rememberSaveable { mutableIntStateOf(-1) }
 
     val activeCardKeys = remember(filteredCards) { filteredCards.map { it.key }.toSet() }
     val firstCard = filteredCards.firstOrNull()
 
-    LaunchedEffect(activeUserList?.id, scopedFilters, state.query) {
+    LaunchedEffect(activeUserList?.id, scopedFilters, activeListsQuery) {
         if (activeReturnTarget == null) {
             runCatching { gridState.scrollToItem(0) }
         }
@@ -459,8 +462,10 @@ fun EmberWatchlistsSplitScreen(
         }
     }
 
-    // Restore return focus to the previously opened/long-pressed card (or next visible card if removed)
-    LaunchedEffect(activeReturnTarget?.token, filteredCards.size) {
+    // Restore return focus to the previously opened/long-pressed card (or next visible card if removed).
+    // Never steal focus while Lists search is actively expanded/editing.
+    LaunchedEffect(activeReturnTarget?.token, filteredCards.size, isListsSearchEditing) {
+        if (isListsSearchEditing) return@LaunchedEffect
         val target = activeReturnTarget ?: return@LaunchedEffect
         val keys = filteredCards.map { it.key }
         if (keys.isEmpty()) {
@@ -505,7 +510,8 @@ fun EmberWatchlistsSplitScreen(
 
     // Async removal guard: if a long-press OK action removes/hides the selected card shortly after
     // closing the menu, restore focus cleanly to the next visible poster (or safe fallback if empty).
-    LaunchedEffect(recentLongPressGuard, displayedCardKeys) {
+    LaunchedEffect(recentLongPressGuard, displayedCardKeys, isListsSearchEditing) {
+        if (isListsSearchEditing) return@LaunchedEffect
         val guard = recentLongPressGuard ?: return@LaunchedEffect
         val keys = displayedCardKeys
         if (guard.first !in keys) {
@@ -740,13 +746,15 @@ fun EmberWatchlistsSplitScreen(
                     },
                     isRefreshing = state.isCatalogLoading,
                     hasUnsortedAppendedItems = hasUnsortedAppendedItems,
-                    searchQuery = state.query,
+                    searchQuery = activeListsQuery,
                     onSearchQueryChange = onQueryChange,
                     onSubmitSearch = onSubmitSearch,
                     onVoiceMessage = onShowMessage,
                     resolveRightGridFocusRequester = { resolveRightGridTargetRequester() },
-                    searchBarIdleRequester = searchBarIdleRequester,
-                    suppressEntryFocus = activeReturnTarget != null || pendingPostLoadFocusIndex != null,
+                    searchBarIdleRequester = listsSearchBarIdleRequester,
+                    searchBarInputRequester = listsSearchBarInputRequester,
+                    onSearchEditingChanged = { editing -> isListsSearchEditing = editing },
+                    suppressEntryFocus = isListsSearchEditing || activeReturnTarget != null || pendingPostLoadFocusIndex != null,
                     showManageAction = true,
                     watchlistDialogTitle = "Select List",
                     watchlistTriggerTestTag = "lists_watchlist_dropdown_trigger",
@@ -755,6 +763,10 @@ fun EmberWatchlistsSplitScreen(
                     manageChipTestTag = "lists_select_list_manage_chip",
                     searchPlaceholder = "Search your lists",
                     searchVoicePrompt = "Say a title to filter your list",
+                    searchBarTestTag = "lists_search_icon_button",
+                    searchInputTestTag = "lists_search_input",
+                    searchClearTestTag = "lists_search_clear_button",
+                    searchMicTestTag = "lists_voice_search_button",
                     filterButtonFocusRequester = filterButtonFocusRequester,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -881,7 +893,7 @@ fun EmberWatchlistsSplitScreen(
                     else -> {
                         val leftReturnFromCol0Modifier = Modifier.safeDirectionalFocus(
                             leftTarget = {
-                                searchBarIdleRequester.takeIf { it.isAttached }?.requester
+                                listsSearchBarIdleRequester.takeIf { it.isAttached }?.requester
                                     ?: watchlistDropdownFocusRequester
                             }
                         )
@@ -919,10 +931,18 @@ fun EmberWatchlistsSplitScreen(
                             ) { (idx, card) ->
                                 val mediaKey = card.toProgressMediaKey()
                                 val matchedCw = continueWatchingByCardKey[card.key]
+                                    ?: state.continueWatchingItems.firstOrNull { it.card.toProgressMediaKey() == mediaKey }
                                 val isCardWatched = mediaKey in watchedKeys || card.key in watchedKeys
                                 val nextEp = HomeEpisodeFormatHelper.resolveNextEpisodeForShowCard(
                                     card = card,
                                     continueWatchingItem = matchedCw
+                                )
+                                val resolvedEpisodeName = HomeEpisodeFormatHelper.resolveEpisodeTitleForShowCard(
+                                    card = card,
+                                    continueWatchingItem = matchedCw,
+                                    nextEpisodeLabel = nextEp,
+                                    calendarEntries = state.traktCalendar,
+                                    focusedHero = state.focusedHomeHero
                                 )
                                 val isCaughtUp = HomeEpisodeFormatHelper.resolveShowCaughtUp(
                                     card = card,
@@ -954,7 +974,7 @@ fun EmberWatchlistsSplitScreen(
                                     isWatched = isCardWatched,
                                     isInWatchlist = mediaKey in watchlistKeys || card.key in watchlistKeys,
                                     nextEpisodeLabel = nextEp,
-                                    episodeName = matchedCw?.episodeTitle?.trim()?.takeIf { it.isNotBlank() },
+                                    episodeName = resolvedEpisodeName,
                                     isCaughtUp = isCaughtUp,
                                     keyEpisodeBadge = keyEpBadge,
                                     dimWatched = dimWatchedPosters,

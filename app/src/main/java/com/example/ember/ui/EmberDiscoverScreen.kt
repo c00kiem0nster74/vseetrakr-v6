@@ -903,28 +903,49 @@ fun EmberDiscoverScreen(
                             }
                         }
                         val isLoadingMoreDiscover = state.isFullCatalogLoadingMore || state.isCuratedLoadingMore
-                        LaunchedEffect(pendingPostLoadFocusIndex, displayedItems.size, isLoadingMoreDiscover) {
+                        var awaitingAsyncLoadStart by remember(state.discoverCategory, activeMediaType) {
+                            mutableStateOf(false)
+                        }
+                        LaunchedEffect(isLoadingMoreDiscover) {
+                            if (isLoadingMoreDiscover) {
+                                awaitingAsyncLoadStart = false
+                            }
+                        }
+                        LaunchedEffect(
+                            pendingPostLoadFocusIndex,
+                            displayedItems.size,
+                            isLoadingMoreDiscover,
+                            awaitingAsyncLoadStart
+                        ) {
                             val targetIndex = pendingPostLoadFocusIndex ?: return@LaunchedEffect
                             if (targetIndex < 0) {
+                                awaitingAsyncLoadStart = false
                                 pendingPostLoadFocusIndex = null
                                 return@LaunchedEffect
                             }
                             if (targetIndex >= displayedItems.size) {
-                                if (!isLoadingMoreDiscover) {
-                                    val fallbackIdx = displayedItems.lastIndex
-                                    if (fallbackIdx >= 0) {
-                                        val fallbackItem = displayedItems[fallbackIdx].item
-                                        onItemFocused(fallbackItem)
-                                        requestAttachedFocusForKey(
-                                            key = fallbackItem.card.key,
-                                            requesters = cardFocusRequesters,
-                                            maxFrames = 6
-                                        )
-                                    }
-                                    pendingPostLoadFocusIndex = null
+                                if (isLoadingMoreDiscover) {
+                                    return@LaunchedEffect
                                 }
+                                if (awaitingAsyncLoadStart) {
+                                    kotlinx.coroutines.delay(350L)
+                                    awaitingAsyncLoadStart = false
+                                    return@LaunchedEffect
+                                }
+                                val fallbackIdx = displayedItems.lastIndex
+                                if (fallbackIdx >= 0) {
+                                    val fallbackItem = displayedItems[fallbackIdx].item
+                                    onItemFocused(fallbackItem)
+                                    requestAttachedFocusForKey(
+                                        key = fallbackItem.card.key,
+                                        requesters = cardFocusRequesters,
+                                        maxFrames = 8
+                                    )
+                                }
+                                pendingPostLoadFocusIndex = null
                                 return@LaunchedEffect
                             }
+                            awaitingAsyncLoadStart = false
                             val liveCols = detectLazyGridColumns(gridState, fallbackColumns = 2)
                             val rowStart = computeRowStartIndexForPinning(targetIndex, liveCols)
                             runCatching { gridState.scrollToItem(rowStart) }
@@ -933,14 +954,14 @@ fun EmberDiscoverScreen(
                             val focused = requestAttachedFocusForKey(
                                 key = targetItem.card.key,
                                 requesters = cardFocusRequesters,
-                                maxFrames = 10
+                                maxFrames = 12
                             )
                             if (!focused) {
                                 runCatching { gridState.scrollToItem(targetIndex) }
                                 requestAttachedFocusForKey(
                                     key = targetItem.card.key,
                                     requesters = cardFocusRequesters,
-                                    maxFrames = 8
+                                    maxFrames = 10
                                 )
                             }
                             pendingPostLoadFocusIndex = null
@@ -1071,6 +1092,7 @@ fun EmberDiscoverScreen(
                                         onLoadMore = {
                                             pinnedKeysAfterLoadMore = displayedItems.map { it.item.card.key }
                                             pendingPostLoadFocusIndex = displayedItems.size
+                                            awaitingAsyncLoadStart = true
                                             if (onLoadMoreFullCatalogWithCount != null) {
                                                 onLoadMoreFullCatalogWithCount(stepCount)
                                             } else {
@@ -1105,6 +1127,7 @@ fun EmberDiscoverScreen(
                                                 .computeNextRowAlignedCount(prevCount, liveCols)
                                             visibleItemCap = nextCap
                                             if (nextCap > preparedItems.size && state.curatedHasMore && !state.isCuratedLoadingMore) {
+                                                awaitingAsyncLoadStart = true
                                                 onLoadMoreCuratedDiscover(stepCount)
                                             }
                                         },
@@ -1210,7 +1233,7 @@ private fun DiscoverSplitControlsPanel(
                         .height(TrakrStyle.TopBarControlHeight)
                         .testTag("discover_controls_row_1"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
                 ) {
                     MediaTypeSegmentedPills(
                         selectedType = selectedMediaType,

@@ -53,6 +53,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -74,8 +76,9 @@ import com.example.ui.theme.TrakrIconOnlyChip
 import com.example.ui.theme.TrakrStyle
 
 /**
- * Reusable 34.dp-aligned [Shows | Movies] segmented interactive pill group.
- * Strictly switches between Shows ("show") and Movies ("movie") with no "All" mode.
+ * Reusable 34.dp-aligned [Shows | Movies] true binary toggle chip.
+ * Focuses the entire chip as a single D-pad target and toggles directly between Shows ("show")
+ * and Movies ("movie") on click/OK with zero "All" mode.
  */
 @Composable
 fun MediaTypeSegmentedPills(
@@ -88,14 +91,39 @@ fun MediaTypeSegmentedPills(
 ) {
     val isMovieSelected = selectedType.equals("movie", ignoreCase = true) ||
         selectedType.equals("movies", ignoreCase = true)
+    val toggleInteraction = remember { MutableInteractionSource() }
+    val toggleFocused by toggleInteraction.collectIsFocusedAsState()
+    val chipShape = RoundedCornerShape(50)
+
     UnscaledChipScope {
         Surface(
-            shape = RoundedCornerShape(50),
+            onClick = { onSelectType(if (isMovieSelected) "show" else "movie") },
+            interactionSource = toggleInteraction,
+            shape = chipShape,
             color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (toggleFocused) Color.Transparent else MaterialTheme.colorScheme.outline
+            ),
             modifier = modifier
+                .then(
+                    if (firstPillFocusRequester != null) {
+                        Modifier.attachSafeFocusRequester(firstPillFocusRequester)
+                    } else {
+                        Modifier
+                    }
+                )
+                .then(pillDownModifier)
                 .width(if (iconOnly) 86.dp else 158.dp)
                 .height(34.dp)
+                .tvFocusBorderOverlay(focused = toggleFocused, shape = chipShape, focusScale = 1.0f)
+                .semantics {
+                    contentDescription = if (isMovieSelected) {
+                        "Movies selected. Activate to switch to Shows."
+                    } else {
+                        "Shows selected. Activate to switch to Movies."
+                    }
+                }
                 .testTag("basic_filter_pills")
         ) {
             Row(
@@ -103,25 +131,17 @@ fun MediaTypeSegmentedPills(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally)
             ) {
-                BasicFilterSegmentPill(
+                BasicFilterSegmentIndicator(
                     label = "Shows",
                     selected = !isMovieSelected,
-                    onClick = { onSelectType("show") },
                     testTag = "filter_pill_shows",
-                    iconToken = if (iconOnly) StyleKitIconToken.TV_SHOW else null,
-                    modifier = (if (firstPillFocusRequester != null) {
-                        Modifier.attachSafeFocusRequester(firstPillFocusRequester)
-                    } else {
-                        Modifier
-                    }).then(pillDownModifier)
+                    iconToken = if (iconOnly) StyleKitIconToken.TV_SHOW else null
                 )
-                BasicFilterSegmentPill(
+                BasicFilterSegmentIndicator(
                     label = "Movies",
                     selected = isMovieSelected,
-                    onClick = { onSelectType("movie") },
                     testTag = "filter_pill_movies",
-                    iconToken = if (iconOnly) StyleKitIconToken.MOVIE else null,
-                    modifier = pillDownModifier
+                    iconToken = if (iconOnly) StyleKitIconToken.MOVIE else null
                 )
             }
         }
@@ -712,21 +732,16 @@ fun EmberBasicAndAdvancedFilterBar(
 }
 
 @Composable
-private fun BasicFilterSegmentPill(
+private fun BasicFilterSegmentIndicator(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit,
     testTag: String,
     iconToken: StyleKitIconToken? = null,
     modifier: Modifier = Modifier
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(50)
 
     Surface(
-        onClick = onClick,
-        interactionSource = interaction,
         shape = shape,
         color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
         border = if (selected) {
@@ -737,7 +752,6 @@ private fun BasicFilterSegmentPill(
         modifier = modifier
             .width(if (iconToken != null) 38.dp else 74.dp)
             .height(28.dp)
-            .tvFocusBorderOverlay(focused = focused, shape = shape, focusScale = 1.0f)
             .testTag(testTag)
     ) {
         Box(
@@ -747,7 +761,7 @@ private fun BasicFilterSegmentPill(
             if (iconToken != null) {
                 StyleKitIcon(
                     token = iconToken,
-                    contentDescription = label,
+                    contentDescription = null,
                     tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(16.dp)
                 )
